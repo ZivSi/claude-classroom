@@ -4,8 +4,6 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 const APP: &str = "t3code://threads/";
-/// Shows the same thread, for computers without the T3 Code program.
-const WEB: &str = "https://app.t3.codes/threads/";
 
 /// T3 Code runs its own server as a plain Node program with this variable. Whoever inherited it would start T3 Code like that too: it would
 /// end at once and open nothing.
@@ -15,8 +13,7 @@ const AS_NODE: &str = "ELECTRON_RUN_AS_NODE";
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Opened {
     App,
-    /// T3 Code's program is not known to this computer, so the browser shows the thread.
-    Web,
+    /// T3 Code's program is not known to this computer. Its website could show the thread, but nothing goes to the internet from here.
     Nobody,
 }
 
@@ -40,25 +37,14 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// None if it is not such a link.
 fn start(link: &str) -> Option<Receiver<Opened>> {
     let ids = ids(link)?;
-    let (link, web) = (format!("{APP}{ids}"), format!("{WEB}{ids}"));
+    let link = format!("{APP}{ids}");
     let (tell, answer) = channel();
     // Starting a program can take seconds, and loads parts of Windows that need a normal stack.
     let work = move || {
-        let _ = tell.send(system::open(&link, &web));
+        let _ = tell.send(if system::open(&link) { Opened::App } else { Opened::Nobody });
     };
     std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).ok()?;
     Some(answer)
-}
-
-/// `app` and `web` open their link, and say whether that worked.
-fn first_of(app: impl FnOnce() -> bool, web: impl FnOnce() -> bool) -> Opened {
-    if app() {
-        Opened::App
-    } else if web() {
-        Opened::Web
-    } else {
-        Opened::Nobody
-    }
 }
 
 /// "environment/thread", both percent-encoded. No dots, or it could lead to another page.
@@ -71,7 +57,7 @@ fn ids(link: &str) -> Option<&str> {
 
 #[cfg(windows)]
 mod system {
-    use super::{first_of, Opened, AS_NODE};
+    use super::AS_NODE;
     use std::mem::{size_of, transmute, zeroed};
     use std::ptr::{null, null_mut};
 
@@ -99,7 +85,7 @@ mod system {
         }
     }
 
-    pub fn open(link: &str, web: &str) -> Opened {
+    pub fn open(link: &str) -> bool {
         std::env::remove_var(AS_NODE); // What we start inherits our variables. On Windows, this is safe at any time.
         // SAFETY: these are the types that Windows documents for these names.
         let (start, stop) = unsafe {
@@ -107,7 +93,7 @@ mod system {
         };
         // SAFETY: belongs to the last lines, on the same thread.
         let ready = start.is_some_and(|start| unsafe { start(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) } >= 0);
-        let opened = first_of(|| is_installed() && execute(link), || execute(web));
+        let opened = is_installed() && execute(link);
         if let (true, Some(stop)) = (ready, stop) {
             // SAFETY: as above.
             unsafe { stop() };
@@ -149,27 +135,23 @@ mod system {
 
 #[cfg(target_os = "macos")]
 mod system {
-    use super::{first_of, Opened, AS_NODE};
+    use super::AS_NODE;
     use std::process::{Command, Stdio};
 
-    pub fn open(link: &str, web: &str) -> Opened {
-        // It fails if no program is there for such a link.
-        first_of(|| execute(link), || execute(web))
-    }
-
-    fn execute(link: &str) -> bool {
+    /// It fails if no program is there for such a link.
+    pub fn open(link: &str) -> bool {
         Command::new("/usr/bin/open").arg(link).env_remove(AS_NODE).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod system {
-    use super::{first_of, Opened, AS_NODE};
+    use super::AS_NODE;
     use std::process::{Command, Stdio};
 
-    pub fn open(link: &str, web: &str) -> Opened {
+    pub fn open(link: &str) -> bool {
         let known = Command::new("xdg-mime").args(["query", "default", "x-scheme-handler/t3code"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
-        first_of(|| known.is_ok_and(|known| !known.stdout.trim_ascii().is_empty()) && execute(link), || execute(web))
+        known.is_ok_and(|known| !known.stdout.trim_ascii().is_empty()) && execute(link)
     }
 
     fn execute(link: &str) -> bool {
@@ -191,12 +173,5 @@ mod tests {
             assert_eq!(ids(bad), None, "{bad}");
         }
         assert_eq!(open_link_and_wait("calc.exe"), Opened::Nobody);
-    }
-
-    #[test]
-    fn the_browser_is_only_for_those_without_the_program() {
-        assert_eq!(first_of(|| true, || panic!("both")), Opened::App);
-        assert_eq!(first_of(|| false, || true), Opened::Web);
-        assert_eq!(first_of(|| false, || false), Opened::Nobody);
     }
 }

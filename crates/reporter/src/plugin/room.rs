@@ -90,7 +90,6 @@ const GONE: &str = "This session is no longer here.";
 const NOT_FROM_T3: &str = "This session was not started in T3 Code. Look for it in its own window.";
 const TOO_FAST: &str = "That was too fast. Click again.";
 const BEHIND: &str = "This chat is behind this page. Make the page smaller with the two arrows at the top right.";
-const IN_BROWSER: &str = "T3 Code's app was not found, so your browser opens the chat. To change that, start the app once.";
 const NOT_OPENED: &str = "T3 Code could not be opened. Close it, start it again and click once more.";
 
 impl Room {
@@ -183,7 +182,6 @@ impl Room {
             // The page hides that chat, and it has to stay there.
             Opened::App if session.t3_thread.as_deref().is_some_and(|thread| plugin_t3::is_home(self.state_dir(), thread)) => Some(BEHIND),
             Opened::App => None,
-            Opened::Web => Some(IN_BROWSER),
             Opened::Nobody => Some(NOT_OPENED),
         }
     }
@@ -451,7 +449,6 @@ mod tests {
             room.act(RoomAct::Open { key: "a".into() })
         };
         assert_eq!(Some(NOT_OPENED), load(|_| Opened::Nobody));
-        assert_eq!(Some(IN_BROWSER), load(|_| Opened::Web));
         // The person wrote in the thread that holds this page.
         std::fs::write(temp.path("t3-room.json"), r#"{"id":"classroom-1","is_begun":true,"is_made":true}"#).unwrap();
         assert_eq!(Some(BEHIND), load(|_| Opened::App));
