@@ -328,7 +328,7 @@ fn whatever_happens_it_goes_on() {
             9 if random(9) == 0 => screen.view.show_all(),
             _ => {
                 screen.view.pointer_moved(at);
-                rests = Some(at).filter(|_| down.is_none());
+                rests = down.is_none().then_some(at);
             }
         }
         screen.frame([0, 16, 50, 400, 3000][random(5) as usize]);
