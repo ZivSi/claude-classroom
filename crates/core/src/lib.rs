@@ -10,6 +10,7 @@ mod plain_task;
 mod prompt;
 mod question;
 mod read_doc;
+pub mod room_state;
 mod session;
 mod session_report;
 mod session_store;
