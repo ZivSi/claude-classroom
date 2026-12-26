@@ -41,6 +41,10 @@ Var Steps
 !insertmacro MUI_LANGUAGE "English"
 
 Section
+  StrCpy $R8 0
+  ${If} ${FileExists} "$INSTDIR\uninstall.exe"
+    StrCpy $R8 1
+  ${EndIf}
   SetOutPath "$INSTDIR"
   ClearErrors
   File "${FILES}/${REPORTER}"
@@ -51,16 +55,22 @@ Section
   nsExec::ExecToLog '"$INSTDIR\${REPORTER}" plugin install'
   Pop $0
   StrCpy $R9 $0
+  ${If} $0 == "error"
+    DetailPrint "Windows did not start $INSTDIR\${REPORTER}. Perhaps a virus scanner blocks it."
+  ${EndIf}
   ${If} $0 = 2
     MessageBox MB_OK|MB_ICONINFORMATION "Everything is installed, but the classroom has not started yet. If its page stays empty, restart the computer." /SD IDOK
   ${ElseIf} $0 = 3
     SetDetailsView show
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be added to T3 Code yet. Install T3 Code or open it once, then run this setup again." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be added to T3 Code yet. The list in this window says why.$\r$\n$\r$\nIf T3 Code is new on this computer, open it once. Then run this setup again." /SD IDOK
   ${ElseIf} $0 != 0
-    ; It has put back what it changed.
-    Delete "$INSTDIR\${REPORTER}"
-    Delete "$INSTDIR\LICENSES.txt"
-    RMDir "$INSTDIR"
+    ; It has put back what it changed. What was installed before is still there, and its uninstaller needs the program.
+    ${If} $R8 = 0
+      Delete "$INSTDIR\${REPORTER}"
+      Delete "$INSTDIR\LICENSES.txt"
+      SetOutPath "$TEMP" ; Windows keeps the folder that a program works in.
+      RMDir "$INSTDIR"
+    ${EndIf}
     SetDetailsView show
     MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be set up. The list in this window says why." /SD IDOK
     SetErrorLevel 1
@@ -107,17 +117,32 @@ Function .onInit
 FunctionEnd
 
 Section "Uninstall"
-  ${Do}
-    nsExec::ExecToLog '"$INSTDIR\${REPORTER}" plugin uninstall'
+  StrCpy $R1 "$INSTDIR\${REPORTER}"
+  ${IfNot} ${FileExists} $R1
+    CopyFiles /SILENT "$PROFILE\.claude-classroom\bin\${REPORTER}" "$R1" ; What the hooks run. It cannot delete itself, but this copy can delete it.
+  ${EndIf}
+  StrCpy $R2 ""
+  ; Without both, only the files here are left to remove.
+  ${DoWhile} ${FileExists} $R1
+    nsExec::ExecToLog '"$R1" plugin uninstall$R2'
     Pop $0
     ${If} $0 == 0
       ${ExitDo}
     ${EndIf}
-    ; Only T3 Code itself can take the entry out of its list.
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "The Classroom entry is still in T3 Code. Open T3 Code, then click Retry." /SD IDCANCEL IDRETRY again
     SetErrorLevel 1
-    Abort "Not finished. Open T3 Code, then remove ${APP} again."
+    ${If} $0 == 3
+      ; Only T3 Code itself can take the entry out of its list.
+      MessageBox MB_ABORTRETRYIGNORE|MB_ICONEXCLAMATION "The Classroom entry is still in T3 Code. Open T3 Code, then click Retry.$\r$\n$\r$\nIf you no longer have T3 Code, click Ignore." /SD IDABORT IDRETRY again IDIGNORE leave
+      Abort "Not finished. Open T3 Code, then remove ${APP} again."
+      leave:
+      StrCpy $R2 " --leave-t3"
+    ${Else}
+      SetDetailsView show
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP} could not be removed. The list in this window says why. Repair that, then click Retry." /SD IDCANCEL IDRETRY again
+      Abort "Not finished. Repair that, then remove ${APP} again."
+    ${EndIf}
     again:
+    SetErrorLevel 0
   ${Loop}
   Delete "$INSTDIR\${REPORTER}"
   Delete "$INSTDIR\LICENSES.txt"
