@@ -234,6 +234,30 @@ fn nobody_is_under_a_resting_mouse_after_the_room_made_way_for_a_card() {
 }
 
 #[test]
+fn the_popup_changes_when_others_on_the_sofa_move_over() {
+    let at_first = people(3, 20);
+    let mut now = people(3, 20);
+    let mut new = (*now.sofa[0]).clone();
+    (new.session_id, new.completed_at) = ("new".into(), new.completed_at.map(|t| t + 1));
+    now.sofa.insert(0, Arc::new(new));
+    for i in 0..60 {
+        let mut screen = Screen::new(&at_first, 1280, 800, 1.0);
+        screen.frame(5000);
+        screen.frame(5000);
+        let at = Point::new(400.0 + (i % 12 * 70) as f64, 300.0 + (i / 12 * 60) as f64);
+        screen.view.pointer_moved(at);
+        screen.view.set_sessions(&now.tables, &now.sofa, &now.kept);
+        for _ in 0..150 {
+            screen.later(100);
+            screen.view.draw(screen.surface.begin(1280, 800, 1.0));
+        }
+        assert!(!screen.view.is_anybody_moving());
+        screen.view.pointer_moved(at);
+        assert!(!screen.view.needs_draw(), "somebody else is at {at:?}");
+    }
+}
+
+#[test]
 fn an_empty_room_needs_no_pictures() {
     let nobody = People { tables: Vec::new(), sofa: Vec::new(), kept: Vec::new() };
     let mut screen = Screen::new(&nobody, 640, 480, 1.0);

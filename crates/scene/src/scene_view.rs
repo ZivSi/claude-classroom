@@ -145,6 +145,8 @@ pub struct SceneView {
     is_stale: bool,
     /// The next picture should follow at once, because something glides.
     glides: bool,
+    /// Somebody was moving before the last picture.
+    was_moving: bool,
     interval: u64,
 }
 
@@ -208,6 +210,7 @@ impl SceneView {
             click: None,
             is_stale: true,
             glides: false,
+            was_moving: false,
             interval: 50,
         }
     }
@@ -390,8 +393,9 @@ impl SceneView {
     }
 
     pub fn draw(&mut self, c: &mut Canvas) {
-        // Also while the room glides away from under the mouse.
-        if self.glides || !self.walks.is_empty() {
+        // Whoever walks, moves over on the sofa or glides away with the room can leave the mouse behind. Once more when they are there.
+        let moves = self.is_anybody_moving();
+        if std::mem::replace(&mut self.was_moving, moves) || moves {
             self.look_under_pointer();
         }
         (self.is_stale, self.glides) = (false, false);
