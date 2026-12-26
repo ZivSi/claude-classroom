@@ -238,7 +238,7 @@ addEventListener('pointerup', () => {
 });
 addEventListener('keydown', e => { if (e.key === 'Escape' && card) command({ do: 'close' }); });
 
-const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '');
+const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' ' + (c.path || '');
 function showCard(news) {
   if (isPressing) {
     waiting = news;
@@ -247,10 +247,15 @@ function showCard(news) {
   waiting = undefined;
   // The same card stays scrolled where it was, and what was written stays too.
   const same = id(card) === id(news), top = same ? cardBox.scrollTop : 0;
+  // Reading goes on while the session works.
+  if (same && news?.kind === 'doc') {
+    card = news;
+    return load(news);
+  }
   const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
   card = news;
   cardBox.hidden = !news;
-  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, themes: themesCard }[news.kind](news) : []));
+  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard }[news.kind](news) : []));
   const input = cardBox.querySelector('input');
   if (input) {
     if (old) input.value = old.value;
@@ -308,9 +313,9 @@ function sessionCard(c) {
   if (c.docs.length) {
     const docs = make('div', 'docs');
     docs.append(make('small', 'top', c.docsTitle));
-    for (const [name, about] of c.docs) {
-      const doc = make('div');
-      if (name) doc.append(make('b', '', name));
+    for (const { path, name, about } of c.docs) {
+      const doc = path ? control(undefined, { do: 'doc', path }, 'doc') : make('div');
+      if (path) doc.append(make('b', '', name));
       doc.append(make('small', '', about));
       docs.append(doc);
     }
@@ -321,6 +326,54 @@ function sessionCard(c) {
   if (c.leave) line.append(control(c.leave, { do: c.toSofa ? 'dismiss' : 'remove', key }));
   if (c.leader) line.append(control('Show ' + c.leader, { do: 'select', key }));
   all.push(line);
+  return all;
+}
+
+function docCard(c) {
+  const box = make('div', 'text read');
+  setTimeout(() => { if (!box.firstChild) box.textContent = 'One moment…'; }, 400);
+  reading = { box, n: undefined, loadedAt: Infinity };
+  load(c);
+  return [title(c.name), control('Back', { do: 'closeDoc' }), box];
+}
+
+/** Gets the text of a file by its place among those that the session has read. If the place changes about now, it may have been that of another one. */
+let reading = null;
+async function load(c) {
+  const mine = reading;
+  if (c.n === mine.n || performance.now() - mine.loadedAt > 3000) return;
+  mine.n = c.n;
+  let words = 'This file is not on the list any more.';
+  if (c.n !== null) {
+    try {
+      const answer = await fetch(`doc?key=${encodeURIComponent(c.key)}&n=${c.n}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      words = answer.ok ? await answer.text() : 'This file cannot be read here.';
+    } catch {
+      words = 'This file cannot be read now. Go back and try again.';
+    }
+  }
+  // Another card, or another place since then.
+  if (reading !== mine || mine.n !== c.n) return;
+  mine.loadedAt = performance.now();
+  mine.box.replaceChildren(...paragraphs(words));
+  cover();
+}
+
+/** Only ever text, with bold headings. */
+function paragraphs(words) {
+  const all = [];
+  let body = [];
+  const flush = () => {
+    if (body.length) all.push(make('p', '', body.join('\n')));
+    body = [];
+  };
+  for (const line of words.split(/\r?\n/)) {
+    if (line[0] === '#' && all.length < 2000) {
+      flush();
+      all.push(make('h4', '', line.replace(/^#+/, '').trim()));
+    } else body.push(line);
+  }
+  flush();
   return all;
 }
 

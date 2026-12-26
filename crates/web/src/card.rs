@@ -17,6 +17,7 @@ const DOCS: usize = 5;
 pub enum Card {
     Session(Box<Details>),
     Finished { all: Vec<Task> },
+    Doc(Doc),
     Themes(Themes),
 }
 
@@ -24,6 +25,16 @@ pub enum Card {
 pub struct Themes {
     pub chosen: &'static str,
     pub all: [&'static str; 6],
+}
+
+/// The text of a file that somebody has read. The script asks the helper for it.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Doc {
+    pub key: String,
+    pub path: String,
+    pub name: String,
+    /// Its place in the files of the session, which changes when more are read. None: it is not among them any more.
+    pub n: Option<usize>,
 }
 
 /// One session, or one of its agents.
@@ -41,8 +52,7 @@ pub struct Details {
     has_link: bool,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
-    /// Files that were read: the name, and more about it.
-    docs: Vec<(String, String)>,
+    docs: Vec<File>,
     docs_title: String,
     /// Whether everything is shown. None: there is nothing more.
     more: Option<bool>,
@@ -51,6 +61,14 @@ pub struct Details {
     to_sofa: bool,
     /// For an agent: the name of its session.
     leader: String,
+}
+
+/// A file that was read. Without a path it only says how many more there are.
+#[derive(Clone, Default, PartialEq, Serialize)]
+pub struct File {
+    path: String,
+    name: String,
+    about: String,
 }
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -100,6 +118,10 @@ pub fn agent(s: &Session, agent: &SubAgent) -> Card {
     Card::Session(Box::new(card))
 }
 
+pub fn doc(s: &Session, path: &str) -> Card {
+    Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: s.docs.iter().position(|d| d.path == path) })
+}
+
 /// All finished tasks.
 pub fn finished(sofa: &[Arc<Session>]) -> Card {
     let task = |s: &Arc<Session>| Task { key: s.key().to_owned(), name: s.name().to_owned(), task: s.task.clone(), when: s.completed_at.map(when).unwrap_or_default() };
@@ -129,10 +151,10 @@ impl Details {
             let day = local(doc.at);
             let at = format!("{} {} {}", day.day, month(day.month).get(..3).unwrap_or_default(), clock(doc.at));
             let about: Vec<&str> = [without_own(folder, &s.folder), &by, &at].into_iter().filter(|t| !t.is_empty()).collect();
-            self.docs.push((name.to_owned(), about.join("  ·  ")));
+            self.docs.push(File { path: doc.path.clone(), name: name.to_owned(), about: about.join("  ·  ") });
         }
         if docs.len() > most {
-            self.docs.push((String::new(), format!("and {} more", docs.len() - most)));
+            self.docs.push(File { about: format!("and {} more", docs.len() - most), ..File::default() });
         }
     }
 

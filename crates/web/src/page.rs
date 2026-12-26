@@ -30,6 +30,9 @@ pub enum Command {
     Dismiss { key: String },
     Remove { key: String },
     Rename { key: String, name: String },
+    /// The text of a file on the card, and the way back.
+    Doc { path: String },
+    CloseDoc,
     ClearSofa,
     ShowThemes,
     Theme { name: String },
@@ -79,6 +82,8 @@ pub struct Page {
     scale: f64,
     look: Look,
     shown: Shown,
+    /// The path of the file whose text is on the card.
+    doc: Option<String>,
     more: bool,
     naming: bool,
     refreshed: Time,
@@ -91,7 +96,7 @@ impl Page {
     pub fn new() -> Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
-            look: Look::default(), shown: Shown::Nothing, more: false, naming: false, refreshed: time::MIN, news: News::default(), header: Header::default(), card: None,
+            look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN, news: News::default(), header: Header::default(), card: None,
         }
     }
 
@@ -219,6 +224,9 @@ impl Page {
             Shown::Finished => Some(card::finished(&self.look.sofa)),
             Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name) })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
+                if let Some(path) = &self.doc {
+                    return card::doc(s, path);
+                }
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
                 agent.map_or_else(|| card::session(s, rests, self.naming, self.more, now), |a| card::agent(s, a))
@@ -236,7 +244,7 @@ impl Page {
             Shown::Session(_, Some(id)) if self.look.helpers.iter().any(|s| s.key() == id) => Shown::Session(id, None),
             other => other,
         };
-        (self.more, self.naming) = (false, false);
+        (self.doc, self.more, self.naming) = (None, false, false);
         self.scene.selected_key = if let Shown::Session(key, _) = &shown { Some(key.clone()) } else { None };
         self.shown = shown;
     }
@@ -325,6 +333,17 @@ impl Page {
             Command::Rename { key, name } => {
                 self.news.acts.push(RoomAct::Rename { key, name });
                 self.naming = false;
+                self.refresh();
+            }
+            Command::Doc { path } => {
+                let is_there = matches!(&self.shown, Shown::Session(key, _) if self.find(key).is_some_and(|s| s.docs.iter().any(|d| d.path == path)));
+                if is_there {
+                    self.doc = Some(path);
+                    self.refresh();
+                }
+            }
+            Command::CloseDoc => {
+                self.doc = None;
                 self.refresh();
             }
             Command::ClearSofa => {
@@ -457,6 +476,29 @@ mod tests {
         let news = said(&mut page);
         assert_eq!((json!(true), Value::Null), (news["header"]["empty"].clone(), news["card"].clone()));
         assert!(page.shown == Shown::Nothing);
+    }
+
+    #[test]
+    fn a_file_is_read_while_the_session_works() {
+        let at = iso(now());
+        let doc = |path: &str, agent: &str| json!({ "path": path, "at": at, "agent": agent, "agentName": agent });
+        let state = |docs: Value| json!({ "tables": [{ "sessionId": "a", "folder": "/code/blog", "firstSeen": at, "lastSeen": at, "docs": docs }] }).to_string();
+        let mut page = Page::new();
+        assert!(page.set_state(state(json!([doc("/code/blog/docs/a.md", ""), doc("/code/blog/b.md", "x")])).as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        let card = said(&mut page)["card"].clone();
+        assert_eq!((json!("/code/blog/docs/a.md"), json!("a.md")), (card["docs"][0]["path"].clone(), card["docs"][0]["name"].clone()));
+        page.command(br#"{"do":"doc","path":"/etc/other.md"}"#);
+        assert_eq!(Value::Null, said(&mut page), "nobody has read it");
+        page.command(br#"{"do":"doc","path":"/code/blog/b.md"}"#);
+        assert_eq!(json!({ "kind": "doc", "key": "a", "path": "/code/blog/b.md", "name": "b.md", "n": 1 }), said(&mut page)["card"]);
+        // Another one was read, and later it is not listed any more.
+        assert!(page.set_state(state(json!([doc("/c.md", ""), doc("/code/blog/docs/a.md", ""), doc("/code/blog/b.md", "x")])).as_bytes()));
+        assert_eq!(json!(2), said(&mut page)["card"]["n"]);
+        assert!(page.set_state(state(json!([doc("/c.md", "")])).as_bytes()));
+        assert_eq!((json!("doc"), Value::Null), { let c = &said(&mut page)["card"]; (c["kind"].clone(), c["n"].clone()) });
+        page.command(br#"{"do":"closeDoc"}"#);
+        assert_eq!(json!("session"), said(&mut page)["card"]["kind"]);
     }
 
     #[test]

@@ -276,6 +276,8 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
 - `Surface` paints into the memory of the program, in the order of bytes that a canvas wants, and only the changed areas are copied.
 - The next picture is due after `SceneView::next_frame`, and comes with the next refresh of the screen. Nothing is drawn while the page is hidden or the helper is gone.
 - A browser gives no outlines of letters. `system_browser.rs` has it paint a text in large, and `trace.rs` finds the outline. Inter is our own as always.
+- A click on a file asks the helper for its text (`GET /doc`) by its place among the files of the session. If that place changes about then, the
+  script asks again, because the answer may have been that of another file.
 - When the helper is silent for 2.5 seconds, the room pales and stands still. It never turns people into ghosts by itself: only the helper knows about heartbeats.
 - If the program ever fails, the script starts it again with the last news.
 
