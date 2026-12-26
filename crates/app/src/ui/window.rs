@@ -76,6 +76,25 @@ pub enum Event {
     Closing,
 }
 
+/// The mouse button that is down. A second one does nothing until the first is let go, or it would let go of what the first holds.
+#[derive(Default)]
+pub struct HeldButton(Option<MouseButton>);
+
+impl HeldButton {
+    /// Whether an event counts.
+    pub fn allows(&mut self, event: &Event) -> bool {
+        match *event {
+            Event::Pressed { button, .. } => *self.0.get_or_insert(button) == button,
+            Event::Released { button, .. } => self.0.take_if(|held| *held == button).is_some(),
+            Event::CaptureLost => {
+                self.0 = None;
+                true
+            }
+            _ => true,
+        }
+    }
+}
+
 pub trait App {
     fn event(&mut self, window: &mut Window, event: Event);
     /// Does what is due and draws if something changed. Returns when to call it again without any event.
@@ -100,5 +119,20 @@ pub(super) fn push(queue: &mut Vec<Event>, event: Event) {
         *last = event;
     } else if event != Event::Resized || queue.last() != Some(&Event::Resized) {
         queue.push(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_mouse_button_does_nothing() {
+        use MouseButton::{Left, Right};
+        let mut held = HeldButton::default();
+        let press = |button| Event::Pressed { x: 0.0, y: 0.0, button, ctrl: false, shift: false };
+        let release = |button| Event::Released { x: 0.0, y: 0.0, button };
+        let events = [release(Left), press(Left), press(Right), release(Right), release(Left), press(Right), Event::CaptureLost, release(Right), press(Left)];
+        assert_eq!(events.map(|e| held.allows(&e)), [false, true, false, false, true, true, true, false, true]);
     }
 }
