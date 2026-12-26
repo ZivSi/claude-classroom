@@ -90,6 +90,16 @@ impl TableState {
         }
     }
 
+    /// Everybody keeps their seat, but whatever happened there is old news.
+    pub fn forget_changes(&mut self) {
+        self.walking.clear();
+        self.together = RefCell::default();
+        for chair in &mut self.chairs {
+            (chair.status, chair.crew) = (None, None);
+            chair.label_shift.set(None);
+        }
+    }
+
     pub fn find_seat(&self, key: &str) -> Option<usize> {
         self.chairs.iter().find(|c| c.key == key).map(|c| c.number)
     }

@@ -24,6 +24,8 @@ T3 Code has no plugin system (checked in its source, December 2026). So the plug
   cookie. After that the page removes the secret from its address with `history.replaceState`. Programs send the header `X-Classroom-Key`.
   `POST` never takes the secret from the address. The helper also refuses any `Host` other than 127.0.0.1 or localhost with its port, and any
   foreign `Origin`. Default port 48291. Port and secret stay the same as long as the plugin is installed.
+- A page that nobody sees has no connection: T3 Code keeps the pages of all threads, and a browser has only six connections to one address. It
+  notices that by the animation frames that do not come. When it is seen again it connects, and shows everybody where they are now.
 - The page stands alone in T3 Code's browser panel. Nobody may put it into a frame (`frame-ancestors 'none'`).
 - `Content-Security-Policy`: scripts, styles and images only from files of the page, none of them inside of the HTML.
 - `POST /report`: what the hooks tell, sealed with a key of its own (`envelope.rs`). A report without a session makes the helper look at once whether

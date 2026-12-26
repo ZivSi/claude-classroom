@@ -41,6 +41,8 @@ let room = null; // The running program
 let state = null; // The last news of the helper, as text
 let isNew = false; // It was not shown yet
 let connected = false;
+let asleep = true; // Nobody sees the page, so it hears no news
+let isBack = false; // Somebody sees it again
 let trouble = 0;
 
 /** Calls the program with a text. */
@@ -79,7 +81,7 @@ async function start() {
 // Drawing. No picture is made while nobody can see it, and none before it is due.
 
 let size = '', image = null, timer = 0, frame = 0, drawnAt = 0;
-const isSeen = () => room && connected && !document.hidden && size !== '';
+const canDraw = () => room && connected && size !== '';
 
 function fit() {
   const scale = devicePixelRatio || 1;
@@ -98,28 +100,60 @@ function fit() {
   });
 }
 
-/**
- * Draws after so many milliseconds. A panel that is not shown says nothing about it, but gets no animation frames. Then one frame stays
- * open, no timer runs, and of the news only the latest text is kept, unread.
- */
+/** Draws after so many milliseconds. */
 function drawIn(ms) {
   clearTimeout(timer);
   timer = 0;
-  if (!isSeen() || frame) return;
+  if (frame) return;
   const wait = drawnAt + ms - performance.now() - 8;
   if (wait > 1) timer = setTimeout(() => { timer = 0; ask(); }, wait);
   else ask();
 }
+
+/**
+ * A panel that is not shown says nothing about it, but gets no animation frames. T3 Code keeps the pages of all threads like that, and a
+ * browser has only six connections to one address: a seventh page would stay white. So a page lets go of its connection when its frame does
+ * not come, and begins without one.
+ */
+let doze = 0, canSleep = false;
 function ask() {
-  frame ||= requestAnimationFrame(() => {
+  if (frame) return;
+  doze ||= setTimeout(sleep, 4000);
+  frame = requestAnimationFrame(() => {
     frame = 0;
-    if (isSeen()) safely(draw);
+    clearTimeout(doze);
+    doze = 0;
+    if (asleep) wakeUp();
+    else if (canDraw()) safely(draw);
   });
 }
+function sleep() {
+  asleep = canSleep = true;
+  source?.close();
+  clearTimeout(silence);
+  silence = 0;
+}
+/** The old picture stays until the first news. */
+function wakeUp() {
+  // Not after a reload, or two pages could reload each other for ever.
+  if (canSleep || location.search) pages.postMessage('seen');
+  asleep = false;
+  isBack = true;
+  listenForLoss();
+  connect();
+}
+/**
+ * The browser forgets to stop the frames of a page that was hidden for the first time, until it is shown again or loaded again. So whoever is
+ * seen now tells the others, and those who never slept load again. If they are seen too, that is all.
+ */
+const pages = new BroadcastChannel('classroom');
+pages.onmessage = () => { if (!canSleep && !asleep && !card?.naming) location.reload(); };
 
 function draw() {
   if (isNew) {
     isNew = false;
+    if (isBack) room.skip_ahead();
+    isBack = false;
     tell('set_state', state);
   }
   drawnAt = performance.now();
@@ -414,6 +448,7 @@ function hideSecret() {
 
 let source = null, waited = false, silence = 0;
 function connect() {
+  if (asleep) return;
   source?.close();
   source = new EventSource('events');
   source.onmessage = e => {
@@ -428,21 +463,23 @@ function connect() {
     drawIn(15);
   };
   source.onerror = () => {
-    // A short gap is nothing to talk about.
-    silence ||= setTimeout(lose, 2500);
+    listenForLoss();
     // After some errors the browser gives up.
     if (source.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
   };
+}
+/** A short gap is nothing to talk about. */
+function listenForLoss() {
+  silence ||= setTimeout(lose, 2500);
 }
 function lose() {
   silence = 0;
   connected = false;
   waited = true;
   showHeader();
+  ask(); // Is anybody there?
 }
 
 addEventListener('resize', fit);
-document.addEventListener('visibilitychange', () => drawIn(0));
-silence = setTimeout(lose, 2500);
-connect();
+ask();
 start();
