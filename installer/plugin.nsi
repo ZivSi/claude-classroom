@@ -1,4 +1,4 @@
-; The Windows installer of the plugin for T3 Code. scripts/publish.sh builds it. It asks nothing and needs no administrator:
+; The Windows installer of the plugin for T3 Code. scripts/publish.sh builds it. It asks one thing and needs no administrator:
 ; `claude-reporter plugin install` does the work, and this gives it an entry among the installed apps of Windows.
 ;   makensis -DVERSION=1.0.0 -DFILES=<folder with claude-reporter.exe> -DOUT=<setup.exe> -DICON=<app.ico> -DSIDE=<side.bmp>
 ;     -DLICENSES=<LICENSES.txt> installer/plugin.nsi
@@ -32,7 +32,8 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDE}"
 !define MUI_FINISHPAGE_TITLE "The classroom is in T3 Code"
 !define MUI_FINISHPAGE_TEXT_LARGE
-!define MUI_FINISHPAGE_TEXT "Open T3 Code and click Classroom at the top of the list.$\r$\n$\r$\nOnly the first time:$\r$\n1. Open the panel at the top right and click Maximize.$\r$\n2. In Settings, Appearance, click both circles of T3 Code + Classroom. It makes the button pink.$\r$\n$\r$\nNew Claude Code sessions appear by themselves."
+Var Steps
+!define MUI_FINISHPAGE_TEXT "$Steps$\r$\n$\r$\nNew Claude Code sessions appear by themselves."
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -64,6 +65,21 @@ Section
     MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be set up. The list in this window says why." /SD IDOK
     SetErrorLevel 1
     Abort
+  ${EndIf}
+  StrCpy $Steps "1. Open T3 Code.$\r$\n2. Click Classroom at the top of the list.$\r$\n3. Click Open the classroom. Next time, it is already open."
+  ${If} $R9 != 3
+    nsExec::ExecToLog '"$INSTDIR\${REPORTER}" plugin look'
+    Pop $0
+    ${If} $0 = 4 ; It is off.
+      ; T3 Code forgets which theme it had, so this needs a yes.
+      MessageBox MB_YESNO|MB_ICONQUESTION "Let the classroom fill the window of T3 Code by itself?$\r$\n$\r$\nYes is best for most people. T3 Code looks as always, light or dark.$\r$\n$\r$\nClick No if you chose a theme of your own in T3 Code. It would be replaced." /SD IDNO IDNO keep
+      nsExec::ExecToLog '"$INSTDIR\${REPORTER}" plugin look on'
+      Pop $0
+      keep:
+    ${EndIf}
+    ${If} $0 != 0
+      StrCpy $Steps "1. Open T3 Code.$\r$\n2. Click Classroom at the top of the list.$\r$\n3. Click the panel button at the top right, then Maximize beside it. T3 Code remembers that."
+    ${EndIf}
   ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${APP}"

@@ -3,7 +3,8 @@
 //!   settings.json, which T3 Code's own command writes in the same way while the server runs;
 //! - in the desktop app, a pinned thread "Classroom" at the top of the list, which holds the page in its browser panel. It never
 //!   starts Claude. T3 Code forgets the tabs of its browser at each start, so `Keeper` puts this one back;
-//! - a theme, T3 Code's own look with a soft pink Classroom entry. The person chooses it, and it rests on T3 Code's documented custom CSS.
+//! - a theme, T3 Code's own look with a soft pink Classroom entry. It rests on T3 Code's documented custom CSS. With it, the empty chat of
+//!   our thread is one big button that opens the page, and the page gets the whole window beside the list.
 //!
 //! The thread needs a way into T3 Code that can change. If it does, the action remains.
 
@@ -11,6 +12,7 @@ use crate::files::write_file;
 use crate::json::{decode, is_name, Json};
 use crate::t3_api::{self, T3Api};
 use crate::{fingerprint, local_files};
+use classroom_core::time;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::io;
@@ -29,9 +31,12 @@ const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 3
 <circle cx="11.5" cy="17.5" r="2.5" fill="#1F0010"/><circle cx="20.5" cy="17.5" r="2.5" fill="#1F0010"/></svg>
 "##;
 
-/// The person chooses it once in Settings, Appearance: it is T3 Code's own look, and only our entry stands out. We never choose it for
-/// them, because T3 Code would then forget which theme they had.
+/// T3 Code's own look, light and dark, where only our entry and our thread differ. T3 Code forgets which theme the person had when it
+/// gets another one, so `set_look` is only for somebody who said yes.
 const THEME: &str = "claude-classroom";
+const DEFAULT_THEME: &str = "defaultTheme";
+/// T3 Code changes its look when this does, so also if the theme is the same as before.
+const DEFAULT_THEME_AT: &str = "defaultThemeSetAt";
 const THEME_NAME: &str = "T3 Code + Classroom";
 const ROOM_FILE: &str = "t3-room.json";
 const THEME_CSS: &str = include_str!("plugin_t3.css");
@@ -70,6 +75,16 @@ pub fn place(url: &str) -> Result<String, String> {
 /// Takes everything away that `place` made. The answer is for the person.
 pub fn unplace() -> Result<String, String> {
     here()?.unplace()
+}
+
+/// Whether T3 Code was told to use our theme. The person can have chosen another one since then.
+pub fn has_look() -> Result<bool, String> {
+    here()?.has_look()
+}
+
+/// What `t3 theme set` does: every window of T3 Code changes to it once, now or at its next start, and stays light or dark as it is.
+pub fn set_look(on: bool) -> Result<(), String> {
+    here()?.set_look(on)
 }
 
 /// Whether something of it can still be in T3 Code.
@@ -121,18 +136,25 @@ impl Place {
         if let Some(folder) = self.room().map(|room| self.folder(&room)).filter(|f| f.is_dir()) {
             let _ = write_file(&folder.join("favicon.svg"), ICON, false);
         }
-        const PINK: &str = "\nFor the pink button, click both circles of \"T3 Code + Classroom\" in T3 Code's Settings, Appearance.";
-        const FIRST: &str = "The first time, open the right panel there and maximize it.";
+        let first = if self.has_look() == Ok(true) {
+            "The first time, click \"Open the classroom\" there."
+        } else {
+            "The first time, open the right panel there and maximize it.\nOr run this, and it fills the window by itself. It replaces the theme that \
+             T3 Code has now: claude-reporter plugin look on"
+        };
         let next = match self.show(url) {
-            Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {FIRST}{PINK}"),
-            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {FIRST}{PINK}"),
+            Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {first}"),
+            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {first}"),
             Ok(Shown::PutAway) | Err(_) => "Click \"Classroom\" in the details of any thread in T3 Code.".into(),
         };
         Ok(next)
     }
 
     fn unplace(&self) -> Result<String, String> {
-        self.change_settings(remove_action)?;
+        self.change_settings(|settings| {
+            let changed = remove_action(settings);
+            forget_look(settings) || changed
+        })?;
         let _ = std::fs::remove_file(self.theme_file()); // Whoever has chosen it gets T3 Code's own look.
         const BY_HAND: &str = "The button is gone, but T3 Code still has the project \"Claude Classroom\". Open T3 Code and do this again, or delete it there.";
         let Some(room) = self.room() else { return Ok("Claude Classroom is no longer in T3 Code.".into()) };
@@ -238,6 +260,31 @@ impl Place {
         let _ = write_file(&path, &text, false);
     }
 
+    fn has_look(&self) -> Result<bool, String> {
+        let path = self.settings_file();
+        Ok(understand(&path, &read(&path)?)?.text(DEFAULT_THEME).as_deref() == Some(THEME))
+    }
+
+    fn set_look(&self, on: bool) -> Result<(), String> {
+        if on {
+            self.publish_theme();
+            if !self.theme_file().is_file() {
+                return Err("The look is not there yet. Run: claude-reporter plugin install".into());
+            }
+        }
+        if self.has_look()? == on {
+            return Ok(());
+        }
+        let now = time::utc(time::now());
+        let at = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", now.year, now.month, now.day, now.hour, now.minute, now.second, now.ms);
+        self.change_settings(|settings| {
+            // No theme, but a time: that is T3 Code's own look.
+            set(settings, DEFAULT_THEME, Json::string(if on { THEME } else { "" }));
+            set(settings, DEFAULT_THEME_AT, Json::string(&at));
+            true
+        })
+    }
+
     /// Another one for each installation: T3 Code takes a folder only once, also if we have lost track of an older project.
     fn folder(&self, room: &Room) -> PathBuf {
         self.state_dir.join("t3").join(&room.id)
@@ -259,9 +306,13 @@ impl Place {
         std::fs::create_dir_all(&self.state_dir).and_then(|()| write_file(&self.room_file(), &text, true)).map_err(|e| e.to_string())
     }
 
+    fn settings_file(&self) -> PathBuf {
+        self.t3_home.join("userdata").join("settings.json")
+    }
+
     /// `change` returns false if there is nothing to do.
     fn change_settings(&self, change: impl Fn(&mut Json) -> bool) -> Result<(), String> {
-        let path = self.t3_home.join("userdata").join("settings.json");
+        let path = self.settings_file();
         let _turn = Turn::take(&path)?;
         // The server does not wait for its turn, so look again just before writing.
         for _ in 0..5 {
@@ -405,6 +456,23 @@ fn remove_action(settings: &mut Json) -> bool {
         members.retain(|m| !(is_name(&m.0, ACTIONS) && m.1 == Json::List(Vec::new())));
     }
     removed
+}
+
+fn set(settings: &mut Json, name: &'static str, value: Json<'static>) {
+    let Json::Object(members) = settings else { return };
+    match members.iter_mut().find(|m| is_name(&m.0, name)) {
+        Some((_, now)) => *now = value,
+        None => members.push((name.into(), value)),
+    }
+}
+
+/// Only if it is still ours. Without a published theme, T3 Code shows its own look.
+fn forget_look(settings: &mut Json) -> bool {
+    let is_ours = settings.text(DEFAULT_THEME).as_deref() == Some(THEME);
+    if let (true, Json::Object(members)) = (is_ours, settings) {
+        members.retain(|m| !is_name(&m.0, DEFAULT_THEME) && !is_name(&m.0, DEFAULT_THEME_AT));
+    }
+    is_ours
 }
 
 /// The list for all projects, and those of projects with their own: when the person changes the actions of a project, T3 Code
@@ -579,11 +647,53 @@ mod tests {
         let theme = Json::parse(&text).unwrap();
         let css = theme.text("css").unwrap();
         let ours = format!("[data-thread-item$=\":{}\"]", place.room().unwrap().id);
-        let rules = css.split_once("*/").unwrap().1;
-        for selector in rules.split('}').filter_map(|rule| rule.split_once('{')).flat_map(|(s, _)| s.split(',')) {
-            assert!(selector.trim().starts_with(&ours), "{selector}");
+        // The outermost selectors: each starts with our entry, or with a page on which it is the open one.
+        let page = format!("body:has({ours} [aria-current=\"page\"])");
+        let (mut depth, mut outside) = (0, String::new());
+        for c in css.split("/*").map(|part| part.split_once("*/").map_or(part, |p| p.1)).collect::<String>().chars() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                c if depth == 0 => outside.push(c),
+                _ => {}
+            }
+            if c == '}' && depth == 0 {
+                outside.push(',');
+            }
         }
+        assert_eq!(0, depth);
+        let selectors: Vec<_> = outside.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        assert!(selectors.len() > 5 && selectors.contains(&page.as_str()), "{selectors:?}");
+        assert!(selectors.iter().all(|s| s.starts_with(&ours) || *s == page), "{selectors:?}");
         assert!(!css.contains("url(") && !css.contains("@import"));
+    }
+
+    #[test]
+    fn the_look_is_only_taken_back_while_it_is_ours() {
+        let before = "{\n  \"a\": 1\n}\n";
+        let (_temp, place) = rig(Some(before));
+        assert!(place.set_look(true).is_err()); // Nothing is installed.
+        place.place(URL).unwrap();
+        assert_eq!(Ok(false), place.has_look());
+        place.set_look(true).unwrap();
+        assert_eq!(Ok(true), place.has_look());
+        let once = settings(&place);
+        assert!(once.contains("\"defaultThemeSetAt\": \"20"));
+        place.set_look(true).unwrap(); // T3 Code would change its look again, although the person may have chosen another one.
+        assert!(place.place(URL).unwrap().contains("Open the classroom"));
+        assert_eq!(once, settings(&place));
+        place.set_look(false).unwrap();
+        assert!(settings(&place).contains("\"defaultTheme\": \"\""));
+        place.set_look(true).unwrap();
+        place.unplace().unwrap();
+        assert_eq!(before, settings(&place));
+
+        place.place(URL).unwrap();
+        place.set_look(true).unwrap();
+        let other = settings(&place).replace("\"defaultTheme\": \"claude-classroom\"", "\"defaultTheme\": \"nightfall\"");
+        std::fs::write(place.settings_file(), other).unwrap();
+        place.unplace().unwrap();
+        assert!(settings(&place).contains("nightfall") && settings(&place).contains(DEFAULT_THEME_AT));
     }
 
     #[test]

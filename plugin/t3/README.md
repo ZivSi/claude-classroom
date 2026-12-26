@@ -11,9 +11,15 @@ again; `t3_api.rs` talks to T3 Code's server on this computer.
 ![The entry in light, under the mouse, and in dark](../../docs/images/t3-button.png)
 
 The soft pink comes from the theme **T3 Code + Classroom**, which `place()` publishes in T3 Code's `themes` folder: T3 Code's own colours,
-light and dark, and custom CSS (`plugin_t3.css`) for our entry alone. The person chooses it once in Settings → Appearance, for light and dark each. We do not switch
-to it ourselves, because T3 Code would not remember which theme they had. With any other theme, only the icon is pink. T3 Code shows the
+light and dark, and custom CSS (`plugin_t3.css`) for our entry and our thread alone. `plugin look on` switches T3 Code to it the way `t3 theme set` does.
+T3 Code would not remember which theme they had, so this needs a yes: the Windows setup asks. With any other theme, only the icon is pink. T3 Code shows the
 starry picture above the list only with its own themes, so it is missing here.
+
+A theme cannot open the panel, and nothing else from outside can either. So while our thread is open and its panel is closed, the CSS
+spreads T3 Code's own panel button over the empty chat as **Open the classroom**. T3 Code remembers per thread that the panel is open.
+An open panel gets the whole window beside the list; T3 Code's own "maximized" would need a second click. The CSS knows our thread by
+the open entry in T3 Code's list, which stays in the page when the list is folded away. If T3 Code changes these marks, or in a window
+too narrow for a panel, everything is as without the theme. Closing the panel brings the big button back. Other threads never change.
 
 The action is a documented setting. The thread uses the protocol of T3 Code's own window (version 2), which may change with any
 update. Then it is left alone, and the action still works.
@@ -28,7 +34,8 @@ update. Then it is left alone, and the action still works.
 
 ## What stays with the person
 
-- The first time, they open the right panel of the Classroom thread and maximize it. T3 Code remembers that.
+- The first time, they click **Open the classroom**. Without the theme, they open the right panel of the thread and maximize it. T3 Code
+  remembers both.
 - What they rename, move, archive or delete stays that way.
 - `unplace()` keeps a thread in which they wrote something, and says so.
 
