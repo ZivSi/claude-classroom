@@ -269,6 +269,20 @@ impl SceneView {
         self.tables.is_empty() && self.sofa.is_none()
     }
 
+    /// Nobody has looked for a while. With the next `set_sessions` everybody is where they belong, instead of catching up on every walk.
+    pub fn skip_ahead(&mut self) {
+        self.has_opened = false;
+        self.walks.clear();
+        self.frame = None;
+        if let Some(sofa) = &mut self.sofa {
+            *sofa = Lounge::new();
+            sofa.rearrange(self.layout.sofa_behind);
+        }
+        for table in &mut self.tables {
+            table.state_mut().forget_changes();
+        }
+    }
+
     /// `resting`: those who finished, for the sofa. The latest first. `kept`: those on the sofa whose chair stays free.
     pub fn set_sessions(&mut self, sessions: &[Arc<Session>], resting: &[Arc<Session>], kept: &[Arc<Session>]) {
         // Nothing may move while the person turns the room, so newcomers wait until they let go.
@@ -283,6 +297,9 @@ impl SceneView {
         let spots: Vec<(&str, usize)> = sessions.iter().filter_map(|s| Some((s.key(), sat(s)?))).collect();
 
         self.set_tables(sessions, kept);
+        if !self.has_opened {
+            self.tables.iter_mut().for_each(AccountTable::settle);
+        }
         if sessions.is_empty() && resting.is_empty() {
             self.sofa = None;
         } else {

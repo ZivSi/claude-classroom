@@ -32,6 +32,8 @@ claude-reporter plugin: Claude Classroom inside of T3 Code, for the sessions on 
   plugin install           Set everything up. Doing it again repairs it and changes nothing else
       --no-autostart       Do not start with the computer. Then the page opens only while or shortly after Claude Code has run
       --config-dir <dir>   Claude Code config folder, if you use CLAUDE_CONFIG_DIR
+  plugin look [on|off]     Show the classroom in the whole window of T3 Code, with a pink button. T3 Code then no longer knows which theme
+                           it had. Without on or off: say whether it is on
   plugin url               Print the address of the page. It has a key in it, so keep it to yourself
   plugin status            Say what is installed and whether it runs
   plugin uninstall         Undo the installation
@@ -40,6 +42,8 @@ claude-reporter plugin: Claude Classroom inside of T3 Code, for the sessions on 
 /// What `plugin install` ends with when everything is installed, but the helper does not answer yet, or T3 Code did not take the page.
 const NOT_RUNNING_YET: i32 = 2;
 const NOT_IN_T3: i32 = 3;
+/// What `plugin look` ends with. The Windows installer asks only then.
+const LOOK_IS_OFF: i32 = 4;
 /// What `plugin uninstall` ends with when only the entry in T3 Code is left.
 const STILL_IN_T3: i32 = 3;
 
@@ -104,6 +108,9 @@ pub fn keep_program(state_dir: &Path) {
 
 /// The commands for people. Returns the exit code.
 pub fn run(program: &Program, args: &[String]) -> Res<i32> {
+    if args.first().is_some_and(|a| a == "look") {
+        return look(program, &args[1..]);
+    }
     let mut options = crate::Options::default();
     let (mut autostart, mut leave_t3) = (true, false);
     let mut rest = args.iter().skip(1);
@@ -150,6 +157,29 @@ pub fn run(program: &Program, args: &[String]) -> Res<i32> {
             Ok(if matches!(other, "help" | "--help" | "-h") { 0 } else { 2 })
         }
     }
+}
+
+fn look(program: &Program, args: &[String]) -> Res<i32> {
+    let wanted = match args {
+        [] => None,
+        [on] if on == "on" => Some(true),
+        [off] if off == "off" => Some(false),
+        _ => return Err("Say on or off, or nothing.".into()),
+    };
+    if !is_installed(&program.state_dir) {
+        return Err(NOT_INSTALLED.into());
+    }
+    if let Some(on) = wanted {
+        let _turn = take_turn(&program.state_dir)?;
+        plugin_t3::set_look(on)?;
+    }
+    let is_on = plugin_t3::has_look()?;
+    print_line(if is_on {
+        "The look is on: in T3 Code, the classroom fills the window."
+    } else {
+        "The look is off."
+    });
+    Ok(if is_on || wanted.is_some() { 0 } else { LOOK_IS_OFF })
 }
 
 const NOT_INSTALLED: &str = "The plugin is not installed here. Run: claude-reporter plugin install";

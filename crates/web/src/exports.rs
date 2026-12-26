@@ -46,6 +46,12 @@ extern "C" fn set_state(length: usize) -> bool {
     with_input(length, Page::set_state)
 }
 
+/// Nobody has seen the page for a while. The next state shows everybody where they are now.
+#[no_mangle]
+extern "C" fn skip_ahead() {
+    page(|p| p.scene.skip_ahead())
+}
+
 /// A `Command` of a card.
 #[no_mangle]
 extern "C" fn command(length: usize) {

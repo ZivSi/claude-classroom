@@ -211,6 +211,14 @@ impl AccountTable {
         true
     }
 
+    /// Everybody sits, and nothing grows any more.
+    pub fn settle(&mut self) {
+        // The table, then its places, then those who sit down there.
+        for _ in 0..4 {
+            self.grow(1000.0);
+        }
+    }
+
     fn crew(&self, seat: &Seat) -> Option<&Crew> {
         self.state.crew(seat.number)
     }

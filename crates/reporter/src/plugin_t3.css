@@ -17,3 +17,39 @@
   box-shadow: inset 0 0 0 2px rgb(190 60 118) !important;
 }
 [data-thread-item$=":ROOM"] img { transform: scale(1.2); margin-inline: 2px 1px; }
+
+/* Our thread is on the screen and its panel is closed: T3 Code's own button for the panel covers the empty chat. */
+body:has([data-thread-item$=":ROOM"] [aria-current="page"]) {
+  [data-chat-column] { anchor-name: --classroom; }
+  [data-chat-column]:has([data-right-panel-toggle][aria-pressed="false"]):has([data-workspace-area="conversation"] [data-slot="empty"]) {
+    [data-chat-canvas] { visibility: hidden; }
+    [data-right-panel-toggle] {
+      &::before, &::after { position: fixed; position-anchor: --classroom; cursor: pointer; pointer-events: auto; opacity: 1; }
+      &::before {
+        content: ""; z-index: 1; background: #cfadc0;
+        top: calc(anchor(top) + 52px); left: anchor(left); right: anchor(right); bottom: anchor(bottom);
+      }
+      &::after {
+        content: "Open the classroom"; z-index: 2; box-sizing: border-box; padding: 0 44px; height: 76px; border-radius: 38px;
+        top: anchor(center); left: anchor(center); translate: -50% -50%; white-space: nowrap;
+        background: #fff; color: #4a1132; font: 700 26px/76px system-ui, sans-serif; box-shadow: 0 10px 30px rgb(74 17 50 / 25%);
+      }
+      &:hover::after { background: #fff0f6; }
+      &:focus-visible::after { outline: 4px solid #4a1132; outline-offset: 4px; }
+    }
+  }
+  /* It is open. T3 Code would give it a part of the window, and here it gets all of it, so T3 Code's button for that has nothing to do. */
+  [data-chat-column]:has(~ [data-preview-panel-mode="inline"]) { flex: none; width: 0; visibility: hidden; }
+  [data-chat-column] ~ [data-preview-panel-mode="inline"] {
+    flex: 1; width: auto !important; border: 0;
+    :has(> [data-right-panel-tabbar]) { width: 100% !important; }
+  }
+  [data-workspace-titlebar-controls]:has(~ [data-preview-panel-mode="inline"]) > span[aria-hidden] { display: none; }
+  [data-sidebar-state="collapsed"] [data-chat-column] ~ [data-preview-panel-mode="inline"] [data-right-panel-tabbar] {
+    padding-left: var(--workspace-titlebar-content-left);
+  }
+  /* In a narrow window it slides over the chat. */
+  [data-slot="sheet-popup"]:has([data-preview-panel-mode="sheet"]) {
+    position: fixed; top: 0; bottom: 0; right: 0; left: anchor(--classroom left, 0px); width: auto !important; max-width: none !important; border: 0;
+  }
+}

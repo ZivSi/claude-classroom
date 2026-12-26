@@ -23,9 +23,10 @@ use std::time::{Duration, Instant};
 
 /// So long after the last session and the last open page.
 const REST_AFTER: Duration = Duration::from_secs(600);
-/// T3 Code forgets the page's tab at each start. When it does not run, there is less hurry to see that.
+/// T3 Code forgets the page's tab at each start. Whoever opens the thread before the tab is back finds the panel closed, and it stays closed.
+/// So a start must be seen at once. Until then this only looks at the date of one file.
 const TEND: Duration = Duration::from_secs(2);
-const TEND_WITHOUT_T3: Duration = Duration::from_secs(5);
+const TEND_WITHOUT_T3: Duration = Duration::from_millis(500);
 /// Somebody who rests still sees that the program was updated or removed.
 const LOOK_WHILE_RESTING: Duration = Duration::from_secs(60);
 /// A hook that looks whether we run holds the lock for a moment.
