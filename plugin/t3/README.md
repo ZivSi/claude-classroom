@@ -19,7 +19,8 @@ A theme cannot open the panel, and nothing else from outside can either. So whil
 spreads T3 Code's own panel button over the empty chat as **Open the classroom**. T3 Code remembers per thread that the panel is open.
 An open panel gets the whole window beside the list; T3 Code's own "maximized" would need a second click. The CSS knows our thread by
 the open entry in T3 Code's list, which stays in the page when the list is folded away. If T3 Code changes these marks,
-everything is as without the theme. In a window of up to 980 pixels, T3 Code slides the panel over the chat, and it covers all of it. Closing the panel brings the big button back. Other threads never change.
+everything is as without the theme. In a window of up to 980 pixels, T3 Code slides the panel over the chat, and it covers all of it. Closing the panel brings the big button back. T3 Code then shows the page in a small
+player over the chat; the button would hide it, so the CSS puts it away, and the page rests. Other threads never change.
 
 The action is a documented setting. The thread uses the protocol of T3 Code's own window (version 2), which may change with any
 update. Then it is left alone, and the action still works.

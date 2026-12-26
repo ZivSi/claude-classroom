@@ -838,6 +838,8 @@ mod tests {
         // The colours look for the words of the name.
         assert!(css.contains("aria-label^=\"Classroom ·\"") && title(0, 0, 2).ends_with(" finished"));
         assert!(!css.contains("url(") && !css.contains("@import"));
+        // T3 Code's small player would draw unseen behind the button, for ever.
+        assert!(css.contains("&:has([data-preview-mini-player]) [data-electron-browser-host] > [data-preview-rendering]"));
     }
 
     #[test]
