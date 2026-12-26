@@ -147,7 +147,15 @@ function wakeUp() {
  * seen now tells the others, and those who never slept load again. If they are seen too, that is all.
  */
 const pages = new BroadcastChannel('classroom');
-pages.onmessage = () => { if (!canSleep && !asleep && !card?.naming) location.reload(); };
+pages.onmessage = () => {
+  // Whoever opens a chat first finishes that.
+  isPassed = true;
+  if (!going) rest();
+};
+let isPassed = false; // Another page is seen now
+function rest() {
+  if (!canSleep && !asleep && !card?.naming) location.reload();
+}
 
 function draw() {
   if (isNew) {
@@ -440,7 +448,7 @@ function themesCard(c) {
 // The helper.
 
 function send(act) {
-  fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) }).catch(() => {});
+  return fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) }).catch(() => {});
 }
 
 /**
@@ -450,6 +458,7 @@ function send(act) {
 let going = null, hintTimer = 0;
 async function openInT3(act, alone) {
   const mine = going = {};
+  isPassed = false;
   say('Opening in T3 Code…');
   let words;
   try {
@@ -460,11 +469,14 @@ async function openInT3(act, alone) {
   }
   if (!words && await isLeft(mine)) {
     // Our page can also stand in front of that chat, and would look as if nothing had happened.
-    if (!alone && going === mine) send({ act: 'uncover', key: act.key });
+    if (!alone && going === mine) await send({ act: 'uncover', key: act.key });
   } else {
     words ||= 'Is the chat not there? Click ' + (alone ? 'it in the list on the left of T3 Code.' : '"Open in T3 Code" on the card.');
   }
-  if (going === mine) say(words);
+  if (going !== mine) return;
+  going = null;
+  say(words);
+  if (isPassed) rest();
 }
 function say(words) {
   hint = words;
@@ -477,7 +489,7 @@ async function isLeft(mine) {
   const end = performance.now() + 8000;
   let drawn = true, missed = 0;
   while (performance.now() < end && missed < 3 && going === mine) {
-    if (document.hidden) return true;
+    if (document.hidden || isPassed) return true;
     if (drawn) {
       [drawn, missed] = [false, 0];
       requestAnimationFrame(() => { drawn = true; });
