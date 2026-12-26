@@ -18,13 +18,32 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// T3 Code would call an action that the person names "Classroom" just "classroom".
 const ACTION: &str = "claude-classroom";
 const ACTIONS: &str = "defaultProjectScripts";
 /// Every action runs a command in a terminal. This one closes it again, in all shells.
 const COMMAND: &str = "exit";
+
+/// The name of our thread, alone or with news after it. The colours in the theme follow the words of `title`.
+const TITLE: &str = "Classroom";
+const RENAME: &str = "thread.metadata.update";
+
+pub fn title(waiting: usize, stopped: usize, finished: usize) -> String {
+    match (waiting, stopped, finished) {
+        (0, 0, 0) => TITLE.into(),
+        (0, 0, n) => format!("{TITLE} · {n} finished"),
+        (0, n, _) => format!("{TITLE} · {n} stopped"),
+        (n, m, _) if n + m == 1 => format!("{TITLE} · 1 needs you"),
+        (n, m, _) => format!("{TITLE} · {} need you", n + m),
+    }
+}
+
+/// Another one is from the person, and stays.
+fn is_our_title(title: &str) -> bool {
+    title.strip_prefix(TITLE).is_some_and(|rest| rest.is_empty() || rest.starts_with(" · "))
+}
 
 const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#7FB0F2" stroke="#FFD34D" stroke-width="2"/>
 <path d="M16 4v6" stroke="#10243F" stroke-width="2.5"/><circle cx="16" cy="4.5" r="2.5" fill="#10243F"/>
@@ -127,7 +146,16 @@ fn here() -> Result<Place, String> {
 pub struct Keeper {
     seen: Option<SystemTime>,
     failures: u32,
+    /// The start of T3 Code, and the name that our thread has since then. No name: it is not ours to change.
+    named: Option<(Option<SystemTime>, Option<String>)>,
+    leave_until: Option<Instant>,
+    /// With a key, and since when.
+    api: Option<(T3Api, Instant)>,
 }
+
+/// T3 Code's key is good for five minutes. Getting one starts a program of T3 Code, so it is used again.
+const KEEP_KEY: Duration = Duration::from_secs(240);
+const LEAVE_ALONE: Duration = Duration::from_secs(20);
 
 /// So often it is tried again after T3 Code has started: when something fails, and when there is no answer yet, which costs less.
 const MAX_FAILURES: u32 = 5;
@@ -136,6 +164,48 @@ const MAX_SILENCE: u32 = 15;
 impl Keeper {
     pub fn tend(&mut self, url: &str) -> Result<(), String> {
         here().map_or(Ok(()), |place| self.tend_at(&place, url))
+    }
+
+    /// Gives our thread this name, once T3 Code has it.
+    pub fn name(&mut self, title: &str) -> Result<(), String> {
+        here().map_or(Ok(()), |place| self.name_at(&place, title))
+    }
+
+    fn name_at(&mut self, place: &Place, title: &str) -> Result<(), String> {
+        let start = t3_api::last_start(&place.t3_home);
+        if start.is_none() || start != self.seen || self.leave_until.is_some_and(|until| Instant::now() < until) {
+            return Ok(());
+        }
+        if self.named.as_ref().is_some_and(|(at, now)| *at == start && now.as_deref().is_none_or(|now| now == title)) {
+            return Ok(());
+        }
+        let result = self.rename(place, title);
+        self.leave_until = None;
+        match &result {
+            Ok(Some(named)) => self.named = Some((start, named.clone())),
+            // It was closed, or something is wrong. Getting a key costs time, so do not hurry.
+            Ok(None) | Err(_) => (self.api, self.leave_until) = (None, Some(Instant::now() + LEAVE_ALONE)),
+        }
+        result.map(drop)
+    }
+
+    /// The name that it has now: None inside if it is not ours to change. None if T3 Code does not answer.
+    fn rename(&mut self, place: &Place, title: &str) -> Result<Option<Option<String>>, String> {
+        let Some(room) = place.room().filter(|room| room.is_made) else { return Ok(Some(None)) };
+        if self.api.as_ref().is_none_or(|(_, since)| since.elapsed() >= KEEP_KEY) {
+            self.api = T3Api::connect(&place.t3_home)?.map(|api| (api, Instant::now()));
+        }
+        let Some((api, _)) = &self.api else { return Ok(None) };
+        let (status, thread) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
+        match (status, title_in(&thread)) {
+            (200, Some(now)) if now == title => Ok(Some(Some(now))),
+            (200, Some(now)) if is_our_title(&now) => {
+                api.command(&room, RENAME, vec![("title", Json::string(title))])?;
+                Ok(Some(Some(title.into())))
+            }
+            (200 | 404, _) => Ok(Some(None)),
+            _ => Err(format!("T3 Code could not show the thread ({status}).")),
+        }
     }
 
     fn tend_at(&mut self, place: &Place, url: &str) -> Result<(), String> {
@@ -201,6 +271,9 @@ impl Place {
             }
             // What stays is the person's from now on, with the folder that it works in.
             if thread.0 == 200 && has_messages(&thread.1) {
+                if title_in(&thread.1).is_some_and(|now| now != TITLE && is_our_title(&now)) {
+                    api.command(&room, RENAME, vec![("title", Json::string(TITLE))])?;
+                }
                 let _ = std::fs::remove_file(self.room_file());
                 return Ok("The button is gone. You wrote in the thread \"Classroom\", so it stays. Delete it in T3 Code if you like.".into());
             }
@@ -296,7 +369,7 @@ impl Place {
             ("createdBy", Json::string("user")),
             ("creationSource", Json::string("server")),
             ("projectId", Json::string(&room.id)),
-            ("title", Json::string("Classroom")),
+            ("title", Json::string(TITLE)),
             ("titleRenamed", Json::Bool(true)),
             // Nothing runs until the person writes there, and then Claude has to ask for everything.
             ("modelSelection", model),
@@ -415,8 +488,8 @@ impl T3Api {
 
 fn with_id<'a>(room: &Room, kind: &str, mut members: Vec<(Cow<'a, str>, Json<'a>)>) -> Json<'a> {
     members.push(("type".into(), Json::string(kind)));
-    // Deleting may be refused now and be fine later, so there each attempt counts.
-    let attempt = if kind.ends_with(".delete") { new_id() } else { kind.to_owned() };
+    // Deleting may be refused now and be fine later, and a name can come back. So there each attempt counts.
+    let attempt = if kind.ends_with(".delete") || kind == RENAME { new_id() } else { kind.to_owned() };
     members.push(("commandId".into(), Json::string(&format!("{}-{attempt}", room.id))));
     Json::Object(members)
 }
@@ -450,6 +523,16 @@ fn check(url: &str) -> Result<(), String> {
 }
 
 /// Deleted, archived, settled or snoozed.
+/// None if it was deleted, too.
+fn title_in(snapshot: &str) -> Option<String> {
+    let snapshot = Json::parse(snapshot).ok()?;
+    let thread = snapshot.get("projection")?.get("thread")?;
+    if matches!(thread.get("deletedAt"), Some(Json::Text(_))) {
+        return None;
+    }
+    thread.text("title").map(Cow::into_owned)
+}
+
 fn is_put_away(snapshot: &str) -> bool {
     let snapshot = Json::parse(snapshot).unwrap_or(Json::Null);
     let Some(thread) = snapshot.get("projection").and_then(|p| p.get("thread")) else { return true };
@@ -751,8 +834,20 @@ mod tests {
         assert_eq!(0, depth);
         let selectors: Vec<_> = outside.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
         assert!(selectors.len() > 5 && selectors.contains(&page.as_str()), "{selectors:?}");
-        assert!(selectors.iter().all(|s| s.starts_with(&ours) || *s == page), "{selectors:?}");
+        assert!(selectors.iter().all(|s| s.starts_with(&ours) || *s == page || s.starts_with("@keyframes classroom-")), "{selectors:?}");
+        // The colours look for the words of the name.
+        assert!(css.contains("aria-label^=\"Classroom ·\"") && title(0, 0, 2).ends_with(" finished"));
         assert!(!css.contains("url(") && !css.contains("@import"));
+    }
+
+    #[test]
+    fn our_name_makes_way_for_one_of_the_person() {
+        let all = [(0, 0, 0), (0, 0, 3), (0, 2, 3), (1, 0, 3), (1, 2, 0)].map(|(waiting, stopped, finished)| title(waiting, stopped, finished));
+        assert_eq!(["Classroom", "Classroom · 3 finished", "Classroom · 2 stopped", "Classroom · 1 needs you", "Classroom · 3 need you"], all.each_ref().map(String::as_str));
+        assert!(all.iter().all(|t| is_our_title(t)) && !["Classrooms", "My room", "", "Classroom 2"].into_iter().any(is_our_title));
+        let thread = |more: &str| format!(r#"{{"projection":{{"thread":{{"title":"My room"{more}}}}}}}"#);
+        assert_eq!(Some("My room".to_owned()), title_in(&thread("")));
+        assert_eq!([None, None], [title_in(&thread(r#","deletedAt":"2026-01-01""#)), title_in("nonsense")]);
     }
 
     #[test]

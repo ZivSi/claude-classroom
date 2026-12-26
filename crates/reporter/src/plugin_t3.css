@@ -18,6 +18,35 @@
 }
 [data-thread-item$=":ROOM"] img { transform: scale(1.2); margin-inline: 2px 1px; }
 
+/* Its name says how things are, see `title`. Somebody has finished: green. */
+[data-thread-item$=":ROOM"] > [aria-label^="Classroom ·"] {
+  background: rgb(34 197 94 / 16%) !important;
+  box-shadow: inset 0 0 0 1.5px rgb(34 180 90 / 80%) !important;
+  &:hover { background: rgb(34 197 94 / 25%) !important; }
+}
+/* Somebody waits for the person: warm yellow, and it beats like a heart, twice and then a rest. Only what costs next to nothing moves. */
+[data-thread-item$=":ROOM"]:has(> [aria-label^="Classroom ·"]:not([aria-label*=" finished"])) {
+  content-visibility: visible;
+}
+[data-thread-item$=":ROOM"] > [aria-label^="Classroom ·"]:not([aria-label*=" finished"]) {
+  position: relative;
+  background: rgb(255 196 40 / 26%) !important;
+  box-shadow: inset 0 0 0 1.5px rgb(245 170 20) !important;
+  animation: classroom-beat 2s ease-in-out infinite;
+  &:hover { background: rgb(255 196 40 / 38%) !important; }
+  &::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    box-shadow: inset 0 0 0 2.5px rgb(255 170 0), inset 0 0 22px 3px rgb(255 165 0 / 60%); /* T3 Code cuts off what is outside. */
+    animation: classroom-glow 2s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    &::before { animation: none; opacity: .6; }
+  }
+}
+@keyframes classroom-beat { 0%, 36%, 100% { scale: 1; } 9%, 27% { scale: 1.025; } 18% { scale: 1.004; } }
+@keyframes classroom-glow { 0%, 60%, 100% { opacity: 0; } 9% { opacity: 1; } 18% { opacity: .35; } 27% { opacity: .9; } }
+
 /* Our thread is on the screen and its panel is closed: T3 Code's own button for the panel covers the empty chat. */
 body:has([data-thread-item$=":ROOM"] [aria-current="page"]) {
   [data-chat-column] { anchor-name: --classroom; }

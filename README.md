@@ -91,6 +91,9 @@ When you settle or archive a thread there, its character leaves within a few sec
 The classroom can also live inside T3 Code, for the sessions on this computer. On Windows, run `ClaudeClassroom-for-T3Code-Setup.exe`. On Mac
 and Linux, run `claude-reporter plugin install`. Then open T3 Code and click **Classroom** at the top of the list.
 
+The **Classroom** entry also tells you what is going on: it beats in warm yellow when a Claude needs you, and is green when one has finished.
+It goes back to blue when you have answered, or have sent the finished one to the sofa. If you rename the entry, it keeps your name and shows no news.
+
 The Windows setup asks whether the classroom may fill the window of T3 Code by itself. With **Yes**, the first time shows one big button,
 **Open the classroom**; after that, the click on **Classroom** is enough. It uses a theme that looks like T3 Code itself, light and dark, so
 say **No** if you chose a theme of your own: T3 Code would not remember it. Then open the panel at the top right and click **Maximize**,

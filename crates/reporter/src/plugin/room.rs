@@ -5,7 +5,7 @@ use crate::files::write_file;
 use crate::{log, plugin_t3, process};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::links::{self, Opened};
-use classroom_core::{local_doc, text, time, Session, SessionReport, SessionStore, SystemClock, Time};
+use classroom_core::{local_doc, text, time, Session, SessionReport, SessionStatus, SessionStore, SystemClock, Time};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -262,6 +262,15 @@ impl Room {
         (told.number, told.text.clone())
     }
 
+    /// What the entry in T3 Code says: who waits for the person, or else who has finished and was not sent to the sofa yet.
+    pub fn title(&self) -> String {
+        let now = time::now();
+        let sessions = self.store.look().tables;
+        let count = |status| sessions.iter().filter(|s| s.gone_since(now).is_none() && s.status_at(now) == status).count();
+        let (waiting, stopped) = (count(SessionStatus::NeedsYou), count(SessionStatus::Failed));
+        plugin_t3::title(waiting, stopped, count(SessionStatus::Finished))
+    }
+
     fn ring(&self, change: impl FnOnce(&mut Bells)) {
         change(&mut lock(&self.bell.state));
         self.bell.rung.notify_all();
@@ -413,6 +422,23 @@ mod tests {
         *lock(&room.opened) = None;
         assert_eq!(None, open("t3"));
         assert_eq!(2, lock(&OPENED).len());
+    }
+
+    #[test]
+    fn the_entry_in_t3_code_says_who_waits_or_has_finished() {
+        let temp = TempDir::new();
+        let room = Room::load(Path::new(&temp.path("")));
+        let now = |id: &str, status| room.apply(&SessionReport { sent_at: time::now(), session_id: id.into(), status: Some(status), ..Default::default() });
+        assert_eq!("Classroom", room.title());
+        now("a", SessionStatus::Working);
+        assert_eq!("Classroom", room.title());
+        now("b", SessionStatus::Finished);
+        assert_eq!("Classroom · 1 finished", room.title());
+        now("a", SessionStatus::NeedsYou);
+        assert_eq!("Classroom · 1 needs you", room.title());
+        now("a", SessionStatus::Working);
+        room.act(RoomAct::Dismiss { key: "b".into() });
+        assert_eq!("Classroom", room.title(), "on the sofa, nobody waits");
     }
 
     #[test]
