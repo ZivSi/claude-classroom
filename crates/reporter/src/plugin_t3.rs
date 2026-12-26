@@ -234,9 +234,8 @@ impl Place {
     fn place(&self, url: &str) -> Result<String, String> {
         check(url)?;
         self.change_settings(|settings| put_action(settings, url))?;
-        if self.room().is_none() {
-            self.remember(&Room { id: new_id(), is_begun: false, is_made: false })?;
-        }
+        // Also if it is there: the file can be damaged.
+        self.remember(&self.room().unwrap_or_else(|| Room { id: new_id(), is_begun: false, is_made: false }))?;
         self.publish_theme();
         // The icon of an earlier version. A new thread gets its own later.
         if let Some(folder) = self.room().map(|room| self.folder(&room)).filter(|f| f.is_dir()) {

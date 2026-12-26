@@ -70,6 +70,8 @@ pub struct Room {
     covers: Arc<Mutex<(String, Vec<String>)>>,
 }
 
+/// The sessions at the last start, if the file with those of now is damaged. Names are given for good.
+pub const COPY: &str = "sessions.json.before";
 /// Sessions change by themselves as time passes, for example ghosts leave.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 /// Heartbeats alone are not worth more than this.
@@ -102,10 +104,13 @@ impl Room {
         let folder = folder(state_dir);
         let bell: Arc<Bell> = Arc::default();
         let store = SessionStore::new(Arc::new(SystemClock));
-        let file = folder.join("sessions.json");
-        if let Ok(bytes) = std::fs::read(&file) {
-            if serde_json::from_slice::<serde::de::IgnoredAny>(&bytes).is_err() {
-                let _ = std::fs::rename(&file, folder.join("sessions.json.damaged")); // The names in it may be worth something.
+        let (file, copy) = (folder.join("sessions.json"), folder.join(COPY));
+        if let Ok(mut bytes) = std::fs::read(&file) {
+            if serde_json::from_slice::<serde::de::IgnoredAny>(&bytes).is_ok() {
+                let _ = std::fs::copy(&file, copy);
+            } else {
+                let _ = std::fs::rename(&file, folder.join("sessions.json.damaged"));
+                bytes = std::fs::read(copy).unwrap_or(bytes);
             }
             store.load(&String::from_utf8_lossy(&bytes));
         }
@@ -426,7 +431,8 @@ mod tests {
         room.act(RoomAct::Remove { key: "b".into() });
         assert!(state(&room).tables.is_empty());
         std::fs::write(folder(&dir).join("sessions.json"), "{ half").unwrap();
-        assert!(state(&Room::load(&dir)).sofa.is_empty());
+        let again = state(&Room::load(&dir));
+        assert_eq!((2, Some("Rosie")), (again.tables.len() + again.sofa.len(), again.names.get("b").map(|n| n.trim())), "as they were at the last start");
         assert!(folder(&dir).join("sessions.json.damaged").exists());
     }
 

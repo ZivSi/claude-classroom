@@ -224,7 +224,8 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     let is_new = !Settings::exist(state_dir);
     let file = process::program_in(state_dir);
     let had_program = file.exists();
-    let mut settings = before.clone().unwrap_or_else(|| Settings::new(DEFAULT_PORT));
+    // After damage, the key is another one. A page that is open knows only the old one, but T3 Code opens it again if the port is new.
+    let mut settings = before.clone().unwrap_or_else(|| Settings::new(if is_new { DEFAULT_PORT } else { DEFAULT_PORT + 1 }));
     settings.own_program = if is_new { !had_program || unfinished(state_dir).exists() } else { settings.own_program };
     // A helper that runs can have lost its port to another program. Then it does not answer.
     settings.port = free_port(settings.port, || before.is_some() && is_running(state_dir) && (0..3).any(|_| nudge(program)))?;

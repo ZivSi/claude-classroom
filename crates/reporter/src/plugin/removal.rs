@@ -1,5 +1,6 @@
 //! What goes when the plugin goes. Only files that we make ourselves, by their names: anything else stays, and so does its folder.
 
+use super::room::COPY;
 use super::settings::folder;
 use crate::reporter_config::ReporterConfig;
 use crate::{hook_installer, process};
@@ -33,7 +34,7 @@ fn dirs_of_sessions(state_dir: &Path) -> Vec<String> {
 
 /// The helper's own folder, with its settings and what it knew about the sessions.
 pub fn remove_helper_files(state_dir: &Path) {
-    clear(&folder(state_dir), |name| matches!(name, "settings.json" | "helper.lock" | "sessions.json" | "sessions.json.damaged" | "theme" | "unfinished"));
+    clear(&folder(state_dir), |name| matches!(name, "settings.json" | "helper.lock" | "sessions.json" | "sessions.json.damaged" | COPY | "theme" | "unfinished"));
 }
 
 /// The program, and what its hooks noted. Only if nothing uses it any more.
@@ -121,7 +122,7 @@ mod tests {
             format!("sessions/pc/known/{id}.json"),
         ];
         let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
-        let more = ["sessions/pc/turn-A.lock", "sessions/pc/watcher.lock", "sessions/pc/last-start.log", "install.lock", "reporter.log", "offline-0A1B2C3D", "plugin/settings.json", "plugin/theme", "plugin/sessions.json.damaged"];
+        let more = ["sessions/pc/turn-A.lock", "sessions/pc/watcher.lock", "sessions/pc/last-start.log", "install.lock", "reporter.log", "offline-0A1B2C3D", "plugin/settings.json", "plugin/theme", "plugin/sessions.json.damaged", "plugin/sessions.json.before"];
         fill(&dir, &ours);
         fill(&dir, &more);
         remove_helper_files(&dir);
