@@ -250,7 +250,9 @@ fn whatever_happens_it_goes_on() {
     };
     let all: Vec<Session> = crowd(40).tables.iter().map(|s| (**s).clone()).collect();
     let mut screen = open(&crowd(8));
-    for _ in 0..1500 {
+    // Where the mouse rests in the window with no button down
+    let (mut rests, mut down) = (None, None);
+    for step in 0..1500 {
         let at = Point::new(random(1300) as f64, random(820) as f64);
         match random(12) {
             0 | 1 => {
@@ -276,17 +278,42 @@ fn whatever_happens_it_goes_on() {
                 }
                 screen.view.set_sessions(&tables, &sofa, &kept);
             }
-            2 => screen.view.pointer_pressed(at, random(2) == 0, random(4) == 0),
-            3 => drop(screen.view.pointer_released(at, random(2) == 0)),
+            2 => {
+                let right = random(2) == 0;
+                screen.view.pointer_pressed(at, right, random(4) == 0);
+                (rests, down) = (None, down.or(Some(right)));
+            }
+            3 => {
+                let right = random(2) == 0;
+                drop(screen.view.pointer_released(at, right));
+                if down == Some(right) {
+                    down = None;
+                }
+            }
             4 => screen.view.wheel(at, random(9) as f64 - 4.0),
-            5 => screen.view.pointer_left(),
-            6 if random(6) == 0 => screen.view.capture_lost(),
+            5 => {
+                screen.view.pointer_left();
+                rests = None;
+            }
+            6 if random(6) == 0 => {
+                screen.view.capture_lost();
+                down = None;
+            }
             7 if random(8) == 0 => screen.view.resize(classroom_gfx::Size::new(random(1300) as f64, random(800) as f64), 1.0),
             8 => screen.view.set_insets(24.0, 96.0, if random(2) == 0 { 24.0 } else { 408.0 }, 24.0),
             9 if random(9) == 0 => screen.view.show_all(),
-            _ => screen.view.pointer_moved(at),
+            _ => {
+                screen.view.pointer_moved(at);
+                rests = Some(at).filter(|_| down.is_none());
+            }
         }
         screen.frame([0, 16, 50, 400, 3000][random(5) as usize]);
+        // Once all is calm, nobody has a popup who is not under the mouse.
+        if let (Some(at), 0) = (rests, random(4)) {
+            wait(&mut screen, 4000);
+            screen.view.pointer_moved(at);
+            assert!(!screen.view.needs_draw(), "step {step}: the popup was not that of whoever is at {at:?}");
+        }
     }
 }
 
