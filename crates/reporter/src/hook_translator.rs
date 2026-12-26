@@ -73,7 +73,9 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         "SessionStart" => say(Idle, words(""), words("")),
         "UserPromptSubmit" => {
             say(Working, words("Thinking"), words(""));
-            report.task = hook.text("prompt").filter(|_| include_text).map(|p| text::head(&plain_task(&p), 300).to_owned());
+            // The news that an agent or a command is done is no new task: the person's own words stay.
+            let prompt = hook.text("prompt").filter(|p| include_text && !p.trim_start().starts_with("<task-notification>"));
+            report.task = prompt.map(|p| text::head(&plain_task(&p), 300).to_owned());
         }
         "PreToolUse" if tool == "AskUserQuestion" => say(NeedsYou, words("Asked you a question"), action()),
         "PreToolUse" if tool == "ExitPlanMode" => say(NeedsYou, words("Plan ready for review"), action()),
@@ -324,6 +326,12 @@ mod tests {
         let hook = r#"{"hook_event_name":"Stop","context_window":{"context_window_size":1000000}}"#;
         assert_eq!(Some(1_000_000), t(hook).context_size);
         assert_eq!(None, t(&hook.replace("}}", "},\"agent_id\":\"x\"}")).context_size);
+    }
+
+    #[test]
+    fn a_finished_agent_is_no_new_task() {
+        let news = t(r#"{"hook_event_name":"UserPromptSubmit","prompt":"<task-notification>\n<summary>Agent \"Check\" finished</summary>"}"#);
+        assert_eq!((None, SessionStatus::Working), (news.task, news.status.unwrap()));
     }
 
     #[test]
