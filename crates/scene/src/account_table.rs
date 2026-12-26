@@ -211,6 +211,11 @@ impl AccountTable {
         true
     }
 
+    /// Somebody blinks or floats, although nobody works.
+    pub fn is_anybody_awake(&self, now: Time) -> bool {
+        self.seats.iter().any(|s| !matches!(s.session.status_at(now), SessionStatus::Idle | SessionStatus::Quiet) || s.session.gone_since(now).is_some())
+    }
+
     /// Everybody sits, and nothing grows any more.
     pub fn settle(&mut self) {
         // The table, then its places, then those who sit down there.

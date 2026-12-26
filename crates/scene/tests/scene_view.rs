@@ -3,8 +3,8 @@
 #[path = "../examples/common/mod.rs"]
 mod common;
 
-use classroom_core::{Question, Session, SessionStatus};
-use classroom_gfx::Point;
+use classroom_core::{time, Clock, FakeClock, Question, Session, SessionReport, SessionStatus, SessionStore, DAY, HOUR, MINUTE, SECOND};
+use classroom_gfx::{Point, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::scene_view::{SceneCursor, SceneEvent};
 use common::{crowd, demo, people, People, Screen};
@@ -403,4 +403,80 @@ fn nothing_is_made_up_for_after_a_long_absence() {
     other.view.set_sessions(&after.tables, &after.sofa, &after.kept);
     other.frame(50);
     assert!(other.view.is_anybody_moving());
+}
+
+/// Seven days in a few seconds, as a page sees them that is never closed: busy hours, nights, and pauses of any length.
+#[test]
+fn after_a_week_everybody_is_still_where_they_belong() {
+    let mut seed = 11u64;
+    let mut random = move |count: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) % count
+    };
+    let start = time::now();
+    let clock = Arc::new(FakeClock::new(start));
+    let store = SessionStore::new(clock.clone());
+    let nobody = People { tables: Vec::new(), sofa: Vec::new(), kept: Vec::new() };
+    let mut screen = Screen::new(&nobody, 480, 300, 0.5);
+    let (mut open, mut count, mut calm) = (Vec::<String>::new(), 0, 0);
+    while clock.now() - start < 7 * DAY {
+        for _ in 0..random(25) {
+            if open.len() < 3 || (open.len() < 30 && random(4) == 0) {
+                count += 1;
+                open.push(format!("s{count}"));
+            }
+            let at = random(open.len() as u64) as usize;
+            let id = open[at].clone();
+            let status = [SessionStatus::Working, SessionStatus::Working, SessionStatus::NeedsYou, SessionStatus::Finished][random(4) as usize];
+            let ended = random(8) == 0;
+            if ended {
+                open.swap_remove(at);
+            }
+            let agent = (status == SessionStatus::Working && random(3) == 0).then(|| format!("a{}", random(4)));
+            let account = Some(format!("account-{}", id.len() % 3));
+            store.apply(&SessionReport { sent_at: clock.now(), session_id: id, account_id: account, status: Some(status), agent, agent_done: random(3) == 0, ended, ..Default::default() });
+            if random(2) == 0 {
+                let look = store.look();
+                if let Some(s) = look.tables.get(random(look.tables.len().max(1) as u64) as usize) {
+                    if random(6) == 0 { store.remove(s.key()) } else { store.dismiss(s.key()) }
+                }
+            }
+            let ms = 1 + random(4000) as i64;
+            clock.add(ms);
+            let look = store.look();
+            screen.view.set_sessions(&look.tables, &look.sofa, &look.kept);
+            screen.frame(ms);
+        }
+        // Then it is calm, for a minute or for a night. The page looks every ten seconds.
+        let pause = [MINUTE, 20 * MINUTE, 3 * HOUR, 12 * HOUR][random(4) as usize];
+        for step in 0..60 {
+            clock.add(if step == 30 { pause } else { SECOND });
+            let look = store.look();
+            screen.view.set_sessions(&look.tables, &look.sofa, &look.kept);
+            for _ in 0..if step == 30 { 1 } else { 4 } {
+                screen.frame(if step == 30 { pause } else { 250 });
+            }
+        }
+        let look = store.look();
+        let mut rest: Vec<&str> = look.sofa.iter().map(|s| s.key()).collect();
+        let (mut there, mut places): (Vec<&str>, Vec<usize>) = screen.view.sleepers().into_iter().unzip();
+        rest.sort_unstable();
+        there.sort_unstable();
+        places.sort_unstable();
+        places.dedup();
+        assert!(!screen.view.is_anybody_moving(), "somebody walks for ever");
+        assert_eq!(rest, there, "somebody is missing on the sofa, or a ghost lies there");
+        assert!(there.len() <= 20 && places.len() == there.len(), "two share a place");
+        calm += 1;
+    }
+    assert!(calm > 20 && count > 100, "{calm} {count}");
+    let look = store.look();
+    let mut all: Vec<String> = look.tables.iter().chain(&look.sofa).map(|s| s.key().to_owned()).collect();
+    all.sort();
+    // The same view in a larger window, and it still answers the mouse.
+    (screen.width, screen.height, screen.scale, screen.pixels) = (1280, 800, 1.0, vec![0; 1280 * 800]);
+    screen.view.resize(Size::new(1280.0, 800.0), 1.0);
+    screen.surface = Surface::new();
+    wait(&mut screen, 5000);
+    assert_eq!(all, everybody(&mut screen));
 }

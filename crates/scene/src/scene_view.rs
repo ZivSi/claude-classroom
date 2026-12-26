@@ -443,8 +443,10 @@ impl SceneView {
             33
         } else if self.tables.iter().any(|t| t.is_lively(now, time)) {
             50
-        } else {
+        } else if self.tables.iter().any(|t| t.is_anybody_awake(now)) {
             125
+        } else {
+            200 // They only breathe.
         };
     }
 
