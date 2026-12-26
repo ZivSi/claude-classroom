@@ -308,6 +308,12 @@ fn whatever_happens_it_goes_on() {
             }
         }
         screen.frame([0, 16, 50, 400, 3000][random(5) as usize]);
+        // Only the changed parts are painted, yet nothing old stays in the window.
+        if step % 5 == 0 {
+            let mut anew = vec![0; screen.pixels.len()];
+            screen.surface.finish(&mut anew, false);
+            assert!(anew == screen.pixels, "step {step}: the window shows something old");
+        }
         // Once all is calm, nobody has a popup who is not under the mouse.
         if let (Some(at), 0) = (rests, random(4)) {
             wait(&mut screen, 4000);
