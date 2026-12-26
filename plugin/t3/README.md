@@ -11,9 +11,15 @@ again; `t3_api.rs` talks to T3 Code's server on this computer.
 ![The entry in light, under the mouse, and in dark](../../docs/images/t3-button.png)
 
 The soft pink comes from the theme **T3 Code + Classroom**, which `place()` publishes in T3 Code's `themes` folder: T3 Code's own colours,
-light and dark, and custom CSS (`plugin_t3.css`) for our entry alone. The person chooses it once in Settings → Appearance, for light and dark each. We do not switch
-to it ourselves, because T3 Code would not remember which theme they had. With any other theme, only the icon is pink. T3 Code shows the
+light and dark, and custom CSS (`plugin_t3.css`) for our entry and our thread alone. `plugin look on` switches T3 Code to it the way `t3 theme set` does.
+T3 Code would not remember which theme they had, so this needs a yes: the Windows setup asks. With any other theme, only the icon is pink. T3 Code shows the
 starry picture above the list only with its own themes, so it is missing here.
+
+A theme cannot open the panel, and nothing else from outside can either. So while our thread is open and its panel is closed, the CSS
+spreads T3 Code's own panel button over the empty chat as **Open the classroom**. T3 Code remembers per thread that the panel is open.
+An open panel gets the whole window beside the list; T3 Code's own "maximized" would need a second click. The CSS knows our thread by
+the open entry in T3 Code's list, which stays in the page when the list is folded away. If T3 Code changes these marks,
+everything is as without the theme. In a window of up to 980 pixels, T3 Code slides the panel over the chat, and it covers all of it. Closing the panel brings the big button back. Other threads never change.
 
 The action is a documented setting. The thread uses the protocol of T3 Code's own window (version 2), which may change with any
 update. Then it is left alone, and the action still works.
@@ -24,11 +30,16 @@ update. Then it is left alone, and the action still works.
 - `Keeper::tend(url)` every second or two, on a thread that may wait. T3 Code forgets its browser tabs at each start; this puts ours back.
 - The page is a top-level page there, not in a frame. A `t3code://` link in it makes T3 Code ask each time. So a click on a character goes
   to the helper with `POST /do`, and the helper lets the system open the link. This then comes from a program of the person's, at their click.
+- T3 Code itself registers `t3code://` at each start, also on Windows. The link says nothing about the panel: if our page stands maximized beside
+  that thread, the person still sees only the classroom. So the helper closes our tab there (`uncover`), never the one of the Classroom thread:
+  at once for "Open in T3 Code", and after a click on a character only when the page has seen that T3 Code went to another thread.
+- Whether T3 Code really went there, only the page can tell: then it gets no more frames. If it still gets some after 8 seconds, it says what to do.
 - The key stands in the address bar until the page removes it with `history.replaceState`.
 
 ## What stays with the person
 
-- The first time, they open the right panel of the Classroom thread and maximize it. T3 Code remembers that.
+- The first time, they click **Open the classroom**. Without the theme, they open the right panel of the thread and maximize it. T3 Code
+  remembers both.
 - What they rename, move, archive or delete stays that way.
 - `unplace()` keeps a thread in which they wrote something, with the folder that it works in, and says so.
 - If T3 Code was removed first, nobody can take the entry away. `plugin uninstall --leave-t3` then removes everything else.
@@ -40,4 +51,4 @@ Never with your own home: use a throwaway one that T3 Code was started with (`HO
     REAL_T3_HOME=/tmp/x/.t3 REAL_STATE=/tmp/x/ours REAL_URL='http://127.0.0.1:48291/?k=test' REAL_DO=place \
       cargo test -p claude-reporter plugin_t3::tests::real -- --ignored --nocapture
 
-`REAL_DO` is `place`, `unplace` or `keep` (then `REAL_SECONDS` says how long).
+`REAL_DO` is `place`, `unplace`, `uncover` (then `REAL_THREAD` says beside which thread) or `keep` (then `REAL_SECONDS` says how long).

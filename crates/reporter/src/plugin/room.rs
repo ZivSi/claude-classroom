@@ -1,10 +1,11 @@
 //! Who is in the room, for everybody who looks at the page.
 
-use super::settings::folder;
+use super::settings::{folder, Settings};
 use crate::files::write_file;
-use crate::process;
+use crate::{log, plugin_t3, process};
 use classroom_core::room_state::{RoomAct, RoomState};
-use classroom_core::{links, local_doc, text, time, Session, SessionReport, SessionStore, SystemClock, Time};
+use classroom_core::links::{self, Opened};
+use classroom_core::{local_doc, text, time, Session, SessionReport, SessionStore, SystemClock, Time};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -58,8 +59,11 @@ pub struct Room {
     unsaved: AtomicBool,
     /// A hash of what the file holds, and when it was compared last.
     saved: Mutex<(u64, Instant)>,
-    opened: Mutex<Option<Instant>>,
-    open: fn(&str) -> bool,
+    /// The link that was opened last, and when.
+    opened: Mutex<Option<(String, Instant)>>,
+    open: fn(&str) -> Opened,
+    /// One at a time: each asks T3 Code for a key.
+    uncovering: Arc<AtomicBool>,
 }
 
 /// Sessions change by themselves as time passes, for example ghosts leave.
@@ -70,6 +74,13 @@ const MAX_VIEWERS: usize = 16;
 const MAX_THEME: usize = 40;
 /// Whatever the page does, it cannot open one window after the other.
 const OPEN_EVERY: Duration = Duration::from_secs(1);
+
+const GONE: &str = "This session is no longer here.";
+const NOT_FROM_T3: &str = "This session was not started in T3 Code. Look for it in its own window.";
+const TOO_FAST: &str = "That was too fast. Click again.";
+const BEHIND: &str = "This chat is behind this page. Make the page smaller with the two arrows at the top right.";
+const IN_BROWSER: &str = "T3 Code's app was not found, so your browser opens the chat. To change that, start the app once.";
+const NOT_OPENED: &str = "T3 Code could not be opened. Close it, start it again and click once more.";
 
 impl Room {
     pub fn load(state_dir: &Path) -> Room {
@@ -89,7 +100,7 @@ impl Room {
             ring.rung.notify_all();
         }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
-        Room { store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), unsaved: AtomicBool::new(false), saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), open: links::open_link }
+        Room { store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), unsaved: AtomicBool::new(false), saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), open: links::open_link_and_wait }
     }
 
     pub fn is_clock_acceptable(&self, report: &SessionReport) -> bool {
@@ -103,9 +114,14 @@ impl Room {
         }
     }
 
-    pub fn act(&self, act: RoomAct) {
+    /// What the person should know about it, if there is anything.
+    pub fn act(&self, act: RoomAct) -> Option<&'static str> {
         match act {
             RoomAct::Open { key } => return self.open(&key),
+            RoomAct::Uncover { key } => {
+                self.uncover(&key);
+                return None;
+            }
             RoomAct::Dismiss { key } => self.store.dismiss(&key),
             RoomAct::Remove { key } => self.store.remove(&key),
             RoomAct::ClearSofa => self.store.clear_sofa(),
@@ -123,6 +139,7 @@ impl Room {
         // What a person did is never done again by itself.
         self.unsaved.store(true, Ordering::Relaxed);
         let _ = self.save(false); // Tried again soon.
+        None
     }
 
     fn find(&self, key: &str) -> Option<Arc<Session>> {
@@ -137,13 +154,47 @@ impl Room {
     }
 
     /// Only the link that we make for a session that we know. Nothing of the request gets into it.
-    fn open(&self, key: &str) {
-        let Some(link) = self.find(key).and_then(|s| s.t3_link()) else { return };
-        let mut opened = lock(&self.opened);
-        if opened.is_none_or(|at| at.elapsed() >= OPEN_EVERY) {
-            *opened = Some(Instant::now());
-            (self.open)(&link);
+    fn open(&self, key: &str) -> Option<&'static str> {
+        let Some(session) = self.find(key) else { return Some(GONE) };
+        let Some(link) = session.t3_link() else { return Some(NOT_FROM_T3) };
+        {
+            let mut opened = lock(&self.opened);
+            if let Some((last, _)) = opened.as_ref().filter(|(_, at)| at.elapsed() < OPEN_EVERY) {
+                return (*last != link).then_some(TOO_FAST);
+            }
+            *opened = Some((link.clone(), Instant::now()));
         }
+        match (self.open)(&link) {
+            // The page hides that chat, and it has to stay there.
+            Opened::App if session.t3_thread.as_deref().is_some_and(|thread| plugin_t3::is_home(self.state_dir(), thread)) => Some(BEHIND),
+            Opened::App => None,
+            Opened::Web => Some(IN_BROWSER),
+            Opened::Nobody => Some(NOT_OPENED),
+        }
+    }
+
+    /// Takes time, and nobody waits for it.
+    fn uncover(&self, key: &str) {
+        let Some(thread) = self.find(key).filter(|s| s.t3_link().is_some()).and_then(|s| s.t3_thread.clone()) else { return };
+        let state_dir = self.state_dir().to_owned();
+        if self.uncovering.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let uncovering = self.uncovering.clone();
+        let work = move || {
+            let result = Settings::load(&state_dir).map_or(Ok(()), |settings| plugin_t3::uncover(&settings.url(), &thread));
+            if let Err(problem) = result {
+                log(&state_dir, &format!("plugin: {problem}"));
+            }
+            uncovering.store(false, Ordering::Relaxed);
+        };
+        if std::thread::Builder::new().stack_size(512 * 1024).spawn(work).is_err() {
+            self.uncovering.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn state_dir(&self) -> &Path {
+        self.folder.parent().unwrap_or(&self.folder)
     }
 
     /// Writes the sessions to the disk if there is news. `all`: also if it is only that somebody is still there.
@@ -323,16 +374,35 @@ mod tests {
     fn opens_only_threads_of_known_sessions_and_not_all_the_time() {
         static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let temp = TempDir::new();
-        let room = Room { open: |link| { lock(&OPENED).push(link.into()); true }, ..Room::load(Path::new(&temp.path(""))) };
+        let room = Room { open: |link| { lock(&OPENED).push(link.into()); Opened::App }, ..Room::load(Path::new(&temp.path(""))) };
         room.apply(&report("plain", SessionStatus::Working));
         room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("a/../b".into()), ..report("t3", SessionStatus::Working) });
-        for key in ["plain", "other", "", "t3code://threads/env/x", "https://evil.example", "t3", "t3"] {
-            room.act(RoomAct::Open { key: key.into() });
+        room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("b".into()), ..report("t3b", SessionStatus::Working) });
+        let open = |key: &str| room.act(RoomAct::Open { key: key.into() });
+        for key in ["other", "", "t3code://threads/env/x", "https://evil.example"] {
+            assert_eq!(Some(GONE), open(key), "{key}");
         }
+        assert_eq!([Some(NOT_FROM_T3), None, None, Some(TOO_FAST)], ["plain", "t3", "t3", "t3b"].map(open));
         assert_eq!(vec!["t3code://threads/env/a%2F%2E%2E%2Fb"], *lock(&OPENED));
-        *lock(&room.opened) = Instant::now().checked_sub(OPEN_EVERY);
-        room.act(RoomAct::Open { key: "t3".into() });
+        *lock(&room.opened) = None;
+        assert_eq!(None, open("t3"));
         assert_eq!(2, lock(&OPENED).len());
+    }
+
+    #[test]
+    fn says_what_went_wrong_with_a_link() {
+        let temp = TempDir::new();
+        let load = |open| {
+            let room = Room { open, ..Room::load(Path::new(&temp.path(""))) };
+            let place = SessionReport { t3_environment: Some("env".into()), t3_thread: Some("classroom-1".into()), ..Default::default() };
+            room.apply(&SessionReport { sent_at: time::now(), session_id: "a".into(), status: Some(SessionStatus::Working), ..place });
+            room.act(RoomAct::Open { key: "a".into() })
+        };
+        assert_eq!(Some(NOT_OPENED), load(|_| Opened::Nobody));
+        assert_eq!(Some(IN_BROWSER), load(|_| Opened::Web));
+        // The person wrote in the thread that holds this page.
+        std::fs::write(temp.path("t3-room.json"), r#"{"id":"classroom-1","is_begun":true,"is_made":true}"#).unwrap();
+        assert_eq!(Some(BEHIND), load(|_| Opened::App));
     }
 
     #[test]

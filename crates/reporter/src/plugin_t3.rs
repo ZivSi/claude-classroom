@@ -3,7 +3,8 @@
 //!   settings.json, which T3 Code's own command writes in the same way while the server runs;
 //! - in the desktop app, a pinned thread "Classroom" at the top of the list, which holds the page in its browser panel. It never
 //!   starts Claude. T3 Code forgets the tabs of its browser at each start, so `Keeper` puts this one back;
-//! - a theme, T3 Code's own look with a soft pink Classroom entry. The person chooses it, and it rests on T3 Code's documented custom CSS.
+//! - a theme, T3 Code's own look with a soft pink Classroom entry. It rests on T3 Code's documented custom CSS. With it, the empty chat of
+//!   our thread is one big button that opens the page, and the page gets the whole window beside the list.
 //!
 //! The thread needs a way into T3 Code that can change. If it does, the action remains.
 
@@ -12,6 +13,7 @@ use crate::json::{decode, is_name, Json};
 use crate::t3_api::{self, T3Api};
 use crate::plugin::PORTS;
 use crate::{fingerprint, local_files};
+use classroom_core::time;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::io;
@@ -30,9 +32,12 @@ const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 3
 <circle cx="11.5" cy="17.5" r="2.5" fill="#1F0010"/><circle cx="20.5" cy="17.5" r="2.5" fill="#1F0010"/></svg>
 "##;
 
-/// The person chooses it once in Settings, Appearance: it is T3 Code's own look, and only our entry stands out. We never choose it for
-/// them, because T3 Code would then forget which theme they had.
+/// T3 Code's own look, light and dark, where only our entry and our thread differ. T3 Code forgets which theme the person had when it
+/// gets another one, so `set_look` is only for somebody who said yes.
 const THEME: &str = "claude-classroom";
+const DEFAULT_THEME: &str = "defaultTheme";
+/// T3 Code changes its look when this does, so also if the theme is the same as before.
+const DEFAULT_THEME_AT: &str = "defaultThemeSetAt";
 const THEME_NAME: &str = "T3 Code + Classroom";
 const ROOM_FILE: &str = "t3-room.json";
 const THEME_CSS: &str = include_str!("plugin_t3.css");
@@ -73,9 +78,29 @@ pub fn unplace() -> Result<String, String> {
     here()?.unplace()
 }
 
+/// Whether T3 Code was told to use our theme. The person can have chosen another one since then.
+pub fn has_look() -> Result<bool, String> {
+    here()?.has_look()
+}
+
+/// What `t3 theme set` does: every window of T3 Code changes to it once, now or at its next start, and stays light or dark as it is.
+pub fn set_look(on: bool) -> Result<(), String> {
+    here()?.set_look(on)
+}
+
 /// Whether something of it can still be in T3 Code.
 pub fn is_placed(state_dir: &Path) -> bool {
     state_dir.join(ROOM_FILE).exists()
+}
+
+/// Whether this is the thread that holds the page.
+pub fn is_home(state_dir: &Path, thread: &str) -> bool {
+    Place { t3_home: PathBuf::new(), state_dir: state_dir.into() }.room().is_some_and(|room| room.id == thread)
+}
+
+/// Closes the page's tabs beside another thread, so that its chat can be seen. T3 Code then closes the panel, if nothing else is in it.
+pub fn uncover(url: &str, thread: &str) -> Result<(), String> {
+    here()?.uncover(url, thread)
 }
 
 /// Forgets the thread, and removes what it needed. For when T3 Code is gone, or cannot be asked.
@@ -141,18 +166,25 @@ impl Place {
         if let Some(folder) = self.room().map(|room| self.folder(&room)).filter(|f| f.is_dir()) {
             let _ = write_file(&folder.join("favicon.svg"), ICON, false);
         }
-        const PINK: &str = "\nFor the pink button, click both circles of \"T3 Code + Classroom\" in T3 Code's Settings, Appearance.";
-        const FIRST: &str = "The first time, open the right panel there and maximize it.";
+        let first = if self.has_look() == Ok(true) {
+            "The first time, click \"Open the classroom\" there."
+        } else {
+            "The first time, open the right panel there and maximize it.\nOr run this, and it fills the window by itself. It replaces the theme that \
+             T3 Code has now: claude-reporter plugin look on"
+        };
         let next = match self.show(url) {
-            Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {FIRST}{PINK}"),
-            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {FIRST}{PINK}"),
+            Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {first}"),
+            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {first}"),
             Ok(Shown::PutAway) | Err(_) => "Click \"Classroom\" in the details of any thread in T3 Code.".into(),
         };
         Ok(next)
     }
 
     fn unplace(&self) -> Result<String, String> {
-        self.change_settings(remove_action)?;
+        self.change_settings(|settings| {
+            let changed = remove_action(settings);
+            forget_look(settings) || changed
+        })?;
         let _ = std::fs::remove_file(self.theme_file()); // Whoever has chosen it gets T3 Code's own look.
         const BY_HAND: &str = "The button is gone, but T3 Code still has the project \"Claude Classroom\". Open T3 Code and do this again, or delete it there.";
         let Some(room) = self.room() else { return Ok("Claude Classroom is no longer in T3 Code.".into()) };
@@ -224,6 +256,19 @@ impl Place {
         Ok(Shown::InList)
     }
 
+    fn uncover(&self, url: &str, thread: &str) -> Result<(), String> {
+        if is_home(&self.state_dir, thread) {
+            return Ok(());
+        }
+        let Some(api) = T3Api::connect(&self.t3_home)? else { return Ok(()) };
+        let in_thread = || ("threadId".into(), Json::string(thread));
+        let tabs = api.call("preview.list", Json::Object(vec![in_thread()]))?;
+        for tab in tabs_where(&tabs, |port| Some(port) == port_of(url)).1 {
+            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
+        }
+        Ok(())
+    }
+
     /// Every command here has a fixed id, and T3 Code carries out each id only once. So this can stop anywhere and be done again.
     fn make(&self, api: &T3Api, room: &Room) -> Result<(), String> {
         let folder = self.folder(room);
@@ -270,6 +315,30 @@ impl Place {
         let _ = write_file(&path, &text, false);
     }
 
+    fn has_look(&self) -> Result<bool, String> {
+        let path = self.settings_file();
+        Ok(understand(&path, &read(&path)?)?.text(DEFAULT_THEME).as_deref() == Some(THEME))
+    }
+
+    fn set_look(&self, on: bool) -> Result<(), String> {
+        if on {
+            self.publish_theme();
+            if !self.theme_file().is_file() {
+                return Err("The look is not there yet. Run: claude-reporter plugin install".into());
+            }
+        }
+        if self.has_look()? == on {
+            return Ok(());
+        }
+        let now = time::utc(time::now());
+        let at = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", now.year, now.month, now.day, now.hour, now.minute, now.second, now.ms);
+        self.change_settings(|settings| {
+            // No theme, but a time: that is T3 Code's own look.
+            let changed = set(settings, DEFAULT_THEME, Json::string(if on { THEME } else { "" }));
+            set(settings, DEFAULT_THEME_AT, Json::string(&at)) || changed
+        })
+    }
+
     /// Another one for each installation: T3 Code takes a folder only once, also if we have lost track of an older project.
     fn folder(&self, room: &Room) -> PathBuf {
         self.state_dir.join("t3").join(&room.id)
@@ -291,9 +360,13 @@ impl Place {
         std::fs::create_dir_all(&self.state_dir).and_then(|()| write_file(&self.room_file(), &text, true)).map_err(|e| e.to_string())
     }
 
+    fn settings_file(&self) -> PathBuf {
+        self.t3_home.join("userdata").join("settings.json")
+    }
+
     /// `change` returns false if there is nothing to do.
     fn change_settings(&self, change: impl Fn(&mut Json) -> bool) -> Result<(), String> {
-        let path = self.t3_home.join("userdata").join("settings.json");
+        let path = self.settings_file();
         let _turn = Turn::take(&path)?;
         // The server does not wait for its turn. So look again just before writing, and a moment later whether it is still there.
         for _ in 0..8 {
@@ -386,15 +459,21 @@ fn has_project(answer: &str, id: &str) -> bool {
 
 /// Whether there is a tab to keep, and those that show the page at an earlier address.
 fn tabs_in(answer: &str, url: &str) -> (bool, Vec<String>) {
-    let port = |url: &str| url.strip_prefix("http://127.0.0.1:").and_then(|rest| rest.split('/').next()?.parse::<u16>().ok());
+    let (count, old) = tabs_where(answer, |shown| Some(shown) != port_of(url) && PORTS.contains(&shown));
+    (count > old.len(), old)
+}
+
+/// The number of all tabs, and those that show such a port of this computer.
+fn tabs_where(answer: &str, is_wanted: impl Fn(u16) -> bool) -> (usize, Vec<String>) {
     let answer = Json::parse(answer).unwrap_or(Json::Null);
     let all = answer.list("sessions").unwrap_or_default();
-    let is_old = |tab: &&Json| {
-        let shown = tab.get("navStatus").and_then(|s| port(&s.text("url")?));
-        shown.is_some_and(|shown| Some(shown) != port(url) && PORTS.contains(&shown))
-    };
-    let old: Vec<String> = all.iter().filter(is_old).filter_map(|tab| tab.text("tabId").map(Cow::into_owned)).collect();
-    (all.len() > old.len(), old)
+    let shown = |tab: &Json| port_of(&tab.get("navStatus")?.text("url")?);
+    let wanted = all.iter().filter(|tab| shown(tab).is_some_and(&is_wanted)).filter_map(|tab| tab.text("tabId").map(Cow::into_owned));
+    (all.len(), wanted.collect())
+}
+
+fn port_of(url: &str) -> Option<u16> {
+    url.strip_prefix("http://127.0.0.1:")?.split('/').next()?.parse().ok()
 }
 
 /// Adds our action, or only gives it the right address: the person may have changed its name, icon and place in the list.
@@ -447,6 +526,26 @@ fn remove_action(settings: &mut Json) -> bool {
         members.retain(|m| !(is_name(&m.0, ACTIONS) && m.1 == Json::List(Vec::new())));
     }
     removed
+}
+
+/// Whether it was something else before.
+fn set(settings: &mut Json, name: &'static str, value: Json<'static>) -> bool {
+    let Json::Object(members) = settings else { return false };
+    match members.iter_mut().find(|m| is_name(&m.0, name)) {
+        Some((_, now)) if *now == value => return false,
+        Some((_, now)) => *now = value,
+        None => members.push((name.into(), value)),
+    }
+    true
+}
+
+/// Only if it is still ours. Without a published theme, T3 Code shows its own look.
+fn forget_look(settings: &mut Json) -> bool {
+    let is_ours = settings.text(DEFAULT_THEME).as_deref() == Some(THEME);
+    if let (true, Json::Object(members)) = (is_ours, settings) {
+        members.retain(|m| !is_name(&m.0, DEFAULT_THEME) && !is_name(&m.0, DEFAULT_THEME_AT));
+    }
+    is_ours
 }
 
 /// The list for all projects, and those of projects with their own: when the person changes the actions of a project, T3 Code
@@ -608,9 +707,11 @@ mod tests {
         let (_temp, place) = rig(None);
         place.place(URL).unwrap();
         place.remember(&Room { id: "classroom-1".into(), is_begun: true, is_made: true }).unwrap();
+        place.set_look(true).unwrap();
         assert!(place.unplace().is_err());
         assert!(place.room().is_some());
-        assert!(!settings(&place).contains(ACTION));
+        // Its settings can be changed all the same, also the look.
+        assert_eq!("{}\n", settings(&place));
     }
 
     #[test]
@@ -621,11 +722,53 @@ mod tests {
         let theme = Json::parse(&text).unwrap();
         let css = theme.text("css").unwrap();
         let ours = format!("[data-thread-item$=\":{}\"]", place.room().unwrap().id);
-        let rules = css.split_once("*/").unwrap().1;
-        for selector in rules.split('}').filter_map(|rule| rule.split_once('{')).flat_map(|(s, _)| s.split(',')) {
-            assert!(selector.trim().starts_with(&ours), "{selector}");
+        // The outermost selectors: each starts with our entry, or with a page on which it is the open one.
+        let page = format!("body:has({ours} [aria-current=\"page\"])");
+        let (mut depth, mut outside) = (0, String::new());
+        for c in css.split("/*").map(|part| part.split_once("*/").map_or(part, |p| p.1)).collect::<String>().chars() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                c if depth == 0 => outside.push(c),
+                _ => {}
+            }
+            if c == '}' && depth == 0 {
+                outside.push(',');
+            }
         }
+        assert_eq!(0, depth);
+        let selectors: Vec<_> = outside.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        assert!(selectors.len() > 5 && selectors.contains(&page.as_str()), "{selectors:?}");
+        assert!(selectors.iter().all(|s| s.starts_with(&ours) || *s == page), "{selectors:?}");
         assert!(!css.contains("url(") && !css.contains("@import"));
+    }
+
+    #[test]
+    fn the_look_is_only_taken_back_while_it_is_ours() {
+        let before = "{\n  \"a\": 1\n}\n";
+        let (_temp, place) = rig(Some(before));
+        assert!(place.set_look(true).is_err()); // Nothing is installed.
+        place.place(URL).unwrap();
+        assert_eq!(Ok(false), place.has_look());
+        place.set_look(true).unwrap();
+        assert_eq!(Ok(true), place.has_look());
+        let once = settings(&place);
+        assert!(once.contains("\"defaultThemeSetAt\": \"20"));
+        place.set_look(true).unwrap(); // T3 Code would change its look again, although the person may have chosen another one.
+        assert!(place.place(URL).unwrap().contains("Open the classroom"));
+        assert_eq!(once, settings(&place));
+        place.set_look(false).unwrap();
+        assert!(settings(&place).contains("\"defaultTheme\": \"\""));
+        place.set_look(true).unwrap();
+        place.unplace().unwrap();
+        assert_eq!(before, settings(&place));
+
+        place.place(URL).unwrap();
+        place.set_look(true).unwrap();
+        let other = settings(&place).replace("\"defaultTheme\": \"claude-classroom\"", "\"defaultTheme\": \"nightfall\"");
+        std::fs::write(place.settings_file(), other).unwrap();
+        place.unplace().unwrap();
+        assert!(settings(&place).contains("nightfall") && settings(&place).contains(DEFAULT_THEME_AT));
     }
 
     #[test]
@@ -689,6 +832,9 @@ mod tests {
         assert_eq!((false, vec!["a".to_owned()]), tabs(&[tab("a", "http://127.0.0.1:48292/?k=x")]));
         let others = [tab("a", "http://127.0.0.1:3000/"), tab("b", "http://127.0.0.1:48300/"), tab("c", "https://example.com/"), r#"{"tabId":"d","navStatus":{"_tag":"Idle"}}"#.into()];
         assert_eq!((true, vec!["b".to_owned()]), tabs(&others));
+        let ours = [tab("a", "http://127.0.0.1:48291/"), tab("b", "http://127.0.0.1:3000/"), tab("c", "http://127.0.0.1:48291.evil.example/")];
+        let answer = format!(r#"{{"sessions":[{}]}}"#, ours.join(","));
+        assert_eq!((3, vec!["a".to_owned()]), tabs_where(&answer, |port| Some(port) == port_of(URL)));
         assert_eq!((false, vec![]), tabs_in("nonsense", URL));
     }
 
@@ -746,6 +892,7 @@ mod tests {
         match var("REAL_DO").as_str() {
             "place" => println!("{:?}", place.place(&var("REAL_URL"))),
             "unplace" => println!("{:?}", place.unplace()),
+            "uncover" => println!("{:?}", place.uncover(&var("REAL_URL"), &var("REAL_THREAD"))),
             _ => {
                 let (mut keeper, start) = (Keeper::default(), std::time::Instant::now());
                 while start.elapsed() < Duration::from_secs(var("REAL_SECONDS").parse().unwrap()) {

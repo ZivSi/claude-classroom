@@ -213,8 +213,10 @@ impl Shared {
             }
             (false, "/do") => {
                 let body = read_body(stream, request, MAX_ACT)?;
-                self.room.act(serde_json::from_slice::<RoomAct>(&body).map_err(|_| 400_u16)?);
-                send(stream, 204, "", b"");
+                match self.room.act(serde_json::from_slice::<RoomAct>(&body).map_err(|_| 400_u16)?) {
+                    Some(words) => send(stream, 200, "Content-Type: text/plain; charset=utf-8\r\n", words.as_bytes()),
+                    None => send(stream, 204, "", b""),
+                }
                 Ok(())
             }
             _ => Err(404),
