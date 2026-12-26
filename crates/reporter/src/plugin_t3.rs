@@ -3,7 +3,7 @@
 //!   settings.json, which T3 Code's own command writes in the same way while the server runs;
 //! - in the desktop app, a pinned thread "Classroom" at the top of the list, which holds the page in its browser panel. It never
 //!   starts Claude. T3 Code forgets the tabs of its browser at each start, so `Keeper` puts this one back;
-//! - a theme, T3 Code's own look with a soft pink Classroom entry. It rests on T3 Code's documented custom CSS. With it, the empty chat of
+//! - a theme, T3 Code's own look with a soft blue Classroom entry. It rests on T3 Code's documented custom CSS. With it, the empty chat of
 //!   our thread is one big button that opens the page, and the page gets the whole window beside the list.
 //!
 //! The thread needs a way into T3 Code that can change. If it does, the action remains.
@@ -26,10 +26,10 @@ const ACTIONS: &str = "defaultProjectScripts";
 /// Every action runs a command in a terminal. This one closes it again, in all shells.
 const COMMAND: &str = "exit";
 
-const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#EBA9C4"/>
-<path d="M16 4v6" stroke="#1F0010" stroke-width="2.5"/><circle cx="16" cy="4.5" r="2.5" fill="#1F0010"/>
-<rect x="5" y="9" width="22" height="17" rx="6" fill="#fff" stroke="#1F0010" stroke-width="2.5"/>
-<circle cx="11.5" cy="17.5" r="2.5" fill="#1F0010"/><circle cx="20.5" cy="17.5" r="2.5" fill="#1F0010"/></svg>
+const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#7FB0F2" stroke="#FFD34D" stroke-width="2"/>
+<path d="M16 4v6" stroke="#10243F" stroke-width="2.5"/><circle cx="16" cy="4.5" r="2.5" fill="#10243F"/>
+<rect x="5" y="9" width="22" height="17" rx="6" fill="#fff" stroke="#10243F" stroke-width="2.5"/>
+<circle cx="11.5" cy="17.5" r="2.5" fill="#10243F"/><circle cx="20.5" cy="17.5" r="2.5" fill="#10243F"/></svg>
 "##;
 
 /// T3 Code's own look, light and dark, where only our entry and our thread differ. T3 Code forgets which theme the person had when it

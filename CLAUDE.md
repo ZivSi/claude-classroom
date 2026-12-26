@@ -81,8 +81,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   the whole command, and never make this the default.
 - A timeline shows one bar per session. Not chosen: branch stacks, replaying the day, sounds, search.
 - Computers find the app by host name, never only by address: the address can change.
-- In T3 Code, the Classroom entry is a soft, subtle pink with a robot, set apart from the others by a thin line. The bold hot pink that it had
-  before was too much for the user. Its text keeps T3 Code's own colours (`plugin_t3.css`).
+- In T3 Code, the Classroom entry is a soft, subtle blue with a yellow edge and a robot, set apart from the others by a thin line. The user
+  wants no pink there, and a bold colour was too much. Its text keeps T3 Code's own colours (`plugin_t3.css`).
 - In T3 Code, a click on Classroom has to show the room in the full window, without panels, Maximize or Settings. T3 Code itself allows this only
   through the theme (`plugin/t3/README.md`): one click more the first time. The Windows setup asks before it replaces the person's theme.
 - Do not touch the user's Claude Code status line.

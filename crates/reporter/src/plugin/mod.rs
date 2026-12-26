@@ -32,7 +32,7 @@ claude-reporter plugin: Claude Classroom inside of T3 Code, for the sessions on 
   plugin install           Set everything up. Doing it again repairs it and changes nothing else
       --no-autostart       Do not start with the computer. Then the page opens only while or shortly after Claude Code has run
       --config-dir <dir>   Claude Code config folder, if you use CLAUDE_CONFIG_DIR
-  plugin look [on|off]     Show the classroom in the whole window of T3 Code, with a pink button. T3 Code then no longer knows which theme
+  plugin look [on|off]     Show the classroom in the whole window of T3 Code, with a blue button. T3 Code then no longer knows which theme
                            it had. Without on or off: say whether it is on
   plugin url               Print the address of the page. It has a key in it, so keep it to yourself
   plugin status            Say what is installed and whether it runs
