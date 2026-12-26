@@ -311,9 +311,8 @@ impl Place {
         let at = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", now.year, now.month, now.day, now.hour, now.minute, now.second, now.ms);
         self.change_settings(|settings| {
             // No theme, but a time: that is T3 Code's own look.
-            set(settings, DEFAULT_THEME, Json::string(if on { THEME } else { "" }));
-            set(settings, DEFAULT_THEME_AT, Json::string(&at));
-            true
+            let changed = set(settings, DEFAULT_THEME, Json::string(if on { THEME } else { "" }));
+            set(settings, DEFAULT_THEME_AT, Json::string(&at)) || changed
         })
     }
 
@@ -500,12 +499,15 @@ fn remove_action(settings: &mut Json) -> bool {
     removed
 }
 
-fn set(settings: &mut Json, name: &'static str, value: Json<'static>) {
-    let Json::Object(members) = settings else { return };
+/// Whether it was something else before.
+fn set(settings: &mut Json, name: &'static str, value: Json<'static>) -> bool {
+    let Json::Object(members) = settings else { return false };
     match members.iter_mut().find(|m| is_name(&m.0, name)) {
+        Some((_, now)) if *now == value => return false,
         Some((_, now)) => *now = value,
         None => members.push((name.into(), value)),
     }
+    true
 }
 
 /// Only if it is still ours. Without a published theme, T3 Code shows its own look.

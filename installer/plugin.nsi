@@ -82,7 +82,7 @@ Section
     Pop $0
     ${If} $0 = 4 ; It is off.
       ; T3 Code forgets which theme it had, so this needs a yes.
-      MessageBox MB_YESNO|MB_ICONQUESTION "Let the classroom fill the window of T3 Code by itself?$\r$\n$\r$\nYes is best for most people. T3 Code looks as always, light or dark.$\r$\n$\r$\nClick No if you chose a theme of your own in T3 Code. It would be replaced." /SD IDNO IDNO keep
+      MessageBox MB_YESNO|MB_ICONQUESTION "Let the classroom fill the window of T3 Code by itself?$\r$\n$\r$\nYes is best for most people. T3 Code looks almost as always, light or dark.$\r$\n$\r$\nClick No if you chose a theme of your own in T3 Code. It would be replaced." /SD IDNO IDNO keep
       nsExec::ExecToLog '"$INSTDIR\${REPORTER}" plugin look on'
       Pop $0
       keep:
