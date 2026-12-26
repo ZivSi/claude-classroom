@@ -397,6 +397,8 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
     removal::remove_helper_files(state_dir);
     if own_program {
         removal::remove_program(state_dir);
+    } else if is_brought {
+        print_line("The program itself stays, because other hooks still use it.");
     }
     print_line(if any || is_brought { "Claude Classroom is removed." } else { "The plugin was not installed here." });
     Ok(0)

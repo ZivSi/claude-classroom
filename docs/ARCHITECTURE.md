@@ -279,6 +279,23 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
 - When the helper is silent for 2.5 seconds, the room pales and stands still. It never turns people into ghosts by itself: only the helper knows about heartbeats.
 - If the program ever fails, the script starts it again with the last news.
 
+### The helper
+
+`claude-reporter plugin install` makes the reporter bring the room into T3 Code without the app (`crates/reporter/src/plugin/`). Page and helper talk
+as `docs/plugin/PLAN.md` says.
+
+- The helper is the watcher with a `SessionStore` and a web server in the same process. While the plugin is installed, `claude-reporter watch` becomes
+  the helper, so everything that starts or replaces the watcher works for it too. A lock lets only one run.
+- One hook entry serves the app and the plugin. `claude-classroom.json` says with `hub` and `plugin` who gets the reports. A report counts as
+  delivered when all of them have it, and otherwise the watcher tells it again.
+- It starts at sign-in, because T3 Code opens the page and cannot start a program: an entry in the registry's `Run` key on Windows, a LaunchAgent on
+  macOS, `~/.config/autostart` on Linux. On Windows, that starts `claude-classroom-start.exe`: the same program, marked as one without a terminal, so
+  no black window flashes. Hooks and `plugin url` start the helper too.
+- After 10 minutes without a session or an open page it rests: it only waits for a connection and looks for T3 Code every few seconds. With
+  `--no-autostart` it ends instead, and the next hook starts it.
+- `plugin uninstall` takes away the program only if the plugin brought it and no other hook uses it, and only files that it knows by name (`removal.rs`).
+- `CLASSROOM_PAGE=<folder of scripts/page.sh> cargo build ...` puts the page into the program. Without it there is a line of text for a page.
+
 ## Files on disk
 
 | File | Content |
@@ -288,6 +305,7 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
 | `%APPDATA%\ClaudeClassroom\timeline.json` | The bars of the timeline |
 | `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |
 | `~/.claude-classroom/` | Reporter: installed program (`bin/`), `reporter.log`, `address-*`, and the watcher's `sessions/` |
+| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json`, `theme`. `t3/` and `t3-room.json` beside it: its place in T3 Code |
 
 On Linux, the app uses `~/.config/ClaudeClassroom`. A `settings.json` that cannot be read is kept as `settings.json.damaged`.
 

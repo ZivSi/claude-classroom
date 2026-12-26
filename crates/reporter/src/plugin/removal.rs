@@ -11,7 +11,8 @@ use std::time::Duration;
 /// Whether hooks still run the program, for example because the app was connected after the plugin. `known`: config folders to look at,
 /// besides those that a session on this computer had, and those that have a usual name. When in doubt, it is still used.
 pub fn is_program_used(state_dir: &Path, home: &Path, known: &[String]) -> bool {
-    let is_used = |dir: &str| ReporterConfig::path_in(dir).exists() || hook_installer::is_installed(dir);
+    // Beside the folders there is a file with such a name, .claude.json.
+    let is_used = |dir: &str| Path::new(dir).is_dir() && (ReporterConfig::path_in(dir).exists() || hook_installer::is_installed(dir));
     let usual = names_in(home).into_iter().filter(|name| name.starts_with(".claude")).map(|name| home.join(name).to_string_lossy().into_owned());
     known.iter().cloned().chain(usual).chain(dirs_of_sessions(state_dir)).any(|dir| is_used(&dir))
 }
@@ -135,7 +136,7 @@ mod tests {
         let temp = TempDir::new();
         let (home, state, elsewhere) = (PathBuf::from(temp.path("")), PathBuf::from(temp.path(".claude-classroom")), temp.path("elsewhere"));
         let is_used = |known: &[String]| is_program_used(&state, &home, known);
-        fill(&home, &[".claude/settings.json", "elsewhere/settings.json"]);
+        fill(&home, &[".claude/settings.json", ".claude.json", "elsewhere/settings.json"]);
         assert!(!is_used(std::slice::from_ref(&elsewhere)));
         hook_installer::install(&elsewhere, "/x/claude-reporter", false).unwrap();
         assert!(is_used(std::slice::from_ref(&elsewhere)) && !is_used(&[]));
