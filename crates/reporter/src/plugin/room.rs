@@ -354,13 +354,13 @@ impl Viewer<'_> {
 
 impl Drop for Viewer<'_> {
     fn drop(&mut self) {
+        // In this order, as in `latest`: another page can come right now, and must not get an empty text.
+        let mut told = lock(&self.room.told);
         let mut state = lock(&self.room.bell.state);
         state.viewers = state.viewers.saturating_sub(1);
-        let is_last = state.viewers == 0;
-        drop(state);
-        if is_last {
-            lock(&self.room.told).text = Arc::default(); // Not kept for nobody.
-            lock(&self.room.told).number = 0;
+        if state.viewers == 0 {
+            // Not kept for nobody. The number stays: it never means two different texts.
+            (told.text, told.made) = (Arc::default(), None);
         }
     }
 }
@@ -498,6 +498,30 @@ mod tests {
         for (key, number) in [("here", 1), ("here", usize::MAX), ("there", 0), ("nobody", 0), ("", 0), (&*path, 0)] {
             assert_eq!(None, room.doc(key, number), "{key} {number}");
         }
+    }
+
+    #[test]
+    fn a_page_that_comes_while_the_last_one_leaves_misses_nothing() {
+        let temp = TempDir::new();
+        let room = Room::load(Path::new(&temp.path("")));
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    for _ in 0..100_000 {
+                        let _viewer = room.enter().unwrap();
+                        let (number, text) = room.latest();
+                        assert!(number > 0 && text.starts_with('{'), "an empty message");
+                    }
+                });
+            }
+        });
+        // The same number always means the same people, also after nobody has looked for a while.
+        let viewer = room.enter().unwrap();
+        room.apply(&report("a", SessionStatus::Working));
+        let before = room.latest().0;
+        drop(viewer);
+        room.apply(&report("b", SessionStatus::Working));
+        assert!(room.latest().0 > before);
     }
 
     #[test]
