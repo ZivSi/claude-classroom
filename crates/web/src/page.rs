@@ -184,6 +184,8 @@ impl Page {
         self.scene.set_offers(stopped.map(|s| (s.key().to_owned(), offer(s))).collect());
         // Its card must not open again by itself if it returns.
         let is_here = match &self.shown {
+            // An agent that is done merges into its session, and its card leaves with it. A file that somebody reads stays.
+            Shown::Session(key, Some(id)) if self.doc.is_none() => self.find(key).is_some_and(|s| s.crew(now).any(|a| a.id == *id)),
             Shown::Session(key, _) => self.find(key).is_some(),
             Shown::Finished => !self.look.sofa.is_empty(),
             Shown::Nothing | Shown::Themes => true,
@@ -347,8 +349,7 @@ impl Page {
                 self.refresh();
             }
             Command::ClearSofa => {
-                let all = self.look.sofa.iter().map(|s| RoomAct::Remove { key: s.key().to_owned() });
-                self.news.acts.extend(all);
+                self.news.acts.push(RoomAct::ClearSofa);
                 self.select(Shown::Nothing);
             }
             Command::ShowThemes => self.select(if self.shown == Shown::Themes { Shown::Nothing } else { Shown::Themes }),
@@ -499,6 +500,36 @@ mod tests {
         assert_eq!((json!("doc"), Value::Null), { let c = &said(&mut page)["card"]; (c["kind"].clone(), c["n"].clone()) });
         page.command(br#"{"do":"closeDoc"}"#);
         assert_eq!(json!("session"), said(&mut page)["card"]["kind"]);
+    }
+
+    #[test]
+    fn the_card_of_an_agent_leaves_with_it() {
+        let at = iso(now());
+        let state = |agents: Value| json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(SessionStatus::Working).unwrap(), "firstSeen": at, "lastSeen": at, "agents": agents,
+            "docs": [{ "path": "/b.md", "at": at, "agent": "x" }] }] }).to_string();
+        let both = state(json!([{ "id": "x", "name": "Plan", "at": at }, { "id": "y", "at": at }]));
+        for reads in [false, true] {
+            let mut page = Page::new();
+            assert!(page.set_state(both.as_bytes()));
+            page.select(Shown::Session("a".into(), Some("x".into())));
+            assert_eq!("Plan", said(&mut page)["card"]["name"]);
+            if reads {
+                page.command(br#"{"do":"doc","path":"/b.md"}"#);
+                page.take();
+            }
+            assert!(page.set_state(state(json!([{ "id": "y", "at": at }])).as_bytes()));
+            assert_eq!(!reads, page.shown == Shown::Nothing);
+            // Nothing is left of it after the reading.
+            page.command(br#"{"do":"closeDoc"}"#);
+            assert!(page.shown == Shown::Nothing && page.card.is_none());
+        }
+    }
+
+    #[test]
+    fn the_sofa_is_cleared_at_once() {
+        let mut page = page(&json!({ "sofa": [{ "sessionId": "a" }, { "sessionId": "b" }] }));
+        page.command(br#"{"do":"clearSofa"}"#);
+        assert_eq!(json!([{ "act": "clearSofa" }]), said(&mut page)["acts"]);
     }
 
     #[test]
