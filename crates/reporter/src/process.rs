@@ -240,7 +240,7 @@ mod windows {
     use std::ptr::{null, null_mut};
     use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FILETIME, HANDLE, WAIT_OBJECT_0};
-    use windows_sys::Win32::System::Console::{FreeConsole, SetConsoleCtrlHandler, SetStdHandle, CTRL_BREAK_EVENT, CTRL_C_EVENT, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    use windows_sys::Win32::System::Console::{FreeConsole, GetStdHandle, SetConsoleCtrlHandler, SetStdHandle, CTRL_BREAK_EVENT, CTRL_C_EVENT, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
     use windows_sys::Win32::System::SystemInformation::{ComputerNameNetBIOS, GetComputerNameExW};
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, GetCurrentProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject, CREATE_BREAKAWAY_FROM_JOB,
@@ -303,9 +303,17 @@ mod windows {
             line.push(option);
         }
         let (program, folder) = (wide(program.into()), wide(folder.into()));
+        /// Even without inheriting, Windows can hand these three on. Afterwards we still need them, to talk to the person.
+        struct Hidden([(u32, HANDLE); 3]);
+        impl Drop for Hidden {
+            fn drop(&mut self) {
+                // SAFETY: they are what they were before.
+                self.0.iter().for_each(|(which, handle)| unsafe { drop(SetStdHandle(*which, *handle)) });
+            }
+        }
         // SAFETY: all texts end with a zero and live until the end, and the structures are plain numbers.
         unsafe {
-            // Even without inheriting, Windows can hand these three on.
+            let _hidden = Hidden([STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|which| (which, GetStdHandle(which))));
             for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
                 SetStdHandle(which, null_mut());
             }

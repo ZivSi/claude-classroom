@@ -9,8 +9,14 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReporterConfig {
+    /// Empty if only the plugin for T3 Code is installed here, and no app is connected.
+    #[serde(default)]
     pub hub: String,
+    #[serde(default)]
     pub key: String,
+    /// The helper of the plugin gets the reports too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plugin: bool,
     /// Shown instead of the account's email address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -38,8 +44,10 @@ impl ReporterConfig {
         let path = Self::path_in(config_dir);
         let text = std::fs::read_to_string(&path)?;
         // The message of the parser names the place only, but never what is there.
-        serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{} is damaged (line {}). Run the install command from the app again.", path.display(), e.line())))
+        let damaged = |line| io::Error::new(io::ErrorKind::InvalidData, format!("{} is damaged (line {line}). Run the install command from the app again.", path.display()));
+        let config: Self = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| damaged(e.line()))?;
+        let is_whole = if config.hub.is_empty() { config.plugin } else { !config.key.is_empty() };
+        is_whole.then_some(config).ok_or_else(|| damaged(1))
     }
 
     pub fn save(&self, config_dir: &str) -> io::Result<()> {
@@ -101,7 +109,7 @@ mod tests {
     fn config_is_saved_to_a_new_folder_and_only_for_its_owner() {
         let temp = TempDir::new();
         let dir = temp.path("new");
-        let config = ReporterConfig { hub: "http://a:1".into(), key: "k".into(), label: None, include_text: true, allow_answers: false, allow_prompts: false };
+        let config = ReporterConfig { hub: "http://a:1".into(), key: "k".into(), plugin: true, label: None, include_text: true, allow_answers: false, allow_prompts: false };
         config.save(&dir).unwrap();
         assert_eq!(config, ReporterConfig::load(&dir).unwrap());
         #[cfg(unix)]

@@ -96,6 +96,11 @@ impl Threads {
         Threads { folder: folder_in(watched), ..Default::default() }
     }
 
+    /// All that are watched.
+    pub fn all(&self) -> Vec<Followed> {
+        std::fs::read_dir(&self.folder).into_iter().flatten().flatten().filter_map(|file| read(&file.path())).collect()
+    }
+
     /// Tells the app who was settled, archived or brought back. `send` returns whether the app took it.
     /// Returns false if there is nobody to watch.
     pub fn tend(&self, mut send: impl FnMut(&SessionReport, &str) -> bool) -> bool {

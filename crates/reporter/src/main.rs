@@ -1,5 +1,5 @@
 //! claude-reporter: tells Claude Classroom what the Claude Code sessions on this computer are doing.
-//! Commands: install, test, uninstall (run by a person), hook and ask (run by Claude Code) and watch (started by hook).
+//! Commands: install, test, uninstall and plugin (run by a person), hook and ask (run by Claude Code) and watch (started by hook).
 
 mod action_name;
 mod asks;
@@ -13,6 +13,7 @@ mod local_files;
 #[cfg(any(target_env = "musl", test))]
 #[cfg_attr(not(target_env = "musl"), allow(dead_code))]
 mod local_name;
+mod plugin;
 mod process;
 mod reporter_config;
 mod restart;
@@ -53,7 +54,8 @@ claude-reporter: tells Claude Classroom what the Claude Code sessions on this co
       --config-dir <dir>   Claude Code config folder, if you use CLAUDE_CONFIG_DIR
   update                   Give the hooks this version, if this computer is connected (the Windows setup does this)
   test                     Check the connection
-  uninstall                Remove the hooks";
+  uninstall                Remove the hooks
+  plugin                   Claude Classroom inside of T3 Code, without the app";
 
 /// What is worth telling a person, or the log.
 type Res<T> = Result<T, String>;
@@ -69,6 +71,11 @@ fn main() {
         "hook" => Some(Program::hook),
         "ask" => Some(Program::ask),
         "watch" => Some(Program::watch),
+        "plugin" => match options.first().map(String::as_str) {
+            Some("run") => Some(Program::watch),
+            Some("start") => Some(|program, _| plugin::start_quietly(program)),
+            _ => None,
+        },
         _ => None,
     };
     let Some(run) = background else { std::process::exit(program.run(command, options)) };
@@ -190,6 +197,12 @@ struct Program {
 impl Program {
     /// The commands for people. Returns the exit code.
     fn run(&self, command: &str, args: &[String]) -> i32 {
+        if command == "plugin" {
+            return plugin::run(self, args).unwrap_or_else(|problem| {
+                eprint_line(&format!("Error: {problem}"));
+                1
+            });
+        }
         let result = Options::read(args).and_then(|options| {
             let dir = options.config_dir()?;
             match command {
@@ -199,7 +212,10 @@ impl Program {
                     eprint_line("The reporter is not installed here yet. Run the install command from the app first.");
                     Ok(1)
                 }
-                "test" => ReporterConfig::load(&dir).map_err(|e| e.to_string()).map(|config| self.test(&config)),
+                "test" => match ReporterConfig::load(&dir).map_err(|e| e.to_string())? {
+                    config if config.hub.is_empty() => Err("No app is connected here, only the plugin. See: claude-reporter plugin status".into()),
+                    config => Ok(self.test(&config)),
+                },
                 "uninstall" => {
                     let extra = if options.config_dir.is_none() { self.t3_folders(&dir) } else { Vec::new() };
                     let removed = self.uninstall(&dir)?;
@@ -231,10 +247,22 @@ impl Program {
             return Ok(());
         }
         copy_to_stable_place(&self.state_dir).map_err(|e| e.to_string())?;
+        plugin::nudge(self); // If it rests, it would notice only after a while.
         Watcher::new(&self.state_dir).replace().map_err(|e| e.to_string())
     }
 
     fn uninstall(&self, dir: &str) -> Res<bool> {
+        if let Some(config) = ReporterConfig::load(dir).ok().filter(|c| c.plugin && plugin::is_installed(&self.state_dir)) {
+            if config.hub.is_empty() {
+                eprint_line("Only the plugin is connected there. To remove it: claude-reporter plugin uninstall");
+                return Ok(false);
+            }
+            // The plugin needs the hooks, but not the one that waits for answers of the app.
+            let alone = ReporterConfig { hub: String::new(), key: String::new(), allow_answers: false, allow_prompts: false, ..config };
+            alone.save(dir).map_err(|e| e.to_string())?;
+            hook_installer::install(dir, &process::program_in(&self.state_dir).to_string_lossy(), false).map_err(|e| e.to_string())?;
+            return Ok(true);
+        }
         let removed = hook_installer::uninstall(dir).map_err(|e| e.to_string())?;
         match std::fs::remove_file(ReporterConfig::path_in(dir)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
@@ -271,6 +299,8 @@ impl Program {
                 Err(problem) => eprint_line(&format!("{dir} was left out: {problem}")),
             }
         }
+        plugin::keep_program(&self.state_dir);
+        plugin::nudge(self);
         if let Err(problem) = Watcher::new(&self.state_dir).replace() {
             log(&self.state_dir, &format!("install: {problem}")); // The next hook tries it again.
         }
@@ -298,6 +328,7 @@ impl Program {
         let config = ReporterConfig {
             hub: hub.into(),
             key: key.trim().into(),
+            plugin: before.as_ref().is_some_and(|b| b.plugin),
             label: match &options.label {
                 Some(label) => Some(label.trim().to_owned()).filter(|l| !l.is_empty()),
                 None => before.as_ref().and_then(|b| b.label.clone()),
@@ -359,7 +390,9 @@ impl Program {
         }
         // Claude Code waits for these two.
         let blocking = report.ended || event == "Interrupt";
-        let delivered = self.deliver(&config, &report, blocking);
+        // The helper of the plugin is on this computer, so it comes first. If one of the two did not get it, the watcher tells both again.
+        let is_told = !config.plugin || plugin::tell(self, &report);
+        let delivered = (config.hub.is_empty() || self.deliver(&config, &report, blocking)) && is_told;
         let watcher = Watcher::new(&self.state_dir);
         if config.allow_prompts && is_turn {
             restart::remember(watcher.folder(), &Known::of_hook(&report.session_id, &installed_in, report.folder.as_deref().unwrap_or_default())).map_err(|e| e.to_string())?;
@@ -463,9 +496,13 @@ impl Program {
         let mut last_problem = String::new();
         let send = |report: &SessionReport, dir: &str| {
             let config = ReporterConfig::load(dir)?;
+            let is_told = !config.plugin || plugin::tell(self, report);
+            if config.hub.is_empty() {
+                return Ok(if is_told { Reply::Accepted } else { Reply::Refused });
+            }
             Ok(match self.send(&config, report, Duration::from_secs(2)) {
-                Ok(()) => Reply::Accepted,
-                Err(Undelivered::Refused(_)) => Reply::Refused,
+                Ok(()) if is_told => Reply::Accepted,
+                Ok(()) | Err(Undelivered::Refused(_)) => Reply::Refused,
                 Err(_) => Reply::Silent,
             })
         };
@@ -480,10 +517,19 @@ impl Program {
         let (poster, logger) = (self.clone(), self.clone());
         let post = move |config: &ReporterConfig, path: &str, body: &[u8], timeout| poster.link(config).map_err(Problem::Failed)?.post(path, body, timeout);
         let restarts = Restarts::new(watcher.folder(), Arc::new(post), Arc::new(move |problem| log(&logger.state_dir, problem)));
+        // With the plugin, one process does both.
+        // So that a plugin that is installed later gets its helper.
+        let has_plugin = plugin::is_installed(&self.state_dir);
+        if plugin::watch(self, &restarts, patience)? {
+            return Ok(());
+        }
         let threads = Threads::new(watcher.folder());
-        let tell = |report: &SessionReport, dir: &str| ReporterConfig::load(dir).is_ok_and(|c| self.send(&c, report, Duration::from_secs(2)).is_ok());
+        let tell = |report: &SessionReport, dir: &str| {
+            ReporterConfig::load(dir).is_ok_and(|c| (!c.plugin || plugin::tell(self, report)) && (c.hub.is_empty() || self.send(&c, report, Duration::from_secs(2)).is_ok()))
+        };
         // Both, always.
-        watcher.run(patience, send, log_once, || threads.tend(tell) | restarts.tend()).map_err(|e| e.to_string())
+        let tend = || threads.tend(tell) | restarts.tend();
+        watcher.run(patience, send, log_once, tend, || !has_plugin && plugin::is_installed(&self.state_dir)).map_err(|e| e.to_string())
     }
 
     fn link(&self, config: &ReporterConfig) -> Res<HubLink> {
@@ -584,7 +630,7 @@ mod tests {
     }
 
     fn config(port: u16) -> ReporterConfig {
-        ReporterConfig { hub: format!("http://127.0.0.1:{port}"), key: "ab".repeat(32), label: None, include_text: true, allow_answers: true, allow_prompts: false }
+        ReporterConfig { hub: format!("http://127.0.0.1:{port}"), key: "ab".repeat(32), plugin: false, label: None, include_text: true, allow_answers: true, allow_prompts: false }
     }
 
     #[test]
