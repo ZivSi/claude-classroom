@@ -83,6 +83,15 @@ fn member<'b, 'a>(of: &'b mut Json<'a>, name: &'static str, empty: Json<'a>) -> 
     value
 }
 
+/// Whether hooks of ours are there. When in doubt, they are.
+pub fn is_installed(config_dir: &str) -> bool {
+    let Ok(text) = read(config_dir) else { return true };
+    match understand(config_dir, &text) {
+        Ok(mut settings) => remove_ours(&mut settings),
+        Err(_) => text.contains("claude-reporter"),
+    }
+}
+
 /// Returns false if there was nothing to remove.
 pub fn uninstall(config_dir: &str) -> io::Result<bool> {
     let text = read(config_dir)?;

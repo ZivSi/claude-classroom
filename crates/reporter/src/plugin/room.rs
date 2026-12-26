@@ -108,6 +108,7 @@ impl Room {
             RoomAct::Open { key } => return self.open(&key),
             RoomAct::Dismiss { key } => self.store.dismiss(&key),
             RoomAct::Remove { key } => self.store.remove(&key),
+            RoomAct::ClearSofa => self.store.clear_sofa(),
             RoomAct::Rename { key, name } if text::len(&key) <= 80 => self.store.rename(&key, &name),
             RoomAct::Rename { .. } => {}
             RoomAct::Theme { name } => {
@@ -309,6 +310,8 @@ mod tests {
         let now = state(&room);
         assert_eq!((1, 1, "Pips"), (now.tables.len(), now.sofa.len(), &*now.theme));
         assert_eq!(Some("Rosie"), now.names.get("b").map(|n| n.trim()));
+        room.act(serde_json::from_str(r#"{"act":"clearSofa"}"#).unwrap());
+        assert_eq!((1, 0), (state(&room).tables.len(), state(&room).sofa.len()));
         room.act(RoomAct::Remove { key: "b".into() });
         assert!(state(&room).tables.is_empty());
         std::fs::write(folder(&dir).join("sessions.json"), "{ half").unwrap();

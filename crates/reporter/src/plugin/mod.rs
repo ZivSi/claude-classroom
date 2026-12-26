@@ -4,6 +4,7 @@
 mod autostart;
 mod helper;
 mod page;
+mod removal;
 mod room;
 mod server;
 mod settings;
@@ -186,7 +187,7 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     if let Err(problem) = set_up() {
         // As if nothing had happened.
         if is_new {
-            let _ = std::fs::remove_dir_all(folder(state_dir));
+            removal::remove_helper_files(state_dir);
             if !had_program {
                 let _ = std::fs::remove_file(&file);
             }
@@ -348,12 +349,12 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
     }
     let mut any = Settings::exist(state_dir);
     let mut failed = Vec::new();
-    for dir in folders {
-        match disconnect(&dir) {
+    for dir in &folders {
+        match disconnect(dir) {
             Ok(removed) => any |= removed,
             Err(problem) => {
                 eprint_line(&format!("The hooks in {dir} are still there: {problem}"));
-                failed.push(dir);
+                failed.push(dir.clone());
             }
         }
     }
@@ -375,13 +376,15 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
         sleep(Duration::from_millis(100));
     }
     // Only now, because the helper would put it back.
-    let own_program = settings.is_some_and(|s| s.own_program) || unfinished(state_dir).exists();
-    if t3_api::home().is_some() && (any || own_program || plugin_t3::is_placed(state_dir)) {
+    let is_brought = settings.is_some_and(|s| s.own_program) || unfinished(state_dir).exists();
+    // The app can have been connected since then, also by an older version that does not know the plugin.
+    let own_program = is_brought && !removal::is_program_used(state_dir, &local_files::home(), &folders);
+    if t3_api::home().is_some() && (any || is_brought || plugin_t3::is_placed(state_dir)) {
         match plugin_t3::unplace() {
             Ok(done) => print_line(&done),
             Err(problem) => {
                 eprint_line(&problem);
-                let _ = std::fs::remove_dir_all(folder(state_dir));
+                removal::remove_helper_files(state_dir);
                 // The program stays, so that this can be done again, and what it needs to know as well.
                 if own_program {
                     let _ = std::fs::create_dir_all(folder(state_dir)).and_then(|()| std::fs::write(unfinished(state_dir), ""));
@@ -391,35 +394,17 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(folder(state_dir)); // Nothing in it does anything any more.
+    removal::remove_helper_files(state_dir);
     if own_program {
-        remove_all(state_dir);
+        removal::remove_program(state_dir);
     }
-    print_line(if any || own_program { "Claude Classroom is removed." } else { "The plugin was not installed here." });
+    print_line(if any || is_brought { "Claude Classroom is removed." } else { "The plugin was not installed here." });
     Ok(0)
 }
 
 /// Marks a removal that has to be done again while T3 Code is open, by an installation that brought the program.
 fn unfinished(state_dir: &Path) -> PathBuf {
     folder(state_dir).join("unfinished")
-}
-
-/// The program, and what its hooks noted about the sessions. Only if no app was ever connected here.
-fn remove_all(state_dir: &Path) {
-    let file = process::program_in(state_dir);
-    // The helper that has just let go of its lock can still be there for a moment. Windows never deletes the program that runs this.
-    for _ in 0..10 {
-        if std::fs::remove_file(&file).is_ok() || !file.exists() {
-            break;
-        }
-        sleep(Duration::from_millis(100));
-    }
-    // The program's folder one by one: Windows keeps what is still in use, and only that shall stay.
-    let folders = [file.parent().unwrap_or(state_dir), state_dir];
-    for other in folders.iter().flat_map(std::fs::read_dir).flatten().flatten().map(|f| f.path()) {
-        let _ = if other.is_dir() { std::fs::remove_dir_all(other) } else { std::fs::remove_file(other) };
-    }
-    let _ = std::fs::remove_dir(state_dir);
 }
 
 fn status(program: &Program) -> Res<i32> {
