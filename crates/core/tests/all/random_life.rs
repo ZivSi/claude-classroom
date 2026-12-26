@@ -49,6 +49,9 @@ struct World {
     hub_up_since: Time,
     next_beat: Time,
     stay: Option<i64>,
+    /// Whom the person has sent to the sofa, and who has finished and waits for that.
+    dismissed: HashSet<String>,
+    waiting: HashSet<String>,
     history: Vec<String>,
     seed: u64,
     problems: BTreeMap<String, (i32, String)>,
@@ -134,7 +137,7 @@ impl World {
         let s = &self.sims[i];
         let (awake, free, n, waits) = (s.open && !s.asleep, s.open && !s.asleep && s.waits.is_none(), s.n, s.waits.clone().filter(|_| s.open && !s.asleep));
         let (open, ended) = (s.open, s.ended);
-        match self.random.next(18) {
+        match self.random.next(19) {
             0 if awake => {
                 self.sims[i].waits = None;
                 self.sims[i].truth = Working;
@@ -212,6 +215,7 @@ impl World {
                     let key = visible[self.random.next(visible.len() as i64) as usize].key().to_string();
                     self.tick(6 * SECOND);
                     self.store.remove(&key);
+                    self.waiting.remove(&key);
                     let s = self.sims.iter_mut().find(|s| s.id == key).unwrap();
                     s.removed_by_person = true;
                     s.forgot = true;
@@ -243,6 +247,15 @@ impl World {
             17 => {
                 self.stay = [None, Some(MINUTE), Some(10 * MINUTE)][self.random.next(3) as usize];
                 self.store.set_ghosts_stay_for(self.stay);
+            }
+            18 => {
+                let waiting: Vec<_> = self.store.look().tables.into_iter().filter(|s| s.waits_to_be_seen()).collect();
+                if !waiting.is_empty() {
+                    let key = waiting[self.random.next(waiting.len() as i64) as usize].key().to_string();
+                    self.store.dismiss(&key);
+                    self.note(format!("to the sofa {key}"));
+                    self.dismissed.insert(key);
+                }
             }
             _ => {}
         }
@@ -327,6 +340,17 @@ impl World {
                 bad.push("live one is missing".into());
             }
         }
+        // Whoever has finished waits at the table for the person, whatever happens to its computer or the app.
+        let look = self.store.look();
+        let at_table: HashSet<&str> = look.tables.iter().map(|s| s.key()).collect();
+        if look.sofa.iter().any(|s| !self.dismissed.contains(s.key())) {
+            bad.push("on the sofa without being sent there".into());
+        }
+        if self.waiting.iter().any(|key| !at_table.contains(key.as_str()) && !self.dismissed.contains(key)) {
+            bad.push("finished one left before it was seen".into());
+        }
+        self.waiting = look.tables.iter().filter(|s| s.waits_to_be_seen()).map(|s| s.key().into()).collect();
+        self.dismissed.retain(|key| !self.waiting.contains(key));
         bad.into_iter().for_each(|what| self.bad(what));
     }
 }
@@ -346,6 +370,8 @@ fn random_life(rough: bool) {
             hub_up_since: NOON,
             next_beat: NOON,
             stay: Some(10 * MINUTE),
+            dismissed: HashSet::new(),
+            waiting: HashSet::new(),
             history: Vec::new(),
             seed,
             problems,
