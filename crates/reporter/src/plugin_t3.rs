@@ -214,6 +214,7 @@ impl Keeper {
         if start == self.seen || start.is_none() || matches!(lock_file(&place.state_dir.join("install.lock")), Ok(None)) {
             return Ok(());
         }
+        self.api = None; // The port and the key of the start before.
         let result = place.show(url);
         // A server that has just started may need a moment. One that keeps failing is left alone until its next start.
         let patience = match result {
@@ -434,10 +435,18 @@ impl Place {
     }
 
     fn room(&self) -> Option<Room> {
-        let room: Room = serde_json::from_slice(&std::fs::read(self.room_file()).ok()?).ok()?;
+        let text = std::fs::read(self.room_file()).ok()?;
+        let room: Room = serde_json::from_slice(&text).ok().or_else(|| self.lost_room())?;
         // The id becomes a part of addresses.
         let is_id = (1..=100).contains(&room.id.len()) && room.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
         is_id.then_some(room)
+    }
+
+    /// If the file is damaged, the folder of our project still has the name. Otherwise there would soon be two threads.
+    fn lost_room(&self) -> Option<Room> {
+        let mut folders = std::fs::read_dir(self.state_dir.join("t3")).ok()?.flatten();
+        let id = folders.next()?.file_name().into_string().ok()?;
+        folders.next().is_none().then_some(Room { id, is_begun: true, is_made: true })
     }
 
     fn remember(&self, room: &Room) -> Result<(), String> {
@@ -943,6 +952,19 @@ mod tests {
         let answer = format!(r#"{{"sessions":[{}]}}"#, ours.join(","));
         assert_eq!((3, vec!["a".to_owned()]), tabs_where(&answer, |port| Some(port) == port_of(URL)));
         assert_eq!((false, vec![]), tabs_in("nonsense", URL));
+    }
+
+    #[test]
+    fn a_damaged_file_does_not_lose_our_thread() {
+        let (_temp, place) = rig(None);
+        std::fs::create_dir_all(place.state_dir.join("t3/classroom-1")).unwrap();
+        assert_eq!(None, place.room(), "without the file, the thread is not ours any more");
+        for text in ["", "{ half", "\0\0\0"] {
+            std::fs::write(place.room_file(), text).unwrap();
+            assert_eq!(Some(Room { id: "classroom-1".into(), is_begun: true, is_made: true }), place.room());
+        }
+        std::fs::create_dir(place.state_dir.join("t3/classroom-2")).unwrap();
+        assert_eq!(None, place.room(), "which of them?");
     }
 
     /// A server that says who it is, and that there is no desktop app.

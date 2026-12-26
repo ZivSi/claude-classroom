@@ -1,7 +1,7 @@
 //! What only T3 Code's own database tells about a session: which thread started it, and whether its thread is settled or
 //! archived. T3 Code tells nobody when that changes, so the watcher looks, but only after the database has changed.
 
-use crate::files::write_file;
+use crate::files::write_file_quickly;
 use crate::fingerprint;
 use crate::sqlite::{Database, Value};
 use classroom_core::{time, SessionReport, SessionStore};
@@ -73,7 +73,7 @@ pub fn follow(watched: &Path, new: Followed) -> io::Result<()> {
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(fingerprint::of(&new.session_id, 12) + ".json");
     let is_away = new.is_away || read(&path).is_some_and(|old| old.thread == new.thread && old.is_away);
-    write_file(&path, &serde_json::to_string(&Followed { is_away, ..new })?, true)
+    write_file_quickly(&path, &serde_json::to_string(&Followed { is_away, ..new })?, true)
 }
 
 fn read(path: &Path) -> Option<Followed> {
@@ -144,7 +144,7 @@ impl Threads {
                     // Its age counts from its last turn.
                     let age = std::fs::metadata(&path).and_then(|m| m.modified());
                     let text = serde_json::to_string(&Followed { is_away: thread.is_away, ..known }).unwrap_or_default();
-                    if let (Ok(()), Ok(age)) = (write_file(&path, &text, true), age) {
+                    if let (Ok(()), Ok(age)) = (write_file_quickly(&path, &text, true), age) {
                         let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(age));
                     }
                 } else {

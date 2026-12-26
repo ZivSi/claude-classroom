@@ -2,7 +2,7 @@
 //! something has to look whether its process still exists. It also repeats what the app missed while it was off.
 //! It ends by itself when no session is left.
 
-use crate::files::{lock_file, write_file};
+use crate::files::{lock_file, write_file_quickly};
 use crate::fingerprint;
 use crate::process::{self, ProcessId};
 use crate::reporter_config::ReporterConfig;
@@ -418,7 +418,7 @@ fn read(path: &Path) -> Option<WatchedSession> {
 }
 
 fn write(path: &Path, session: &WatchedSession) -> io::Result<()> {
-    write_file(path, &serde_json::to_string_pretty(session)?, true)
+    write_file_quickly(path, &serde_json::to_string_pretty(session)?, true)
 }
 
 fn delete_if_old(path: &Path, age: Duration) -> bool {

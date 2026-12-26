@@ -1,7 +1,7 @@
 //! Starts finished sessions again with a prompt that the person wrote in the app. Only on computers where that was allowed,
 //! and only sessions that ran here with this reporter. Sessions of T3 Code continue there; others continue in the background.
 
-use crate::files::{paths_equal, write_file};
+use crate::files::{paths_equal, write_file_quickly};
 use crate::hub_link::Problem;
 use crate::process::{self, ProcessId};
 use crate::reporter_config::ReporterConfig;
@@ -81,7 +81,7 @@ pub fn remember(watched: &Path, known: &Known) -> io::Result<()> {
     }
     let folder = folder_in(watched);
     std::fs::create_dir_all(&folder)?;
-    write_file(&folder.join(fingerprint::of(&known.session_id, 12) + ".json"), &serde_json::to_string(known)?, true)
+    write_file_quickly(&folder.join(fingerprint::of(&known.session_id, 12) + ".json"), &serde_json::to_string(known)?, true)
 }
 
 fn folder_in(watched: &Path) -> PathBuf {

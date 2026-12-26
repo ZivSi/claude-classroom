@@ -104,6 +104,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
             Ok(quiet.send(program, &config, report))
         };
         let mut is_busy = watcher.look(beat, &mut send, &mut log_once);
+        room.looked();
         if std::mem::take(&mut is_first) {
             // They were told to the helper before this one, or to the app before there was a helper.
             for away in threads.all().into_iter().filter(|t| t.is_away) {
@@ -151,7 +152,7 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
     let work = move || {
         let (mut keeper, mut last_problem) = (Keeper::default(), String::new());
         loop {
-            if let Err(problem) = keeper.tend(&url).and_then(|()| keeper.name(&room.title())) {
+            if let Err(problem) = keeper.tend(&url).and_then(|()| room.title().map_or(Ok(()), |title| keeper.name(&title))) {
                 if problem != last_problem {
                     log(&state_dir, &format!("plugin: {problem}"));
                     last_problem = problem;
