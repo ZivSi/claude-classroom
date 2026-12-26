@@ -61,7 +61,7 @@ Section
     MessageBox MB_OK|MB_ICONINFORMATION "Everything is installed, but the classroom has not started yet. If its page stays empty, restart the computer." /SD IDOK
   ${ElseIf} $0 = 3
     SetDetailsView show
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be added to T3 Code yet. Install T3 Code or open it once, then run this setup again." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be added to T3 Code yet. The list in this window says why.$\r$\n$\r$\nIf T3 Code is new on this computer, open it once. Then run this setup again." /SD IDOK
   ${ElseIf} $0 != 0
     ; It has put back what it changed. What was installed before is still there, and its uninstaller needs the program.
     ${If} $R8 = 0

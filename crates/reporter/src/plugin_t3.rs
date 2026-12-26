@@ -291,8 +291,8 @@ impl Place {
     fn change_settings(&self, change: impl Fn(&mut Json) -> bool) -> Result<(), String> {
         let path = self.t3_home.join("userdata").join("settings.json");
         let _turn = Turn::take(&path)?;
-        // The server does not wait for its turn, so look again just before writing.
-        for _ in 0..5 {
+        // The server does not wait for its turn. So look again just before writing, and a moment later whether it is still there.
+        for _ in 0..8 {
             let before = read(&path)?;
             let mut settings = understand(&path, &before)?;
             if !change(&mut settings) {
@@ -300,7 +300,8 @@ impl Place {
             }
             let text = settings.pretty("\n") + "\n";
             if read(&path)? == before {
-                return write_file(&path, &text, false).map_err(|e| format!("Cannot write {}: {e}", path.display()));
+                write_file(&path, &text, false).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+                std::thread::sleep(Duration::from_millis(200));
             }
         }
         Err("T3 Code is changing its settings right now. Please try again.".into())
@@ -636,6 +637,22 @@ mod tests {
             other.join().unwrap().unwrap();
         });
         assert!(settings(&place).contains(ACTION));
+    }
+
+    #[test]
+    fn a_change_that_t3_code_writes_over_is_made_again() {
+        let (_temp, place) = rig(Some("{}"));
+        let path = place.t3_home.join("userdata/settings.json");
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !settings(&place).contains(ACTION) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                write_file(&path, r#"{"theirs":1}"#, false).unwrap();
+            });
+            place.change_settings(|settings| put_action(settings, URL)).unwrap();
+        });
+        assert!(settings(&place).contains(ACTION) && settings(&place).contains("theirs"));
     }
 
     #[test]
