@@ -307,8 +307,10 @@ mod windows {
         struct Hidden([(u32, HANDLE); 3]);
         impl Drop for Hidden {
             fn drop(&mut self) {
-                // SAFETY: they are what they were before.
-                self.0.iter().for_each(|(which, handle)| unsafe { drop(SetStdHandle(*which, *handle)) });
+                for (which, handle) in self.0 {
+                    // SAFETY: they are what they were before.
+                    unsafe { SetStdHandle(which, handle) };
+                }
             }
         }
         // SAFETY: all texts end with a zero and live until the end, and the structures are plain numbers.

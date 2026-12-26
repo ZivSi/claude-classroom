@@ -380,14 +380,14 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
     }
     let _ = std::fs::remove_dir_all(folder(state_dir)); // Nothing in it does anything any more.
     if settings.is_some_and(|s| s.own_program) {
-        remove_program(state_dir);
+        remove_all(state_dir);
     }
     print_line("Claude Classroom is removed.");
     Ok(0)
 }
 
-/// Only what `plugin install` has brought.
-fn remove_program(state_dir: &Path) {
+/// The program, and what its hooks noted about the sessions. Only if no app was ever connected here.
+fn remove_all(state_dir: &Path) {
     let file = process::program_in(state_dir);
     // The helper that has just let go of its lock can still be there for a moment. Windows never deletes the program that runs this.
     for _ in 0..10 {
@@ -396,7 +396,12 @@ fn remove_program(state_dir: &Path) {
         }
         sleep(Duration::from_millis(100));
     }
-    let _ = file.parent().map(std::fs::remove_dir); // Only if it is empty.
+    // The program's folder one by one: Windows keeps what is still in use, and only that shall stay.
+    let folders = [file.parent().unwrap_or(state_dir), state_dir];
+    for other in folders.iter().flat_map(std::fs::read_dir).flatten().flatten().map(|f| f.path()) {
+        let _ = if other.is_dir() { std::fs::remove_dir_all(other) } else { std::fs::remove_file(other) };
+    }
+    let _ = std::fs::remove_dir(state_dir);
 }
 
 fn status(program: &Program) -> Res<i32> {
