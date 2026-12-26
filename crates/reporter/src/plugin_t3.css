@@ -1,23 +1,19 @@
-/* The Classroom entry of the list: hot pink in every theme, away from the others. ROOM becomes the id of our thread.
+/* The Classroom entry of the list: a soft pink that lets the background through, so it fits light and dark, and a thin line below
+   it. The text keeps T3 Code's own colours. ROOM becomes the id of our thread.
    T3 Code promises themes that [data-thread-item] stays. The rest only makes it nicer, and its loss would do no harm. */
 [data-thread-item$=":ROOM"] {
-  margin-bottom: 10px;
-  padding-bottom: 12px !important;
-  border-bottom: 3px solid #FF2E93;
+  margin-bottom: 8px;
+  padding-bottom: 8px !important;
+  border-bottom: 1px solid rgb(214 92 146 / 30%);
 }
 [data-thread-item$=":ROOM"] > * {
-  background: #FF2E93 !important;
-  box-shadow: inset 0 0 0 2px #1F0010 !important;
+  background: rgb(214 92 146 / 13%) !important;
+  box-shadow: inset 0 0 0 1px rgb(214 92 146 / 28%) !important;
   border-radius: 10px;
 }
-[data-thread-item$=":ROOM"] > *, [data-thread-item$=":ROOM"] > * * {
-  color: #1F0010 !important;
-  font-weight: 800 !important;
-}
-[data-thread-item$=":ROOM"] > *:hover { background: #FF62AE !important; }
-[data-thread-item$=":ROOM"] > *:active { background: #F01580 !important; }
+[data-thread-item$=":ROOM"] > *:hover { background: rgb(214 92 146 / 20%) !important; }
+[data-thread-item$=":ROOM"] > *:active { background: rgb(214 92 146 / 27%) !important; }
 [data-thread-item$=":ROOM"] > *:focus-visible, [data-thread-item$=":ROOM"] > *:focus-within:has(:focus-visible) {
-  box-shadow: inset 0 0 0 2px #1F0010, inset 0 0 0 5px #FFFFFF, inset 0 0 0 7px #1F0010 !important;
+  box-shadow: inset 0 0 0 2px rgb(190 60 118) !important;
 }
-[data-thread-item$=":ROOM"] img { transform: scale(1.5); margin-inline: 4px 3px; }
-[data-thread-item$=":ROOM"] svg:not(.lucide) { filter: brightness(0); }
+[data-thread-item$=":ROOM"] img { transform: scale(1.2); margin-inline: 2px 1px; }

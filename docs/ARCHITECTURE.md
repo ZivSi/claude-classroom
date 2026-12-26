@@ -297,6 +297,9 @@ as `docs/plugin/PLAN.md` says.
 - After 10 minutes without a session or an open page it rests: it only waits for a connection and looks for T3 Code every few seconds. With
   `--no-autostart` it ends instead, and the next hook starts it.
 - `plugin uninstall` takes away the program only if the plugin brought it and no other hook uses it, and only files that it knows by name (`removal.rs`).
+- The Windows setup goes by the exit codes. `plugin install`: 0 fine, 1 nothing was changed, 2 the helper does not answer yet, 3 not in T3 Code yet.
+  `plugin uninstall`: 1 something could not be removed, 3 only the entry in T3 Code is left. Then T3 Code has to be opened, or `--leave-t3` leaves it.
+- Installing again takes another port if a different program has the old one. The new address then also replaces the old tab in T3 Code.
 - `CLASSROOM_PAGE=<folder of scripts/page.sh> cargo build ...` puts the page into the program. Without it there is a line of text for a page.
 
 ## Files on disk

@@ -3,13 +3,14 @@
 //!   settings.json, which T3 Code's own command writes in the same way while the server runs;
 //! - in the desktop app, a pinned thread "Classroom" at the top of the list, which holds the page in its browser panel. It never
 //!   starts Claude. T3 Code forgets the tabs of its browser at each start, so `Keeper` puts this one back;
-//! - a theme, T3 Code's own look with a bold pink Classroom entry. The person chooses it, and it rests on T3 Code's documented custom CSS.
+//! - a theme, T3 Code's own look with a soft pink Classroom entry. The person chooses it, and it rests on T3 Code's documented custom CSS.
 //!
 //! The thread needs a way into T3 Code that can change. If it does, the action remains.
 
-use crate::files::write_file;
+use crate::files::{lock_file, write_file};
 use crate::json::{decode, is_name, Json};
 use crate::t3_api::{self, T3Api};
+use crate::plugin::PORTS;
 use crate::{fingerprint, local_files};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -23,7 +24,7 @@ const ACTIONS: &str = "defaultProjectScripts";
 /// Every action runs a command in a terminal. This one closes it again, in all shells.
 const COMMAND: &str = "exit";
 
-const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#FF2E93"/>
+const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#EBA9C4"/>
 <path d="M16 4v6" stroke="#1F0010" stroke-width="2.5"/><circle cx="16" cy="4.5" r="2.5" fill="#1F0010"/>
 <rect x="5" y="9" width="22" height="17" rx="6" fill="#fff" stroke="#1F0010" stroke-width="2.5"/>
 <circle cx="11.5" cy="17.5" r="2.5" fill="#1F0010"/><circle cx="20.5" cy="17.5" r="2.5" fill="#1F0010"/></svg>
@@ -77,6 +78,15 @@ pub fn is_placed(state_dir: &Path) -> bool {
     state_dir.join(ROOM_FILE).exists()
 }
 
+/// Forgets the thread, and removes what it needed. For when T3 Code is gone, or cannot be asked.
+pub fn forget(state_dir: &Path) {
+    let place = Place { t3_home: PathBuf::new(), state_dir: state_dir.into() };
+    if let Some(room) = place.room() {
+        place.remove_folder(&room);
+    }
+    let _ = std::fs::remove_file(place.room_file());
+}
+
 fn here() -> Result<Place, String> {
     let t3_home = t3_api::home().ok_or("T3 Code was not found on this computer. Install it and open it once.")?;
     Ok(Place { t3_home, state_dir: local_files::home().join(".claude-classroom") })
@@ -89,6 +99,10 @@ pub struct Keeper {
     failures: u32,
 }
 
+/// So often it is tried again after T3 Code has started: when something fails, and when there is no answer yet, which costs less.
+const MAX_FAILURES: u32 = 5;
+const MAX_SILENCE: u32 = 15;
+
 impl Keeper {
     pub fn tend(&mut self, url: &str) -> Result<(), String> {
         here().map_or(Ok(()), |place| self.tend_at(&place, url))
@@ -96,13 +110,19 @@ impl Keeper {
 
     fn tend_at(&mut self, place: &Place, url: &str) -> Result<(), String> {
         let start = t3_api::last_start(&place.t3_home);
-        if start == self.seen || start.is_none() {
+        // An installation does the same right now, and both would open a tab.
+        if start == self.seen || start.is_none() || matches!(lock_file(&place.state_dir.join("install.lock")), Ok(None)) {
             return Ok(());
         }
         let result = place.show(url);
         // A server that has just started may need a moment. One that keeps failing is left alone until its next start.
-        self.failures = if result.is_err() { self.failures + 1 } else { 0 };
-        if result.is_ok() || self.failures >= 5 {
+        let patience = match result {
+            Ok(Shown::InList | Shown::PutAway) => 0,
+            Ok(Shown::Later) => MAX_SILENCE,
+            Err(_) => MAX_FAILURES,
+        };
+        self.failures += 1;
+        if self.failures >= patience {
             (self.seen, self.failures) = (start, 0);
         }
         result.map(drop)
@@ -117,11 +137,15 @@ impl Place {
             self.remember(&Room { id: new_id(), is_begun: false, is_made: false })?;
         }
         self.publish_theme();
-        const BOLD: &str = "\nFor the bold pink button, choose \"T3 Code + Classroom\" in T3 Code's Settings, Appearance.";
+        // The icon of an earlier version. A new thread gets its own later.
+        if let Some(folder) = self.room().map(|room| self.folder(&room)).filter(|f| f.is_dir()) {
+            let _ = write_file(&folder.join("favicon.svg"), ICON, false);
+        }
+        const PINK: &str = "\nFor the pink button, click both circles of \"T3 Code + Classroom\" in T3 Code's Settings, Appearance.";
         const FIRST: &str = "The first time, open the right panel there and maximize it.";
         let next = match self.show(url) {
-            Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {FIRST}{BOLD}"),
-            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {FIRST}{BOLD}"),
+            Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {FIRST}{PINK}"),
+            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {FIRST}{PINK}"),
             Ok(Shown::PutAway) | Err(_) => "Click \"Classroom\" in the details of any thread in T3 Code.".into(),
         };
         Ok(next)
@@ -138,8 +162,10 @@ impl Place {
             if !matches!(thread.0, 200 | 404) {
                 return Err(BY_HAND.into());
             }
+            // What stays is the person's from now on, with the folder that it works in.
             if thread.0 == 200 && has_messages(&thread.1) {
-                return Err("The button is gone. You wrote in the thread \"Classroom\", so it stays. Delete it in T3 Code if you like.".into());
+                let _ = std::fs::remove_file(self.room_file());
+                return Ok("The button is gone. You wrote in the thread \"Classroom\", so it stays. Delete it in T3 Code if you like.".into());
             }
             if thread.0 == 200 {
                 let only_unused = ("onlyIfUnused", Json::Bool(true));
@@ -151,16 +177,21 @@ impl Place {
             }
             // The person may have deleted it already. T3 Code refuses if they have started other threads in it: those are theirs.
             if has_project(&projects, &room.id) && !api.project(&room, "project.delete", Vec::new())? {
-                return Err("The button is gone. The project \"Claude Classroom\" still holds threads of yours, so it stays. Delete it in T3 Code if you like.".into());
+                let _ = std::fs::remove_file(self.room_file());
+                return Ok("The button is gone. The project \"Claude Classroom\" still holds threads of yours, so it stays. Delete it in T3 Code if you like.".into());
             }
         }
         let _ = std::fs::remove_file(self.room_file());
-        let folder = self.folder(&room);
+        self.remove_folder(&room);
+        Ok("Claude Classroom is no longer in T3 Code.".into())
+    }
+
+    fn remove_folder(&self, room: &Room) {
+        let folder = self.folder(room);
         let _ = std::fs::remove_file(folder.join("favicon.svg"));
         // Only if they are empty.
         let _ = std::fs::remove_dir(&folder);
         let _ = std::fs::remove_dir(self.state_dir.join("t3"));
-        Ok("Claude Classroom is no longer in T3 Code.".into())
     }
 
     /// Makes the thread if that was not done yet, and puts its tab back.
@@ -181,7 +212,12 @@ impl Place {
         }
         let in_thread = || ("threadId".into(), Json::string(&room.id));
         let tabs = api.call("preview.list", Json::Object(vec![in_thread()]))?;
-        if !has_tabs(&tabs) {
+        let (any, old) = tabs_in(&tabs, url);
+        // From before the address changed: nobody answers there any more.
+        for tab in old {
+            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
+        }
+        if !any {
             // Without a "runtime", the desktop app loads the page only when somebody looks at it.
             api.call("preview.open", Json::Object(vec![in_thread(), ("url".into(), Json::string(url))]))?;
         }
@@ -259,8 +295,8 @@ impl Place {
     fn change_settings(&self, change: impl Fn(&mut Json) -> bool) -> Result<(), String> {
         let path = self.t3_home.join("userdata").join("settings.json");
         let _turn = Turn::take(&path)?;
-        // The server does not wait for its turn, so look again just before writing.
-        for _ in 0..5 {
+        // The server does not wait for its turn. So look again just before writing, and a moment later whether it is still there.
+        for _ in 0..8 {
             let before = read(&path)?;
             let mut settings = understand(&path, &before)?;
             if !change(&mut settings) {
@@ -268,7 +304,8 @@ impl Place {
             }
             let text = settings.pretty("\n") + "\n";
             if read(&path)? == before {
-                return write_file(&path, &text, false).map_err(|e| format!("Cannot write {}: {e}", path.display()));
+                write_file(&path, &text, false).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+                std::thread::sleep(Duration::from_millis(200));
             }
         }
         Err("T3 Code is changing its settings right now. Please try again.".into())
@@ -347,8 +384,17 @@ fn has_project(answer: &str, id: &str) -> bool {
     answer.list("projects").is_some_and(|list| list.iter().any(is_it))
 }
 
-fn has_tabs(answer: &str) -> bool {
-    Json::parse(answer).is_ok_and(|a| a.list("sessions").is_some_and(|s| !s.is_empty()))
+/// Whether there is a tab to keep, and those that show the page at an earlier address.
+fn tabs_in(answer: &str, url: &str) -> (bool, Vec<String>) {
+    let port = |url: &str| url.strip_prefix("http://127.0.0.1:").and_then(|rest| rest.split('/').next()?.parse::<u16>().ok());
+    let answer = Json::parse(answer).unwrap_or(Json::Null);
+    let all = answer.list("sessions").unwrap_or_default();
+    let is_old = |tab: &&Json| {
+        let shown = tab.get("navStatus").and_then(|s| port(&s.text("url")?));
+        shown.is_some_and(|shown| Some(shown) != port(url) && PORTS.contains(&shown))
+    };
+    let old: Vec<String> = all.iter().filter(is_old).filter_map(|tab| tab.text("tabId").map(Cow::into_owned)).collect();
+    (all.len() > old.len(), old)
 }
 
 /// Adds our action, or only gives it the right address: the person may have changed its name, icon and place in the list.
@@ -598,6 +644,22 @@ mod tests {
     }
 
     #[test]
+    fn a_change_that_t3_code_writes_over_is_made_again() {
+        let (_temp, place) = rig(Some("{}"));
+        let path = place.t3_home.join("userdata/settings.json");
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !settings(&place).contains(ACTION) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                write_file(&path, r#"{"theirs":1}"#, false).unwrap();
+            });
+            place.change_settings(|settings| put_action(settings, URL)).unwrap();
+        });
+        assert!(settings(&place).contains(ACTION) && settings(&place).contains("theirs"));
+    }
+
+    #[test]
     fn only_addresses_of_this_computer() {
         assert!(check(URL).is_ok());
         for bad in ["", "http://127.0.0.1:/", "http://127.0.0.1.evil.com:1/", "https://127.0.0.1:1/", "http://127.0.0.1:1/ x", "http://127.0.0.1:1/\"", "file:///x"] {
@@ -616,6 +678,63 @@ mod tests {
         let projects = r#"{"projects":[{"id":"a","deletedAt":null},{"id":"b","deletedAt":"2026"}]}"#;
         assert_eq!([true, false, false], ["a", "b", "c"].map(|id| has_project(projects, id)));
         assert!(has_messages(r#"{"projection":{"messages":[{}],"runs":[]}}"#));
+    }
+
+    #[test]
+    fn only_tabs_at_an_earlier_address_are_replaced() {
+        let tab = |id: &str, url: &str| format!(r#"{{"tabId":"{id}","navStatus":{{"_tag":"Success","url":"{url}","title":""}}}}"#);
+        let tabs = |list: &[String]| tabs_in(&format!(r#"{{"sessions":[{}]}}"#, list.join(",")), URL);
+        assert_eq!((false, vec![]), tabs(&[]));
+        assert_eq!((true, vec![]), tabs(&[tab("a", "http://127.0.0.1:48291/")]));
+        assert_eq!((false, vec!["a".to_owned()]), tabs(&[tab("a", "http://127.0.0.1:48292/?k=x")]));
+        let others = [tab("a", "http://127.0.0.1:3000/"), tab("b", "http://127.0.0.1:48300/"), tab("c", "https://example.com/"), r#"{"tabId":"d","navStatus":{"_tag":"Idle"}}"#.into()];
+        assert_eq!((true, vec!["b".to_owned()]), tabs(&others));
+        assert_eq!((false, vec![]), tabs_in("nonsense", URL));
+    }
+
+    /// A server that says who it is, and that there is no desktop app.
+    fn answer_as_t3(listener: &std::net::TcpListener, times: usize) {
+        use std::io::{Read, Write};
+        for mut stream in listener.incoming().take(times).flatten() {
+            let mut request = [0; 2048];
+            let count = stream.read(&mut request).unwrap();
+            let is_first = request[..count].starts_with(b"GET /.well-known");
+            let body = if is_first { r#"{"environmentId":"e","orchestrationProtocolVersion":2}"# } else { r#"{"auth":{"bootstrapMethods":[]}}"# };
+            write!(stream, "HTTP/1.0 200 OK\r\n\r\n{body}").unwrap();
+        }
+    }
+
+    #[test]
+    fn t3_code_may_need_a_moment_after_its_start() {
+        let (_temp, place) = rig(None);
+        place.place(URL).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        std::fs::write(place.t3_home.join("userdata/environment-id"), "e").unwrap();
+        std::fs::write(place.t3_home.join("userdata/server-runtime.json"), format!(r#"{{"port":{port}}}"#)).unwrap();
+        let mut keeper = Keeper::default();
+        keeper.tend_at(&place, URL).unwrap();
+        assert_eq!(None, keeper.seen, "it does not listen yet, so it is asked again");
+        // Nor while an installation does this.
+        let turn = lock_file(&place.state_dir.join("install.lock")).unwrap().unwrap();
+        keeper.failures = 0;
+        keeper.tend_at(&place, URL).unwrap();
+        assert_eq!(0, keeper.failures);
+        drop(turn);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(move || answer_as_t3(&listener, 2));
+            keeper.tend_at(&place, URL).unwrap();
+        });
+        for _ in 0..MAX_SILENCE {
+            assert_eq!(None, keeper.seen);
+            keeper.tend_at(&place, URL).unwrap();
+            if keeper.seen.is_some() {
+                break;
+            }
+        }
+        assert!(keeper.seen.is_some(), "but not for ever");
     }
 
     /// Against a real T3 Code: plugin/t3/README.md says how.

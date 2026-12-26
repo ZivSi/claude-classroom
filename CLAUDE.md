@@ -34,7 +34,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Goofs (`goofs.rs`) are the user's wish for film-like little helpers, as characters of our own. Pips are our own characters too
   (drop-shaped, with a sprout and a scarf). They replaced a theme that came too close to film characters: never draw those.
   One clear Pip per seat and a tiny one on the table: a heap of them on one chair looked weird to the user.
-- An L-shaped sofa with some beanbags stands away from the tables: never one long sofa. Finished tasks lie there. When a
+- An L-shaped sofa with some beanbags stands away from the tables: never one long sofa. It looks like one piece: the backs join in the corner. Finished tasks lie there. When a
   person dismisses a finished session (× on its label, or its card), its character stands up, walks slowly to a free place and jumps
   on it. Never before, also not when the session is closed or lost (`Session::waits_to_be_seen`).
 - A session has the same character for ever, also after a restart: its look is a hash of the session id and of nothing else
@@ -81,8 +81,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   the whole command, and never make this the default.
 - A timeline shows one bar per session. Not chosen: branch stacks, replaying the day, sounds, search.
 - Computers find the app by host name, never only by address: the address can change.
-- In T3 Code, the Classroom entry stands out boldly: solid hot pink (#FF2E93) with a robot, set apart from the others by a line, in the same
-  colour in light and dark and never one of T3 Code's own. Its text is #1F0010, because white is too faint on it (`plugin_t3.css`).
+- In T3 Code, the Classroom entry is a soft, subtle pink with a robot, set apart from the others by a thin line. The bold hot pink that it had
+  before was too much for the user. Its text keeps T3 Code's own colours (`plugin_t3.css`).
 - Do not touch the user's Claude Code status line.
 - First version: details on click, and Windows notifications. Not chosen: widget mode.
 
