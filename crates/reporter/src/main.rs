@@ -13,12 +13,17 @@ mod local_files;
 #[cfg(any(target_env = "musl", test))]
 #[cfg_attr(not(target_env = "musl"), allow(dead_code))]
 mod local_name;
+// The plugin's commands will call it.
+#[allow(dead_code)]
+mod plugin_t3;
 mod process;
 mod reporter_config;
 mod restart;
 #[cfg(test)]
 mod scenarios;
 mod sqlite;
+#[allow(dead_code)]
+mod t3_api;
 mod t3_threads;
 #[cfg(test)]
 mod testing;
