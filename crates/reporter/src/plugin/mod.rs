@@ -171,7 +171,7 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     let file = process::program_in(state_dir);
     let had_program = file.exists();
     let mut settings = before.clone().unwrap_or_else(|| Settings::new(DEFAULT_PORT));
-    settings.own_program = if is_new { !had_program } else { settings.own_program };
+    settings.own_program = if is_new { !had_program || unfinished(state_dir).exists() } else { settings.own_program };
     settings.port = free_port(settings.port, before.is_some() && is_running(state_dir))?;
 
     let set_up = || -> Res<()> {
@@ -205,6 +205,7 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
         }
     }
     settings.save(state_dir).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(unfinished(state_dir));
     let set = if autostart { autostart::set(state_dir) } else { autostart::remove(state_dir) };
     if let Err(e) = set {
         eprint_line(&format!("The plugin could not be set to start with the computer: {e}"));
