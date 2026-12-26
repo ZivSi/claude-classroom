@@ -3,7 +3,10 @@
 #[cfg(windows)]
 #[path = "system_windows.rs"]
 mod platform;
-#[cfg(not(windows))]
+#[cfg(target_family = "wasm")]
+#[path = "system_browser.rs"]
+mod platform;
+#[cfg(not(any(windows, target_family = "wasm")))]
 #[path = "system_other.rs"]
 mod platform;
 

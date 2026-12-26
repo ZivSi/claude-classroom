@@ -328,7 +328,7 @@ fn mask(masks: &mut Masks, key: MaskKey) -> Option<Arc<Mask>> {
                 (*red, *green, *blue) = (share(i * 3), share(i * 3 + 1), share(i * 3 + 2));
             }
         }
-        let start = mix(SEED, (w << 32 | h) as u64);
+        let start = mix(SEED, (w as u64) << 32 | h as u64);
         let number = pixels.chunks(2).fold(start, |n, part| mix(n, part.as_flattened().iter().fold(0, |v, b| v << 8 | *b as u64)));
         Arc::new(Mask { w: w as u16, h: h as u16, left: left as i16, top: top as i16, pixels, number })
     });

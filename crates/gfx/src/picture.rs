@@ -1,11 +1,10 @@
 //! Flat shapes that are drawn again and again.
 
 use crate::raster::P;
-use crate::{paint, path, Brush, Canvas, Geometry, Matrix, Pen, Point, Rect};
+use crate::{paint, path, Brush, Canvas, Geometry, Instant, Matrix, Pen, Point, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Instant;
 
 /// In pixels. Larger ones are rare and have few shapes for their size.
 const MAX_AREA: f64 = 1_000_000.0;

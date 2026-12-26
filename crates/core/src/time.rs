@@ -60,7 +60,32 @@ impl Clock for FakeClock {
     }
 }
 
+/// The page of the plugin asks the browser. See `plugin/page/room.js`.
+#[cfg(target_family = "wasm")]
+mod browser {
+    #[link(wasm_import_module = "page")]
+    unsafe extern "C" {
+        /// Milliseconds since 1970 UTC.
+        pub safe fn now() -> f64;
+        /// How far the local time is ahead of UTC at that moment, in milliseconds.
+        pub safe fn local_offset(at: f64) -> f64;
+    }
+}
+
 /// The time of this computer's clock.
+#[cfg(target_family = "wasm")]
+pub fn now() -> Time {
+    (browser::now() as Time).clamp(MIN, MAX)
+}
+
+/// How far this computer's local time is ahead of UTC at that moment.
+#[cfg(target_family = "wasm")]
+pub fn local_offset(at: Time) -> i64 {
+    (browser::local_offset(at as f64) as i64).clamp(-DAY, DAY)
+}
+
+/// The time of this computer's clock.
+#[cfg(not(target_family = "wasm"))]
 pub fn now() -> Time {
     use std::time::{SystemTime, UNIX_EPOCH};
     let ms = match SystemTime::now().duration_since(UNIX_EPOCH) {
