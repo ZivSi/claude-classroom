@@ -77,12 +77,11 @@ fn only_the_secret_opens_the_page() {
     let (secret, port) = (&rig.settings.secret, rig.port);
     let page = rig.raw(format!("GET /?k={secret} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes());
     assert!(page.starts_with("HTTP/1.1 200 ") && page.contains(&format!("Set-Cookie: classroom={secret}; Path=/; HttpOnly; SameSite=Strict\r\n")), "{page}");
-    assert!(page.contains(&format!("Content-Security-Policy: {}\r\n", page::POLICY)) && page.contains("Referrer-Policy: same-origin\r\n"));
+    assert!(page.contains(&format!("Content-Security-Policy: {}\r\n", page::POLICY)) && page.contains("Referrer-Policy: no-referrer\r\n"));
     let good = [
         format!("Cookie: a=b; classroom={secret}\r\n"),
         format!("Cookie: a=b\r\nCookie: classroom={secret}\r\n"),
         rig.key(),
-        format!("Referer: http://127.0.0.1:{port}/?k={secret}\r\n"),
         format!("Origin: http://localhost:{port}\r\n{}", rig.key()),
     ];
     for more in &good {
@@ -90,7 +89,7 @@ fn only_the_secret_opens_the_page() {
     }
     assert!(!rig.raw(format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}\r\n", rig.key()).as_bytes()).contains("Set-Cookie"));
     let wrong = "0".repeat(64);
-    for (target, more) in [("/", String::new()), ("/?k=", String::new()), ("/x", String::new()), ("/events", format!("Cookie: classroom={wrong}\r\n"))] {
+    for (target, more) in [("/", String::new()), ("/?k=", String::new()), ("/x", String::new()), ("/", format!("Referer: http://127.0.0.1:{port}/?k={secret}\r\n")), ("/events", format!("Cookie: classroom={wrong}\r\n"))] {
         assert_eq!(401, rig.get(target, &more), "{target} {more}");
     }
     assert_eq!(401, rig.get(&format!("/?k={wrong}"), ""));

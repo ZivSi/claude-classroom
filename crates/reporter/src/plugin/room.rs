@@ -3,7 +3,7 @@
 use super::settings::folder;
 use crate::files::write_file;
 use classroom_core::room_state::{RoomAct, RoomState};
-use classroom_core::{text, SessionReport, SessionStore, SystemClock};
+use classroom_core::{links, text, SessionReport, SessionStore, SystemClock};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -55,6 +55,8 @@ pub struct Room {
     unsaved: AtomicBool,
     /// A hash of what the file holds, and when it was compared last.
     saved: Mutex<(u64, Instant)>,
+    opened: Mutex<Option<Instant>>,
+    open: fn(&str) -> bool,
 }
 
 /// Sessions change by themselves as time passes, for example ghosts leave.
@@ -63,6 +65,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(4);
 const SAVE_EVERY: Duration = Duration::from_secs(60);
 const MAX_VIEWERS: usize = 16;
 const MAX_THEME: usize = 40;
+/// Whatever the page does, it cannot open one window after the other.
+const OPEN_EVERY: Duration = Duration::from_secs(1);
 
 impl Room {
     pub fn load(state_dir: &Path) -> Room {
@@ -82,7 +86,7 @@ impl Room {
             ring.rung.notify_all();
         }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
-        Room { store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), unsaved: AtomicBool::new(false), saved: Mutex::new((0, Instant::now())) }
+        Room { store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), unsaved: AtomicBool::new(false), saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), open: links::open_link }
     }
 
     pub fn is_clock_acceptable(&self, report: &SessionReport) -> bool {
@@ -98,6 +102,7 @@ impl Room {
 
     pub fn act(&self, act: RoomAct) {
         match act {
+            RoomAct::Open { key } => return self.open(&key),
             RoomAct::Dismiss { key } => self.store.dismiss(&key),
             RoomAct::Remove { key } => self.store.remove(&key),
             RoomAct::Rename { key, name } if text::len(&key) <= 80 => self.store.rename(&key, &name),
@@ -114,6 +119,18 @@ impl Room {
         // What a person did is never done again by itself.
         self.unsaved.store(true, Ordering::Relaxed);
         let _ = self.save(false); // Tried again soon.
+    }
+
+    /// Only the link that we make for a session that we know. Nothing of the request gets into it.
+    fn open(&self, key: &str) {
+        let look = self.store.look();
+        let session = [&look.tables, &look.sofa, &look.helpers].into_iter().flatten().find(|s| s.key() == key);
+        let Some(link) = session.and_then(|s| s.t3_link()) else { return };
+        let mut opened = lock(&self.opened);
+        if opened.is_none_or(|at| at.elapsed() >= OPEN_EVERY) {
+            *opened = Some(Instant::now());
+            (self.open)(&link);
+        }
     }
 
     /// Writes the sessions to the disk if there is news. `all`: also if it is only that somebody is still there.
@@ -169,6 +186,13 @@ impl Room {
 
     pub fn is_stopping(&self) -> bool {
         lock(&self.bell.state).stopping
+    }
+
+    /// Waits that long, or until the helper ends. Returns whether it goes on.
+    pub fn sleep(&self, time: Duration) -> bool {
+        let state = lock(&self.bell.state);
+        let (state, _) = self.bell.rung.wait_timeout_while(state, time, |s| !s.stopping).unwrap_or_else(PoisonError::into_inner);
+        !state.stopping
     }
 
     pub fn viewers(&self) -> usize {
@@ -264,6 +288,22 @@ mod tests {
         std::fs::write(folder(&dir).join("sessions.json"), "{ half").unwrap();
         assert!(state(&Room::load(&dir)).sofa.is_empty());
         assert!(folder(&dir).join("sessions.json.damaged").exists());
+    }
+
+    #[test]
+    fn opens_only_threads_of_known_sessions_and_not_all_the_time() {
+        static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let temp = TempDir::new();
+        let room = Room { open: |link| { lock(&OPENED).push(link.into()); true }, ..Room::load(Path::new(&temp.path(""))) };
+        room.apply(&report("plain", SessionStatus::Working));
+        room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("a/../b".into()), ..report("t3", SessionStatus::Working) });
+        for key in ["plain", "other", "", "t3code://threads/env/x", "https://evil.example", "t3", "t3"] {
+            room.act(RoomAct::Open { key: key.into() });
+        }
+        assert_eq!(vec!["t3code://threads/env/a%2F%2E%2E%2Fb"], *lock(&OPENED));
+        *lock(&room.opened) = Instant::now().checked_sub(OPEN_EVERY);
+        room.act(RoomAct::Open { key: "t3".into() });
+        assert_eq!(2, lock(&OPENED).len());
     }
 
     #[test]

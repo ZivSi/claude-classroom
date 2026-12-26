@@ -51,6 +51,9 @@ impl Settings {
 
     pub fn save(&self, state_dir: &Path) -> io::Result<()> {
         std::fs::create_dir_all(folder(state_dir))?;
+        // Whoever knows the secret sees every session. On Windows, the person's own folder is closed to others already.
+        #[cfg(unix)]
+        std::fs::set_permissions(folder(state_dir), std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         write_file(&Self::path(state_dir), &serde_json::to_string_pretty(self)?, true)
     }
 

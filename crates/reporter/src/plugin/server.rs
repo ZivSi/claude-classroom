@@ -126,7 +126,6 @@ struct Request {
     query: String,
     host: String,
     origin: Option<String>,
-    referer: String,
     cookie: String,
     header_key: String,
     length: usize,
@@ -213,15 +212,10 @@ impl Shared {
         }
     }
 
-    /// The secret comes in the address, the cookie or a header. Within a frame of another program, browsers keep no cookies: there the page
-    /// uses `?k=` or the header, and its scripts are known by the address of the page that asks for them.
+    /// The secret comes in the cookie, a header or the address. The address is enough to look, but not to do something.
     fn knows_secret(&self, request: &Request, is_get: bool) -> bool {
         let in_cookie = request.cookie.split(';').filter_map(|c| c.trim().split_once('=')).any(|(name, value)| name == COOKIE && same(value, &self.secret));
-        let in_address = || {
-            let referer = request.referer.split_once('?').map_or("", |r| r.1);
-            same(&from_query(&request.query), &self.secret) || same(&from_query(referer), &self.secret)
-        };
-        in_cookie || same(&request.header_key, &self.secret) || (is_get && in_address())
+        in_cookie || same(&request.header_key, &self.secret) || (is_get && same(&from_query(&request.query), &self.secret))
     }
 
     fn receive(&self, body: &[u8]) -> Result<(), Status> {
@@ -337,7 +331,7 @@ fn parse_head(head: &[u8], body: Vec<u8>) -> Result<Request, Status> {
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let (mut host, mut origin, mut length) = (None, None, None);
-    let (mut referer, mut cookie, mut header_key) = (String::new(), String::new(), String::new());
+    let (mut cookie, mut header_key) = (String::new(), String::new());
     for line in lines {
         let (name, value) = line.split_once(':').ok_or(400_u16)?;
         if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.!#$%&'*+^`|~".contains(&b)) || value.contains(['\r', '\n', '\0']) {
@@ -354,10 +348,6 @@ fn parse_head(head: &[u8], body: Vec<u8>) -> Result<Request, Status> {
                 length.replace(number.ok_or(400_u16)?).is_none()
             }
             "transfer-encoding" => return Err(411),
-            "referer" => {
-                referer = value.into();
-                true
-            }
             "cookie" => {
                 cookie = cookie + value + ";";
                 true
@@ -378,7 +368,6 @@ fn parse_head(head: &[u8], body: Vec<u8>) -> Result<Request, Status> {
         query: query.into(),
         host: host.ok_or(400_u16)?,
         origin,
-        referer,
         cookie,
         header_key,
         length: length.unwrap_or(0),
@@ -436,7 +425,7 @@ fn head(status: Status, more: &str, length: Option<usize>) -> String {
     let length = length.map_or(String::new(), |l| format!("Content-Length: {l}\r\n"));
     // The address has the secret in it, so it is told to nobody but us, and nothing is kept.
     format!(
-        "HTTP/1.1 {status} {reason}\r\n{more}{length}Connection: close\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\n\
+        "HTTP/1.1 {status} {reason}\r\n{more}{length}Connection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
         X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n\r\n"
     )
 }

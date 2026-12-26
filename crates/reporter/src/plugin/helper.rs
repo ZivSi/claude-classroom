@@ -6,9 +6,11 @@ use super::server::Server;
 use super::settings::{folder, Settings};
 use super::{autostart, lock_of};
 use crate::files::lock_file;
+use crate::plugin_t3::Keeper;
 use crate::process;
 use crate::reporter_config::ReporterConfig;
 use crate::restart::Restarts;
+use crate::t3_api;
 use crate::t3_threads::Threads;
 use crate::watcher::{version_of, Reply, Watcher, BEAT_EVERY, LOOK_EVERY};
 use crate::{log, Program, Res, Undelivered};
@@ -21,6 +23,9 @@ use std::time::{Duration, Instant};
 
 /// So long after the last session and the last open page.
 const REST_AFTER: Duration = Duration::from_secs(600);
+/// T3 Code forgets the page's tab at each start. When it does not run, there is less hurry to see that.
+const TEND: Duration = Duration::from_secs(2);
+const TEND_WITHOUT_T3: Duration = Duration::from_secs(5);
 /// Somebody who rests still sees that the program was updated or removed.
 const LOOK_WHILE_RESTING: Duration = Duration::from_secs(60);
 /// A hook that looks whether we run holds the lock for a moment.
@@ -70,6 +75,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         }
     };
     let mut server = None;
+    let mut keeper = false;
     let mut last_beat = 0;
     let mut busy_at = Instant::now();
     let mut is_first = true;
@@ -81,6 +87,10 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
                 Ok(started) => server = Some(started),
                 Err(e) => log_once(format!("plugin: port {} cannot be used: {e}. Close the other program, or run \"claude-reporter plugin install\" again.", settings.port)),
             }
+        }
+        // The page has to answer before T3 Code shows it.
+        if server.is_some() && !keeper {
+            keeper = keep_in_t3(program, &room, settings.url());
         }
         // Also at once after the computer has slept, or after the clock was corrected.
         let beat = time::now().abs_diff(last_beat) >= BEAT_EVERY.unsigned_abs();
@@ -132,6 +142,27 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         watcher.hand_over(&file).map_err(|e| e.to_string())?;
     }
     Ok(true)
+}
+
+/// On its own thread, because T3 Code can take its time. False if there is none; then it is tried again.
+fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
+    let (state_dir, room) = (program.state_dir.clone(), room.clone());
+    let work = move || {
+        let (mut keeper, mut last_problem) = (Keeper::default(), String::new());
+        loop {
+            if let Err(problem) = keeper.tend(&url) {
+                if problem != last_problem {
+                    log(&state_dir, &format!("plugin: {problem}"));
+                    last_problem = problem;
+                }
+            }
+            let runs = t3_api::home().is_some_and(|home| t3_api::last_start(&home).is_some());
+            if !room.sleep(if runs { TEND } else { TEND_WITHOUT_T3 }) {
+                return;
+            }
+        }
+    };
+    std::thread::Builder::new().stack_size(512 * 1024).spawn(work).is_ok()
 }
 
 fn hidden(session_id: String) -> SessionReport {

@@ -3,6 +3,8 @@
 pub mod envelope;
 mod hidden;
 mod json;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod links;
 mod listeners;
 pub mod mission;
 mod permission;

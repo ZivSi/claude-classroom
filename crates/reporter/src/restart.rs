@@ -256,14 +256,14 @@ fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
 }
 
 /// The first of these that exists: in the usual places, then where the system looks.
-fn find(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
+pub fn find(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
     let path = std::env::var_os("PATH").unwrap_or_default();
     places.iter().cloned().chain(std::env::split_paths(&path)).filter(|p| p.is_absolute()).flat_map(|p| names.iter().map(move |end| p.join(format!("{name}{end}")))).find(|p| p.is_file())
 }
 
 /// Without a window, and without what the session left behind that started this process: it would look like a part of that one.
-fn quiet(program: &Path) -> Command {
+pub fn quiet(program: &Path) -> Command {
     let mut command = Command::new(program);
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy().to_uppercase();

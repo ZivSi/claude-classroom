@@ -4,7 +4,7 @@ pub mod app_settings;
 pub mod connect;
 pub mod demo_data;
 pub mod hub_server;
-pub mod links;
+pub use classroom_core::links;
 pub mod local_doc;
 pub mod net;
 pub mod notifier;

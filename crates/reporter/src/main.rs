@@ -14,12 +14,14 @@ mod local_files;
 #[cfg_attr(not(target_env = "musl"), allow(dead_code))]
 mod local_name;
 mod plugin;
+mod plugin_t3;
 mod process;
 mod reporter_config;
 mod restart;
 #[cfg(test)]
 mod scenarios;
 mod sqlite;
+mod t3_api;
 mod t3_threads;
 #[cfg(test)]
 mod testing;

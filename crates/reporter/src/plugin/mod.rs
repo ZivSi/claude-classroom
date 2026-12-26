@@ -4,7 +4,6 @@
 mod autostart;
 mod helper;
 mod page;
-mod placement;
 mod room;
 mod server;
 mod settings;
@@ -13,7 +12,9 @@ mod tests;
 
 use crate::files::{copy_to_stable_place, lock_file, paths_equal};
 use crate::reporter_config::ReporterConfig;
+use crate::plugin_t3;
 use crate::restart::Restarts;
+use crate::t3_api;
 use crate::{eprint_line, hook_installer, local_files, log, print_line, process, Program, Res};
 use classroom_core::{time, SessionReport};
 use settings::{folder, Settings, DEFAULT_PORT};
@@ -216,9 +217,10 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
         eprint_line("Claude Classroom is installed, but it does not answer yet. ~/.claude-classroom/reporter.log says why. The page:");
     }
     print_line(&settings.url());
-    match placement::in_t3_code(state_dir, &local_files::t3_home(), Some(&settings.url())) {
-        Ok(lines) => lines.iter().for_each(|line| print_line(line)),
-        Err(problem) => eprint_line(&format!("The page could not be put into T3 Code: {problem}")),
+    // The page works without it too, in any browser.
+    match plugin_t3::place(&settings.url()) {
+        Ok(next) => print_line(&next),
+        Err(problem) => eprint_line(&format!("The page is not in T3 Code yet: {problem} Then run this again.")),
     }
     print_line("Claude Code sessions that are already open appear after their next prompt, or when they are started again.");
     Ok(i32::from(!runs))
@@ -333,9 +335,6 @@ fn disconnect(dir: &str) -> Res<bool> {
 fn uninstall(program: &Program, dir: &str) -> Res<i32> {
     let state_dir = &program.state_dir;
     let settings = Settings::load(state_dir);
-    if let Err(problem) = placement::in_t3_code(state_dir, &local_files::t3_home(), None) {
-        eprint_line(&format!("The page could not be taken out of T3 Code: {problem}"));
-    }
     if let Err(e) = autostart::remove(state_dir) {
         eprint_line(&format!("The start with the computer could not be removed: {e}"));
     }
@@ -365,10 +364,6 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
         eprint_line("Repair that, then run this again.");
         return Ok(1);
     }
-    if !any {
-        print_line("The plugin was not installed here.");
-        return Ok(0);
-    }
     // It ends when its settings are gone. To hear that at once, it has to be told with their key.
     Settings::remove(state_dir).map_err(|e| e.to_string())?;
     if let Some(settings) = &settings {
@@ -378,12 +373,34 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
     while is_running(state_dir) && start.elapsed() < Duration::from_secs(8) {
         sleep(Duration::from_millis(100));
     }
+    // Only now, because the helper would put it back.
+    let own_program = settings.is_some_and(|s| s.own_program) || unfinished(state_dir).exists();
+    if t3_api::home().is_some() && (any || own_program || plugin_t3::is_placed(state_dir)) {
+        match plugin_t3::unplace() {
+            Ok(done) => print_line(&done),
+            Err(problem) => {
+                eprint_line(&problem);
+                let _ = std::fs::remove_dir_all(folder(state_dir));
+                // The program stays, so that this can be done again, and what it needs to know as well.
+                if own_program {
+                    let _ = std::fs::create_dir_all(folder(state_dir)).and_then(|()| std::fs::write(unfinished(state_dir), ""));
+                }
+                print_line("Everything else of Claude Classroom is removed.");
+                return Ok(1);
+            }
+        }
+    }
     let _ = std::fs::remove_dir_all(folder(state_dir)); // Nothing in it does anything any more.
-    if settings.is_some_and(|s| s.own_program) {
+    if own_program {
         remove_all(state_dir);
     }
-    print_line("Claude Classroom is removed.");
+    print_line(if any || own_program { "Claude Classroom is removed." } else { "The plugin was not installed here." });
     Ok(0)
+}
+
+/// Marks a removal that has to be done again while T3 Code is open, by an installation that brought the program.
+fn unfinished(state_dir: &Path) -> PathBuf {
+    folder(state_dir).join("unfinished")
 }
 
 /// The program, and what its hooks noted about the sessions. Only if no app was ever connected here.
