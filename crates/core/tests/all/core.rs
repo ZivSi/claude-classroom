@@ -629,6 +629,18 @@ fn no_more_rest_than_there_are_places() {
 }
 
 #[test]
+fn a_cleared_sofa_is_empty_although_more_were_sent_there() {
+    let t = test();
+    for i in 0..MAX_RESTING + 4 {
+        t.store.apply(&SessionReport { session_id: format!("r{i:02}"), ..t.report(Some(SessionStatus::Finished), i as i64) });
+        t.store.dismiss(&format!("r{i:02}"));
+    }
+    assert_eq!(MAX_RESTING, t.store.look().sofa.len());
+    t.store.clear_sofa();
+    assert!(t.store.look().sofa.is_empty());
+}
+
+#[test]
 fn a_session_that_an_error_stopped_waits_until_it_goes_on() {
     let t = test();
     t.store.apply(&t.by(Some(Working), ""));

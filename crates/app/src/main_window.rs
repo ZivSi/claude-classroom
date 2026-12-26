@@ -11,7 +11,7 @@ use crate::services::{connect, demo_data, links, lock, net};
 use crate::ui::cards::{Cards, Done, Layer};
 use crate::ui::field;
 use crate::ui::node::*;
-use crate::ui::window::{open_folder, App, Area, Cursor, Event, Key, MouseButton, Waker, Window};
+use crate::ui::window::{open_folder, App, Area, Cursor, Event, HeldButton, Key, MouseButton, Waker, Window};
 use classroom_core::time::{local, now};
 use classroom_core::{AskDesk, Progress, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
 use classroom_gfx::{Brush, Color, Point, Rect, Size, Surface, Weight};
@@ -140,6 +140,7 @@ pub struct MainWindow {
 
     /// The mouse was pressed on the room, which gets all of its moves until it is let go.
     holds_room: bool,
+    held: HeldButton,
     in_room: bool,
     minimized: bool,
     covered: bool,
@@ -205,7 +206,7 @@ impl MainWindow {
             store, desk, prompts, timeline, settings, demo, busy, news, waker, scene, surface: Surface::new(), cards: Cards::new(), size: Size::new(1280.0, 800.0), machine: net::machine_name(),
             header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())),
             selected: None, shown: None, naming: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
-            late: None, holds_room: false, in_room: false, minimized: false, covered: false, dirty: true, drawn: None, second_at: start,
+            late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, dirty: true, drawn: None, second_at: start,
             refresh_at: None, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
             saver: Saver::new(), save_at: start + Duration::from_secs(3), wake_at: start + Duration::from_secs(60), closed: false,
         };
@@ -306,7 +307,13 @@ impl MainWindow {
         if self.lists_finished {
             self.show_finished();
         } else {
-            let session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();
+            let mut session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();
+            // An agent that is done merges into its session, and its card leaves with it. A file that somebody reads stays.
+            if let (Some(id), Some(s), None) = (&self.agent, &session, &self.doc) {
+                if !s.crew(now).any(|a| a.id == *id) {
+                    (self.agent, self.selected, self.scene.selected_key, session) = (None, None, None, None);
+                }
+            }
             self.show_details(session);
         }
     }
@@ -422,9 +429,7 @@ impl MainWindow {
                 self.select(None, None);
             }
             Act::ClearSofa => {
-                for s in std::mem::take(&mut self.resting) {
-                    self.store.remove(s.key());
-                }
+                self.store.clear_sofa();
                 self.select(None, None);
             }
             Act::Hours(hours) => {
@@ -638,7 +643,7 @@ impl MainWindow {
 
 impl App for MainWindow {
     fn event(&mut self, window: &mut Window, event: Event) {
-        if self.closed {
+        if self.closed || !self.held.allows(&event) {
             return;
         }
         match event {
