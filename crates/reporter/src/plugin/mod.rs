@@ -35,6 +35,10 @@ claude-reporter plugin: Claude Classroom inside of T3 Code, for the sessions on 
   plugin status            Say what is installed and whether it runs
   plugin uninstall         Undo the installation";
 
+/// What `plugin install` ends with when everything is installed, but the helper does not answer yet, or T3 Code did not take the page.
+const NOT_RUNNING_YET: i32 = 2;
+const NOT_IN_T3: i32 = 3;
+
 /// Held by the helper that runs.
 fn lock_of(state_dir: &Path) -> PathBuf {
     folder(state_dir).join("helper.lock")
@@ -220,12 +224,18 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     }
     print_line(&settings.url());
     // The page works without it too, in any browser.
-    match plugin_t3::place(&settings.url()) {
-        Ok(next) => print_line(&next),
+    let placed = plugin_t3::place(&settings.url());
+    match &placed {
+        Ok(next) => print_line(next),
         Err(problem) => eprint_line(&format!("The page is not in T3 Code yet: {problem} Then run this again.")),
     }
     print_line("Claude Code sessions that are already open appear after their next prompt, or when they are started again.");
-    Ok(i32::from(!runs))
+    // The Windows installer tells these apart. An error has the code 1.
+    Ok(match placed {
+        Err(_) => NOT_IN_T3,
+        Ok(_) if !runs => NOT_RUNNING_YET,
+        Ok(_) => 0,
+    })
 }
 
 fn add_folder(settings: &mut Settings, dir: &str) {

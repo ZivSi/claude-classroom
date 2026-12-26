@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Only what this script makes: other files in dist/ stay.
-rm -rf dist/windows dist/reporter-linux-x64 dist/reporter-osx-arm64 dist/ClaudeClassroom-Setup.exe dist/LICENSES.txt
+rm -rf dist/windows dist/reporter-linux-x64 dist/reporter-osx-arm64 dist/ClaudeClassroom-Setup.exe dist/ClaudeClassroom-for-T3Code-Setup.exe dist/LICENSES.txt
 mkdir -p dist/windows
 version=$(sed -n '/workspace.package/,/^$/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 target=${CARGO_TARGET_DIR:-target}
@@ -20,6 +20,8 @@ cp "$target/$win/release/ClaudeClassroom.exe" "$target/$win/release/claude-repor
 python3 scripts/licenses.py > dist/LICENSES.txt
 makensis -V2 -DVERSION="$version" -DFILES="$PWD/dist/windows" -DOUT="$PWD/dist/ClaudeClassroom-Setup.exe" \
   -DICON="$PWD/installer/app.ico" -DSIDE="$PWD/installer/side.bmp" -DLICENSES="$PWD/dist/LICENSES.txt" installer/classroom.nsi
+makensis -V2 -DVERSION="$version" -DFILES="$PWD/dist/windows" -DOUT="$PWD/dist/ClaudeClassroom-for-T3Code-Setup.exe" \
+  -DICON="$PWD/installer/app.ico" -DSIDE="$PWD/installer/side.bmp" -DLICENSES="$PWD/dist/LICENSES.txt" installer/plugin.nsi
 for rid in ${REPORTERS-linux-x64 osx-arm64}; do
   mkdir -p "dist/reporter-$rid"
   case $rid in
