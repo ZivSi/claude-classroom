@@ -65,6 +65,13 @@ pub fn remove_program(state_dir: &Path) {
     clear(state_dir, |name| matches!(name, "install.lock" | "reporter.log") || name.strip_prefix("offline-").is_some_and(|id| is_hex(id, 8)));
 }
 
+/// Windows keeps the lock of an installation as long as somebody holds it. So this comes after everything else, and only if nothing else is left.
+pub fn remove_last(state_dir: &Path) {
+    if names_in(state_dir) == ["install.lock"] {
+        clear(state_dir, |name| name == "install.lock");
+    }
+}
+
 fn is_hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|b| b.is_ascii_hexdigit())
 }

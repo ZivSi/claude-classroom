@@ -19,6 +19,7 @@ use crate::t3_api;
 use crate::{eprint_line, hook_installer, local_files, log, print_line, process, Program, Res};
 use classroom_core::{time, SessionReport};
 use settings::{folder, Settings, DEFAULT_PORT};
+use std::ops::Range;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -33,11 +34,17 @@ claude-reporter plugin: Claude Classroom inside of T3 Code, for the sessions on 
       --config-dir <dir>   Claude Code config folder, if you use CLAUDE_CONFIG_DIR
   plugin url               Print the address of the page. It has a key in it, so keep it to yourself
   plugin status            Say what is installed and whether it runs
-  plugin uninstall         Undo the installation";
+  plugin uninstall         Undo the installation
+      --leave-t3           Also if T3 Code cannot be asked to take its entry away, for example because it is no longer installed";
 
 /// What `plugin install` ends with when everything is installed, but the helper does not answer yet, or T3 Code did not take the page.
 const NOT_RUNNING_YET: i32 = 2;
 const NOT_IN_T3: i32 = 3;
+/// What `plugin uninstall` ends with when only the entry in T3 Code is left.
+const STILL_IN_T3: i32 = 3;
+
+/// The page is at one of these.
+pub const PORTS: Range<u16> = DEFAULT_PORT..DEFAULT_PORT + 50;
 
 /// Held by the helper that runs.
 fn lock_of(state_dir: &Path) -> PathBuf {
@@ -98,11 +105,12 @@ pub fn keep_program(state_dir: &Path) {
 /// The commands for people. Returns the exit code.
 pub fn run(program: &Program, args: &[String]) -> Res<i32> {
     let mut options = crate::Options::default();
-    let mut autostart = true;
+    let (mut autostart, mut leave_t3) = (true, false);
     let mut rest = args.iter().skip(1);
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--no-autostart" => autostart = false,
+            "--leave-t3" => leave_t3 = true,
             "--config-dir" => options.config_dir = Some(rest.next().filter(|v| !v.starts_with("--")).ok_or("--config-dir needs a value.")?.clone()),
             _ => return Err(format!("Unknown option {arg}.")),
         }
@@ -110,12 +118,23 @@ pub fn run(program: &Program, args: &[String]) -> Res<i32> {
     let dir = options.config_dir()?;
     match args.first().map_or("help", String::as_str) {
         "install" => {
-            let _turn = take_turn(&program.state_dir)?;
-            install(program, &dir, options.config_dir.is_none(), autostart)
+            let is_new = !program.state_dir.exists();
+            let turn = take_turn(&program.state_dir)?;
+            let result = install(program, &dir, options.config_dir.is_none(), autostart);
+            // As if nothing had happened.
+            if result.is_err() && is_new && !Settings::exist(&program.state_dir) {
+                removal::remove_program(&program.state_dir);
+            }
+            drop(turn);
+            removal::remove_last(&program.state_dir);
+            result
         }
         "uninstall" => {
-            let _turn = take_turn(&program.state_dir)?;
-            uninstall(program, &dir)
+            let turn = take_turn(&program.state_dir)?;
+            let result = uninstall(program, &dir, leave_t3);
+            drop(turn);
+            removal::remove_last(&program.state_dir);
+            result
         }
         "url" => {
             let settings = Settings::load(&program.state_dir).ok_or(NOT_INSTALLED)?;
@@ -177,7 +196,8 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     let had_program = file.exists();
     let mut settings = before.clone().unwrap_or_else(|| Settings::new(DEFAULT_PORT));
     settings.own_program = if is_new { !had_program || unfinished(state_dir).exists() } else { settings.own_program };
-    settings.port = free_port(settings.port, before.is_some() && is_running(state_dir))?;
+    // A helper that runs can have lost its port to another program. Then it does not answer.
+    settings.port = free_port(settings.port, || before.is_some() && is_running(state_dir) && (0..3).any(|_| nudge(program)))?;
 
     let set_up = || -> Res<()> {
         let me = process::program().map_err(|e| e.to_string())?;
@@ -245,12 +265,12 @@ fn add_folder(settings: &mut Settings, dir: &str) {
 }
 
 /// The wanted port if it can be used, otherwise one of the next.
-fn free_port(wanted: u16, is_ours: bool) -> Res<u16> {
+fn free_port(wanted: u16, is_ours: impl Fn() -> bool) -> Res<u16> {
     let is_free = |port: u16| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok();
-    if is_ours || is_free(wanted) {
+    if is_free(wanted) || is_ours() {
         return Ok(wanted);
     }
-    (DEFAULT_PORT..DEFAULT_PORT + 50).find(|port| is_free(*port)).ok_or_else(|| "no free port was found for the page.".into())
+    { PORTS }.find(|port| is_free(*port)).ok_or_else(|| "no free port was found for the page.".into())
 }
 
 /// The new helper answers. One that runs already may first have to end, because of its new program or settings.
@@ -344,7 +364,7 @@ fn disconnect(dir: &str) -> Res<bool> {
     Ok(true)
 }
 
-fn uninstall(program: &Program, dir: &str) -> Res<i32> {
+fn uninstall(program: &Program, dir: &str, leave_t3: bool) -> Res<i32> {
     let state_dir = &program.state_dir;
     let settings = Settings::load(state_dir);
     if let Err(e) = autostart::remove(state_dir) {
@@ -392,6 +412,7 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
     if t3_api::home().is_some() && (any || is_brought || plugin_t3::is_placed(state_dir)) {
         match plugin_t3::unplace() {
             Ok(done) => print_line(&done),
+            Err(problem) if leave_t3 => eprint_line(&problem),
             Err(problem) => {
                 eprint_line(&problem);
                 removal::remove_helper_files(state_dir);
@@ -400,10 +421,12 @@ fn uninstall(program: &Program, dir: &str) -> Res<i32> {
                     let _ = std::fs::create_dir_all(folder(state_dir)).and_then(|()| std::fs::write(unfinished(state_dir), ""));
                 }
                 print_line("Everything else of Claude Classroom is removed.");
-                return Ok(1);
+                return Ok(STILL_IN_T3);
             }
         }
     }
+    // Also where T3 Code is gone with all that it knew.
+    plugin_t3::forget(state_dir);
     removal::remove_helper_files(state_dir);
     if own_program {
         removal::remove_program(state_dir);

@@ -140,7 +140,14 @@ pub fn copy_to_stable_place(state_dir: &Path) -> io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     // A hook may be running the old copy: replacing its directory entry works, writing into the file does not.
     let fresh = with_ending(&target, ".new");
-    copy_program(&current, &fresh)?;
+    let result = copy_program(&current, &fresh).and_then(|()| put_in_place(&fresh, &target, folder));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&fresh); // Half a program only takes the space of a disk that is full.
+    }
+    result.map(|()| target)
+}
+
+fn put_in_place(fresh: &Path, target: &Path, folder: &Path) -> io::Result<()> {
     #[cfg(windows)]
     if target.exists() {
         // Windows allows renaming a running program, but not deleting it. Clean up the ones from earlier updates.
@@ -148,10 +155,13 @@ pub fn copy_to_stable_place(state_dir: &Path) -> io::Result<PathBuf> {
             let _ = std::fs::remove_file(old.path()); // It can still be running.
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-        std::fs::rename(&target, with_ending(&target, &format!(".{now}.old")))?;
+        let old = with_ending(target, &format!(".{now}.old"));
+        std::fs::rename(target, &old)?;
+        // A virus scanner can hold the new one for a moment, and the hooks need one of the two.
+        return replace(fresh, target).inspect_err(|_| drop(std::fs::rename(&old, target)));
     }
-    std::fs::rename(&fresh, &target)?;
-    Ok(target)
+    let _ = folder;
+    replace(fresh, target)
 }
 
 #[cfg(all(test, unix))]
