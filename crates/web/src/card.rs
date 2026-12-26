@@ -1,0 +1,199 @@
+//! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
+
+use classroom_core::time::{local, MONTHS, WEEKDAYS};
+use classroom_core::{ReadDoc, Session, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_gfx::Color;
+use classroom_scene::label;
+use serde::Serialize;
+use std::sync::Arc;
+
+/// For a session that an error stopped, outside of T3 Code.
+pub const GO_ON: &str = "Write \"continue\" in its terminal.";
+/// So many files are shown at once.
+const DOCS: usize = 5;
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum Card {
+    Session(Box<Details>),
+    Finished { all: Vec<Task> },
+    Themes(Themes),
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Themes {
+    pub chosen: &'static str,
+    pub all: [&'static str; 6],
+}
+
+/// One session, or one of its agents.
+#[derive(Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Details {
+    key: String,
+    name: String,
+    status: String,
+    color: String,
+    /// The name is being changed.
+    naming: bool,
+    /// It has a name from the person.
+    named: bool,
+    has_link: bool,
+    /// Titles with a text each.
+    rows: Vec<(String, String)>,
+    /// Files that were read: the name, and more about it.
+    docs: Vec<(String, String)>,
+    docs_title: String,
+    /// Whether everything is shown. None: there is nothing more.
+    more: Option<bool>,
+    /// The button that takes it away, and whether it goes to the sofa. Empty: there is none.
+    leave: &'static str,
+    to_sofa: bool,
+    /// For an agent: the name of its session.
+    leader: String,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Task {
+    key: String,
+    name: String,
+    task: String,
+    when: String,
+}
+
+fn hex(c: Color) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
+}
+
+pub fn session(s: &Session, rests: bool, naming: bool, more: bool, now: Time) -> Card {
+    let status = s.status_at(now);
+    let failed = status == SessionStatus::Failed;
+    let (words, color) = label::describe(if rests { SessionStatus::Finished } else { status });
+    let activity = if failed || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
+    let mut card = Details {
+        key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
+        has_link: s.t3_link().is_some(), more: Some(more), ..Details::default()
+    };
+    if failed {
+        card.row("Error", s.failure().unwrap_or_default());
+        if !card.has_link {
+            card.row("To go on", GO_ON);
+        }
+    }
+    card.row("Task", &s.task);
+    card.read(s, &s.docs.iter().collect::<Vec<_>>(), "", if more { usize::MAX } else { DOCS });
+    if more {
+        card.add_more(s, now);
+    }
+    card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
+    card.leave = if card.to_sofa { "Send to sofa" } else if rests { "Remove from sofa" } else { "Remove from table" };
+    Card::Session(Box::new(card))
+}
+
+pub fn agent(s: &Session, agent: &SubAgent) -> Card {
+    let (status, color) = if agent.done { ("Done", "#15803D") } else { ("Working", "#2457D6") };
+    let name = if agent.name.is_empty() { "Agent" } else { &agent.name };
+    let mut card = Details {
+        key: s.key().to_owned(), name: name.to_owned(), status: status.to_owned(), color: color.to_owned(), leader: s.name().to_owned(), has_link: s.t3_link().is_some(), ..Details::default()
+    };
+    card.read(s, &s.docs.iter().filter(|d| d.agent == agent.id).collect::<Vec<_>>(), &agent.id, usize::MAX);
+    Card::Session(Box::new(card))
+}
+
+/// All finished tasks.
+pub fn finished(sofa: &[Arc<Session>]) -> Card {
+    let task = |s: &Arc<Session>| Task { key: s.key().to_owned(), name: s.name().to_owned(), task: s.task.clone(), when: s.completed_at.map(when).unwrap_or_default() };
+    Card::Finished { all: sofa.iter().map(task).collect() }
+}
+
+impl Details {
+    /// One text under a small title, if there is one.
+    fn row(&mut self, title: &str, value: &str) {
+        if !value.is_empty() {
+            self.rows.push((title.to_owned(), value.to_owned()));
+        }
+    }
+
+    /// The Markdown files that someone has read. `agent`: whose card it is, or empty for the session itself.
+    fn read(&mut self, s: &Session, docs: &[&ReadDoc], agent: &str, most: usize) {
+        if docs.is_empty() {
+            return;
+        }
+        self.docs_title = format!("Read {} .md file{}", docs.len(), if docs.len() == 1 { "" } else { "s" });
+        for doc in docs.iter().take(most) {
+            let (folder, name) = split_path(&doc.path);
+            let by = match agent.is_empty() && !doc.agent.is_empty() {
+                true => format!("by {}", if doc.agent_name.is_empty() { "an agent" } else { &doc.agent_name }),
+                false => String::new(),
+            };
+            let day = local(doc.at);
+            let at = format!("{} {} {}", day.day, month(day.month).get(..3).unwrap_or_default(), clock(doc.at));
+            let about: Vec<&str> = [without_own(folder, &s.folder), &by, &at].into_iter().filter(|t| !t.is_empty()).collect();
+            self.docs.push((name.to_owned(), about.join("  ·  ")));
+        }
+        if docs.len() > most {
+            self.docs.push((String::new(), format!("and {} more", docs.len() - most)));
+        }
+    }
+
+    /// What only matters now and then.
+    fn add_more(&mut self, s: &Session, now: Time) {
+        let crew = s.crew_at(now);
+        if !crew.is_empty() {
+            let names: Vec<&str> = crew.iter().map(|a| if a.name.is_empty() { "agent" } else { &a.name }).collect();
+            self.row(&format!("{} agent{}", crew.len(), if crew.len() == 1 { "" } else { "s" }), &names.join("\n"));
+        }
+        self.row("Account", &s.account_name);
+        self.row("Computer", &s.machine);
+        self.row("Folder", &s.folder);
+        self.row("Model", &s.model);
+        if let Some(done) = s.completed_at {
+            self.row("Finished", &when(done));
+        }
+        if s.ended_at.is_none() && s.started_at > 0 {
+            self.row("Open for", &duration(now.saturating_sub(s.started_at)));
+        }
+        if let Some(full) = s.fullness() {
+            self.row("Conversation", &format!("{}% full", (full * 100.0).round()));
+        }
+    }
+}
+
+fn split_path(path: &str) -> (&str, &str) {
+    path.rfind(['/', '\\']).and_then(|at| Some((path.get(..at)?, path.get(at + 1..)?))).unwrap_or(("", path))
+}
+
+/// A folder without the part that is the folder of the session.
+fn without_own<'a>(folder: &'a str, own: &str) -> &'a str {
+    const SLASHES: [char; 2] = ['/', '\\'];
+    match folder.split_at_checked(own.len()) {
+        Some((start, rest)) if !own.is_empty() && start.eq_ignore_ascii_case(own) && (rest.is_empty() || rest.starts_with(SLASHES)) => rest.trim_start_matches(SLASHES),
+        _ => folder,
+    }
+}
+
+fn month(month: u32) -> &'static str {
+    MONTHS.get((month as usize).wrapping_sub(1)).copied().unwrap_or_default()
+}
+
+fn clock(at: Time) -> String {
+    let at = local(at);
+    format!("{:02}:{:02}", at.hour, at.minute)
+}
+
+fn when(time: Time) -> String {
+    let at = local(time);
+    format!("{} {} {}, {}", WEEKDAYS.get(at.weekday as usize).copied().unwrap_or_default(), at.day, month(at.month), clock(time))
+}
+
+fn duration(ms: i64) -> String {
+    if ms < MINUTE {
+        "less than a minute".to_owned()
+    } else if ms < HOUR {
+        format!("{} min", ms / MINUTE)
+    } else if ms < DAY {
+        format!("{} h {} min", ms / HOUR, ms % HOUR / MINUTE)
+    } else {
+        format!("{} d {} h", ms / DAY, ms % DAY / HOUR)
+    }
+}

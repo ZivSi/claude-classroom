@@ -1,10 +1,10 @@
-//! Shows Markdown files of this computer. The paths come from reports, so only plain local .md files are touched.
+//! Reads Markdown files of this computer, for the app and for the helper of the plugin. The paths come from reports, so only plain local .md files are touched.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use classroom_core::ReadDoc;
+use crate::ReadDoc;
 
 /// In UTF-16 units.
 const MAX_LENGTH: usize = 100_000;
@@ -57,7 +57,7 @@ fn cut(mut text: String) -> String {
 }
 
 /// UTF-8, or UTF-16 with a mark at its start (some editors on Windows). What is not text becomes a replacement character.
-pub(super) fn decode(bytes: &[u8]) -> String {
+pub fn decode(bytes: &[u8]) -> String {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let units = rest.as_chunks::<2>().0.iter().map(|pair| unit(*pair));
         char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect()

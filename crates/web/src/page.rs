@@ -1,0 +1,502 @@
+//! Everybody in the room, what the mouse does there, and which card is open. The rules are those of the desktop app (`main_window.rs`).
+
+use crate::card::{self, Card, Themes};
+use classroom_core::room_state::{RoomAct, RoomState};
+use classroom_core::time::{self, local, now};
+use classroom_core::{Look, Session, SessionStatus, Time, SECOND};
+use classroom_gfx::{Brush, Color, PixelRect, Point, Rect, Size, Surface};
+use classroom_scene::failure::Offer;
+use classroom_scene::figure::FigureTheme;
+use classroom_scene::figure_preview::FigurePreview;
+use classroom_scene::night;
+use classroom_scene::scene_view::{SceneEvent, SceneView};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// Durations and the light change without any news.
+const REFRESH: i64 = 10 * SECOND;
+/// Larger pages do not exist.
+const MAX_SIZE: u32 = 8192;
+
+/// What the person does on a card.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", tag = "do")]
+pub enum Command {
+    Close,
+    Select { key: String },
+    More,
+    Open { key: String },
+    Dismiss { key: String },
+    Remove { key: String },
+    Rename { key: String, name: String },
+    ClearSofa,
+    ShowThemes,
+    Theme { name: String },
+    WholeRoom,
+}
+
+/// For the script. Only what has changed.
+#[derive(Default, Serialize)]
+struct News {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    header: Option<Header>,
+    /// The card, or null when it was closed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    card: Option<Option<Card>>,
+    /// For the helper.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    acts: Vec<RoomAct>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize)]
+struct Header {
+    summary: String,
+    moved: bool,
+    dark: bool,
+    empty: bool,
+}
+
+#[derive(Clone, Default, PartialEq)]
+enum Shown {
+    #[default]
+    Nothing,
+    /// A session, and one of its agents.
+    Session(String, Option<String>),
+    Finished,
+    Themes,
+}
+
+pub struct Page {
+    pub scene: SceneView,
+    surface: Surface,
+    pixels: Vec<u32>,
+    /// The pixels still hold the last picture.
+    is_kept: bool,
+    areas: Vec<PixelRect>,
+    width: u32,
+    height: u32,
+    scale: f64,
+    look: Look,
+    shown: Shown,
+    more: bool,
+    naming: bool,
+    refreshed: Time,
+    news: News,
+    header: Header,
+    card: Option<Card>,
+}
+
+impl Page {
+    pub fn new() -> Page {
+        Page {
+            scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
+            look: Look::default(), shown: Shown::Nothing, more: false, naming: false, refreshed: time::MIN, news: News::default(), header: Header::default(), card: None,
+        }
+    }
+
+    pub fn set_state(&mut self, json: &[u8]) -> bool {
+        let Ok(mut state) = serde_json::from_slice::<RoomState>(json) else { return false };
+        let now = now();
+        let mut seen = HashSet::new();
+        for all in [&mut state.tables, &mut state.sofa, &mut state.helpers] {
+            all.retain(|s| !s.session_id.is_empty() && seen.insert(s.session_id.clone()));
+            for s in all {
+                // The helper listens to heartbeats and says when somebody is lost. Without news, everybody is as well as before.
+                if s.last_beat.is_some() && s.gone_since(now).is_none() {
+                    s.last_beat = Some(time::MAX);
+                }
+            }
+        }
+        self.look = state.look();
+        self.scene.table_order = state.order;
+        let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
+        if theme != self.scene.characters() {
+            self.scene.set_characters(theme);
+        }
+        self.refresh();
+        true
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32, scale: f64) {
+        let scale = if scale.is_finite() { scale.clamp(0.25, 8.0) } else { 1.0 };
+        (self.width, self.height, self.scale) = (width.min(MAX_SIZE), height.min(MAX_SIZE), scale);
+        self.pixels = vec![0; self.width as usize * self.height as usize];
+        self.is_kept = false;
+        self.scene.resize(self.size(), scale);
+    }
+
+    fn size(&self) -> Size {
+        Size::new(self.width as f64 / self.scale, self.height as f64 / self.scale)
+    }
+
+    pub fn set_covered(&mut self, right: f64, bottom: f64) {
+        let edge = |covered: f64| if covered > 24.0 { covered } else { 24.0 };
+        self.scene.set_insets(24.0, 96.0, edge(right), edge(bottom));
+    }
+
+    pub fn draw(&mut self) -> f64 {
+        self.areas.clear();
+        if self.pixels.is_empty() {
+            return REFRESH as f64;
+        }
+        if !(0..REFRESH).contains(&(now() - self.refreshed)) {
+            self.refresh();
+        }
+        let size = self.size();
+        let c = self.surface.begin(self.width, self.height, self.scale);
+        self.scene.draw(c);
+        // Keeps the header readable when the room is moved behind it.
+        let floor = night::floor();
+        let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
+        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, 104.0));
+        self.areas = self.surface.finish(&mut self.pixels, self.is_kept);
+        self.is_kept = true;
+        self.scene.next_frame().map_or(REFRESH as f64, |wait| wait.as_secs_f64() * 1000.0)
+    }
+
+    pub fn is_stale(&self) -> bool {
+        !self.is_kept || self.scene.needs_draw()
+    }
+    pub fn pixels(&self) -> &[u32] {
+        &self.pixels
+    }
+    pub fn areas(&self) -> &[PixelRect] {
+        &self.areas
+    }
+
+    fn find(&self, key: &str) -> Option<&Arc<Session>> {
+        self.look.tables.iter().chain(&self.look.sofa).chain(&self.look.helpers).find(|s| s.key() == key)
+    }
+
+    /// Brings the room and the card up to date.
+    fn refresh(&mut self) {
+        let now = now();
+        self.refreshed = now;
+        self.scene.update_light();
+        self.scene.set_sessions(&self.look.tables, &self.look.sofa, &self.look.kept);
+        let stopped = self.look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Failed);
+        self.scene.set_offers(stopped.map(|s| (s.key().to_owned(), offer(s))).collect());
+        // Its card must not open again by itself if it returns.
+        let is_here = match &self.shown {
+            Shown::Session(key, _) => self.find(key).is_some(),
+            Shown::Finished => !self.look.sofa.is_empty(),
+            Shown::Nothing | Shown::Themes => true,
+        };
+        if !is_here {
+            self.show(Shown::Nothing);
+        }
+        self.update_header(now);
+        self.update_card(now);
+    }
+
+    fn update_header(&mut self, now: Time) {
+        let look = &self.look;
+        let count = |status| look.tables.iter().filter(|s| s.status_at(now) == status).count();
+        let today = local(now).day_number;
+        let rested = look.sofa.iter().filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
+        let finished = count(SessionStatus::Finished) + rested;
+        let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
+        let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        let empty = look.tables.is_empty() && look.sofa.is_empty();
+        let header = Header { summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), empty };
+        if header != self.header {
+            self.header.clone_from(&header);
+            self.news.header = Some(header);
+        }
+    }
+
+    fn update_moved(&mut self) {
+        if self.scene.is_moved() != self.header.moved {
+            self.header.moved = !self.header.moved;
+            self.news.header = Some(self.header.clone());
+        }
+    }
+
+    fn update_card(&mut self, now: Time) {
+        let card = match &self.shown {
+            Shown::Nothing => None,
+            Shown::Finished => Some(card::finished(&self.look.sofa)),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name) })),
+            Shown::Session(key, agent) => self.find(key).map(|s| {
+                let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
+                let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
+                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, now), |a| card::agent(s, a))
+            }),
+        };
+        if card != self.card {
+            self.card.clone_from(&card);
+            self.news.card = Some(card);
+        }
+    }
+
+    fn show(&mut self, shown: Shown) {
+        // An agent that is a session of its own has a card of its own.
+        let shown = match shown {
+            Shown::Session(_, Some(id)) if self.look.helpers.iter().any(|s| s.key() == id) => Shown::Session(id, None),
+            other => other,
+        };
+        (self.more, self.naming) = (false, false);
+        self.scene.selected_key = if let Shown::Session(key, _) = &shown { Some(key.clone()) } else { None };
+        self.shown = shown;
+    }
+
+    /// Opens a card, or none.
+    fn select(&mut self, shown: Shown) {
+        self.show(shown);
+        self.refresh();
+    }
+
+    fn open(&mut self, session: &Session) {
+        // The page itself never follows a t3code:// link: T3 Code would ask about it every time.
+        if session.t3_link().is_some() {
+            self.news.acts.push(RoomAct::Open { key: session.key().to_owned() });
+        }
+    }
+
+    pub fn moved(&mut self, at: Point) {
+        self.scene.pointer_moved(at);
+        self.update_moved();
+    }
+
+    pub fn wheel(&mut self, at: Point, by: f64) {
+        if by.is_finite() {
+            self.scene.wheel(at, by.clamp(-20.0, 20.0));
+            self.update_moved();
+        }
+    }
+
+    pub fn released(&mut self, at: Point, right: bool) {
+        let event = self.scene.pointer_released(at, right);
+        self.update_moved();
+        let Some(event) = event else { return };
+        match event {
+            SceneEvent::RemoveClicked(session) => {
+                let key = session.key().to_owned();
+                let act = if session.waits_to_be_seen() { RoomAct::Dismiss { key: key.clone() } } else { RoomAct::Remove { key: key.clone() } };
+                self.news.acts.push(act);
+                if matches!(&self.shown, Shown::Session(shown, _) if *shown == key) {
+                    self.select(Shown::Nothing);
+                }
+            }
+            SceneEvent::SofaClicked => self.select(if self.look.sofa.is_empty() { Shown::Nothing } else { Shown::Finished }),
+            SceneEvent::OfferClicked(session) => self.open(&session),
+            SceneEvent::RenameClicked(session, agent) => {
+                // An agent inside of a session is gone in a moment, so the name is for the session.
+                let agent = agent.filter(|id| self.look.helpers.iter().any(|s| s.key() == id));
+                self.show(Shown::Session(session.key().to_owned(), agent));
+                self.naming = true;
+                self.refresh();
+            }
+            SceneEvent::SessionClicked(None, _) => self.select(Shown::Nothing),
+            SceneEvent::SessionClicked(Some(session), agent) => {
+                // Whoever is done or was stopped has its card first.
+                let is_done = self.look.sofa.iter().any(|s| s.key() == session.key()) || matches!(session.status_at(now()), SessionStatus::Finished | SessionStatus::Failed);
+                if !is_done {
+                    self.open(&session);
+                }
+                self.select(Shown::Session(session.key().to_owned(), agent));
+            }
+        }
+    }
+
+    pub fn command(&mut self, json: &[u8]) {
+        let Ok(command) = serde_json::from_slice(json) else { return };
+        match command {
+            Command::Close => self.select(Shown::Nothing),
+            Command::Select { key } => self.select(Shown::Session(key, None)),
+            Command::More => {
+                self.more = !self.more;
+                self.refresh();
+            }
+            Command::Open { key } => {
+                if let Some(session) = self.find(&key).cloned() {
+                    self.open(&session);
+                }
+            }
+            Command::Dismiss { key } => {
+                self.news.acts.push(RoomAct::Dismiss { key });
+                self.select(Shown::Nothing);
+            }
+            Command::Remove { key } => {
+                self.news.acts.push(RoomAct::Remove { key });
+                self.select(Shown::Nothing);
+            }
+            Command::Rename { key, name } => {
+                self.news.acts.push(RoomAct::Rename { key, name });
+                self.naming = false;
+                self.refresh();
+            }
+            Command::ClearSofa => {
+                let all = self.look.sofa.iter().map(|s| RoomAct::Remove { key: s.key().to_owned() });
+                self.news.acts.extend(all);
+                self.select(Shown::Nothing);
+            }
+            Command::ShowThemes => self.select(if self.shown == Shown::Themes { Shown::Nothing } else { Shown::Themes }),
+            Command::Theme { name } => self.news.acts.push(RoomAct::Theme { name }),
+            Command::WholeRoom => {
+                self.scene.show_all();
+                self.update_moved();
+            }
+        }
+    }
+
+    pub fn take(&mut self) -> String {
+        let news = std::mem::take(&mut self.news);
+        if news.header.is_none() && news.card.is_none() && news.acts.is_empty() {
+            return String::new();
+        }
+        serde_json::to_string(&news).unwrap_or_default()
+    }
+}
+
+/// What can be done from here for a session that an error stopped.
+fn offer(session: &Session) -> Offer {
+    if session.t3_link().is_some() {
+        Offer { hint: String::new(), button: "Open in T3 Code" }
+    } else {
+        Offer { hint: card::GO_ON.into(), button: "" }
+    }
+}
+
+pub fn preview(theme: usize, width: u32, height: u32, scale: f64) -> Vec<u32> {
+    let (width, height) = (width.min(1000), height.min(1000));
+    let mut pixels = vec![0; width as usize * height as usize];
+    if let Some(theme) = FigureTheme::ALL.get(theme) {
+        let mut surface = Surface::new();
+        let c = surface.begin(width, height, scale);
+        c.fill_rect(Color::hex("#FFE9EE"), Rect::new(0.0, 0.0, FigurePreview::WIDTH + 1.0, FigurePreview::HEIGHT + 1.0));
+        FigurePreview::new(*theme).draw(c);
+        surface.finish(&mut pixels, false);
+    }
+    pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use classroom_core::MINUTE;
+    use serde_json::{json, Value};
+
+    fn iso(at: Time) -> String {
+        time::format(at)
+    }
+
+    fn page(state: &Value) -> Page {
+        let mut page = Page::new();
+        page.resize(700, 900, 1.0);
+        assert!(page.set_state(state.to_string().as_bytes()));
+        page.draw();
+        page
+    }
+
+    fn said(page: &mut Page) -> Value {
+        serde_json::from_str(&page.take()).unwrap_or(Value::Null)
+    }
+
+    fn click_on(page: &mut Page, key: &str, right: bool) {
+        for y in (80..900).step_by(12) {
+            for x in (0..700).step_by(12) {
+                let at = Point::new(x as f64, y as f64);
+                page.scene.pointer_pressed(at, right, false);
+                page.released(at, right);
+                if matches!(&page.shown, Shown::Session(shown, _) if shown == key) {
+                    return;
+                }
+                page.take();
+            }
+        }
+        panic!("nobody there");
+    }
+
+    #[test]
+    fn a_finished_one_is_named_and_sent_to_the_sofa() {
+        let at = iso(now() - MINUTE);
+        let state = json!({ "tables": [{ "sessionId": "a", "folder": "/code/blog", "status": 3, "completedAt": at, "firstSeen": at, "lastSeen": at, "lastSentAt": at }] });
+        let mut state = state;
+        state["tables"][0]["status"] = serde_json::to_value(SessionStatus::Finished).unwrap();
+        let mut page = page(&state);
+        assert_eq!("1 finished today", said(&mut page)["header"]["summary"]);
+        click_on(&mut page, "a", true);
+        let card = said(&mut page)["card"].clone();
+        assert_eq!((json!("session"), json!("blog"), json!(true)), (card["kind"].clone(), card["name"].clone(), card["naming"].clone()));
+        assert_eq!("Send to sofa", card["leave"]);
+        page.command(br#"{"do":"rename","key":"a","name":"Rosie"}"#);
+        assert_eq!(json!([{ "act": "rename", "key": "a", "name": "Rosie" }]), said(&mut page)["acts"]);
+        state["names"] = json!({ "a": "Rosie" });
+        assert!(page.set_state(state.to_string().as_bytes()));
+        assert_eq!("Rosie", said(&mut page)["card"]["name"]);
+        page.command(br#"{"do":"dismiss","key":"a"}"#);
+        let news = said(&mut page);
+        assert_eq!((json!([{ "act": "dismiss", "key": "a" }]), Value::Null), (news["acts"].clone(), news["card"].clone()));
+        assert!(news.as_object().unwrap().contains_key("card"), "null closes the card");
+    }
+
+    #[test]
+    fn a_click_opens_a_working_one_in_t3_code() {
+        let at = iso(now());
+        let mut state = json!({ "tables": [{ "sessionId": "a", "t3Environment": "e", "t3Thread": "t", "firstSeen": at, "lastSeen": at, "lastSentAt": at }] });
+        state["tables"][0]["status"] = serde_json::to_value(SessionStatus::Working).unwrap();
+        let mut page = page(&state);
+        page.take();
+        click_on(&mut page, "a", false);
+        assert_eq!(json!([{ "act": "open", "key": "a" }]), said(&mut page)["acts"]);
+        // Whoever has finished only shows its card, with a button.
+        state["tables"][0]["status"] = serde_json::to_value(SessionStatus::Finished).unwrap();
+        state["tables"][0]["completedAt"] = json!(at);
+        assert!(page.set_state(state.to_string().as_bytes()));
+        page.command(br#"{"do":"close"}"#);
+        page.take();
+        click_on(&mut page, "a", false);
+        let news = said(&mut page);
+        assert_eq!((Value::Null, json!(true)), (news["acts"].clone(), news["card"]["hasLink"].clone()));
+        page.command(br#"{"do":"open","key":"a"}"#);
+        assert_eq!(json!([{ "act": "open", "key": "a" }]), said(&mut page)["acts"]);
+        // It is gone, and so is its card.
+        assert!(page.set_state(b"{}"));
+        let news = said(&mut page);
+        assert_eq!((json!(true), Value::Null), (news["header"]["empty"].clone(), news["card"].clone()));
+        assert!(page.shown == Shown::Nothing);
+    }
+
+    #[test]
+    fn nobody_is_lost_without_news() {
+        let (at, beat) = (now() - MINUTE, now() - 90 * SECOND);
+        let session = |id: &str, beat| json!({ "sessionId": id, "status": serde_json::to_value(SessionStatus::Working).unwrap(), "lastSeen": iso(at.min(beat)), "lastBeat": iso(beat) });
+        let mut page = Page::new();
+        assert!(page.set_state(json!({ "tables": [session("a", beat), session("b", beat - 5 * MINUTE)] }).to_string().as_bytes()));
+        let status = |key: &str| page.find(key).unwrap().status_at(now() + 10 * MINUTE);
+        assert_eq!((SessionStatus::Working, SessionStatus::Gone), (status("a"), status("b")));
+    }
+
+    #[test]
+    fn takes_anything() {
+        let mut page = Page::new();
+        for bad in ["", "null", "[]", "{", "{\"tables\":3}", "{\"tables\":[{\"status\":\"?\"}]}", "{\"names\":null}", "\u{0}"] {
+            page.set_state(bad.as_bytes());
+            page.command(bad.as_bytes());
+        }
+        page.resize(0, 0, f64::NAN);
+        page.draw();
+        page.resize(300, 200, 1.0);
+        let long = "\u{202E}<img src=x onerror=alert(1)>\u{1F600}\u{5D0}\0".repeat(300);
+        let one = |id: usize| json!({ "sessionId": format!("s{}", id % 5), "folder": long, "accountName": long, "accountId": format!("{}", id % 2), "task": long, "action": long,
+            "context": i64::MAX, "contextSize": -1, "startedAt": iso(time::MIN), "completedAt": iso(time::MAX), "lastSeen": iso(time::MAX), "lastSentAt": iso(time::MIN),
+            "agents": [{ "id": "x" }, null, { "id": "x" }], "docs": [{ "path": long }, null] });
+        let all: Vec<Value> = (0..9).map(one).collect();
+        for (tables, sofa) in [(&all[..], &all[..]), (&all[..2], &all[2..]), (&[], &all[..])] {
+            page.set_state(json!({ "tables": tables, "sofa": sofa, "kept": ["s1", "s1", "none"], "order": [long], "names": { "s2": long }, "theme": long }).to_string().as_bytes());
+            for key in ["s0", "s1", "s2", "none"] {
+                page.command(json!({ "do": "select", "key": key }).to_string().as_bytes());
+                page.command(br#"{"do":"more"}"#);
+                page.draw();
+                page.take();
+            }
+            page.wheel(Point::new(f64::NAN, 1e300), f64::INFINITY);
+            page.moved(Point::new(f64::NAN, -1e300));
+            page.set_covered(f64::NAN, 1e9);
+            page.draw();
+            page.set_covered(0.0, 0.0);
+        }
+    }
+}

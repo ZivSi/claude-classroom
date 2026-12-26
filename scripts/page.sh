@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Builds the page of the plugin into dist/page/, or the folder that is given. Needs Rust with the target wasm32-unknown-unknown.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=${1:-dist/page}
+target=${CARGO_TARGET_DIR:-target}
+cargo build --locked -j "${JOBS:-2}" --profile web --target wasm32-unknown-unknown -p classroom-web
+mkdir -p "$out"
+rm -f "$out"/*.gz
+cp plugin/page/* "$out/"
+cp "$target/wasm32-unknown-unknown/web/classroom_web.wasm" "$out/room.wasm"
+size=$(cat "$out"/index.html "$out"/room.* | wc -c)
+# The helper has only these in it, and sends them as they are. No names or times, so the same page is always the same file.
+for file in "$out"/index.html "$out"/room.{css,js,wasm}; do gzip -9nc "$file" > "$file.gz"; done
+echo "Page: $size bytes, $(cat "$out"/*.gz | wc -c) compressed"
+# It has to stay light.
+if [ "$size" -gt 1000000 ]; then echo "Too large" >&2; exit 1; fi

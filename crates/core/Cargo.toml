@@ -7,6 +7,8 @@ edition.workspace = true
 serde.workspace = true
 # raw_value: a permission question shows the input of a tool exactly as it came.
 serde_json = { workspace = true, features = ["raw_value"] }
+# The page of the plugin (WebAssembly) seals nothing.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 # The envelope. Only the cipher itself, without helpers.
 aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
 # Keys and nonces from the system's random source.

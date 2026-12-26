@@ -2,8 +2,9 @@
 
 use super::settings::folder;
 use crate::files::write_file;
+use crate::process;
 use classroom_core::room_state::{RoomAct, RoomState};
-use classroom_core::{links, text, SessionReport, SessionStore, SystemClock};
+use classroom_core::{links, local_doc, text, time, Session, SessionReport, SessionStore, SystemClock, Time};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,8 +41,10 @@ struct Bells {
 struct Told {
     news: u64,
     made: Option<Instant>,
-    /// Goes up when the text is another one. 0: there is none yet.
+    /// Goes up when somebody would see a difference. 0: there is no text yet.
     number: u64,
+    /// What they would see.
+    looks: u64,
     text: Arc<str>,
 }
 
@@ -121,11 +124,20 @@ impl Room {
         let _ = self.save(false); // Tried again soon.
     }
 
+    fn find(&self, key: &str) -> Option<Arc<Session>> {
+        let look = self.store.look();
+        [look.tables, look.sofa, look.helpers].into_iter().flatten().find(|s| s.key() == key)
+    }
+
+    /// The text of a file that Claude has read, by its place in the list of its session. A path never comes from the page.
+    pub fn doc(&self, key: &str, number: usize) -> Option<String> {
+        let session = self.find(key).filter(|s| s.machine == process::machine_name())?;
+        session.docs.get(number).map(|doc| local_doc::read(&doc.path))
+    }
+
     /// Only the link that we make for a session that we know. Nothing of the request gets into it.
     fn open(&self, key: &str) {
-        let look = self.store.look();
-        let session = [&look.tables, &look.sofa, &look.helpers].into_iter().flatten().find(|s| s.key() == key);
-        let Some(link) = session.and_then(|s| s.t3_link()) else { return };
+        let Some(link) = self.find(key).and_then(|s| s.t3_link()) else { return };
         let mut opened = lock(&self.opened);
         if opened.is_none_or(|at| at.elapsed() >= OPEN_EVERY) {
             *opened = Some(Instant::now());
@@ -159,10 +171,12 @@ impl Room {
         let news = lock(&self.bell.state).news;
         if told.number == 0 || told.news != news || told.made.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
             let theme = lock(&self.theme).clone();
-            let state = RoomState::new(&self.store.look(), self.store.table_order(), theme);
-            let text = serde_json::to_string(&state).unwrap_or_default();
-            if told.number == 0 || *told.text != *text {
-                told.text = text.into();
+            let mut state = RoomState::new(&self.store.look(), self.store.table_order(), theme);
+            // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
+            told.text = serde_json::to_string(&state).unwrap_or_default().into();
+            let looks = looks(&mut state, time::now());
+            if told.number == 0 || told.looks != looks {
+                told.looks = looks;
                 told.number += 1;
             }
             (told.news, told.made) = (news, Some(Instant::now()));
@@ -222,6 +236,18 @@ impl Room {
     }
 }
 
+/// A number for all that the page shows. Another heartbeat alone does not change it, but what time does to a session does: it is lost, or has
+/// become quiet, or an agent has been silent for too long.
+fn looks(state: &mut RoomState, now: Time) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for s in state.tables.iter_mut().chain(&mut state.sofa).chain(&mut state.helpers) {
+        (s.status_at(now) as u8, s.gone_since(now).is_some(), s.crew(now).count()).hash(&mut hasher);
+        s.last_beat = s.last_beat.map(|_| s.first_seen);
+    }
+    serde_json::to_string(state).unwrap_or_default().hash(&mut hasher);
+    hasher.finish()
+}
+
 /// An open page.
 pub struct Viewer<'a> {
     room: &'a Room,
@@ -256,7 +282,7 @@ impl Drop for Viewer<'_> {
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-    use classroom_core::{time, SessionStatus};
+    use classroom_core::{ReadDoc, SessionStatus};
 
     fn report(id: &str, status: SessionStatus) -> SessionReport {
         SessionReport { sent_at: time::now(), session_id: id.into(), status: Some(status), ..Default::default() }
@@ -304,6 +330,49 @@ mod tests {
         *lock(&room.opened) = Instant::now().checked_sub(OPEN_EVERY);
         room.act(RoomAct::Open { key: "t3".into() });
         assert_eq!(2, lock(&OPENED).len());
+    }
+
+    #[test]
+    fn time_alone_is_news_only_if_it_changes_somebody() {
+        let start = time::now();
+        let one = |beat: Option<Time>| Session { session_id: "a".into(), status: SessionStatus::Working, first_seen: start, last_seen: start, last_sent_at: start, last_beat: beat, ..Default::default() };
+        let at = |s: Session, now| looks(&mut RoomState { tables: vec![s], ..Default::default() }, now);
+        let (minute, hour) = (classroom_core::MINUTE, classroom_core::HOUR);
+        assert_eq!(at(one(Some(start)), start), at(one(Some(start + minute)), start + minute), "one more heartbeat");
+        assert_ne!(at(one(Some(start)), start), at(one(Some(start)), start + hour), "lost");
+        assert_ne!(at(one(None), start), at(one(None), start + hour), "quiet");
+        assert_eq!(at(one(None), start), at(one(None), start + minute));
+    }
+
+    #[test]
+    fn a_heartbeat_reaches_those_who_come_later_and_nobody_else() {
+        let temp = TempDir::new();
+        let room = Room::load(Path::new(&temp.path("")));
+        let start = report("a", SessionStatus::Working);
+        room.apply(&start);
+        let beat = || SessionReport { beat: true, happened_at: Some(start.sent_at), ..report("a", SessionStatus::Working) };
+        room.apply(&beat());
+        let first = room.latest();
+        std::thread::sleep(Duration::from_millis(20));
+        room.apply(&beat());
+        let second = room.latest();
+        assert_eq!(first.0, second.0);
+        assert_ne!(first.1, second.1);
+    }
+
+    #[test]
+    fn shows_only_documents_that_a_session_here_has_read() {
+        let temp = TempDir::new();
+        let path = temp.path("a b.md");
+        std::fs::write(&path, "# Hello").unwrap();
+        let room = Room::load(Path::new(&temp.path("")));
+        let docs = vec![ReadDoc { path: path.clone(), at: time::now(), agent: String::new(), agent_name: String::new() }];
+        room.apply(&SessionReport { machine: process::machine_name(), docs: Some(docs.clone()), ..report("here", SessionStatus::Working) });
+        room.apply(&SessionReport { machine: "elsewhere".into(), docs: Some(docs), ..report("there", SessionStatus::Working) });
+        assert_eq!(Some("# Hello"), room.doc("here", 0).as_deref());
+        for (key, number) in [("here", 1), ("here", usize::MAX), ("there", 0), ("nobody", 0), ("", 0), (&*path, 0)] {
+            assert_eq!(None, room.doc(key, number), "{key} {number}");
+        }
     }
 
     #[test]

@@ -37,7 +37,7 @@ pub enum RoomAct {
     /// Empty: by its own name again.
     Rename { key: String, name: String },
     Theme { name: String },
-    /// Shows its thread in T3 Code.
+    /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
 }
 

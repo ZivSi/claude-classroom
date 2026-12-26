@@ -193,10 +193,19 @@ impl Shared {
                 drop(busy); // Open pages have their own limit.
                 self.tell_events(stream)
             }
+            (true, "/doc") => {
+                let number = from_query(&request.query, "n").parse().map_err(|_| 400_u16)?;
+                let doc = self.room.doc(&decoded(&from_query(&request.query, "key")), number).ok_or(404_u16)?;
+                send(stream, 200, "Content-Type: text/plain; charset=utf-8\r\n", doc.as_bytes());
+                Ok(())
+            }
             (true, path) => {
                 let file = page::find(path).ok_or(404_u16)?;
                 let mut more = format!("Content-Type: {}\r\nContent-Security-Policy: {}\r\n", file.kind, page::POLICY);
-                if same(&from_query(&request.query), &self.secret) {
+                if file.is_gzip {
+                    more += "Content-Encoding: gzip\r\n";
+                }
+                if same(&from_query(&request.query, "k"), &self.secret) {
                     let _ = write!(more, "Set-Cookie: {COOKIE}={}; Path=/; HttpOnly; SameSite=Strict\r\n", self.secret);
                 }
                 send(stream, 200, &more, file.content);
@@ -215,7 +224,7 @@ impl Shared {
     /// The secret comes in the cookie, a header or the address. The address is enough to look, but not to do something.
     fn knows_secret(&self, request: &Request, is_get: bool) -> bool {
         let in_cookie = request.cookie.split(';').filter_map(|c| c.trim().split_once('=')).any(|(name, value)| name == COOKIE && same(value, &self.secret));
-        in_cookie || same(&request.header_key, &self.secret) || (is_get && same(&from_query(&request.query), &self.secret))
+        in_cookie || same(&request.header_key, &self.secret) || (is_get && same(&from_query(&request.query, "k"), &self.secret))
     }
 
     fn receive(&self, body: &[u8]) -> Result<(), Status> {
@@ -267,9 +276,27 @@ fn same(guess: &str, secret: &str) -> bool {
     guess.len() == secret.len() && black_box(guess.bytes().zip(secret.bytes()).fold(0, |all, (a, b)| black_box(all | (a ^ b)))) == 0
 }
 
-fn from_query(query: &str) -> String {
+fn from_query(query: &str, name: &str) -> String {
     let query = query.split('#').next().unwrap_or_default();
-    query.split('&').find_map(|part| part.strip_prefix("k=")).unwrap_or_default().into()
+    query.split('&').filter_map(|part| part.split_once('=')).find(|part| part.0 == name).map_or("", |part| part.1).into()
+}
+
+/// Without the percent signs of an address.
+fn decoded(text: &str) -> String {
+    let (mut bytes, mut rest) = (Vec::new(), text.as_bytes());
+    let digit = |b: u8| char::from(b).to_digit(16);
+    while let Some((first, after)) = rest.split_first() {
+        rest = after;
+        match (first, after) {
+            (b'%', [a, b, more @ ..]) if digit(*a).is_some() && digit(*b).is_some() => {
+                bytes.push((digit(*a).unwrap_or(0) * 16 + digit(*b).unwrap_or(0)) as u8);
+                rest = more;
+            }
+            (b'+', _) => bytes.push(b' '),
+            _ => bytes.push(*first),
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn has_hung_up(stream: &TcpStream) -> bool {

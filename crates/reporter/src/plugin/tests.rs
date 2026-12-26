@@ -191,3 +191,13 @@ fn silent_connections_keep_nobody_out() {
     let again = Settings { port: rig.port, ..rig.settings.clone() };
     drop(Server::start(Arc::new(Room::load(Path::new(&rig._temp.path("")))), &again).unwrap());
 }
+
+#[test]
+fn documents_need_the_secret_and_a_session() {
+    let rig = Rig::new();
+    let key = rig.key();
+    assert_eq!(401, rig.get("/doc?key=a&n=0", ""));
+    for (target, status) in [("/doc", 400), ("/doc?key=a&n=-1", 400), ("/doc?key=a&n=99999999999999999999999", 400), ("/doc?key=a&n=0", 404), ("/doc?key=%2Fetc%2Fpasswd&n=0", 404), ("/doc?key=%zz%ff%&n=0", 404)] {
+        assert_eq!(status, rig.get(target, &key), "{target}");
+    }
+}

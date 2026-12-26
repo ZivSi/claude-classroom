@@ -6,11 +6,20 @@ pub struct File {
     /// Of this kind: text/html; charset=utf-8, text/javascript; charset=utf-8, text/css; charset=utf-8, application/wasm, image/png.
     pub kind: &'static str,
     pub content: &'static [u8],
+    /// Every browser understands it, so there is no second copy for others.
+    pub is_gzip: bool,
 }
 
-/// To add a file, add a line, for example:
-/// `File { path: "/room.wasm", kind: "application/wasm", content: include_bytes!("../../../../plugin/page/room.wasm") }`
-pub const FILES: &[File] = &[File { path: "/", kind: "text/html; charset=utf-8", content: include_bytes!("placeholder.html") }];
+/// What scripts/page.sh made. build.rs brings it here; to add a file, add it there too.
+#[cfg(has_page)]
+pub const FILES: &[File] = &[
+    File { path: "/", kind: "text/html; charset=utf-8", content: include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz")), is_gzip: true },
+    File { path: "/room.css", kind: "text/css; charset=utf-8", content: include_bytes!(concat!(env!("OUT_DIR"), "/room.css.gz")), is_gzip: true },
+    File { path: "/room.js", kind: "text/javascript; charset=utf-8", content: include_bytes!(concat!(env!("OUT_DIR"), "/room.js.gz")), is_gzip: true },
+    File { path: "/room.wasm", kind: "application/wasm", content: include_bytes!(concat!(env!("OUT_DIR"), "/room.wasm.gz")), is_gzip: true },
+];
+#[cfg(not(has_page))]
+pub const FILES: &[File] = &[File { path: "/", kind: "text/html; charset=utf-8", content: include_bytes!("placeholder.html"), is_gzip: false }];
 
 /// Only our own files, WebAssembly among them, and no code or styles inside of the HTML. T3 Code shows the page in its browser panel, where it
 /// stands alone, so nobody has a reason to put it into a frame.

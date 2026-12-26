@@ -16,10 +16,10 @@ use crate::table_state::TableState;
 use crate::walk::Walk;
 use crate::{bubble, draw_order, night};
 use classroom_core::{mission, time, Session, SessionStatus, Time};
-use classroom_gfx::{Canvas, Matrix, Picture, Point, Rect, Size};
+use classroom_gfx::{Canvas, Instant, Matrix, Picture, Point, Rect, Size};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// What a click was on.
 #[derive(Clone, Debug)]

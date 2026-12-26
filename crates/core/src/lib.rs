@@ -1,14 +1,18 @@
 //! What the app and the reporter share: report format, encryption, and the list of sessions.
 
+#[cfg(not(target_family = "wasm"))]
 pub mod envelope;
 mod hidden;
 mod json;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_family = "wasm"))]
 pub mod links;
 mod listeners;
+#[cfg(not(target_family = "wasm"))]
+pub mod local_doc;
 pub mod mission;
 mod permission;
 mod plain_task;
+#[cfg(not(target_family = "wasm"))]
 mod prompt;
 mod question;
 mod read_doc;
@@ -23,6 +27,7 @@ mod timeline;
 
 pub use permission::{Answer, Ask, AskDesk};
 pub use plain_task::plain_task;
+#[cfg(not(target_family = "wasm"))]
 pub use prompt::{Outcome, Progress, Prompt, PromptDesk, Ready};
 pub use question::Question;
 pub use read_doc::ReadDoc;

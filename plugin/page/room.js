@@ -1,0 +1,395 @@
+// Shows the room that the WebAssembly program draws, and gives it the mouse and the news. All rules are in crates/web.
+'use strict';
+
+const $ = id => document.getElementById(id);
+const canvas = $('room'), cardBox = $('card');
+const screen2d = canvas.getContext('2d', { alpha: false });
+const written = new TextEncoder(), read = new TextDecoder();
+
+// What the program asks the browser for.
+
+const FAMILY = ['"Segoe UI", system-ui, sans-serif', '"Cascadia Mono", Consolas, ui-monospace, Menlo, "DejaVu Sans Mono", monospace'];
+let paper = null;
+function letters(font, size, width = 1, height = 1) {
+  paper ||= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  // A new size also clears it.
+  if (width > 1) { paper.canvas.width = width; paper.canvas.height = height; }
+  paper.font = `${font & 1 ? 700 : 400} ${size}px ${FAMILY[font >> 1 & 1]}`;
+  return paper;
+}
+const bytes = (at, length) => new Uint8Array(room.memory.buffer, at, length);
+const text = (at, length) => read.decode(bytes(at, length));
+const imports = { page: {
+  now: () => Date.now(),
+  ticks: () => performance.now(),
+  local_offset: at => -new Date(at).getTimezoneOffset() * 60000 || 0,
+  text_width: (at, length, font) => letters(font, 100).measureText(text(at, length)).width / 100,
+  text_reach: (font, below) => {
+    const m = letters(font, 100).measureText('x');
+    return (below ? m.fontBoundingBoxDescent : m.fontBoundingBoxAscent) / 100;
+  },
+  text_paint: (at, length, font, size, x, y, width, height, pixels) => {
+    const words = text(at, length), paper = letters(font, size, width, height);
+    paper.fillText(words, x, y);
+    bytes(pixels, width * height * 4).set(paper.getImageData(0, 0, width, height).data);
+    paper.canvas.width = paper.canvas.height = 1;
+  },
+} };
+
+let program = null; // Compiled once
+let room = null; // The running program
+let state = null; // The last news of the helper, as text
+let isNew = false; // It was not shown yet
+let connected = false;
+let trouble = 0;
+
+/** Calls the program with a text. */
+function tell(name, message) {
+  const data = written.encode(message);
+  bytes(room.space(data.length), data.length).set(data);
+  return room[name](data.length);
+}
+
+/** Nothing that goes wrong in the program may leave a dead page: it starts again, at first soon and then less often. */
+function safely(run) {
+  if (!room) return;
+  try {
+    run();
+  } catch (problem) {
+    console.error(problem);
+    room = null;
+    setTimeout(start, Math.min(60000, 1000 * 2 ** trouble++));
+  }
+}
+
+async function start() {
+  try {
+    program ||= await WebAssembly.compileStreaming(fetch('room.wasm'));
+    room = (await WebAssembly.instantiate(program, imports)).exports;
+  } catch (problem) {
+    console.error(problem);
+    setTimeout(start, 3000);
+    return;
+  }
+  isNew = state !== null;
+  size = '';
+  fit();
+}
+
+// Drawing. No picture is made while nobody can see it, and none before it is due.
+
+let size = '', image = null, timer = 0, frame = 0, drawnAt = 0;
+const isSeen = () => room && connected && !document.hidden && size !== '';
+
+function fit() {
+  const scale = devicePixelRatio || 1;
+  const width = Math.round(innerWidth * scale), height = Math.round(innerHeight * scale);
+  // A panel can open without any size and grow later.
+  if (!width || !height) size = '';
+  if (!room || !width || !height || size === `${width} ${height} ${scale}`) return;
+  size = `${width} ${height} ${scale}`;
+  safely(() => {
+    [canvas.width, canvas.height] = [width, height];
+    room.resize(width, height, scale);
+    image = null;
+    cover();
+    // At once, or the page would flash. Before the first news there is nothing to show.
+    if (state !== null) draw();
+  });
+}
+
+/**
+ * Draws after so many milliseconds. A panel that is not shown says nothing about it, but gets no animation frames. Then one frame stays
+ * open, no timer runs, and of the news only the latest text is kept, unread.
+ */
+function drawIn(ms) {
+  clearTimeout(timer);
+  timer = 0;
+  if (!isSeen() || frame) return;
+  const wait = drawnAt + ms - performance.now() - 8;
+  if (wait > 1) timer = setTimeout(() => { timer = 0; ask(); }, wait);
+  else ask();
+}
+function ask() {
+  frame ||= requestAnimationFrame(() => {
+    frame = 0;
+    if (isSeen()) safely(draw);
+  });
+}
+
+function draw() {
+  if (isNew) {
+    isNew = false;
+    tell('set_state', state);
+  }
+  drawnAt = performance.now();
+  canvas.style.visibility = 'visible';
+  const next = room.draw();
+  const memory = room.memory.buffer;
+  // The memory can move when it grows.
+  if (image?.data.buffer !== memory) {
+    image = new ImageData(new Uint8ClampedArray(memory, room.pixels(), canvas.width * canvas.height * 4), canvas.width, canvas.height);
+  }
+  const areas = new Uint32Array(memory, room.areas(), room.area_count() * 4);
+  for (let i = 0; i < areas.length; i += 4) screen2d.putImageData(image, 0, 0, areas[i], areas[i + 1], areas[i + 2], areas[i + 3]);
+  listen();
+  drawIn(room.is_stale() ? 15 : next);
+}
+
+/** After every call: what the program has to say. */
+function listen() {
+  const length = room.take();
+  if (!length) return;
+  const news = JSON.parse(text(room.said(), length));
+  if (news.header) showHeader(news.header);
+  if ('card' in news) showCard(news.card);
+  for (const act of news.acts || []) send(act);
+}
+
+// The mouse. The program knows what it is on.
+
+const CURSORS = ['', 'pointer', 'move', 'ew-resize'];
+let button = -1; // The one that is down
+function mouse(run) {
+  safely(() => {
+    run();
+    canvas.style.cursor = CURSORS[room.cursor()];
+    listen();
+    if (room.is_stale()) drawIn(15);
+  });
+}
+canvas.addEventListener('pointerdown', e => {
+  if (button >= 0 || e.button === 1) return;
+  button = e.button;
+  canvas.setPointerCapture(e.pointerId);
+  document.activeElement?.blur();
+  mouse(() => room.pressed(e.offsetX, e.offsetY, button === 2, e.ctrlKey));
+});
+canvas.addEventListener('pointermove', e => mouse(() => room.moved(e.offsetX, e.offsetY)));
+canvas.addEventListener('pointerup', e => {
+  if (button < 0) return;
+  const right = button === 2;
+  button = -1;
+  mouse(() => room.released(e.offsetX, e.offsetY, right));
+});
+canvas.addEventListener('lostpointercapture', () => {
+  if (button >= 0) mouse(() => room.lost());
+  button = -1;
+});
+canvas.addEventListener('pointerleave', () => { if (button < 0) mouse(() => room.left()); });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  // A step of the wheel is 100 pixels, 3 lines or a page. Two fingers on a touchpad come as Ctrl with small steps.
+  const step = e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 1 : e.ctrlKey ? 25 : 100;
+  mouse(() => room.wheel(e.offsetX, e.offsetY, -e.deltaY / step));
+}, { passive: false });
+
+// The header and the card. Names and tasks come from outside: they only ever become text.
+
+function make(tag, name, words) {
+  const e = document.createElement(tag);
+  if (name) e.className = name;
+  if (words !== undefined) e.textContent = words;
+  return e;
+}
+function command(message) {
+  safely(() => {
+    tell('command', JSON.stringify(message));
+    listen();
+    if (room.is_stale()) drawIn(15);
+  });
+}
+function control(words, message, name) {
+  const b = make('button', name, words);
+  b.type = 'button';
+  b.onclick = () => command(message);
+  return b;
+}
+$('whole').onclick = () => command({ do: 'wholeRoom' });
+$('themes').onclick = () => command({ do: 'showThemes' });
+
+let header = { empty: true }, isKnown = false;
+function showHeader(news) {
+  if (news) [header, isKnown] = [news, true];
+  document.body.classList.toggle('dark', !!header.dark);
+  $('whole').hidden = !header.moved;
+  $('summary').textContent = header.summary || '';
+  const silent = waited && !connected;
+  document.body.classList.toggle('gone', silent);
+  $('note').textContent = silent && !header.empty ? 'Not connected. It comes back by itself.' : '';
+  $('empty').hidden = !header.empty || !(silent || connected && isKnown);
+  $('empty').children[0].textContent = silent ? 'Not connected' : 'The classroom is empty';
+  $('empty').children[1].textContent = silent ? 'The room comes back by itself.' : 'Start Claude Code, and it takes a seat here.';
+}
+
+let card = null, waiting; // The card that has to wait until the mouse button is let go
+let isPressing = false;
+cardBox.addEventListener('pointerdown', () => { isPressing = true; });
+addEventListener('pointerup', () => {
+  isPressing = false;
+  // The click comes right after this.
+  setTimeout(() => {
+    if (waiting === undefined) return;
+    const next = waiting;
+    waiting = undefined;
+    showCard(next);
+  });
+});
+addEventListener('keydown', e => { if (e.key === 'Escape' && card) command({ do: 'close' }); });
+
+const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '');
+function showCard(news) {
+  if (isPressing) {
+    waiting = news;
+    return;
+  }
+  waiting = undefined;
+  // The same card stays scrolled where it was, and what was written stays too.
+  const same = id(card) === id(news), top = same ? cardBox.scrollTop : 0;
+  const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
+  card = news;
+  cardBox.hidden = !news;
+  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, themes: themesCard }[news.kind](news) : []));
+  const input = cardBox.querySelector('input');
+  if (input) {
+    if (old) input.value = old.value;
+    input.focus({ preventScroll: true });
+    if (old) input.setSelectionRange(old.selectionStart, old.selectionEnd);
+    else input.select();
+  }
+  cardBox.scrollTop = top;
+  cover();
+}
+
+/** Moves the room aside so that the card covers nothing. */
+function cover() {
+  const isNarrow = matchMedia('(max-width: 819px)').matches;
+  const covered = card ? (isNarrow ? innerHeight - cardBox.offsetTop + 12 : cardBox.offsetWidth + 48) : 0;
+  safely(() => {
+    room.covered(isNarrow ? 0 : covered, isNarrow ? covered : 0);
+    if (room.is_stale()) drawIn(15);
+  });
+}
+
+function title(words) {
+  const line = make('div', 'title');
+  line.append(make('h3', '', words), control('Close', { do: 'close' }));
+  return line;
+}
+
+function sessionCard(c) {
+  const all = [title(c.name)], key = c.key;
+  if (c.naming) {
+    const form = make('form'), input = make('input'), line = make('div', 'line');
+    input.value = c.name;
+    input.maxLength = 40;
+    input.placeholder = 'Write a name…';
+    input.setAttribute('aria-label', 'Name');
+    form.onsubmit = e => {
+      e.preventDefault();
+      command({ do: 'rename', key, name: input.value });
+    };
+    line.append(make('button', 'main', 'Save name'));
+    if (c.named) line.append(control('Use its own name', { do: 'rename', key, name: '' }));
+    form.append(input, line);
+    all.push(form);
+  }
+  const status = make('p', 'status', c.status);
+  status.style.color = c.color;
+  all.push(status);
+  if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
+  if (c.hasLink) all.push(control('Open in T3 Code', { do: 'open', key }));
+  for (const [name, value] of c.rows) {
+    const row = make('div');
+    row.append(make('small', 'top', name), make('p', 'text', value));
+    all.push(row);
+  }
+  if (c.docs.length) {
+    const docs = make('div', 'docs');
+    docs.append(make('small', 'top', c.docsTitle));
+    for (const [name, about] of c.docs) {
+      const doc = make('div');
+      if (name) doc.append(make('b', '', name));
+      doc.append(make('small', '', about));
+      docs.append(doc);
+    }
+    all.push(docs);
+  }
+  const line = make('div', 'line');
+  if (c.more !== null) line.append(control(c.more ? 'Less' : 'More', { do: 'more' }));
+  if (c.leave) line.append(control(c.leave, { do: c.toSofa ? 'dismiss' : 'remove', key }));
+  if (c.leader) line.append(control('Show ' + c.leader, { do: 'select', key }));
+  all.push(line);
+  return all;
+}
+
+function finishedCard(c) {
+  const tasks = make('div', 'tasks');
+  for (const t of c.all) {
+    const b = control(undefined, { do: 'select', key: t.key }, 'task');
+    b.append(make('b', '', t.name), make('span', '', t.task), make('small', '', t.when));
+    tasks.append(b);
+  }
+  return [title('Finished'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
+}
+
+function themesCard(c) {
+  const choice = make('div', 'choice'), scale = (devicePixelRatio || 1) * 0.8;
+  const width = Math.round(110 * scale), height = Math.round(100 * scale);
+  c.all.forEach((name, i) => {
+    const b = control(undefined, { do: 'theme', name }, name === c.chosen ? 'chosen' : ''), picture = make('canvas');
+    [picture.width, picture.height] = [width, height];
+    const pixels = new Uint8ClampedArray(bytes(room.preview(i, width, height, scale), width * height * 4));
+    picture.getContext('2d').putImageData(new ImageData(pixels, width, height), 0, 0);
+    b.append(picture, name);
+    choice.append(b);
+  });
+  return [title('Settings'), choice];
+}
+
+// The helper.
+
+function send(act) {
+  fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) }).catch(() => {});
+}
+
+/** The secret stands in the address at first. Once news come, the cookie has it, and a reload works without. */
+function hideSecret() {
+  if (location.search) history.replaceState(null, '', location.pathname);
+}
+
+let source = null, waited = false, silence = 0;
+function connect() {
+  source?.close();
+  source = new EventSource('events');
+  source.onmessage = e => {
+    hideSecret();
+    state = e.data;
+    isNew = true;
+    const first = !connected;
+    connected = true;
+    clearTimeout(silence);
+    silence = 0;
+    if (first) showHeader();
+    drawIn(15);
+  };
+  source.onerror = () => {
+    // A short gap is nothing to talk about.
+    silence ||= setTimeout(lose, 2500);
+    // After some errors the browser gives up.
+    if (source.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
+  };
+}
+function lose() {
+  silence = 0;
+  connected = false;
+  waited = true;
+  showHeader();
+}
+
+addEventListener('resize', fit);
+document.addEventListener('visibilitychange', () => drawIn(0));
+silence = setTimeout(lose, 2500);
+connect();
+start();

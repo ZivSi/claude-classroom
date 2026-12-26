@@ -93,6 +93,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "classroom-web"
+version = "1.0.0"
+dependencies = [
+ "classroom-core",
+ "classroom-gfx",
+ "classroom-scene",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "claude-classroom"
 version = "1.0.0"
 dependencies = [

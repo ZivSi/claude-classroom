@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds everything that people download into dist/. Needs, on Linux: Rust with the three targets below, mingw-w64, nsis,
+# Builds everything that people download into dist/. Needs, on Linux: Rust with the three targets below and wasm32-unknown-unknown, mingw-w64, nsis,
 # and for the Mac reporter: cargo-zigbuild with zig. REPORTERS="" leaves out the Mac and Linux reporters.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,6 +10,9 @@ version=$(sed -n '/workspace.package/,/^$/s/^version = "\(.*\)"/\1/p' Cargo.toml
 target=${CARGO_TARGET_DIR:-target}
 win=x86_64-pc-windows-gnu
 cargo build --locked --release --target $win -p claude-classroom
+# The page of the plugin, which goes into every reporter. Without it, the build stops.
+scripts/page.sh dist/page
+export CLASSROOM_PAGE="$PWD/dist/page"
 # The app draws, so it is built for speed. The reporter is built for size: it starts with every hook and does little.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
 cargo build --locked --release --target $win -p claude-reporter
