@@ -4,7 +4,11 @@
 pub mod envelope;
 mod hidden;
 mod json;
+#[cfg(not(target_family = "wasm"))]
+pub mod links;
 mod listeners;
+#[cfg(not(target_family = "wasm"))]
+pub mod local_doc;
 pub mod mission;
 mod permission;
 mod plain_task;

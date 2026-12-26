@@ -16,10 +16,27 @@ fn settings_path(config_dir: &str) -> PathBuf {
     Path::new(config_dir).join("settings.json")
 }
 
+fn backup_path(config_dir: &str) -> PathBuf {
+    Path::new(config_dir).join("settings.json.before-classroom")
+}
+
+/// Whether `install` can understand the file. Changes nothing.
+pub fn check(config_dir: &str) -> io::Result<()> {
+    understand(config_dir, &read(config_dir)?).map(drop)
+}
+
+/// Takes the file away if there was none before the installation, and nothing is in it now.
+pub fn remove_if_empty(config_dir: &str) {
+    let is_empty = read(config_dir).is_ok_and(|text| Json::parse(&text) == Ok(Json::Object(Vec::new())));
+    if is_empty && !backup_path(config_dir).exists() {
+        let _ = std::fs::remove_file(settings_path(config_dir)); // Empty settings do no harm.
+    }
+}
+
 pub fn install(config_dir: &str, executable: &str, answers: bool) -> io::Result<()> {
     let text = read(config_dir)?;
     let mut settings = understand(config_dir, &text)?;
-    remove_ours(&mut settings);
+    let is_original = !remove_ours(&mut settings);
     for (name, blocking) in EVENTS {
         // "args" makes Claude Code start the program directly, so no shell can misread the path.
         add(&mut settings, name, handler(executable, "hook", config_dir, if blocking { 3 } else { 15 }, blocking));
@@ -28,7 +45,7 @@ pub fn install(config_dir: &str, executable: &str, answers: bool) -> io::Result<
     if answers {
         add(&mut settings, "PermissionRequest", handler(executable, "ask", config_dir, ASK_TIMEOUT.as_secs(), true));
     }
-    save(config_dir, &settings, &text)
+    save(config_dir, &settings, &text, is_original)
 }
 
 fn handler(executable: &str, command: &str, config_dir: &str, timeout: u64, blocking: bool) -> Json<'static> {
@@ -66,6 +83,15 @@ fn member<'b, 'a>(of: &'b mut Json<'a>, name: &'static str, empty: Json<'a>) -> 
     value
 }
 
+/// Whether hooks of ours are there. When in doubt, they are.
+pub fn is_installed(config_dir: &str) -> bool {
+    let Ok(text) = read(config_dir) else { return true };
+    match understand(config_dir, &text) {
+        Ok(mut settings) => remove_ours(&mut settings),
+        Err(_) => text.contains("claude-reporter"),
+    }
+}
+
 /// Returns false if there was nothing to remove.
 pub fn uninstall(config_dir: &str) -> io::Result<bool> {
     let text = read(config_dir)?;
@@ -73,7 +99,7 @@ pub fn uninstall(config_dir: &str) -> io::Result<bool> {
     if !remove_ours(&mut settings) {
         return Ok(false);
     }
-    save(config_dir, &settings, &text)?;
+    save(config_dir, &settings, &text, false)?;
     Ok(true)
 }
 
@@ -149,20 +175,28 @@ fn is_ours(handler: &Json) -> bool {
     handler.text("command").is_some_and(|c| matches!(file_name(&c), "claude-reporter" | "claude-reporter.exe"))
 }
 
-fn save(config_dir: &str, settings: &Json, before: &str) -> io::Result<()> {
+/// `is_original`: nothing of ours was in it so far.
+fn save(config_dir: &str, settings: &Json, before: &str, is_original: bool) -> io::Result<()> {
     std::fs::create_dir_all(config_dir)?;
     let path = settings_path(config_dir);
+    let line_end = if before.contains("\r\n") { "\r\n" } else { "\n" };
+    let text = settings.pretty(line_end) + line_end;
+    if text == before {
+        return Ok(());
+    }
+    // Replacing the file would work on some systems, but who protects it means it.
+    if std::fs::metadata(&path).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is write-protected, so nothing was changed.", path.display())));
+    }
     // Keep the very first original: later installs must not overwrite it.
-    let backup = Path::new(config_dir).join("settings.json.before-classroom");
-    if path.exists() && !backup.exists() {
+    let backup = backup_path(config_dir);
+    if is_original && path.exists() && !backup.exists() {
         // In one step: half a copy from a full disk would count as the original from then on.
         write_file(&backup, &std::fs::read_to_string(&path)?, true)?;
     }
-    let line_end = if before.contains("\r\n") { "\r\n" } else { "\n" };
-    let text = settings.pretty(line_end) + line_end;
     // Claude Code writes this file too.
     if read(config_dir)? != before {
-        return Err(io::Error::other(format!("{} was just changed by another program. Nothing was changed here. Please try again.", path.display())));
+        return Err(io::Error::new(io::ErrorKind::ResourceBusy, format!("{} was just changed by another program. Nothing was changed here. Please try again.", path.display())));
     }
     write_file(&path, &text, false)
 }
@@ -236,13 +270,37 @@ mod tests {
     }
 
     #[test]
+    fn a_protected_file_stays_and_the_same_again_is_not_written() {
+        let temp = TempDir::new();
+        let dir = temp.path("");
+        install(&dir, EXE, false).unwrap();
+        let protect = |on: bool| {
+            let mut rights = std::fs::metadata(settings_path(&dir)).unwrap().permissions();
+            rights.set_readonly(on);
+            std::fs::set_permissions(settings_path(&dir), rights).unwrap();
+        };
+        protect(true);
+        install(&dir, EXE, false).unwrap();
+        assert_eq!(io::ErrorKind::PermissionDenied, uninstall(&dir).unwrap_err().kind());
+        protect(false);
+        assert!(uninstall(&dir).unwrap());
+        remove_if_empty(&dir);
+        assert!(!settings_path(&dir).exists(), "there was none before");
+        std::fs::write(settings_path(&dir), "{}").unwrap();
+        install(&dir, EXE, false).unwrap();
+        uninstall(&dir).unwrap();
+        remove_if_empty(&dir);
+        assert!(settings_path(&dir).exists());
+    }
+
+    #[test]
     fn a_change_by_someone_else_is_not_overwritten() {
         let temp = TempDir::new();
         let dir = temp.path("");
         std::fs::write(settings_path(&dir), "{}").unwrap();
         let text = read(&dir).unwrap();
         std::fs::write(settings_path(&dir), r#"{"model":"x"}"#).unwrap();
-        assert!(save(&dir, &Json::Object(Vec::new()), &text).is_err());
+        assert!(save(&dir, &Json::Object(Vec::new()), &text, true).is_err());
         assert_eq!(r#"{"model":"x"}"#, settings(&dir));
     }
 

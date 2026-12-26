@@ -11,11 +11,20 @@ T3 Code has no plugin system (checked in its source, December 2026). So the plug
 
 ## Between page and helper
 
-- `GET /` and the other files of the page.
-- `GET /events`: server-sent events. Each `data:` is a whole `RoomState` (`crates/core/src/room_state.rs`), at once and after each change.
-- `POST /do`: one `RoomAct` as JSON. Answers 204.
-- Every request needs the secret of this installation: `?k=<64 hex digits>` on the first page load, which sets a `SameSite=Strict`,
-  `HttpOnly` cookie, or the header `X-Classroom-Key`. The helper also refuses any `Host` other than 127.0.0.1 or localhost with its port,
-  and any foreign `Origin`. Default port 48291.
-- The page opens a thread by `window.parent.postMessage({ classroom: "open", link }, "*")` when it is embedded, and otherwise by following `link`,
-  the `t3code://` link of `Session::t3_link`.
+- `GET /` and the other files of the page, always compressed with gzip. They are inside of the program (`crates/reporter/build.rs`).
+- `GET /events`: server-sent events. Each `data:` is a whole `RoomState` (`crates/core/src/room_state.rs`), at once and after each change that
+  somebody can see. That includes what time alone does: a ghost leaves, heartbeats stop, a working session becomes quiet. The page never decides
+  that by itself. Another heartbeat alone is no change.
+- `GET /doc?key=<session key>&n=<number>`: the text of the n-th entry (from 0) of that session's `docs`, as `text/plain; charset=utf-8`, with the
+  limits of `crates/core/src/local_doc.rs`. 404 if there is none. No path ever comes from the page.
+- `POST /do`: one `RoomAct` as JSON. Answers 204. `{"act":"open","key":"<session key>"}` shows the session's thread in T3 Code: the helper lets
+  the system open the link of `Session::t3_link`, for sessions that it knows, and at most once per second. `{"act":"clearSofa"}` removes all who rest on the sofa, also those
+  whom the page does not show.
+- Every request needs the secret of this installation. The page is opened with `?k=<64 hex digits>`, which sets a `SameSite=Strict`, `HttpOnly`
+  cookie. After that the page removes the secret from its address with `history.replaceState`. Programs send the header `X-Classroom-Key`.
+  `POST` never takes the secret from the address. The helper also refuses any `Host` other than 127.0.0.1 or localhost with its port, and any
+  foreign `Origin`. Default port 48291. Port and secret stay the same as long as the plugin is installed.
+- The page stands alone in T3 Code's browser panel. Nobody may put it into a frame (`frame-ancestors 'none'`).
+- `Content-Security-Policy`: scripts, styles and images only from files of the page, none of them inside of the HTML.
+- `POST /report`: what the hooks tell, sealed with a key of its own (`envelope.rs`). A report without a session makes the helper look at once whether
+  its program or its settings have changed.

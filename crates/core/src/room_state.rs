@@ -34,6 +34,8 @@ pub enum RoomAct {
     /// To the sofa.
     Dismiss { key: String },
     Remove { key: String },
+    /// All who rest there, also those for whom there was no place.
+    ClearSofa,
     /// Empty: by its own name again.
     Rename { key: String, name: String },
     Theme { name: String },

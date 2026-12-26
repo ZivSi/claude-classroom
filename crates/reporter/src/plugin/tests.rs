@@ -1,0 +1,203 @@
+//! The web server, as browsers, hooks and attackers see it.
+
+use super::page;
+use super::room::Room;
+use super::server::Server;
+use super::settings::Settings;
+use crate::testing::TempDir;
+use classroom_core::room_state::RoomState;
+use classroom_core::{envelope, time, SessionReport, SessionStatus};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+struct Rig {
+    room: Arc<Room>,
+    server: Option<Server>,
+    settings: Settings,
+    port: u16,
+    _temp: TempDir,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        let temp = TempDir::new();
+        std::fs::create_dir(temp.path("plugin")).unwrap();
+        let room = Arc::new(Room::load(Path::new(&temp.path(""))));
+        let settings = Settings::new(0);
+        let server = Server::start(room.clone(), &settings).unwrap();
+        Rig { port: server.port(), room, server: Some(server), settings, _temp: temp }
+    }
+
+    fn connect(&self) -> TcpStream {
+        let stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        stream
+    }
+
+    /// The whole answer to raw bytes.
+    fn raw(&self, request: &[u8]) -> String {
+        let mut stream = self.connect();
+        let _ = stream.write_all(request);
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        String::from_utf8_lossy(&answer).into_owned()
+    }
+
+    fn status(&self, request: &[u8]) -> u16 {
+        self.raw(request).split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0)
+    }
+
+    /// `more` are lines of the head.
+    fn get(&self, target: &str, more: &str) -> u16 {
+        self.status(format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{more}\r\n", self.port).as_bytes())
+    }
+
+    fn post(&self, target: &str, more: &str, body: &[u8]) -> u16 {
+        let mut request = format!("POST {target} HTTP/1.1\r\nHost: localhost:{}\r\nContent-Length: {}\r\n{more}\r\n", self.port, body.len()).into_bytes();
+        request.extend_from_slice(body);
+        self.status(&request)
+    }
+
+    fn key(&self) -> String {
+        format!("X-Classroom-Key: {}\r\n", self.settings.secret)
+    }
+
+    fn report(&self, id: &str) -> u16 {
+        let report = SessionReport { sent_at: time::now(), session_id: id.into(), status: Some(SessionStatus::Finished), ..Default::default() };
+        self.post("/report", "", &envelope::seal(&report, &envelope::parse_key(&self.settings.key).unwrap()))
+    }
+}
+
+#[test]
+fn only_the_secret_opens_the_page() {
+    let rig = Rig::new();
+    let (secret, port) = (&rig.settings.secret, rig.port);
+    let page = rig.raw(format!("GET /?k={secret} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes());
+    assert!(page.starts_with("HTTP/1.1 200 ") && page.contains(&format!("Set-Cookie: classroom={secret}; Path=/; HttpOnly; SameSite=Strict\r\n")), "{page}");
+    assert!(page.contains(&format!("Content-Security-Policy: {}\r\n", page::POLICY)) && page.contains("Referrer-Policy: no-referrer\r\n"));
+    let good = [
+        format!("Cookie: a=b; classroom={secret}\r\n"),
+        format!("Cookie: a=b\r\nCookie: classroom={secret}\r\n"),
+        rig.key(),
+        format!("Origin: http://localhost:{port}\r\n{}", rig.key()),
+    ];
+    for more in &good {
+        assert_eq!(200, rig.get("/", more), "{more}");
+    }
+    assert!(!rig.raw(format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}\r\n", rig.key()).as_bytes()).contains("Set-Cookie"));
+    let wrong = "0".repeat(64);
+    for (target, more) in [("/", String::new()), ("/?k=", String::new()), ("/x", String::new()), ("/", format!("Referer: http://127.0.0.1:{port}/?k={secret}\r\n")), ("/events", format!("Cookie: classroom={wrong}\r\n"))] {
+        assert_eq!(401, rig.get(target, &more), "{target} {more}");
+    }
+    assert_eq!(401, rig.get(&format!("/?k={wrong}"), ""));
+    assert_eq!(401, rig.get(&format!("/?k={}", &secret[..63]), ""));
+    // A link or a form of another page can carry an address, but not do anything.
+    assert_eq!(401, rig.post(&format!("/do?k={secret}"), "", br#"{"act":"dismiss","key":"a"}"#));
+}
+
+#[test]
+fn foreign_pages_and_names_are_refused_even_with_the_secret() {
+    let rig = Rig::new();
+    let (key, port) = (rig.key(), rig.port);
+    let hosts = ["evil.example", "127.0.0.1", "127.0.0.1:1", "localhost.evil:1", "", "[::1]:1"].map(str::to_owned);
+    for host in hosts.into_iter().chain([format!("evil.example:{port}"), format!("127.0.0.1:{port}.evil"), format!("x@127.0.0.1:{port}")]) {
+        assert_eq!(403, rig.status(format!("GET / HTTP/1.1\r\nHost: {host}\r\n{key}\r\n").as_bytes()), "{host}");
+    }
+    let origins = ["null", "http://evil.example", "http://127.0.0.1:3000", "t3code://app"].map(str::to_owned);
+    for origin in origins.into_iter().chain([format!("https://127.0.0.1:{port}"), format!("http://127.0.0.1:{port}.evil")]) {
+        assert_eq!(403, rig.get("/events", &format!("Origin: {origin}\r\n{key}")), "{origin}");
+        assert_eq!(403, rig.post("/do", &format!("Origin: {origin}\r\n{key}"), b"{}"), "{origin}");
+    }
+}
+
+#[test]
+fn strange_requests_are_refused() {
+    let rig = Rig::new();
+    let (key, port) = (rig.key(), rig.port);
+    for target in ["/../settings.json", "/..%2f..%2fsettings.json", "//", "/%00", "/plugin/settings.json", "/C:/Windows/win.ini", "/do"] {
+        assert_eq!(404, rig.get(target, &key), "{target}");
+    }
+    let host = format!("Host: 127.0.0.1:{port}\r\n{key}");
+    let cases: Vec<(u16, Vec<u8>)> = vec![
+        (400, b"\xff\xfe\xfd\r\n\r\n".to_vec()),
+        (400, [b"GET /\xc3\x28 HTTP/1.1\r\n", host.as_bytes(), b"\r\n"].concat()),
+        (200, [b"GET / HTTP/1.1\r\nX-Other: \xff\xff\r\n", host.as_bytes(), b"\r\n"].concat()),
+        (400, format!("GET / HTTP/1.1\r\n{host}Host: 127.0.0.1:{port}\r\n\r\n").into()),
+        (400, format!("GET / HTTP/1.1\r\n{key}\r\n").into()),
+        (400, format!("GET / HTTP/2\r\n{host}\r\n").into()),
+        (400, format!("GET / HTTP/1.1\r\n folded: x\r\n{host}\r\n").into()),
+        (400, format!("GET / HTTP/1.1\r\n{host}no colon\r\n\r\n").into()),
+        (400, format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\n{host}\r\n").into()),
+        (405, format!("DELETE / HTTP/1.1\r\n{host}\r\n").into()),
+        (411, format!("POST /do HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n").into()),
+        (400, format!("POST /do HTTP/1.1\r\n{host}Content-Length: -1\r\n\r\n").into()),
+        (400, format!("POST /do HTTP/1.1\r\n{host}Content-Length: 1\r\nContent-Length: 2\r\n\r\nab").into()),
+        (413, format!("POST /do HTTP/1.1\r\n{host}Content-Length: 5000\r\n\r\n").into()),
+        (413, format!("POST /report HTTP/1.1\r\n{host}Content-Length: 99999999999999999999999\r\n\r\n").into()),
+        (431, format!("GET / HTTP/1.1\r\n{host}X: {}\r\n\r\n", "x".repeat(40_000)).into()),
+        (404, format!("POST /other HTTP/1.1\r\n{host}\r\n").into()),
+    ];
+    for (expected, request) in cases {
+        assert_eq!(expected, rig.status(&request), "{}", String::from_utf8_lossy(&request[..request.len().min(100)]));
+    }
+    for body in [&b"\xff\xfe"[..], b"", b"[]", br#"{"act":"other"}"#, br#"{"act":"rename","key":1}"#, "[".repeat(4000).as_bytes()] {
+        assert_eq!(400, rig.post("/do", &key, body));
+    }
+    assert_eq!(401, rig.post("/report", &key, b"not sealed"));
+}
+
+#[test]
+fn an_open_page_hears_of_every_change() {
+    let rig = Rig::new();
+    let mut stream = rig.connect();
+    stream.write_all(format!("GET /events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{}\r\n", rig.port, rig.key()).as_bytes()).unwrap();
+    let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+    assert_eq!("HTTP/1.1 200 OK", lines.next().unwrap());
+    let mut next = || -> RoomState { serde_json::from_str(&lines.find_map(|l| l.strip_prefix("data: ").map(str::to_owned)).unwrap()).unwrap() };
+    assert!(next().tables.is_empty(), "at once");
+    assert_eq!(204, rig.report("a"));
+    assert_eq!(1, next().tables.len());
+    assert_eq!(204, rig.post("/do", &rig.key(), r#"{"act":"rename","key":"a","name":"Zoë"}"#.as_bytes()));
+    assert_eq!("Zoë", next().names["a"]);
+    assert_eq!(204, rig.post("/do", &rig.key(), br#"{"act":"dismiss","key":"a"}"#));
+    assert_eq!(1, next().sofa.len());
+    assert_eq!(1, rig.room.viewers());
+    drop(lines);
+    let start = Instant::now();
+    while rig.room.viewers() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(10), "a closed page is noticed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn silent_connections_keep_nobody_out() {
+    let mut rig = Rig::new();
+    let _silent: Vec<TcpStream> = (0..200).map(|_| rig.connect()).collect();
+    // These have the key, but never send the body that they promise.
+    let mut slow: Vec<TcpStream> = (0..20).map(|_| rig.connect()).collect();
+    for stream in &mut slow {
+        let _ = stream.write_all(format!("POST /do HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{}Content-Length: 9\r\n\r\n", rig.port, rig.key()).as_bytes());
+    }
+    let start = Instant::now();
+    assert_eq!(200, rig.get("/", &rig.key()));
+    assert_eq!(204, rig.report("a"));
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    // Afterwards the port is free, also with all of them still there.
+    drop(rig.server.take());
+    let again = Settings { port: rig.port, ..rig.settings.clone() };
+    drop(Server::start(Arc::new(Room::load(Path::new(&rig._temp.path("")))), &again).unwrap());
+}
+
+#[test]
+fn documents_need_the_secret_and_a_session() {
+    let rig = Rig::new();
+    let key = rig.key();
+    assert_eq!(401, rig.get("/doc?key=a&n=0", ""));
+    for (target, status) in [("/doc", 400), ("/doc?key=a&n=-1", 400), ("/doc?key=a&n=99999999999999999999999", 400), ("/doc?key=a&n=0", 404), ("/doc?key=%2Fetc%2Fpasswd&n=0", 404), ("/doc?key=%zz%ff%&n=0", 404)] {
+        assert_eq!(status, rig.get(target, &key), "{target}");
+    }
+}

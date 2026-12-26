@@ -392,7 +392,7 @@ mod tests {
 
     impl Rig {
         fn allow(&self, allow_prompts: bool) {
-            let config = ReporterConfig { hub: "http://pc:1".into(), key: self.key.clone(), label: None, include_text: true, allow_answers: false, allow_prompts };
+            let config = ReporterConfig { hub: "http://pc:1".into(), key: self.key.clone(), plugin: false, label: None, include_text: true, allow_answers: false, allow_prompts };
             config.save(&self.temp.path("config")).unwrap();
         }
 

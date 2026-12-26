@@ -4,8 +4,6 @@ pub mod app_settings;
 pub mod connect;
 pub mod demo_data;
 pub mod hub_server;
-pub mod links;
-pub mod local_doc;
 pub mod net;
 pub mod notifier;
 pub mod persistence;
@@ -13,6 +11,7 @@ pub mod persistence;
 #[cfg(test)]
 mod tests;
 
+pub use classroom_core::{links, local_doc};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Nothing that panics runs under a lock, but neither the server nor the window must stop because of that anyway.

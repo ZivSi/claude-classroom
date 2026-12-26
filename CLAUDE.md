@@ -9,6 +9,7 @@ Windows 11 desktop app in Rust, without a UI framework: Claude Code sessions as 
 cargo test --workspace                                  # everything
 cargo clippy --workspace --all-targets                  # no warnings
 cargo run --release -p claude-classroom -- --demo       # made-up sessions, no server; add --busy for more life
+scripts/page.sh                                         # dist/page/: the page of the T3 Code plugin (docs/plugin/PLAN.md)
 scripts/publish.sh                                      # dist/: Windows installer, reporters for all systems
 ```
 

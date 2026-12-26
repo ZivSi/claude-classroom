@@ -44,8 +44,8 @@ impl WatchedSession {
     }
 }
 
-const LOOK_EVERY: Duration = Duration::from_secs(5);
-const BEAT_EVERY: i64 = 20 * time::SECOND;
+pub const LOOK_EVERY: Duration = Duration::from_secs(5);
+pub const BEAT_EVERY: i64 = 20 * time::SECOND;
 const A_MINUTE: Duration = Duration::from_secs(60);
 const AN_HOUR: Duration = Duration::from_secs(3600);
 
@@ -145,6 +145,17 @@ impl Watcher {
         lock_file(&self.folder.join("watcher.lock")).ok()?
     }
 
+    /// Only one process at a time watches. `patience`: how long to wait for another one to end. None if it does not.
+    pub fn claim(&self, patience: Duration) -> Option<File> {
+        let start = Instant::now();
+        loop {
+            match self.try_lock() {
+                None if start.elapsed() < patience => sleep(Duration::from_millis(200)),
+                result => return result,
+            }
+        }
+    }
+
     /// Starts the background process unless it runs already.
     pub fn ensure_running(&self) -> io::Result<()> {
         if self.try_lock().is_none() {
@@ -164,23 +175,19 @@ impl Watcher {
     }
 
     /// `patience`: how long to wait for another watcher to end.
+    /// `gives_way`: ends when somebody else takes over, which `watch` then finds out.
     /// `tend` does what else is to do, and says whether to go on although no session is left.
     /// `send` brings a report to the app that belongs to a config folder. `log` takes problems.
-    pub fn run(&self, patience: Duration, mut send: impl FnMut(&SessionReport, &str) -> io::Result<Reply>, mut log: impl FnMut(String), tend: impl Fn() -> bool) -> io::Result<()> {
+    pub fn run(
+        &self, patience: Duration, mut send: impl FnMut(&SessionReport, &str) -> io::Result<Reply>, mut log: impl FnMut(String), tend: impl Fn() -> bool,
+        gives_way: impl Fn() -> bool,
+    ) -> io::Result<()> {
         let program = process::program()?;
         process::leave_terminal();
-        let start = Instant::now();
-        let only = loop {
-            match self.try_lock() {
-                Some(only) => break only,
-                None if start.elapsed() >= patience => return Ok(()),
-                None => sleep(Duration::from_millis(500)),
-            }
-        };
-        let written = || std::fs::metadata(&program).and_then(|m| m.modified()).ok();
-        let version = written();
+        let Some(only) = self.claim(patience) else { return Ok(()) };
+        let version = version_of(&program);
         let mut last_beat = 0;
-        while written() == version {
+        while version_of(&program) == version && !gives_way() {
             // Also at once after the computer has slept, or after the clock was corrected.
             let beat = time::now().abs_diff(last_beat) >= BEAT_EVERY.unsigned_abs();
             if beat {
@@ -193,10 +200,14 @@ impl Watcher {
             sleep(LOOK_EVERY);
         }
         drop(only);
-        // The program was updated: let the new version go on. While it is being replaced, it can be missing for a moment.
+        self.hand_over(&program)
+    }
+
+    /// The program was updated: let the new version go on. While it is being replaced, it can be missing for a moment.
+    pub fn hand_over(&self, program: &Path) -> io::Result<()> {
         for _ in 0..10 {
             if program.exists() {
-                return process::start_watcher(&program, &[], &self.state_dir);
+                return process::start_watcher(program, &[], &self.state_dir);
             }
             sleep(Duration::from_millis(200));
         }
@@ -204,7 +215,7 @@ impl Watcher {
     }
 
     /// Goes through all sessions once. Returns false if none is left.
-    fn look(&self, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>, log: &mut dyn FnMut(String)) -> bool {
+    pub fn look(&self, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>, log: &mut dyn FnMut(String)) -> bool {
         let Ok(files) = std::fs::read_dir(&self.folder) else { return false };
         let mut any = false;
         // Each config folder can belong to another app, and one that is off must not silence the others.
@@ -285,6 +296,11 @@ impl Watcher {
         }
         Ok(true)
     }
+}
+
+/// Changes when the program is replaced.
+pub fn version_of(program: &Path) -> Option<SystemTime> {
+    std::fs::metadata(program).and_then(|m| m.modified()).ok()
 }
 
 /// Merges a report into the file of its session, by the same rules as the app.
@@ -460,7 +476,7 @@ mod tests {
             sent.push(r.clone());
             Ok(Reply::Accepted)
         };
-        desk.1.run(Duration::ZERO, send, |e| panic!("{e}"), || false).unwrap();
+        desk.1.run(Duration::ZERO, send, |e| panic!("{e}"), || false, || false).unwrap();
         assert_eq!(1, sent.len());
         assert_eq!((true, false, Some(0)), (sent[0].ended, sent[0].beat, sent[0].happened_at));
         assert!(!desk.1.note(&report, &desk.0.path(""), true, false).unwrap());

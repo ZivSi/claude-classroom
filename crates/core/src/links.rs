@@ -1,4 +1,4 @@
-//! Opens a session in T3 Code. The ids in the link come from the network, so nothing but this one form of link is ever opened.
+//! Opens a session in T3 Code, for the app and for the helper of the plugin. The ids in the link come from the network, so nothing but this one form of link is ever opened.
 
 const APP: &str = "t3code://threads/";
 /// Shows the same thread, for computers without the T3 Code program.
@@ -22,25 +22,46 @@ fn ids(link: &str) -> Option<&str> {
 
 #[cfg(windows)]
 mod system {
-    use std::mem::{size_of, zeroed};
+    use std::mem::{size_of, transmute, zeroed};
     use std::ptr::{null, null_mut};
 
-    use crate::ui::win32::wide;
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FARPROC};
+    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
     use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY_CLASSES_ROOT, KEY_READ};
-    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+    type CoInitializeEx = unsafe extern "system" fn(*const core::ffi::c_void, u32) -> i32;
+    type CoUninitialize = unsafe extern "system" fn();
+    type ShellExecuteExW = unsafe extern "system" fn(*mut SHELLEXECUTEINFOW) -> i32;
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    /// A function of Windows, only loaded now: otherwise every hook would load all of these libraries when it starts.
+    fn function(library: &str, name: &core::ffi::CStr) -> FARPROC {
+        // SAFETY: both names end with a zero. The library is never unloaded, so its functions stay valid.
+        unsafe {
+            let library = LoadLibraryExW(wide(library).as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if library.is_null() { None } else { GetProcAddress(library, name.as_ptr().cast()) }
+        }
+    }
+
     pub fn open(link: &str, web: &str) {
+        // SAFETY: these are the types that Windows documents for these names.
+        let (start, stop) = unsafe {
+            (transmute::<FARPROC, Option<CoInitializeEx>>(function("ole32.dll", c"CoInitializeEx")), transmute::<FARPROC, Option<CoUninitialize>>(function("ole32.dll", c"CoUninitialize")))
+        };
         // SAFETY: belongs to the last lines, on the same thread.
-        let ready = unsafe { CoInitializeEx(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) } >= 0;
+        let ready = start.is_some_and(|start| unsafe { start(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) } >= 0);
         if !(is_installed() && execute(link)) {
             execute(web);
         }
-        if ready {
+        if let (true, Some(stop)) = (ready, stop) {
             // SAFETY: as above.
-            unsafe { CoUninitialize() };
+            unsafe { stop() };
         }
     }
 
@@ -59,6 +80,8 @@ mod system {
     }
 
     fn execute(link: &str) -> bool {
+        // SAFETY: this is the type that Windows documents for this name.
+        let Some(shell_execute) = (unsafe { transmute::<FARPROC, Option<ShellExecuteExW>>(function("shell32.dll", c"ShellExecuteExW")) }) else { return false };
         let (verb, link) = (wide("open"), wide(link));
         // SAFETY: zeros are valid in all fields, and both strings end with a zero and outlive the call.
         unsafe {
@@ -69,12 +92,26 @@ mod system {
             info.lpVerb = verb.as_ptr();
             info.lpFile = link.as_ptr();
             info.nShow = SW_SHOWNORMAL;
-            ShellExecuteExW(&mut info) != 0
+            shell_execute(&mut info) != 0
         }
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod system {
+    use std::process::{Command, Stdio};
+
+    pub fn open(link: &str, web: &str) {
+        // It fails if no program is there for such a link.
+        let _ = execute(link) || execute(web);
+    }
+
+    fn execute(link: &str) -> bool {
+        Command::new("/usr/bin/open").arg(link).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod system {
     use std::process::{Command, Stdio};
 

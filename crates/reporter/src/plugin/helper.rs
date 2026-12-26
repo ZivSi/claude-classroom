@@ -1,0 +1,194 @@
+//! The one background process of the plugin. It is the watcher (`watcher.rs`) and the room and the web server in one, so there are never two
+//! processes. When nothing is left to do, it rests: it only waits for the page to be opened.
+
+use super::room::Room;
+use super::server::Server;
+use super::settings::{folder, Settings};
+use super::{autostart, lock_of};
+use crate::files::lock_file;
+use crate::plugin_t3::Keeper;
+use crate::process;
+use crate::reporter_config::ReporterConfig;
+use crate::restart::Restarts;
+use crate::t3_api;
+use crate::t3_threads::Threads;
+use crate::watcher::{version_of, Reply, Watcher, BEAT_EVERY, LOOK_EVERY};
+use crate::{log, Program, Res, Undelivered};
+use classroom_core::{time, SessionReport};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+/// So long after the last session and the last open page.
+const REST_AFTER: Duration = Duration::from_secs(600);
+/// T3 Code forgets the page's tab at each start. When it does not run, there is less hurry to see that.
+const TEND: Duration = Duration::from_secs(2);
+const TEND_WITHOUT_T3: Duration = Duration::from_secs(5);
+/// Somebody who rests still sees that the program was updated or removed.
+const LOOK_WHILE_RESTING: Duration = Duration::from_secs(60);
+/// A hook that looks whether we run holds the lock for a moment.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// An app that is off costs time with each attempt.
+const LEAVE_ALONE: Duration = Duration::from_secs(15);
+
+/// For tests with a real process, which cannot wait for 10 minutes.
+fn rest_after() -> Duration {
+    let given = std::env::var("CLASSROOM_REST_AFTER").ok().filter(|_| cfg!(debug_assertions)).and_then(|s| s.parse().ok());
+    given.map_or(REST_AFTER, Duration::from_secs)
+}
+
+/// Runs until there is nothing left to do, or until a new version takes over. False if this one needs a plain watcher: another
+/// computer or container that shares this folder has the helper, or the plugin was removed.
+pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bool> {
+    let state_dir = &program.state_dir;
+    let file = process::program_in(state_dir);
+    let version = version_of(&file);
+    process::leave_terminal();
+    let watcher = Watcher::new(state_dir);
+    let Some(only) = watcher.claim(patience.max(PATIENCE)) else { return Ok(true) };
+    // The name of a computer can change, and the lock of the watcher has it in it. This one has not.
+    let start = Instant::now();
+    let alone = loop {
+        match lock_file(&lock_of(state_dir)) {
+            Ok(Some(lock)) => break lock,
+            Ok(None) if start.elapsed() < PATIENCE => sleep(Duration::from_millis(100)),
+            Ok(None) => return Ok(false),
+            Err(e) => return Err(format!("{}: {e}", folder(state_dir).display())),
+        }
+    };
+    let Some(settings) = Settings::load(state_dir) else {
+        return Ok(false);
+    };
+    let is_current = || version_of(&file) == version && Settings::load(state_dir).is_some_and(|now| (now.port, &now.secret, &now.key) == (settings.port, &settings.secret, &settings.key));
+
+    let room = Arc::new(Room::load(state_dir));
+    let threads = Threads::new(watcher.folder());
+    let quiet = Quiet::default();
+    let mut last_problem = String::new();
+    // It looks every few seconds, so the same problem would fill the log.
+    let mut log_once = |problem: String| {
+        if problem != last_problem {
+            log(state_dir, &problem);
+            last_problem = problem;
+        }
+    };
+    let mut server = None;
+    let mut keeper = false;
+    let mut last_beat = 0;
+    let mut busy_at = Instant::now();
+    let mut is_first = true;
+    let mut goes_on = false;
+    while is_current() {
+        if server.is_none() {
+            // The address stays the same, because T3 Code knows it. So this waits until the other program lets go of the port.
+            match Server::start(room.clone(), &settings) {
+                Ok(started) => server = Some(started),
+                Err(e) => log_once(format!("plugin: port {} cannot be used: {e}. Close the other program, or run \"claude-reporter plugin install\" again.", settings.port)),
+            }
+        }
+        // The page has to answer before T3 Code shows it.
+        if server.is_some() && !keeper {
+            keeper = keep_in_t3(program, &room, settings.url());
+        }
+        // Also at once after the computer has slept, or after the clock was corrected.
+        let beat = time::now().abs_diff(last_beat) >= BEAT_EVERY.unsigned_abs();
+        if beat {
+            last_beat = time::now();
+        }
+        let mut send = |report: &SessionReport, dir: &str| {
+            room.apply(report);
+            let config = ReporterConfig::load(dir)?;
+            Ok(quiet.send(program, &config, report))
+        };
+        let mut is_busy = watcher.look(beat, &mut send, &mut log_once);
+        if std::mem::take(&mut is_first) {
+            // They were told to the helper before this one, or to the app before there was a helper.
+            for away in threads.all().into_iter().filter(|t| t.is_away) {
+                room.apply(&hidden(away.session_id));
+            }
+        }
+        let tell = |report: &SessionReport, dir: &str| {
+            room.apply(report);
+            ReporterConfig::load(dir).is_ok_and(|config| quiet.send(program, &config, report) == Reply::Accepted)
+        };
+        threads.tend(tell);
+        is_busy |= restarts.tend() | (room.viewers() > 0);
+        // Only an app on another computer has to hear about its threads although nobody looks here.
+        is_busy = is_busy || threads.all().iter().any(|t| ReporterConfig::load(&t.installed_in).is_ok_and(|c| !c.hub.is_empty()));
+        if is_busy {
+            busy_at = Instant::now();
+        }
+        if let Err(e) = room.save(false) {
+            log_once(format!("plugin: the sessions could not be saved: {e}"));
+        }
+        let rests = busy_at.elapsed() >= rest_after();
+        if rests && !autostart::is_set() {
+            goes_on = true; // The next hook starts it again.
+            break;
+        }
+        if room.wait_for_nudge(if rests { LOOK_WHILE_RESTING } else { LOOK_EVERY }, rests) {
+            busy_at = Instant::now();
+        }
+    }
+    drop(server);
+    if let Err(e) = room.save(true) {
+        log_once(format!("plugin: the sessions could not be saved: {e}"));
+    }
+    drop((alone, only));
+    // The new version, new settings, or after the plugin was removed the plain watcher, which ends by itself if there is no app.
+    if !goes_on && file.exists() {
+        watcher.hand_over(&file).map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+/// On its own thread, because T3 Code can take its time. False if there is none; then it is tried again.
+fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
+    let (state_dir, room) = (program.state_dir.clone(), room.clone());
+    let work = move || {
+        let (mut keeper, mut last_problem) = (Keeper::default(), String::new());
+        loop {
+            if let Err(problem) = keeper.tend(&url) {
+                if problem != last_problem {
+                    log(&state_dir, &format!("plugin: {problem}"));
+                    last_problem = problem;
+                }
+            }
+            let runs = t3_api::home().is_some_and(|home| t3_api::last_start(&home).is_some());
+            if !room.sleep(if runs { TEND } else { TEND_WITHOUT_T3 }) {
+                return;
+            }
+        }
+    };
+    std::thread::Builder::new().stack_size(512 * 1024).spawn(work).is_ok()
+}
+
+fn hidden(session_id: String) -> SessionReport {
+    SessionReport { sent_at: time::now(), session_id, hidden: Some(true), if_working: true, ..Default::default() }
+}
+
+/// Sends to the app of a config folder, if one is connected, but not all the time while it is off.
+#[derive(Default)]
+struct Quiet(RefCell<BTreeMap<String, Instant>>);
+
+impl Quiet {
+    /// Never says that it was silent: the watcher would then skip the other sessions, which the room needs.
+    fn send(&self, program: &Program, config: &ReporterConfig, report: &SessionReport) -> Reply {
+        if config.hub.is_empty() {
+            return Reply::Accepted;
+        }
+        if self.0.borrow().get(&config.hub).is_some_and(|at| at.elapsed() < LEAVE_ALONE) {
+            return Reply::Refused;
+        }
+        match program.send(config, report, Duration::from_secs(2)) {
+            Ok(()) => Reply::Accepted,
+            Err(Undelivered::Refused(_)) => Reply::Refused,
+            Err(_) => {
+                self.0.borrow_mut().insert(config.hub.clone(), Instant::now());
+                Reply::Refused
+            }
+        }
+    }
+}

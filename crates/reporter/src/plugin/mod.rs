@@ -1,0 +1,442 @@
+//! Claude Classroom inside of T3 Code: `claude-reporter plugin ...`. One small background process, the helper, knows the sessions and serves
+//! the page on this computer only. docs/plugin/PLAN.md says what the page and the helper say to each other.
+
+mod autostart;
+mod helper;
+mod page;
+mod removal;
+mod room;
+mod server;
+mod settings;
+#[cfg(test)]
+mod tests;
+
+use crate::files::{copy_to_stable_place, lock_file, paths_equal};
+use crate::reporter_config::ReporterConfig;
+use crate::plugin_t3;
+use crate::restart::Restarts;
+use crate::t3_api;
+use crate::{eprint_line, hook_installer, local_files, log, print_line, process, Program, Res};
+use classroom_core::{time, SessionReport};
+use settings::{folder, Settings, DEFAULT_PORT};
+use std::io;
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+pub const HELP: &str = "\
+claude-reporter plugin: Claude Classroom inside of T3 Code, for the sessions on this computer.
+
+  plugin install           Set everything up. Doing it again repairs it and changes nothing else
+      --no-autostart       Do not start with the computer. Then the page opens only while or shortly after Claude Code has run
+      --config-dir <dir>   Claude Code config folder, if you use CLAUDE_CONFIG_DIR
+  plugin url               Print the address of the page. It has a key in it, so keep it to yourself
+  plugin status            Say what is installed and whether it runs
+  plugin uninstall         Undo the installation";
+
+/// What `plugin install` ends with when everything is installed, but the helper does not answer yet, or T3 Code did not take the page.
+const NOT_RUNNING_YET: i32 = 2;
+const NOT_IN_T3: i32 = 3;
+
+/// Held by the helper that runs.
+fn lock_of(state_dir: &Path) -> PathBuf {
+    folder(state_dir).join("helper.lock")
+}
+
+/// False as well if its settings are damaged: then it is as if there was no helper.
+pub fn is_installed(state_dir: &Path) -> bool {
+    Settings::load(state_dir).is_some()
+}
+
+fn is_running(state_dir: &Path) -> bool {
+    folder(state_dir).is_dir() && matches!(lock_file(&lock_of(state_dir)), Ok(None))
+}
+
+/// The helper instead of the watcher. False if this one is not needed here.
+pub fn watch(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bool> {
+    if is_installed(&program.state_dir) { helper::run(program, restarts, patience) } else { Ok(false) }
+}
+
+/// Tells the helper about a session. False if it does not run right now: then it finds out by itself when it starts.
+pub fn tell(program: &Program, report: &SessionReport) -> bool {
+    let Some(settings) = Settings::load(&program.state_dir) else { return true };
+    // Windows takes two seconds to find out that nobody listens.
+    if cfg!(windows) && !is_running(&program.state_dir) {
+        return false;
+    }
+    send(program, &settings, report)
+}
+
+fn send(program: &Program, settings: &Settings, report: &SessionReport) -> bool {
+    let helper = ReporterConfig { hub: format!("http://127.0.0.1:{}", settings.port), key: settings.key.clone(), ..alone() };
+    program.send(&helper, report, Duration::from_millis(700)).is_ok()
+}
+
+/// Of a config folder without the app.
+fn alone() -> ReporterConfig {
+    ReporterConfig { hub: String::new(), key: String::new(), plugin: true, label: None, include_text: true, allow_answers: false, allow_prompts: false }
+}
+
+/// Without a session. Whoever gets it looks at once whether its program or its settings have changed.
+fn hello() -> SessionReport {
+    SessionReport { sent_at: time::now(), machine: process::machine_name(), ..Default::default() }
+}
+
+/// Whether the helper answers.
+pub fn nudge(program: &Program) -> bool {
+    is_installed(&program.state_dir) && tell(program, &hello())
+}
+
+/// Another program than this installation uses the reporter too, so it has to stay when the plugin goes.
+pub fn keep_program(state_dir: &Path) {
+    if let Some(settings) = Settings::load(state_dir).filter(|s| s.own_program) {
+        let _ = Settings { own_program: false, ..settings }.save(state_dir); // At worst, the program has to be installed again.
+    }
+}
+
+/// The commands for people. Returns the exit code.
+pub fn run(program: &Program, args: &[String]) -> Res<i32> {
+    let mut options = crate::Options::default();
+    let mut autostart = true;
+    let mut rest = args.iter().skip(1);
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--no-autostart" => autostart = false,
+            "--config-dir" => options.config_dir = Some(rest.next().filter(|v| !v.starts_with("--")).ok_or("--config-dir needs a value.")?.clone()),
+            _ => return Err(format!("Unknown option {arg}.")),
+        }
+    }
+    let dir = options.config_dir()?;
+    match args.first().map_or("help", String::as_str) {
+        "install" => {
+            let _turn = take_turn(&program.state_dir)?;
+            install(program, &dir, options.config_dir.is_none(), autostart)
+        }
+        "uninstall" => {
+            let _turn = take_turn(&program.state_dir)?;
+            uninstall(program, &dir)
+        }
+        "url" => {
+            let settings = Settings::load(&program.state_dir).ok_or(NOT_INSTALLED)?;
+            if !nudge(program) {
+                start(program)?;
+            }
+            print_line(&settings.url());
+            Ok(0)
+        }
+        "status" => status(program),
+        other => {
+            print_line(HELP);
+            Ok(if matches!(other, "help" | "--help" | "-h") { 0 } else { 2 })
+        }
+    }
+}
+
+const NOT_INSTALLED: &str = "The plugin is not installed here. Run: claude-reporter plugin install";
+
+/// Two installations at once would undo each other.
+fn take_turn(state_dir: &Path) -> Res<std::fs::File> {
+    std::fs::create_dir_all(state_dir).map_err(|e| format!("{}: {e}", state_dir.display()))?;
+    let path = state_dir.join("install.lock");
+    let start = Instant::now();
+    loop {
+        match lock_file(&path) {
+            Ok(Some(turn)) => return Ok(turn),
+            Ok(None) if start.elapsed() < Duration::from_secs(40) => sleep(Duration::from_millis(200)),
+            Ok(None) => return Err("another installation is still running.".into()),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+}
+
+/// Starts the helper unless something runs already that becomes the helper.
+fn start(program: &Program) -> Res<()> {
+    let file = process::program_in(&program.state_dir);
+    if !file.is_file() {
+        return Err(NOT_INSTALLED.into());
+    }
+    process::start_watcher(&file, &[], &program.state_dir).map_err(|e| format!("the helper could not be started: {e}"))
+}
+
+/// What `plugin start` does, for the start of the computer.
+pub fn start_quietly(program: &Program) -> Res<()> {
+    if is_installed(&program.state_dir) { start(program) } else { Ok(()) }
+}
+
+fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res<i32> {
+    let state_dir = &program.state_dir;
+    if !Path::new(dir).is_dir() && !paths_equal(dir, &local_files::default_config_dir()) {
+        return Err(format!("There is no folder {dir}. Check --config-dir."));
+    }
+    // Before anything is changed.
+    check(dir)?;
+    let before = Settings::load(state_dir);
+    let is_new = !Settings::exist(state_dir);
+    let file = process::program_in(state_dir);
+    let had_program = file.exists();
+    let mut settings = before.clone().unwrap_or_else(|| Settings::new(DEFAULT_PORT));
+    settings.own_program = if is_new { !had_program || unfinished(state_dir).exists() } else { settings.own_program };
+    settings.port = free_port(settings.port, before.is_some() && is_running(state_dir))?;
+
+    let set_up = || -> Res<()> {
+        let me = process::program().map_err(|e| e.to_string())?;
+        // Replacing it would start the helper anew for nothing.
+        if !had_program || std::fs::read(&file).ok() != std::fs::read(me).ok() {
+            copy_to_stable_place(state_dir).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        settings.save(state_dir).map_err(|e| format!("{}: {e}", folder(state_dir).display()))?;
+        connect(dir, &file)
+    };
+    if let Err(problem) = set_up() {
+        // As if nothing had happened.
+        if is_new {
+            removal::remove_helper_files(state_dir);
+            if !had_program {
+                let _ = std::fs::remove_file(&file);
+            }
+        } else if let Some(before) = before {
+            let _ = before.save(state_dir);
+        }
+        return Err(problem);
+    }
+    add_folder(&mut settings, dir);
+    let more = if is_usual && local_files::variable("CLAUDE_CONFIG_DIR").is_none() { program.t3_folders(dir) } else { Vec::new() };
+    for dir in more {
+        // One damaged folder must not stop the others.
+        match connect(&dir, &file) {
+            Ok(()) => add_folder(&mut settings, &dir),
+            Err(problem) => eprint_line(&format!("{dir} was left out: {problem}")),
+        }
+    }
+    settings.save(state_dir).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(unfinished(state_dir));
+    let set = if autostart { autostart::set(state_dir) } else { autostart::remove(state_dir) };
+    if let Err(e) = set {
+        eprint_line(&format!("The plugin could not be set to start with the computer: {e}"));
+    }
+
+    let runs = wait_for_helper(program);
+    if runs {
+        print_line("Claude Classroom is installed. The page:");
+    } else {
+        eprint_line("Claude Classroom is installed, but it does not answer yet. ~/.claude-classroom/reporter.log says why. The page:");
+    }
+    print_line(&settings.url());
+    // The page works without it too, in any browser.
+    let placed = plugin_t3::place(&settings.url());
+    match &placed {
+        Ok(next) => print_line(next),
+        Err(problem) => eprint_line(&format!("The page is not in T3 Code yet: {problem} Then run this again.")),
+    }
+    print_line("Claude Code sessions that are already open appear after their next prompt, or when they are started again.");
+    // The Windows installer tells these apart. An error has the code 1.
+    Ok(match placed {
+        Err(_) => NOT_IN_T3,
+        Ok(_) if !runs => NOT_RUNNING_YET,
+        Ok(_) => 0,
+    })
+}
+
+fn add_folder(settings: &mut Settings, dir: &str) {
+    if !settings.folders.iter().any(|f| paths_equal(f, dir)) {
+        settings.folders.push(dir.into());
+    }
+}
+
+/// The wanted port if it can be used, otherwise one of the next.
+fn free_port(wanted: u16, is_ours: bool) -> Res<u16> {
+    let is_free = |port: u16| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok();
+    if is_ours || is_free(wanted) {
+        return Ok(wanted);
+    }
+    (DEFAULT_PORT..DEFAULT_PORT + 50).find(|port| is_free(*port)).ok_or_else(|| "no free port was found for the page.".into())
+}
+
+/// The new helper answers. One that runs already may first have to end, because of its new program or settings.
+fn wait_for_helper(program: &Program) -> bool {
+    // A plain watcher sees by itself that the plugin is there now.
+    let start_time = Instant::now();
+    let mut started: Option<Instant> = None;
+    let mut good = 0;
+    while start_time.elapsed() < Duration::from_secs(15) {
+        if nudge(program) {
+            good += 1;
+            // The first answer can still be from one that is about to end.
+            if good > 2 {
+                return true;
+            }
+        } else {
+            good = 0;
+            if started.is_none_or(|at| at.elapsed() > Duration::from_secs(4)) {
+                if let Err(problem) = start(program) {
+                    log(&program.state_dir, &format!("plugin install: {problem}"));
+                }
+                started = Some(Instant::now());
+            }
+        }
+        sleep(Duration::from_millis(150));
+    }
+    false
+}
+
+/// Refuses what `connect` could not deal with.
+fn check(dir: &str) -> Res<()> {
+    hook_installer::check(dir).map_err(|e| e.to_string())?;
+    match ReporterConfig::load(dir) {
+        // It may hold the key of the app.
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Lets the hooks of a config folder report to the helper, besides an app that is connected already. All or nothing.
+fn connect(dir: &str, program: &Path) -> Res<()> {
+    check(dir)?;
+    let path = ReporterConfig::path_in(dir);
+    let before = std::fs::read_to_string(&path).ok();
+    let was_there = Path::new(dir).is_dir();
+    let config = match ReporterConfig::load(dir) {
+        Ok(config) => ReporterConfig { plugin: true, ..config },
+        Err(_) => alone(),
+    };
+    let set_up = || {
+        config.save(dir)?;
+        while_busy(|| hook_installer::install(dir, &program.to_string_lossy(), config.allow_answers))
+    };
+    set_up().map_err(|e: io::Error| {
+        let _ = match &before {
+            Some(text) => crate::files::write_file(&path, text, true),
+            None => std::fs::remove_file(&path),
+        };
+        if !was_there {
+            let _ = std::fs::remove_dir(dir);
+        }
+        e.to_string()
+    })
+}
+
+/// Claude Code can write its settings at the same moment.
+fn while_busy<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..5 {
+        match act() {
+            Err(e) if e.kind() == io::ErrorKind::ResourceBusy => sleep(Duration::from_millis(100)),
+            result => return result,
+        }
+    }
+    act()
+}
+
+/// The hooks stay if an app is connected too. False if there was nothing to undo.
+fn disconnect(dir: &str) -> Res<bool> {
+    let config = match ReporterConfig::load(dir) {
+        Ok(config) if config.plugin => config,
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => return Ok(false),
+    };
+    if !config.hub.is_empty() {
+        ReporterConfig { plugin: false, ..config }.save(dir).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    while_busy(|| hook_installer::uninstall(dir)).map_err(|e| e.to_string())?;
+    hook_installer::remove_if_empty(dir);
+    std::fs::remove_file(ReporterConfig::path_in(dir)).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+fn uninstall(program: &Program, dir: &str) -> Res<i32> {
+    let state_dir = &program.state_dir;
+    let settings = Settings::load(state_dir);
+    if let Err(e) = autostart::remove(state_dir) {
+        eprint_line(&format!("The start with the computer could not be removed: {e}"));
+    }
+    // Also where only the settings of the plugin are lost.
+    let mut folders = settings.as_ref().map(|s| s.folders.clone()).unwrap_or_default();
+    for more in std::iter::once(dir.to_owned()).chain(program.t3_folders(dir)) {
+        if !folders.iter().any(|f| paths_equal(f, &more)) {
+            folders.push(more);
+        }
+    }
+    let mut any = Settings::exist(state_dir);
+    let mut failed = Vec::new();
+    for dir in &folders {
+        match disconnect(dir) {
+            Ok(removed) => any |= removed,
+            Err(problem) => {
+                eprint_line(&format!("The hooks in {dir} are still there: {problem}"));
+                failed.push(dir.clone());
+            }
+        }
+    }
+    if !failed.is_empty() {
+        // Those hooks still run the program, so it has to stay.
+        if let Some(settings) = settings {
+            Settings { folders: failed, ..settings }.save(state_dir).map_err(|e| e.to_string())?;
+        }
+        eprint_line("Repair that, then run this again.");
+        return Ok(1);
+    }
+    // It ends when its settings are gone. To hear that at once, it has to be told with their key.
+    Settings::remove(state_dir).map_err(|e| e.to_string())?;
+    if let Some(settings) = &settings {
+        send(program, settings, &hello()); // It also looks by itself.
+    }
+    let start = Instant::now();
+    while is_running(state_dir) && start.elapsed() < Duration::from_secs(8) {
+        sleep(Duration::from_millis(100));
+    }
+    // Only now, because the helper would put it back.
+    let is_brought = settings.is_some_and(|s| s.own_program) || unfinished(state_dir).exists();
+    // The app can have been connected since then, also by an older version that does not know the plugin.
+    let own_program = is_brought && !removal::is_program_used(state_dir, &local_files::home(), &folders);
+    if t3_api::home().is_some() && (any || is_brought || plugin_t3::is_placed(state_dir)) {
+        match plugin_t3::unplace() {
+            Ok(done) => print_line(&done),
+            Err(problem) => {
+                eprint_line(&problem);
+                removal::remove_helper_files(state_dir);
+                // The program stays, so that this can be done again, and what it needs to know as well.
+                if own_program {
+                    let _ = std::fs::create_dir_all(folder(state_dir)).and_then(|()| std::fs::write(unfinished(state_dir), ""));
+                }
+                print_line("Everything else of Claude Classroom is removed.");
+                return Ok(1);
+            }
+        }
+    }
+    removal::remove_helper_files(state_dir);
+    if own_program {
+        removal::remove_program(state_dir);
+    } else if is_brought {
+        print_line("The program itself stays, because other hooks still use it.");
+    }
+    print_line(if any || is_brought { "Claude Classroom is removed." } else { "The plugin was not installed here." });
+    Ok(0)
+}
+
+/// Marks a removal that has to be done again while T3 Code is open, by an installation that brought the program.
+fn unfinished(state_dir: &Path) -> PathBuf {
+    folder(state_dir).join("unfinished")
+}
+
+fn status(program: &Program) -> Res<i32> {
+    let state_dir = &program.state_dir;
+    let Some(settings) = Settings::load(state_dir) else {
+        print_line(if Settings::exist(state_dir) { "The settings of the plugin are damaged. Run: claude-reporter plugin install" } else { NOT_INSTALLED });
+        return Ok(1);
+    };
+    for dir in &settings.folders {
+        let state = match ReporterConfig::load(dir) {
+            Ok(config) if config.plugin && config.hub.is_empty() => "connected",
+            Ok(config) if config.plugin => "connected, as is the app",
+            _ => "not connected any more. Run: claude-reporter plugin install",
+        };
+        print_line(&format!("{dir}: {state}"));
+    }
+    print_line(if autostart::is_set() { "Starts with the computer." } else { "Starts with the next session of Claude Code." });
+    // One that has just been started may need a moment.
+    let runs = nudge(program);
+    print_line(&if runs { format!("Runs on port {}.", settings.port) } else { "Does not run right now.".into() });
+    // Without the autostart, that is as it should be.
+    Ok(i32::from(!runs && (autostart::is_set() || is_running(state_dir))))
+}

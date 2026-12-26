@@ -33,6 +33,7 @@ const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 3
 /// them, because T3 Code would then forget which theme they had.
 const THEME: &str = "claude-classroom";
 const THEME_NAME: &str = "T3 Code + Classroom";
+const ROOM_FILE: &str = "t3-room.json";
 const THEME_CSS: &str = include_str!("plugin_t3.css");
 
 /// What we made in T3 Code.
@@ -69,6 +70,11 @@ pub fn place(url: &str) -> Result<String, String> {
 /// Takes everything away that `place` made. The answer is for the person.
 pub fn unplace() -> Result<String, String> {
     here()?.unplace()
+}
+
+/// Whether something of it can still be in T3 Code.
+pub fn is_placed(state_dir: &Path) -> bool {
+    state_dir.join(ROOM_FILE).exists()
 }
 
 fn here() -> Result<Place, String> {
@@ -234,7 +240,7 @@ impl Place {
     }
 
     fn room_file(&self) -> PathBuf {
-        self.state_dir.join("t3-room.json")
+        self.state_dir.join(ROOM_FILE)
     }
 
     fn room(&self) -> Option<Room> {
