@@ -14,6 +14,7 @@
 | `app` | `ClaudeClassroom`: the window and its cards (`main_window.rs`, `ui/`), and server, files and notifications (`services/`) |
 | `scene` | The room and everybody in it. It knows nothing about windows |
 | `gfx` | A small software renderer. It has no dependencies |
+| `web` | The same room as a page inside T3 Code, in WebAssembly. See `docs/plugin/PLAN.md` |
 
 ## The timeline
 
@@ -263,6 +264,20 @@ what the settings file holds.
 - The typeface is Inter (SIL Open Font License), Regular and Bold in one file, with the weights between them worked out. To make
   `fonts/inter.bin` anew, use `fonts/make.py`. Monospaced text and characters that Inter does not have, such as Hebrew, Chinese and
   emoji, come from the system: GDI with Uniscribe on Windows, the DejaVu fonts on Linux.
+
+### The page
+
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`: about 0.9 MB, and no more than 1 MB. There is no
+wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
+`exports.rs`. Texts go both ways as JSON.
+
+- `page.rs` has the rules of `main_window.rs`: what a click does, and which card is open. `card.rs` says what is on it, and `room.js` makes HTML of
+  that, always as text and never as markup. The script decides nothing.
+- `Surface` paints into the memory of the program, in the order of bytes that a canvas wants, and only the changed areas are copied.
+- The next picture is due after `SceneView::next_frame`, and comes with the next refresh of the screen. Nothing is drawn while the page is hidden or the helper is gone.
+- A browser gives no outlines of letters. `system_browser.rs` has it paint a text in large, and `trace.rs` finds the outline. Inter is our own as always.
+- When the helper is silent for 2.5 seconds, the room pales and stands still. It never turns people into ghosts by itself: only the helper knows about heartbeats.
+- If the program ever fails, the script starts it again with the last news.
 
 ## Files on disk
 

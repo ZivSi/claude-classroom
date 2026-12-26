@@ -70,7 +70,7 @@ impl Surface {
         self.pool = None;
     }
 
-    /// Paints the frame into a buffer of `width * height` pixels, 0x00RRGGBB. `buffer_is_kept`: it still has the picture of the last
+    /// Paints the frame into a buffer of `width * height` pixels, 0x00RRGGBB, or for a browser the bytes red, green, blue, 255. `buffer_is_kept`: it still has the picture of the last
     /// `finish` in it, else everything is painted. Returns what changed; nothing if the frame looks the same.
     pub fn finish(&mut self, buffer: &mut [u32], buffer_is_kept: bool) -> Vec<PixelRect> {
         let (width, height) = (self.width, self.height);
@@ -156,7 +156,7 @@ impl Surface {
                     // SAFETY: the buffer has at least width * height pixels, and no other thread has this tile.
                     let out = unsafe { std::slice::from_raw_parts_mut(target.0.add((top + y) * width + left), across) };
                     for (out, p) in out.iter_mut().zip(row) {
-                        *out = p & 0x00FF_FFFF;
+                        *out = for_screen(*p);
                     }
                 }
             }
@@ -173,6 +173,11 @@ impl Surface {
         }
         areas(&changed, columns, width, height)
     }
+}
+
+#[inline]
+fn for_screen(p: u32) -> u32 {
+    if cfg!(target_family = "wasm") { 0xFF00_0000 | (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF) } else { p & 0x00FF_FFFF }
 }
 
 fn for_tiles(op: &Op, columns: usize, mut each: impl FnMut(usize)) {

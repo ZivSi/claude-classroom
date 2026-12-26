@@ -6,9 +6,8 @@ use crate::iso::P3;
 use crate::walk::Walk;
 use crate::{lounge, path_finder};
 use classroom_core::{Session, SessionStatus, Time};
-use classroom_gfx::{Point, Rect};
+use classroom_gfx::{Instant, Point, Rect};
 use std::sync::Arc;
-use std::time::Instant;
 
 impl SceneView {
     /// `newcomers`: who has a new place on the sofa, and which. `exits`: where they get up.

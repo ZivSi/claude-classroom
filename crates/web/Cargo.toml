@@ -1,0 +1,14 @@
+[package]
+name = "classroom-web"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+classroom-core.workspace = true
+classroom-gfx.workspace = true
+classroom-scene.workspace = true
+serde.workspace = true
+serde_json.workspace = true
