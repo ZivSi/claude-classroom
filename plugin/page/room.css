@@ -1,0 +1,54 @@
+/* The look of the desktop app: crates/app/src/ui/node.rs */
+:root { --ink: #3A0F2B; --muted: #7A3F60; --accent: #C2255C; --floor: #FFD9E1; color-scheme: light }
+* { box-sizing: border-box; margin: 0 }
+[hidden] { display: none !important }
+html, body { height: 100%; overflow: hidden; background: var(--floor) }
+body { font: 14px/1.35 Inter, "Segoe UI", system-ui, sans-serif; color: var(--ink) }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; visibility: hidden; transition: opacity .6s }
+.gone canvas { opacity: .45; pointer-events: none }
+
+header { position: absolute; inset: 0 0 auto; padding: 20px 28px 0; display: grid; grid-template-columns: 1fr auto auto; column-gap: 10px; align-items: start; pointer-events: none }
+h1 { grid-column: 1; font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+header p { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: pre }
+#note { font-size: 13px; font-weight: 600 }
+@media (max-width: 519px) { header { padding: 16px 16px 0 } h1 { font-size: 19px } header p { font-size: 12.5px } }
+.dark { background: #856E91 }
+.dark h1, .dark h2 { color: #FFF }
+.dark header p, .dark main p { color: #F6DCE8 }
+
+button { font: 600 13px/18px Inter, "Segoe UI", system-ui, sans-serif; color: var(--ink); background: #FFE9EE; border: 0; border-radius: 10px; padding: 8px 14px; cursor: pointer; pointer-events: auto }
+button:hover { background: #FFDCE5 }
+button:active { background: #FFCEDB }
+button.main { color: #FFF; background: var(--accent) }
+button.main:hover { background: #A81C4D }
+button.main:active { background: #8E1640 }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+
+main { position: absolute; inset: 0; display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; pointer-events: none }
+h2 { font-size: 26px; line-height: 1.2 }
+main p { font-size: 15px; color: var(--muted) }
+
+#card { position: absolute; top: 84px; right: 24px; width: 360px; max-height: calc(100% - 108px); overflow: auto; overscroll-behavior: contain; padding: 22px; background: #FFF; border-radius: 18px;
+  box-shadow: 0 10px 34px #C0306F40; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; scrollbar-width: thin; scrollbar-color: #D9A9BF transparent }
+/* In a narrow panel it stands at the bottom, and the room moves up. */
+@media (max-width: 819px) { #card { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-width: 520px; margin: 0 auto; max-height: 46%; padding: 18px } }
+#card > * { flex: none; max-width: 100% }
+#card .title { width: 100%; display: flex; gap: 10px; align-items: flex-start }
+.title h3 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.25; padding-top: 4px }
+#card h3, #card p, #card pre, #card b, #card small { overflow-wrap: anywhere }
+small { display: block; font-size: 12px; color: var(--muted) }
+small.top { font-weight: 600 }
+.status { font-weight: 600; white-space: pre-wrap }
+.text { white-space: pre-wrap; user-select: text }
+.line { display: flex; flex-wrap: wrap; gap: 10px }
+form { width: 100%; display: grid; gap: 8px }
+input { width: 100%; font: 14px/20px Inter, "Segoe UI", system-ui, sans-serif; color: var(--ink); padding: 8px 11px; border: 1px solid #C9A3B5; border-radius: 10px; outline: none }
+input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
+.task { width: 100%; text-align: left; font-weight: 400; padding: 8px 12px }
+.task b, .docs b { display: block; font-weight: 600 }
+.tasks { width: 100%; display: grid; gap: 8px }
+.docs { display: grid; gap: 7px }
+.choice { display: flex; flex-wrap: wrap; gap: 10px }
+.choice button { padding: 3px 5px; border: 3px solid transparent; font-size: 13px }
+.choice button.chosen { border-color: var(--accent) }
+.choice canvas { position: static; display: block; width: 88px; height: 80px }

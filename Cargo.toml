@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/gfx", "crates/scene", "crates/app", "crates/reporter"]
+members = ["crates/core", "crates/gfx", "crates/scene", "crates/app", "crates/reporter", "crates/web"]
 
 [workspace.package]
 version = "1.0.0"
@@ -19,6 +19,15 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The page of the plugin is loaded by a browser: small, but it still draws many times per second.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+
+# Most of the work is painting.
+[profile.web.package.classroom-gfx]
+opt-level = 3
 
 [profile.dev]
 opt-level = 1
