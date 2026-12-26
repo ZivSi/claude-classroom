@@ -177,7 +177,9 @@ function listen() {
   const news = JSON.parse(text(room.said(), length));
   if (news.header) showHeader(news.header);
   if ('card' in news) showCard(news.card);
-  for (const act of news.acts || []) send(act);
+  const acts = news.acts || [], opening = acts.find(act => act.act === 'open');
+  for (const act of acts) if (act !== opening) send(act);
+  if (opening) openInT3(opening, acts.some(act => act.act === 'uncover'));
 }
 
 // The mouse. The program knows what it is on.
@@ -243,7 +245,7 @@ function control(words, message, name) {
 $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('themes').onclick = () => command({ do: 'showThemes' });
 
-let header = { empty: true }, isKnown = false;
+let header = { empty: true }, isKnown = false, hint = '';
 function showHeader(news) {
   if (news) [header, isKnown] = [news, true];
   document.body.classList.toggle('dark', !!header.dark);
@@ -251,7 +253,7 @@ function showHeader(news) {
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
-  $('note').textContent = silent && !header.empty ? 'Not connected. It comes back by itself.' : '';
+  $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint;
   $('empty').hidden = !header.empty || !(silent || connected && isKnown);
   $('empty').children[0].textContent = silent ? 'Not connected' : 'The classroom is empty';
   $('empty').children[1].textContent = silent ? 'The room comes back by itself.' : 'Start Claude Code, and it takes a seat here.';
@@ -439,6 +441,50 @@ function themesCard(c) {
 
 function send(act) {
   fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) }).catch(() => {});
+}
+
+/**
+ * Shows a chat of T3 Code. Whether it came is only to be seen from here: this page is then no longer shown. So a click is never without an
+ * answer. `alone`: the helper also closes this page beside that chat, because the person asked for the chat with a button.
+ */
+let going = null, hintTimer = 0;
+async function openInT3(act, alone) {
+  const mine = going = {};
+  say('Opening in T3 Code…');
+  let words;
+  try {
+    const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) });
+    words = answer.ok ? await answer.text() : 'This did not work. Close this page, open it again and click once more.';
+  } catch {
+    words = 'The classroom does not answer. Wait a moment and click again.';
+  }
+  if (!words && await isLeft(mine)) {
+    // Our page can also stand in front of that chat, and would look as if nothing had happened.
+    if (!alone && going === mine) send({ act: 'uncover', key: act.key });
+  } else {
+    words ||= 'Is the chat not there? Click ' + (alone ? 'it in the list on the left of T3 Code.' : '"Open in T3 Code" on the card.');
+  }
+  if (going === mine) say(words);
+}
+function say(words) {
+  hint = words;
+  clearTimeout(hintTimer);
+  if (words) hintTimer = setTimeout(() => say(''), 20000);
+  showHeader();
+}
+/** Within 8 seconds: the first start of a program on a slow computer takes that long. A page that is not shown gets no frames. */
+async function isLeft(mine) {
+  const end = performance.now() + 8000;
+  let drawn = true, missed = 0;
+  while (performance.now() < end && missed < 3 && going === mine) {
+    if (document.hidden) return true;
+    if (drawn) {
+      [drawn, missed] = [false, 0];
+      requestAnimationFrame(() => { drawn = true; });
+    } else missed++;
+    await new Promise(done => setTimeout(done, 400));
+  }
+  return missed >= 3;
 }
 
 /** The secret stands in the address at first. Once news come, the cookie has it, and a reload works without. */

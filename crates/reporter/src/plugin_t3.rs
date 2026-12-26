@@ -93,6 +93,16 @@ pub fn is_placed(state_dir: &Path) -> bool {
     state_dir.join(ROOM_FILE).exists()
 }
 
+/// Whether this is the thread that holds the page.
+pub fn is_home(state_dir: &Path, thread: &str) -> bool {
+    Place { t3_home: PathBuf::new(), state_dir: state_dir.into() }.room().is_some_and(|room| room.id == thread)
+}
+
+/// Closes the page's tabs beside another thread, so that its chat can be seen. T3 Code then closes the panel, if nothing else is in it.
+pub fn uncover(url: &str, thread: &str) -> Result<(), String> {
+    here()?.uncover(url, thread)
+}
+
 /// Forgets the thread, and removes what it needed. For when T3 Code is gone, or cannot be asked.
 pub fn forget(state_dir: &Path) {
     let place = Place { t3_home: PathBuf::new(), state_dir: state_dir.into() };
@@ -244,6 +254,19 @@ impl Place {
             api.call("preview.open", Json::Object(vec![in_thread(), ("url".into(), Json::string(url))]))?;
         }
         Ok(Shown::InList)
+    }
+
+    fn uncover(&self, url: &str, thread: &str) -> Result<(), String> {
+        if is_home(&self.state_dir, thread) {
+            return Ok(());
+        }
+        let Some(api) = T3Api::connect(&self.t3_home)? else { return Ok(()) };
+        let in_thread = || ("threadId".into(), Json::string(thread));
+        let tabs = api.call("preview.list", Json::Object(vec![in_thread()]))?;
+        for tab in tabs_where(&tabs, |port| Some(port) == port_of(url)).1 {
+            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
+        }
+        Ok(())
     }
 
     /// Every command here has a fixed id, and T3 Code carries out each id only once. So this can stop anywhere and be done again.
@@ -436,15 +459,21 @@ fn has_project(answer: &str, id: &str) -> bool {
 
 /// Whether there is a tab to keep, and those that show the page at an earlier address.
 fn tabs_in(answer: &str, url: &str) -> (bool, Vec<String>) {
-    let port = |url: &str| url.strip_prefix("http://127.0.0.1:").and_then(|rest| rest.split('/').next()?.parse::<u16>().ok());
+    let (count, old) = tabs_where(answer, |shown| Some(shown) != port_of(url) && PORTS.contains(&shown));
+    (count > old.len(), old)
+}
+
+/// The number of all tabs, and those that show such a port of this computer.
+fn tabs_where(answer: &str, is_wanted: impl Fn(u16) -> bool) -> (usize, Vec<String>) {
     let answer = Json::parse(answer).unwrap_or(Json::Null);
     let all = answer.list("sessions").unwrap_or_default();
-    let is_old = |tab: &&Json| {
-        let shown = tab.get("navStatus").and_then(|s| port(&s.text("url")?));
-        shown.is_some_and(|shown| Some(shown) != port(url) && PORTS.contains(&shown))
-    };
-    let old: Vec<String> = all.iter().filter(is_old).filter_map(|tab| tab.text("tabId").map(Cow::into_owned)).collect();
-    (all.len() > old.len(), old)
+    let shown = |tab: &Json| port_of(&tab.get("navStatus")?.text("url")?);
+    let wanted = all.iter().filter(|tab| shown(tab).is_some_and(&is_wanted)).filter_map(|tab| tab.text("tabId").map(Cow::into_owned));
+    (all.len(), wanted.collect())
+}
+
+fn port_of(url: &str) -> Option<u16> {
+    url.strip_prefix("http://127.0.0.1:")?.split('/').next()?.parse().ok()
 }
 
 /// Adds our action, or only gives it the right address: the person may have changed its name, icon and place in the list.
@@ -803,6 +832,9 @@ mod tests {
         assert_eq!((false, vec!["a".to_owned()]), tabs(&[tab("a", "http://127.0.0.1:48292/?k=x")]));
         let others = [tab("a", "http://127.0.0.1:3000/"), tab("b", "http://127.0.0.1:48300/"), tab("c", "https://example.com/"), r#"{"tabId":"d","navStatus":{"_tag":"Idle"}}"#.into()];
         assert_eq!((true, vec!["b".to_owned()]), tabs(&others));
+        let ours = [tab("a", "http://127.0.0.1:48291/"), tab("b", "http://127.0.0.1:3000/"), tab("c", "http://127.0.0.1:48291.evil.example/")];
+        let answer = format!(r#"{{"sessions":[{}]}}"#, ours.join(","));
+        assert_eq!((3, vec!["a".to_owned()]), tabs_where(&answer, |port| Some(port) == port_of(URL)));
         assert_eq!((false, vec![]), tabs_in("nonsense", URL));
     }
 
@@ -860,6 +892,7 @@ mod tests {
         match var("REAL_DO").as_str() {
             "place" => println!("{:?}", place.place(&var("REAL_URL"))),
             "unplace" => println!("{:?}", place.unplace()),
+            "uncover" => println!("{:?}", place.uncover(&var("REAL_URL"), &var("REAL_THREAD"))),
             _ => {
                 let (mut keeper, start) = (Keeper::default(), std::time::Instant::now());
                 while start.elapsed() < Duration::from_secs(var("REAL_SECONDS").parse().unwrap()) {

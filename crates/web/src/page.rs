@@ -264,6 +264,14 @@ impl Page {
         }
     }
 
+    /// For the buttons that say so: the person wants the chat, also if this page stands in front of it.
+    fn open_alone(&mut self, session: &Session) {
+        self.open(session);
+        if session.t3_link().is_some() {
+            self.news.acts.push(RoomAct::Uncover { key: session.key().to_owned() });
+        }
+    }
+
     pub fn moved(&mut self, at: Point) {
         self.scene.pointer_moved(at);
         self.update_moved();
@@ -290,7 +298,7 @@ impl Page {
                 }
             }
             SceneEvent::SofaClicked => self.select(if self.look.sofa.is_empty() { Shown::Nothing } else { Shown::Finished }),
-            SceneEvent::OfferClicked(session) => self.open(&session),
+            SceneEvent::OfferClicked(session) => self.open_alone(&session),
             SceneEvent::RenameClicked(session, agent) => {
                 // An agent inside of a session is gone in a moment, so the name is for the session.
                 let agent = agent.filter(|id| self.look.helpers.iter().any(|s| s.key() == id));
@@ -321,7 +329,7 @@ impl Page {
             }
             Command::Open { key } => {
                 if let Some(session) = self.find(&key).cloned() {
-                    self.open(&session);
+                    self.open_alone(&session);
                 }
             }
             Command::Dismiss { key } => {
@@ -471,7 +479,7 @@ mod tests {
         let news = said(&mut page);
         assert_eq!((Value::Null, json!(true)), (news["acts"].clone(), news["card"]["hasLink"].clone()));
         page.command(br#"{"do":"open","key":"a"}"#);
-        assert_eq!(json!([{ "act": "open", "key": "a" }]), said(&mut page)["acts"]);
+        assert_eq!(json!([{ "act": "open", "key": "a" }, { "act": "uncover", "key": "a" }]), said(&mut page)["acts"]);
         // It is gone, and so is its card.
         assert!(page.set_state(b"{}"));
         let news = said(&mut page);

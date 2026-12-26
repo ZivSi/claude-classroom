@@ -41,6 +41,8 @@ pub enum RoomAct {
     Theme { name: String },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
+    /// Closes this page where it stands beside that thread in T3 Code: a maximized page hides the chat.
+    Uncover { key: String },
 }
 
 impl RoomState {
