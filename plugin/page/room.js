@@ -81,11 +81,12 @@ async function start() {
 // Drawing. No picture is made while nobody can see it, and none before it is due.
 
 let size = '', image = null, timer = 0, frame = 0, drawnAt = 0;
+let box = null; // The canvas in real pixels: only the browser knows how it rounds, and one pixel off would blur everything
 const canDraw = () => room && connected && size !== '';
 
 function fit() {
   const scale = devicePixelRatio || 1;
-  const width = Math.round(innerWidth * scale), height = Math.round(innerHeight * scale);
+  const [width, height] = box || [0, 0];
   // A panel can open without any size and grow later.
   if (!width || !height) size = '';
   if (!room || !width || !height || size === `${width} ${height} ${scale}`) return;
@@ -543,6 +544,15 @@ function lose() {
   ask(); // Is anybody there?
 }
 
-addEventListener('resize', fit);
+function measure([entry]) {
+  const exact = entry.devicePixelContentBoxSize?.[0], scale = devicePixelRatio || 1;
+  box = exact ? [exact.inlineSize, exact.blockSize] : [Math.round(innerWidth * scale), Math.round(innerHeight * scale)];
+  fit();
+}
+new ResizeObserver(measure).observe(canvas);
+try {
+  // The same size can have more pixels on another screen.
+  new ResizeObserver(measure).observe(canvas, { box: 'device-pixel-content-box' });
+} catch { /* Some browsers do not know that. */ }
 ask();
 start();

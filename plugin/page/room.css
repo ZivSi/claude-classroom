@@ -32,6 +32,8 @@ main p { font-size: 15px; color: var(--muted) }
   box-shadow: 0 10px 34px #C0306F40; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; scrollbar-width: thin; scrollbar-color: #D9A9BF transparent }
 /* In a narrow panel it stands at the bottom, and the room moves up. */
 @media (max-width: 819px) { #card { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-width: 520px; margin: 0 auto; max-height: 46%; padding: 18px } }
+/* So low that there would be no room for both: the card has it all until it is closed. */
+@media (max-width: 819px) and (max-height: 300px) { #card { max-height: calc(100% - 24px) } }
 #card > * { flex: none; max-width: 100% }
 #card .title { width: 100%; display: flex; gap: 10px; align-items: flex-start }
 .title h3 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.25; padding-top: 4px }

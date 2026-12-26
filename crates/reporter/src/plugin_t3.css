@@ -69,6 +69,12 @@ body:has([data-thread-item$=":ROOM"] [aria-current="page"]) {
       &:focus-visible::after { outline: 4px solid #12356f; outline-offset: 4px; }
     }
   }
+  /* T3 Code also shows a closed page in a small player over the chat. Here it would only work unseen behind the button, so it is put away
+     like T3 Code's other hidden pages, and rests. */
+  &:has([data-preview-mini-player]) [data-electron-browser-host] > [data-preview-rendering] {
+    left: -100000px !important;
+    visibility: hidden !important;
+  }
   /* It is open. T3 Code would give it a part of the window, and here it gets all of it, so T3 Code's button for that has nothing to do. */
   [data-chat-column]:has(~ [data-preview-panel-mode="inline"]) { flex: none; width: 0; visibility: hidden; }
   [data-chat-column] ~ [data-preview-panel-mode="inline"] {

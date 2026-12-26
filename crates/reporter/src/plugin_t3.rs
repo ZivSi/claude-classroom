@@ -861,6 +861,8 @@ mod tests {
             assert!(css.contains(&format!("aria-label*=\"{}\"", &name[name.rfind(char::is_numeric).unwrap() + 1..])), "{name}");
         }
         assert!(!css.contains("url(") && !css.contains("@import"));
+        // T3 Code's small player would draw unseen behind the button, for ever.
+        assert!(css.contains("&:has([data-preview-mini-player]) [data-electron-browser-host] > [data-preview-rendering]"));
     }
 
     #[test]
