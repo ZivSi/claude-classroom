@@ -24,6 +24,10 @@ update. Then it is left alone, and the action still works.
 - `Keeper::tend(url)` every second or two, on a thread that may wait. T3 Code forgets its browser tabs at each start; this puts ours back.
 - The page is a top-level page there, not in a frame. A `t3code://` link in it makes T3 Code ask each time. So a click on a character goes
   to the helper with `POST /do`, and the helper lets the system open the link. This then comes from a program of the person's, at their click.
+- T3 Code itself registers `t3code://` at each start, also on Windows. The link says nothing about the panel: if our page stands maximized beside
+  that thread, the person still sees only the classroom. So the helper closes our tab there (`uncover`), never the one of the Classroom thread:
+  at once for "Open in T3 Code", and after a click on a character only when the page has seen that T3 Code went to another thread.
+- Whether T3 Code really went there, only the page can tell: then it gets no more frames. If it still gets some after 8 seconds, it says what to do.
 - The key stands in the address bar until the page removes it with `history.replaceState`.
 
 ## What stays with the person
@@ -40,4 +44,4 @@ Never with your own home: use a throwaway one that T3 Code was started with (`HO
     REAL_T3_HOME=/tmp/x/.t3 REAL_STATE=/tmp/x/ours REAL_URL='http://127.0.0.1:48291/?k=test' REAL_DO=place \
       cargo test -p claude-reporter plugin_t3::tests::real -- --ignored --nocapture
 
-`REAL_DO` is `place`, `unplace` or `keep` (then `REAL_SECONDS` says how long).
+`REAL_DO` is `place`, `unplace`, `uncover` (then `REAL_THREAD` says beside which thread) or `keep` (then `REAL_SECONDS` says how long).
