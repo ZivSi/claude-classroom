@@ -307,7 +307,13 @@ impl MainWindow {
         if self.lists_finished {
             self.show_finished();
         } else {
-            let session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();
+            let mut session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();
+            // An agent that is done merges into its session, and its card leaves with it. A file that somebody reads stays.
+            if let (Some(id), Some(s), None) = (&self.agent, &session, &self.doc) {
+                if !s.crew(now).any(|a| a.id == *id) {
+                    (self.agent, self.selected, self.scene.selected_key, session) = (None, None, None, None);
+                }
+            }
             self.show_details(session);
         }
     }
