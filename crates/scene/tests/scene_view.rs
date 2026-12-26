@@ -219,6 +219,45 @@ fn nobody_is_under_a_resting_mouse_after_they_left() {
 }
 
 #[test]
+fn nobody_is_under_a_resting_mouse_after_the_room_made_way_for_a_card() {
+    let mut screen = open(&people(3, 0));
+    // The one furthest to the right moves the most.
+    let spot = (0..106 * 60).rev().map(|i| Point::new((i / 60 * 12) as f64, (84 + i % 60 * 12) as f64)).find(|at| {
+        screen.later(451);
+        matches!(click(&mut screen, *at), Some(SceneEvent::SessionClicked(Some(_), _)))
+    });
+    screen.view.pointer_moved(spot.unwrap());
+    assert_eq!(SceneCursor::Hand, screen.view.cursor());
+    screen.view.set_insets(24.0, 96.0, 700.0, 24.0);
+    wait(&mut screen, 3000);
+    assert_eq!(SceneCursor::Default, screen.view.cursor());
+}
+
+#[test]
+fn the_popup_changes_when_others_on_the_sofa_move_over() {
+    let at_first = people(3, 20);
+    let mut now = people(3, 20);
+    let mut new = (*now.sofa[0]).clone();
+    (new.session_id, new.completed_at) = ("new".into(), new.completed_at.map(|t| t + 1));
+    now.sofa.insert(0, Arc::new(new));
+    for i in 0..60 {
+        let mut screen = Screen::new(&at_first, 1280, 800, 1.0);
+        screen.frame(5000);
+        screen.frame(5000);
+        let at = Point::new(400.0 + (i % 12 * 70) as f64, 300.0 + (i / 12 * 60) as f64);
+        screen.view.pointer_moved(at);
+        screen.view.set_sessions(&now.tables, &now.sofa, &now.kept);
+        for _ in 0..150 {
+            screen.later(100);
+            screen.view.draw(screen.surface.begin(1280, 800, 1.0));
+        }
+        assert!(!screen.view.is_anybody_moving());
+        screen.view.pointer_moved(at);
+        assert!(!screen.view.needs_draw(), "somebody else is at {at:?}");
+    }
+}
+
+#[test]
 fn an_empty_room_needs_no_pictures() {
     let nobody = People { tables: Vec::new(), sofa: Vec::new(), kept: Vec::new() };
     let mut screen = Screen::new(&nobody, 640, 480, 1.0);
@@ -235,7 +274,9 @@ fn whatever_happens_it_goes_on() {
     };
     let all: Vec<Session> = crowd(40).tables.iter().map(|s| (**s).clone()).collect();
     let mut screen = open(&crowd(8));
-    for _ in 0..1500 {
+    // Where the mouse rests in the window with no button down
+    let (mut rests, mut down) = (None, None);
+    for step in 0..1500 {
         let at = Point::new(random(1300) as f64, random(820) as f64);
         match random(12) {
             0 | 1 => {
@@ -261,17 +302,48 @@ fn whatever_happens_it_goes_on() {
                 }
                 screen.view.set_sessions(&tables, &sofa, &kept);
             }
-            2 => screen.view.pointer_pressed(at, random(2) == 0, random(4) == 0),
-            3 => drop(screen.view.pointer_released(at, random(2) == 0)),
+            2 => {
+                let right = random(2) == 0;
+                screen.view.pointer_pressed(at, right, random(4) == 0);
+                (rests, down) = (None, down.or(Some(right)));
+            }
+            3 => {
+                let right = random(2) == 0;
+                drop(screen.view.pointer_released(at, right));
+                if down == Some(right) {
+                    down = None;
+                }
+            }
             4 => screen.view.wheel(at, random(9) as f64 - 4.0),
-            5 => screen.view.pointer_left(),
-            6 if random(6) == 0 => screen.view.capture_lost(),
+            5 => {
+                screen.view.pointer_left();
+                rests = None;
+            }
+            6 if random(6) == 0 => {
+                screen.view.capture_lost();
+                down = None;
+            }
             7 if random(8) == 0 => screen.view.resize(classroom_gfx::Size::new(random(1300) as f64, random(800) as f64), 1.0),
             8 => screen.view.set_insets(24.0, 96.0, if random(2) == 0 { 24.0 } else { 408.0 }, 24.0),
             9 if random(9) == 0 => screen.view.show_all(),
-            _ => screen.view.pointer_moved(at),
+            _ => {
+                screen.view.pointer_moved(at);
+                rests = down.is_none().then_some(at);
+            }
         }
         screen.frame([0, 16, 50, 400, 3000][random(5) as usize]);
+        // Only the changed parts are painted, yet nothing old stays in the window.
+        if step % 5 == 0 {
+            let mut anew = vec![0; screen.pixels.len()];
+            screen.surface.finish(&mut anew, false);
+            assert!(anew == screen.pixels, "step {step}: the window shows something old");
+        }
+        // Once all is calm, nobody has a popup who is not under the mouse.
+        if let (Some(at), 0) = (rests, random(4)) {
+            wait(&mut screen, 4000);
+            screen.view.pointer_moved(at);
+            assert!(!screen.view.needs_draw(), "step {step}: the popup was not that of whoever is at {at:?}");
+        }
     }
 }
 

@@ -39,7 +39,7 @@ enum Drag {
 enum Popup {
     Combo { target: Target, box_: Rect, items: Vec<String>, chosen: usize, over: Option<usize>, act: fn(usize) -> Act },
     /// "Copy" and the like. An entry without anything to do is grey.
-    Menu { at: Point, items: Vec<(&'static str, &'static str, Option<Done>)>, over: Option<usize> },
+    Menu { layer: Layer, at: Point, items: Vec<(&'static str, &'static str, Option<Done>)>, over: Option<usize> },
 }
 
 /// What the window has to do.
@@ -121,7 +121,13 @@ impl Cards {
         if matches!(&self.drag, Some(Drag::Bar(t, _) | Drag::Text(t, _) | Drag::Field(t)) if t.0 == layer) {
             self.drag = None;
         }
-        if matches!(&self.popup, Some(Popup::Combo { target, .. }) if target.0 == layer) {
+        let goes = match &self.popup {
+            Some(Popup::Combo { target, .. }) => target.0 == layer,
+            // A card can change under its menu, but takes it along when it closes.
+            Some(Popup::Menu { layer: own, .. }) => *own == layer && tree.is_none(),
+            None => false,
+        };
+        if goes {
             self.popup = None;
         }
         self.trees[layer as usize] = tree;
@@ -307,7 +313,7 @@ impl Cards {
                         self.dirty = true;
                     }
                 }
-                Popup::Menu { at, items, over } => {
+                Popup::Menu { at, items, over, .. } => {
                     let new = item_at(menu_rect(*at, items.len(), self.size), items.len(), p);
                     self.dirty |= std::mem::replace(over, new) != new;
                 }
@@ -477,7 +483,7 @@ impl Cards {
                             self.clear_selection();
                         }
                         let copy = (!text.is_empty()).then_some(Done::Copy(text));
-                        self.popup = Some(Popup::Menu { at: p, items: vec![("Copy", "Ctrl+C", copy)], over: None });
+                        self.popup = Some(Popup::Menu { layer, at: p, items: vec![("Copy", "Ctrl+C", copy)], over: None });
                         return (true, None);
                     }
                     let new = match count {
@@ -513,7 +519,7 @@ impl Cards {
                     }
                     let text = || Some(editor.selected().to_owned()).filter(|t| !t.is_empty());
                     let items = vec![("Cut", "Ctrl+X", text().map(Done::Cut)), ("Copy", "Ctrl+C", text().map(Done::Copy)), ("Paste", "Ctrl+V", Some(Done::Paste))];
-                    self.popup = Some(Popup::Menu { at: p, items, over: None });
+                    self.popup = Some(Popup::Menu { layer, at: p, items, over: None });
                     return (true, None);
                 }
                 Kind::Button { .. } | Kind::Check { .. } if button == MouseButton::Left => {
@@ -830,7 +836,7 @@ impl Popup {
                     combo_text(c, item, row);
                 }
             }
-            Popup::Menu { at, items, over } => {
+            Popup::Menu { at, items, over, .. } => {
                 let area = menu_rect(*at, items.len(), window);
                 draw_box(c, area, Color::hex("#D6D6D6"));
                 for (i, (name, keys, done)) in items.iter().enumerate() {
@@ -930,6 +936,22 @@ mod tests {
         draw(&mut cards);
         cards.set(Layer::Details, card(&["b"]), false);
         assert!(cards.seen_for("b", true).is_none(), "a card that opens again starts anew");
+    }
+
+    #[test]
+    fn a_menu_leaves_with_its_card() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(800.0, 600.0), 1.0);
+        let editor = field::Editor::shared(100);
+        cards.set(Layer::Details, prompt_card(&editor, "More"), false);
+        let id = cards.tree(Layer::Details).and_then(|t| t.field(&editor)).unwrap();
+        let at = cards.node((Layer::Details, id)).unwrap().bounds.center();
+        cards.press(at, MouseButton::Right, false);
+        cards.set(Layer::Details, prompt_card(&editor, "Less"), true);
+        cards.set(Layer::Timeline, None, false);
+        assert!(cards.popup.is_some());
+        cards.set(Layer::Details, None, false);
+        assert!(cards.popup.is_none());
     }
 
     fn prompt_card(editor: &field::Shared, more: &str) -> Option<Node> {
