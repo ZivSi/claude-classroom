@@ -98,9 +98,14 @@ pub fn is_home(state_dir: &Path, thread: &str) -> bool {
     Place { t3_home: PathBuf::new(), state_dir: state_dir.into() }.room().is_some_and(|room| room.id == thread)
 }
 
-/// Closes the page's tabs beside another thread, so that its chat can be seen. T3 Code then closes the panel, if nothing else is in it.
-pub fn uncover(url: &str, thread: &str) -> Result<(), String> {
-    here()?.uncover(url, thread)
+/// The page's tabs beside another thread. They can hide its chat.
+pub fn covers(url: &str, thread: &str) -> Result<Vec<String>, String> {
+    here()?.covers(url, thread)
+}
+
+/// Closes them. T3 Code then closes the panel, if nothing else is in it.
+pub fn uncover(thread: &str, tabs: &[String]) -> Result<(), String> {
+    here()?.uncover(thread, tabs)
 }
 
 /// Forgets the thread, and removes what it needed. For when T3 Code is gone, or cannot be asked.
@@ -256,15 +261,22 @@ impl Place {
         Ok(Shown::InList)
     }
 
-    fn uncover(&self, url: &str, thread: &str) -> Result<(), String> {
+    fn covers(&self, url: &str, thread: &str) -> Result<Vec<String>, String> {
         if is_home(&self.state_dir, thread) {
+            return Ok(Vec::new());
+        }
+        let Some(api) = T3Api::connect(&self.t3_home)? else { return Ok(Vec::new()) };
+        let tabs = api.call("preview.list", Json::Object(vec![("threadId".into(), Json::string(thread))]))?;
+        Ok(tabs_where(&tabs, |port| Some(port) == port_of(url)).1)
+    }
+
+    fn uncover(&self, thread: &str, tabs: &[String]) -> Result<(), String> {
+        if tabs.is_empty() {
             return Ok(());
         }
         let Some(api) = T3Api::connect(&self.t3_home)? else { return Ok(()) };
-        let in_thread = || ("threadId".into(), Json::string(thread));
-        let tabs = api.call("preview.list", Json::Object(vec![in_thread()]))?;
-        for tab in tabs_where(&tabs, |port| Some(port) == port_of(url)).1 {
-            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
+        for tab in tabs {
+            api.call("preview.close", Json::Object(vec![("threadId".into(), Json::string(thread)), ("tabId".into(), Json::string(tab))]))?;
         }
         Ok(())
     }
@@ -892,7 +904,10 @@ mod tests {
         match var("REAL_DO").as_str() {
             "place" => println!("{:?}", place.place(&var("REAL_URL"))),
             "unplace" => println!("{:?}", place.unplace()),
-            "uncover" => println!("{:?}", place.uncover(&var("REAL_URL"), &var("REAL_THREAD"))),
+            "uncover" => {
+                let thread = var("REAL_THREAD");
+                println!("{:?}", place.covers(&var("REAL_URL"), &thread).and_then(|tabs| place.uncover(&thread, &tabs)));
+            }
             _ => {
                 let (mut keeper, start) = (Keeper::default(), std::time::Instant::now());
                 while start.elapsed() < Duration::from_secs(var("REAL_SECONDS").parse().unwrap()) {

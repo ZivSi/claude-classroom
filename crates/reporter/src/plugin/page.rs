@@ -1,5 +1,7 @@
 //! The files of the page. They are part of the program, so no path from outside ever leads to a file on the disk.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 pub struct File {
     /// As in the address: "/" is the page itself.
     pub path: &'static str,
@@ -28,4 +30,11 @@ pub const POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eva
 
 pub fn find(path: &str) -> Option<&'static File> {
     FILES.iter().find(|f| f.path == path)
+}
+
+/// Another one after an update that changed the page. Then an open page loads itself again.
+pub fn version() -> u64 {
+    let mut hasher = DefaultHasher::new();
+    FILES.iter().for_each(|file| file.content.hash(&mut hasher));
+    hasher.finish()
 }

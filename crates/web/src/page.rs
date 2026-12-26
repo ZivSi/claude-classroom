@@ -268,7 +268,7 @@ impl Page {
     fn open_alone(&mut self, session: &Session) {
         self.open(session);
         if session.t3_link().is_some() {
-            self.news.acts.push(RoomAct::Uncover { key: session.key().to_owned() });
+            self.news.acts.push(RoomAct::Uncover { key: session.key().to_owned(), late: false });
         }
     }
 

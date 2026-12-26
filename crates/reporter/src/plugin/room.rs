@@ -64,6 +64,8 @@ pub struct Room {
     open: fn(&str) -> Opened,
     /// One at a time: each asks T3 Code for a key.
     uncovering: Arc<AtomicBool>,
+    /// The thread that was opened last, and the page's tabs that stood beside it then.
+    covers: Arc<Mutex<(String, Vec<String>)>>,
 }
 
 /// Sessions change by themselves as time passes, for example ghosts leave.
@@ -74,6 +76,15 @@ const MAX_VIEWERS: usize = 16;
 const MAX_THEME: usize = 40;
 /// Whatever the page does, it cannot open one window after the other.
 const OPEN_EVERY: Duration = Duration::from_secs(1);
+
+/// The page's tabs that hide a chat.
+enum Covers {
+    /// Close them.
+    Now,
+    /// Only look, to close them later with `Remembered`.
+    Remember,
+    Remembered,
+}
 
 const GONE: &str = "This session is no longer here.";
 const NOT_FROM_T3: &str = "This session was not started in T3 Code. Look for it in its own window.";
@@ -100,7 +111,10 @@ impl Room {
             ring.rung.notify_all();
         }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
-        Room { store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), unsaved: AtomicBool::new(false), saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), open: links::open_link_and_wait }
+        Room {
+            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), unsaved: AtomicBool::new(false),
+            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait,
+        }
     }
 
     pub fn is_clock_acceptable(&self, report: &SessionReport) -> bool {
@@ -118,8 +132,8 @@ impl Room {
     pub fn act(&self, act: RoomAct) -> Option<&'static str> {
         match act {
             RoomAct::Open { key } => return self.open(&key),
-            RoomAct::Uncover { key } => {
-                self.uncover(&key);
+            RoomAct::Uncover { key, late } => {
+                self.uncover(&key, if late { Covers::Remembered } else { Covers::Now });
                 return None;
             }
             RoomAct::Dismiss { key } => self.store.dismiss(&key),
@@ -164,6 +178,7 @@ impl Room {
             }
             *opened = Some((link.clone(), Instant::now()));
         }
+        self.uncover(key, Covers::Remember); // Now, because opening it can take seconds.
         match (self.open)(&link) {
             // The page hides that chat, and it has to stay there.
             Opened::App if session.t3_thread.as_deref().is_some_and(|thread| plugin_t3::is_home(self.state_dir(), thread)) => Some(BEHIND),
@@ -174,15 +189,26 @@ impl Room {
     }
 
     /// Takes time, and nobody waits for it.
-    fn uncover(&self, key: &str) {
+    fn uncover(&self, key: &str, covers: Covers) {
         let Some(thread) = self.find(key).filter(|s| s.t3_link().is_some()).and_then(|s| s.t3_thread.clone()) else { return };
         let state_dir = self.state_dir().to_owned();
         if self.uncovering.swap(true, Ordering::Relaxed) {
             return;
         }
-        let uncovering = self.uncovering.clone();
+        let (uncovering, remembered) = (self.uncovering.clone(), self.covers.clone());
         let work = move || {
-            let result = Settings::load(&state_dir).map_or(Ok(()), |settings| plugin_t3::uncover(&settings.url(), &thread));
+            let find = || Settings::load(&state_dir).map_or(Ok(Vec::new()), |settings| plugin_t3::covers(&settings.url(), &thread));
+            let result = match covers {
+                Covers::Remember => {
+                    *lock(&remembered) = Default::default();
+                    find().map(|tabs| *lock(&remembered) = (thread, tabs))
+                }
+                Covers::Remembered => match std::mem::take(&mut *lock(&remembered)) {
+                    (opened, tabs) if opened == thread => plugin_t3::uncover(&thread, &tabs),
+                    _ => Ok(()),
+                },
+                Covers::Now => find().and_then(|tabs| plugin_t3::uncover(&thread, &tabs)),
+            };
             if let Err(problem) = result {
                 log(&state_dir, &format!("plugin: {problem}"));
             }

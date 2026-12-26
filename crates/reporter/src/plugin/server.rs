@@ -246,7 +246,7 @@ impl Shared {
     fn tell_events(&self, stream: &TcpStream) -> Result<(), Status> {
         let mut viewer = self.room.enter().ok_or(503_u16)?;
         let mut start = head(200, "Content-Type: text/event-stream\r\n", None);
-        start += "retry: 1000\n\n";
+        start += &format!("retry: 1000\nevent: page\ndata: {:x}\n\n", page::version());
         if write_all(stream, start.as_bytes()).is_err() {
             return Ok(());
         }

@@ -469,7 +469,7 @@ async function openInT3(act, alone) {
   }
   if (!words && await isLeft(mine)) {
     // Our page can also stand in front of that chat, and would look as if nothing had happened.
-    if (!alone && going === mine) await send({ act: 'uncover', key: act.key });
+    if (!alone && going === mine) await send({ act: 'uncover', key: act.key, late: true });
   } else {
     words ||= 'Is the chat not there? Click ' + (alone ? 'it in the list on the left of T3 Code.' : '"Open in T3 Code" on the card.');
   }
@@ -504,11 +504,16 @@ function hideSecret() {
   if (location.search) history.replaceState(null, '', location.pathname);
 }
 
-let source = null, waited = false, silence = 0;
+let source = null, waited = false, silence = 0, version = '';
 function connect() {
   if (asleep) return;
   source?.close();
   source = new EventSource('events');
+  // After an update, the helper has another page than this one.
+  source.addEventListener('page', e => {
+    version ||= e.data;
+    if (version !== e.data && !card?.naming) location.reload();
+  });
   source.onmessage = e => {
     hideSecret();
     state = e.data;
