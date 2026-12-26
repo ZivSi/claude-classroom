@@ -1,6 +1,8 @@
 //! Paints recorded operations into one small tile of pixels, 0xAARRGGBB with the alpha multiplied in.
 
 use crate::canvas::{Frame, Kind, Op, Placed, Shade, Shadow};
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
+use crate::four;
 use crate::picture::Image;
 use crate::raster::{Clip, Raster, TILE};
 use crate::text::{self, Mask};
@@ -17,19 +19,22 @@ impl Painter {
         Painter { tile: vec![[0; TILE]; TILE].into(), raster: Raster::new() }
     }
 
-    /// The tile whose first pixel is at `left`, `top`.
-    pub fn paint<'a>(&mut self, frame: &Frame, ops: impl Iterator<Item = &'a Op>, left: i32, top: i32, background: u32) {
+    /// The tile whose first pixel is at `left`, `top`. Only the pixels in `needed` are right afterwards.
+    pub fn paint<'a>(&mut self, frame: &Frame, ops: impl Iterator<Item = &'a Op>, left: i32, top: i32, needed: Clip, background: u32) {
         self.tile.fill([background; TILE]);
         for op in ops {
             let part = |v: i32, from: i32| (v - from).clamp(0, TILE as i32) as usize;
             let clip = Clip { x0: part(op.area.x0, left), y0: part(op.area.y0, top), x1: part(op.area.x1, left), y1: part(op.area.y1, top) };
-            if clip.x0 >= clip.x1 || clip.y0 >= clip.y1 {
+            let inner = clip.and(needed);
+            if inner.x0 >= inner.x1 || inner.y0 >= inner.y1 {
                 continue;
             }
+            // Shapes and colours are rounded from where they begin, so those are always painted as if the whole tile was needed.
+            let clip = if matches!(op.kind, Kind::Path | Kind::TextPath) || op.kind == Kind::Rect && op.gradient > 0 { clip } else { inner };
             let (start, end) = (op.start as usize, op.end as usize);
             match op.kind {
                 Kind::Path => {
-                    self.raster.add(&frame.points[start..end], left as f32, top as f32, clip);
+                    self.raster.add(&frame.points[start..end], left as f32, top as f32, clip, inner);
                     let tile = &mut self.tile;
                     match frame.shade(op) {
                         Some(shade) => {
@@ -63,7 +68,7 @@ impl Painter {
                 }
                 Kind::TextPath => {
                     let table = &text::TABLES[(op.gradient >> 9) as usize & 7];
-                    self.raster.add(&frame.points[start..end], left as f32, top as f32, clip);
+                    self.raster.add(&frame.points[start..end], left as f32, top as f32, clip, inner);
                     let tile = &mut self.tile;
                     self.raster.sweep(clip, |y, x0, x1, alpha| over_all(&mut tile[y][x0..x1], scaled(op.color, table[alpha as usize & 255] as u32)));
                 }
@@ -91,7 +96,7 @@ pub(crate) fn image(frame: &Frame, w: usize, h: usize) -> Image {
     let (mut rows, mut pixels) = (Vec::with_capacity(h), Vec::new());
     for top in (0..h).step_by(TILE) {
         for left in (0..w).step_by(TILE) {
-            painter.paint(frame, frame.ops.iter(), left as i32, top as i32, 0);
+            painter.paint(frame, frame.ops.iter(), left as i32, top as i32, Clip::ALL, 0);
             let width = TILE.min(w - left);
             for (y, row) in painter.tile.iter().enumerate() {
                 strip[y * w + left..][..width].copy_from_slice(&row[..width]);
@@ -151,17 +156,12 @@ fn over_all(below: &mut [u32], color: u32) {
     if rest == 0 {
         return below.fill(color);
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
     let below = {
-        use std::arch::x86_64::*;
         let mut groups = below.chunks_exact_mut(4);
-        // SAFETY: SSE2 is a part of every x86_64 processor, and each group has 16 bytes. Places need not be even.
-        unsafe {
-            let (color, rest) = (_mm_set1_epi32(color as i32), _mm_set1_epi16(rest as i16));
-            for group in &mut groups {
-                let at = group.as_mut_ptr().cast::<__m128i>();
-                _mm_storeu_si128(at, _mm_add_epi8(color, scale4(_mm_loadu_si128(at), rest)));
-            }
+        let (color, rest) = (four::all(color), four::each_part(rest));
+        for group in &mut groups {
+            four::store(group, four::add(color, four::scaled(four::load(group), rest)));
         }
         groups.into_remainder()
     };
@@ -170,59 +170,27 @@ fn over_all(below: &mut [u32], color: u32) {
     }
 }
 
-/// Four pixels times `k / 255`, with `k` in each of eight numbers.
-#[cfg(target_arch = "x86_64")]
-#[inline]
-fn scale4(pixels: std::arch::x86_64::__m128i, k: std::arch::x86_64::__m128i) -> std::arch::x86_64::__m128i {
-    use std::arch::x86_64::*;
-    // SAFETY: SSE2 is a part of every x86_64 processor.
-    unsafe {
-        let (zero, half) = (_mm_setzero_si128(), _mm_set1_epi16(128));
-        let part = |v| {
-            let t = _mm_add_epi16(_mm_mullo_epi16(v, k), half);
-            _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(t, 8)), 8)
-        };
-        _mm_packus_epi16(part(_mm_unpacklo_epi8(pixels, zero)), part(_mm_unpackhi_epi8(pixels, zero)))
-    }
-}
-
 /// Pixels over others, times `k / 255`.
 #[inline]
 fn over_row(below: &mut [u32], colors: &[u32], k: u32) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
     let (below, colors) = {
-        use std::arch::x86_64::*;
         let (mut groups, mut sources) = (below.chunks_exact_mut(4), colors.chunks_exact(4));
+        let share = four::each_part(k);
         for (group, source) in (&mut groups).zip(&mut sources) {
-            // SAFETY: SSE2 is a part of every x86_64 processor, and each group has 16 bytes. Places need not be even.
-            unsafe {
-                let at = group.as_mut_ptr().cast::<__m128i>();
-                let mut color = _mm_loadu_si128(source.as_ptr().cast());
-                if k == 255 {
-                    let solid = _mm_movemask_epi8(_mm_cmpeq_epi8(color, _mm_set1_epi8(-1))) & 0x8888;
-                    if solid == 0x8888 {
-                        _mm_storeu_si128(at, color);
-                        continue;
-                    }
-                    if _mm_movemask_epi8(_mm_cmpeq_epi8(color, _mm_setzero_si128())) == 0xFFFF {
-                        continue;
-                    }
-                } else {
-                    color = scale4(color, _mm_set1_epi16(k as i16));
+            let mut color = four::load(source);
+            if k == 255 {
+                if four::is_solid(color) {
+                    four::store(group, color);
+                    continue;
                 }
-                let below = _mm_loadu_si128(at);
-                // 255 minus the alpha, next to each part of its pixel
-                let rest = _mm_srli_epi32(_mm_xor_si128(color, _mm_set1_epi32(-1)), 24);
-                let rest = _mm_or_si128(rest, _mm_slli_epi32(rest, 16));
-                let (zero, half) = (_mm_setzero_si128(), _mm_set1_epi16(128));
-                let part = |v, k| {
-                    let t = _mm_add_epi16(_mm_mullo_epi16(v, k), half);
-                    _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(t, 8)), 8)
-                };
-                let low = part(_mm_unpacklo_epi8(below, zero), _mm_unpacklo_epi32(rest, rest));
-                let high = part(_mm_unpackhi_epi8(below, zero), _mm_unpackhi_epi32(rest, rest));
-                _mm_storeu_si128(at, _mm_add_epi8(color, _mm_packus_epi16(low, high)));
+                if four::is_nothing(color) {
+                    continue;
+                }
+            } else {
+                color = four::scaled(color, share);
             }
+            four::store(group, four::over(four::load(group), color));
         }
         (groups.into_remainder(), sources.remainder())
     };
@@ -345,18 +313,31 @@ fn picture(tile: &mut [Row], clip: Clip, placed: &Placed, left: i32, top: i32) {
         let (from, pixels) = row(image, n, x, x0, clip.x1 as i32);
         line[from..from + pixels.len()].copy_from_slice(pixels);
     };
-    let (mut above, mut here, mut mixed) = ([0; TILE + 1], [0; TILE + 1], [0; TILE + 1]);
+    let (mut above, mut here, mut down, mut mixed) = ([0; TILE + 1], [0; TILE + 1], [0; TILE + 1], [0; TILE + 1]);
     load(clip.y0 as i32 - y - 1, &mut above);
     for n in clip.y0..clip.y1 {
         load(n as i32 - y, &mut here);
-        for i in 0..width {
-            mixed[i] = mix(here[i], above[i], placed.down);
-        }
-        for i in 0..width - 1 {
-            mixed[i] = mix(mixed[i + 1], mixed[i], placed.right);
-        }
+        mix_rows(&here[..width], &above[..width], placed.down, &mut down[..width]);
+        mix_rows(&down[1..width], &down[..width - 1], placed.right, &mut mixed[..width - 1]);
         over_row(&mut tile[n][clip.x0..clip.x1], &mixed[..width - 1], placed.opacity);
         std::mem::swap(&mut above, &mut here);
+    }
+}
+
+/// `mix` for pixels next to each other. All three have the same length.
+#[inline]
+fn mix_rows(a: &[u32], b: &[u32], k: u32, out: &mut [u32]) {
+    #[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
+    let (a, b, out) = {
+        let (mut first, mut second, mut groups) = (a.chunks_exact(4), b.chunks_exact(4), out.chunks_exact_mut(4));
+        let (most, part) = (four::each_part(256 - k), four::each_part(k));
+        for ((group, a), b) in (&mut groups).zip(&mut first).zip(&mut second) {
+            four::store(group, four::mix(four::load(a), four::load(b), most, part));
+        }
+        (first.remainder(), second.remainder(), groups.into_remainder())
+    };
+    for ((out, a), b) in out.iter_mut().zip(a).zip(b) {
+        *out = mix(*a, *b, k);
     }
 }
 
@@ -420,4 +401,36 @@ fn blurred(s: &Shadow, x: f32, y: f32) -> f32 {
         }
     }
     sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Many at once must give the same as one by one.
+    #[test]
+    fn four_are_like_one() {
+        let mut seed = 7u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as u32
+        };
+        // Also many that are solid or nothing, alone and in groups.
+        let mut pixels = |kind: u32| -> Vec<u32> {
+            let one = |r: u32, alpha: u32| scaled(r | 0xFF00_0000, alpha);
+            (0..23).map(|_| (random(), random())).map(|(r, a)| one(r, [a & 255, 255, 0, [0, 255, a & 255][r as usize % 3]][kind as usize % 4])).collect()
+        };
+        for n in 0..4000u32 {
+            let (below, colors, k) = (pixels(n), pixels(n / 4), if n % 3 == 0 { 255 } else { n * 7 % 256 });
+            let each = |f: &dyn Fn(u32, u32) -> u32| -> Vec<u32> { below.iter().zip(&colors).map(|(a, b)| f(*a, *b)).collect() };
+            let mut out = below.clone();
+            over_row(&mut out, &colors, k);
+            assert_eq!(each(&|a, b| over(a, if k == 255 { b } else { scaled(b, k) })), out);
+            out.clone_from(&below);
+            over_all(&mut out, colors[0]);
+            assert_eq!(each(&|a, _| over(a, colors[0])), out);
+            mix_rows(&below, &colors, k, &mut out);
+            assert_eq!(each(&|a, b| mix(a, b, k)), out);
+        }
+    }
 }

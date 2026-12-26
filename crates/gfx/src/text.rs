@@ -315,7 +315,7 @@ fn mask(masks: &mut Masks, key: MaskKey) -> Option<Arc<Mask>> {
         RASTER.with_borrow_mut(|raster| {
             for from in (0..w * 3).step_by(TILE) {
                 let clip = Clip { x0: 0, y0: 0, x1: TILE.min(w * 3 - from), y1: h };
-                raster.add(&points, from as f32, top, clip);
+                raster.add(&points, from as f32, top, clip, clip);
                 raster.sweep(clip, |y, x0, x1, alpha| thirds[y * w * 3 + from..][x0..x1].fill(alpha as u8));
             }
         });

@@ -8,6 +8,8 @@ mod cache;
 mod canvas;
 mod clock;
 mod font;
+#[cfg(any(target_arch = "x86_64", all(target_arch = "wasm32", target_feature = "simd128")))]
+mod four;
 mod geom;
 mod layout;
 mod paint;

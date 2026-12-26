@@ -3,14 +3,14 @@
 use crate::canvas::{Area, Frame, Kind, Op};
 use crate::paint::Painter;
 use crate::pool::Pool;
-use crate::raster::TILE;
+use crate::raster::{Clip, TILE};
 use crate::{Canvas, Matrix, PixelRect};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Larger windows do not exist. The rest is cut off.
 const MAX_SIZE: u32 = 32000;
 
-/// One for each window. It remembers one number for each tile of the last frame, not its pixels.
+/// One for each window. It remembers one number for each tile and each operation of the last frame, not its pixels.
 pub struct Surface {
     canvas: Canvas,
     width: usize,
@@ -18,6 +18,11 @@ pub struct Surface {
     /// For each tile: a number made of everything that touches it, now and in the last frame. 0 is unknown.
     now: Vec<u64>,
     last: Vec<u64>,
+    /// Every operation, now and in the last frame: its number and where it is.
+    ops: Vec<(u64, Area)>,
+    last_ops: Vec<(u64, Area)>,
+    /// For each tile: what changed in it.
+    parts: Vec<Clip>,
     /// The size of the last frame.
     last_size: (usize, usize),
     /// For each tile: the first operation that can be seen, and later where its list begins.
@@ -37,6 +42,9 @@ impl Default for Surface {
             height: 0,
             now: Vec::new(),
             last: Vec::new(),
+            ops: Vec::new(),
+            last_ops: Vec::new(),
+            parts: Vec::new(),
             last_size: (0, 0),
             first: Vec::new(),
             lists: Vec::new(),
@@ -84,6 +92,8 @@ impl Surface {
         let frame = &self.canvas.frame;
         self.now.clear();
         self.now.resize(columns * rows, SEED);
+        std::mem::swap(&mut self.ops, &mut self.last_ops);
+        self.ops.clear();
         self.first.clear();
         self.first.resize(columns * rows, 0);
 
@@ -103,7 +113,8 @@ impl Surface {
                 }
             }
             let number = number(frame, op);
-            for_tiles(op, columns, |tile| self.now[tile] = mix(self.now[tile], number));
+            self.ops.push((number, op.area));
+            for_tiles(op.area, columns, |tile| self.now[tile] = mix(self.now[tile], number));
         }
 
         // The tiles that changed, and what is in them.
@@ -112,6 +123,21 @@ impl Surface {
         if changed.is_empty() {
             return Vec::new();
         }
+        self.parts.clear();
+        if everything {
+            self.parts.resize(columns * rows, Clip::ALL);
+        } else {
+            self.parts.resize(columns * rows, NOTHING);
+            let parts = &mut self.parts;
+            differences(&self.last_ops, &self.ops, &mut self.lists, |area| {
+                for_tiles(area, columns, |tile| {
+                    let (left, top) = ((tile % columns * TILE) as i32, (tile / columns * TILE) as i32);
+                    let part = |v: i32, from: i32| (v - from).clamp(0, TILE as i32) as usize;
+                    let p = &mut parts[tile];
+                    *p = Clip { x0: p.x0.min(part(area.x0, left)), y0: p.y0.min(part(area.y0, top)), x1: p.x1.max(part(area.x1, left)), y1: p.y1.max(part(area.y1, top)) };
+                });
+            });
+        }
         // `now` is free: for each tile, where its list begins and ends.
         let ranges = &mut self.now;
         ranges.clear();
@@ -119,7 +145,7 @@ impl Surface {
         changed.iter().for_each(|t| ranges[*t as usize] = 0);
         let first = &self.first;
         for (n, op) in frame.ops.iter().enumerate() {
-            for_tiles(op, columns, |tile| {
+            for_tiles(op.area, columns, |tile| {
                 if ranges[tile] != u64::MAX && n as u32 >= first[tile] {
                     ranges[tile] += 1;
                 }
@@ -135,7 +161,7 @@ impl Surface {
         self.lists.clear();
         self.lists.resize(total as usize, 0);
         for (n, op) in frame.ops.iter().enumerate() {
-            for_tiles(op, columns, |tile| {
+            for_tiles(op.area, columns, |tile| {
                 if ranges[tile] != u64::MAX && n as u32 >= first[tile] {
                     self.lists[ranges[tile] as u32 as usize] = n as u32;
                     ranges[tile] += 1;
@@ -144,18 +170,20 @@ impl Surface {
         }
 
         let (next, target) = (AtomicUsize::new(0), Target(buffer.as_mut_ptr()));
-        let (target, lists, ranges, changed_) = (&target, &self.lists, &self.now, &changed);
+        let (target, lists, ranges, parts, changed_) = (&target, &self.lists, &self.now, &self.parts, &changed);
         let work = |painter: &mut Painter| {
             while let Some(tile) = changed_.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let tile = *tile as usize;
                 let (left, top) = (tile % columns * TILE, tile / columns * TILE);
                 let range = (ranges[tile] >> 32) as usize..ranges[tile] as u32 as usize;
-                painter.paint(frame, lists[range].iter().map(|n| &frame.ops[*n as usize]), left as i32, top as i32, 0xFF00_0000);
-                let across = TILE.min(width - left);
-                for (y, row) in painter.tile.iter().enumerate().take(height - top) {
+                // If nothing explains the change, all of it is painted.
+                let part = if parts[tile].x1 == 0 { Clip::ALL } else { parts[tile] };
+                painter.paint(frame, lists[range].iter().map(|n| &frame.ops[*n as usize]), left as i32, top as i32, part, 0xFF00_0000);
+                let end = part.x1.min(width - left);
+                for (y, row) in painter.tile.iter().enumerate().take(part.y1.min(height - top)).skip(part.y0) {
                     // SAFETY: the buffer has at least width * height pixels, and no other thread has this tile.
-                    let out = unsafe { std::slice::from_raw_parts_mut(target.0.add((top + y) * width + left), across) };
-                    for (out, p) in out.iter_mut().zip(row) {
+                    let out = unsafe { std::slice::from_raw_parts_mut(target.0.add((top + y) * width + left + part.x0), end - part.x0) };
+                    for (out, p) in out.iter_mut().zip(&row[part.x0..end]) {
                         *out = for_screen(*p);
                     }
                 }
@@ -180,9 +208,44 @@ fn for_screen(p: u32) -> u32 {
     if cfg!(target_family = "wasm") { 0xFF00_0000 | (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF) } else { p & 0x00FF_FFFF }
 }
 
-fn for_tiles(op: &Op, columns: usize, mut each: impl FnMut(usize)) {
+const NOTHING: Clip = Clip { x0: TILE, y0: TILE, x1: 0, y1: 0 };
+
+/// Finds operations that are in both frames in the same order. Hands out where all others are: outside of that, both frames look the same.
+/// `places` only lends its memory.
+fn differences(last: &[(u64, Area)], now: &[(u64, Area)], places: &mut Vec<u32>, mut each: impl FnMut(Area)) {
+    // Where each number of the last frame is, plus 1. If its place is taken, it is in the next free one, so the same numbers follow in order.
+    places.clear();
+    places.resize((last.len() * 2 + 1).next_power_of_two(), 0);
+    let mask = places.len() - 1;
+    for (n, (number, _)) in last.iter().enumerate() {
+        let mut place = *number as usize & mask;
+        while places[place] != 0 {
+            place = (place + 1) & mask;
+        }
+        places[place] = n as u32 + 1;
+    }
+    let mut at = 0;
+    for (number, area) in now {
+        let mut place = *number as usize & mask;
+        let found = loop {
+            match (places[place] as usize).checked_sub(1) {
+                Some(n) if n >= at && last[n].0 == *number => break Some(n),
+                None => break None,
+                _ => place = (place + 1) & mask,
+            }
+        };
+        if let Some(n) = found {
+            last[at..n].iter().for_each(|l| each(l.1));
+            at = n + 1;
+        } else {
+            each(*area);
+        }
+    }
+    last[at..].iter().for_each(|l| each(l.1));
+}
+
+fn for_tiles(a: Area, columns: usize, mut each: impl FnMut(usize)) {
     // The area is inside of the window and not empty.
-    let a = op.area;
     for y in a.y0 as usize / TILE..=(a.y1 - 1) as usize / TILE {
         for x in a.x0 as usize / TILE..=(a.x1 - 1) as usize / TILE {
             each(y * columns + x);
@@ -222,6 +285,11 @@ pub(crate) const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 /// Every bit of both changes about half of the bits of the result.
 #[inline]
 pub(crate) fn mix(a: u64, b: u64) -> u64 {
+    if cfg!(target_family = "wasm") {
+        // There, a product of 128 bits takes many steps.
+        let r = (a.rotate_left(23) ^ b).wrapping_mul(0xA076_1D64_78BD_642F);
+        return r ^ r >> 32;
+    }
     let r = (a ^ 0xA076_1D64_78BD_642F) as u128 * (b ^ 0xE703_7ED1_A0B4_28DB) as u128;
     (r as u64 ^ (r >> 64) as u64).wrapping_add(a.rotate_left(23))
 }

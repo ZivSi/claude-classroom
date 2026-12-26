@@ -17,6 +17,22 @@ pub struct Clip {
     pub x1: usize,
     pub y1: usize,
 }
+impl Clip {
+    pub const ALL: Clip = Clip { x0: 0, y0: 0, x1: TILE, y1: TILE };
+
+    pub fn and(self, o: Clip) -> Clip {
+        Clip { x0: self.x0.max(o.x0), y0: self.y0.max(o.y0), x1: self.x1.min(o.x1), y1: self.y1.min(o.y1) }
+    }
+}
+
+/// Edges are cut at `top` and `bottom`, and those that do not touch the rows from `first` to `last` or are right of `right` are left out.
+struct Ends {
+    top: f32,
+    bottom: f32,
+    first: f32,
+    last: f32,
+    right: f32,
+}
 
 pub struct Raster {
     /// How much each pixel adds to the cover of itself and all pixels on its right.
@@ -29,9 +45,9 @@ impl Raster {
         Raster { cells: vec![[0.0; WIDTH]; TILE].into_boxed_slice().try_into().expect("same size"), touched: [0; TILE] }
     }
 
-    /// Adds closed figures. `left` and `top` is where the tile is.
-    pub fn add(&mut self, points: &[P], left: f32, top: f32, clip: Clip) {
-        let (y0, y1) = (clip.y0 as f32, clip.y1 as f32);
+    /// Adds closed figures. `left` and `top` is where the tile is. Only the pixels in `needed`, a part of `clip`, are right afterwards.
+    pub fn add(&mut self, points: &[P], left: f32, top: f32, clip: Clip, needed: Clip) {
+        let ends = Ends { top: clip.y0 as f32, bottom: clip.y1 as f32, first: needed.y0 as f32, last: needed.y1 as f32, right: needed.x1 as f32 };
         let mut points = points.iter();
         while let Some(&first) = points.next() {
             if first[0].is_nan() {
@@ -44,24 +60,25 @@ impl Raster {
                     break;
                 }
                 let next = [p[0] - left, p[1] - top];
-                self.edge(last, next, y0, y1);
+                self.edge(last, next, &ends);
                 last = next;
             }
-            self.edge(last, start, y0, y1);
+            self.edge(last, start, &ends);
         }
     }
 
     #[inline]
-    fn edge(&mut self, a: P, b: P, top: f32, bottom: f32) {
+    fn edge(&mut self, a: P, b: P, ends: &Ends) {
         let (a, b, down) = if a[1] <= b[1] { (a, b, 1.0) } else { (b, a, -1.0) };
-        if a[1] >= bottom || b[1] <= top || b[1] - a[1] < 1e-6 {
+        if a[1] >= ends.last || b[1] <= ends.first || b[1] - a[1] < 1e-6 {
             return;
         }
         const RIGHT: f32 = TILE as f32;
-        if a[0] >= RIGHT && b[0] >= RIGHT {
+        // An edge changes only what is on its right.
+        if a[0] >= ends.right && b[0] >= ends.right {
             return;
         }
-        let (y0, y1) = (a[1].max(top), b[1].min(bottom));
+        let (y0, y1) = (a[1].max(ends.top), b[1].min(ends.bottom));
         if a[0] <= 0.0 && b[0] <= 0.0 {
             return self.upright(0.0, y0, y1, down);
         }
