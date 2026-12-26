@@ -41,8 +41,6 @@ pub enum RoomAct {
     Theme { name: String },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
-    /// All who rest leave, also those for whom there was no place.
-    ClearSofa,
 }
 
 impl RoomState {
