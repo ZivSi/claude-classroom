@@ -88,6 +88,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   through the theme (`plugin/t3/README.md`): one click more the first time. The Windows setup asks before it replaces the person's theme.
 - Do not touch the user's Claude Code status line.
 - First version: details on click, and Windows notifications. Not chosen: widget mode.
+- Nothing goes to the internet: no telemetry, no update check, no website, not even as a fallback. The version in T3 Code only talks to
+  127.0.0.1, and the app and its reporters only to the computers that the user connected.
 
 ## Rules that are easy to break
 

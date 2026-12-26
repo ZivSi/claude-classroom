@@ -327,7 +327,7 @@ when a session was last seen at a table, and on when it finished on the sofa.
 T3 Code starts Claude Code with `T3CODE_THREAD_ID` in the environment, and hooks inherit it. The reporter sends it with the id of
 the T3 Code installation (`<T3 home>/userdata/environment-id`). The app builds `t3code://threads/<environment>/<thread>` from the two
 ids. A click on a character opens it unless the session is finished, and the card has a button for it. Where T3 Code is not
-registered, `https://app.t3.codes/threads/…` opens instead. Both ids come from the network, so nothing but this one form of link is
+registered, nothing opens: its website could show the thread, but the ids would go to the internet. Both ids come from the network, so nothing but this one form of link is
 ever opened, with everything in the ids percent-encoded.
 
 Before a prompt that nobody typed (scheduled tasks, other agents, `t3 thread start`), T3 Code puts a line `[T3 Code: …]`, and it wakes a

@@ -126,7 +126,14 @@ impl Page {
     pub fn resize(&mut self, width: u32, height: u32, scale: f64) {
         let scale = if scale.is_finite() { scale.clamp(0.25, 8.0) } else { 1.0 };
         (self.width, self.height, self.scale) = (width.min(MAX_SIZE), height.min(MAX_SIZE), scale);
-        self.pixels = vec![0; self.width as usize * self.height as usize];
+        let count = self.width as usize * self.height as usize;
+        // Never two at once, and not a new one for every step while somebody drags the edge of the window: WebAssembly gives no memory back.
+        if count > self.pixels.capacity() || count < self.pixels.capacity() / 2 {
+            self.pixels = Vec::new();
+            self.pixels.reserve_exact(count + count / 8);
+        }
+        self.pixels.clear();
+        self.pixels.resize(count, 0);
         self.is_kept = false;
         self.scene.resize(self.size(), scale);
     }
@@ -548,6 +555,22 @@ mod tests {
         assert!(page.set_state(json!({ "tables": [session("a", beat), session("b", beat - 5 * MINUTE)] }).to_string().as_bytes()));
         let status = |key: &str| page.find(key).unwrap().status_at(now() + 10 * MINUTE);
         assert_eq!((SessionStatus::Working, SessionStatus::Gone), (status("a"), status("b")));
+    }
+
+    #[test]
+    fn a_window_that_changes_its_size_often_keeps_its_memory() {
+        let mut page = page(&json!({}));
+        page.resize(1600, 800, 1.0);
+        let first = page.pixels.capacity();
+        for step in 0..120 {
+            page.resize(1100 + step * 7 % 500, 700 + step * 11 % 100, 1.0);
+            page.draw();
+            assert_eq!((page.width * page.height) as usize, page.pixels().len());
+            assert_eq!(first, page.pixels.capacity());
+        }
+        // A small one gives it back.
+        page.resize(300, 200, 1.0);
+        assert!(page.pixels.capacity() < first / 4);
     }
 
     #[test]

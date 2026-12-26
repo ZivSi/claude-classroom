@@ -18,26 +18,27 @@
 }
 [data-thread-item$=":ROOM"] img { transform: scale(1.2); margin-inline: 2px 1px; }
 
-/* Its name says how things are, see `title`. Somebody has finished: green. */
-[data-thread-item$=":ROOM"] > [aria-label^="Classroom ·"] {
+/* Its name says how things are, see `title`. Somebody has finished: green. A name of the person stays blue. */
+[data-thread-item$=":ROOM"] > [aria-label^="Classroom ·"][aria-label*=" finished"] {
   background: rgb(34 197 94 / 16%) !important;
   box-shadow: inset 0 0 0 1.5px rgb(34 180 90 / 80%) !important;
   &:hover { background: rgb(34 197 94 / 25%) !important; }
 }
-/* Somebody waits for the person: warm yellow, and it beats like a heart, twice and then a rest. Only what costs next to nothing moves. */
-[data-thread-item$=":ROOM"]:has(> [aria-label^="Classroom ·"]:not([aria-label*=" finished"])) {
+/* Somebody waits for the person: warm yellow, and it beats like a heart, twice and then a rest. Each new picture costs
+   the weak computer something, so it moves in small steps, and both layers at the same moments: a third of the pictures, and nobody sees it. */
+[data-thread-item$=":ROOM"]:has(> [aria-label^="Classroom ·"]:is([aria-label*=" need you"], [aria-label*=" needs you"], [aria-label*=" stopped"])) {
   content-visibility: visible;
 }
-[data-thread-item$=":ROOM"] > [aria-label^="Classroom ·"]:not([aria-label*=" finished"]) {
+[data-thread-item$=":ROOM"] > [aria-label^="Classroom ·"]:is([aria-label*=" need you"], [aria-label*=" needs you"], [aria-label*=" stopped"]) {
   position: relative;
   background: rgb(255 196 40 / 26%) !important;
   box-shadow: inset 0 0 0 1.5px rgb(245 170 20) !important;
-  animation: classroom-beat 2s ease-in-out infinite;
+  animation: classroom-beat 2s steps(4) infinite;
   &:hover { background: rgb(255 196 40 / 38%) !important; }
   &::before {
     content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
     box-shadow: inset 0 0 0 2.5px rgb(255 170 0), inset 0 0 22px 3px rgb(255 165 0 / 60%); /* T3 Code cuts off what is outside. */
-    animation: classroom-glow 2s ease-in-out infinite;
+    animation: classroom-glow 2s steps(4) infinite;
   }
   @media (prefers-reduced-motion: reduce) {
     animation: none;
@@ -45,7 +46,7 @@
   }
 }
 @keyframes classroom-beat { 0%, 36%, 100% { scale: 1; } 9%, 27% { scale: 1.025; } 18% { scale: 1.004; } }
-@keyframes classroom-glow { 0%, 60%, 100% { opacity: 0; } 9% { opacity: 1; } 18% { opacity: .35; } 27% { opacity: .9; } }
+@keyframes classroom-glow { 0%, 100% { opacity: 0; } 9% { opacity: 1; } 18% { opacity: .35; } 27% { opacity: .9; animation-timing-function: steps(8); } 63% { opacity: 0; } }
 
 /* Our thread is on the screen and its panel is closed: T3 Code's own button for the panel covers the empty chat. */
 body:has([data-thread-item$=":ROOM"] [aria-current="page"]) {
@@ -67,6 +68,12 @@ body:has([data-thread-item$=":ROOM"] [aria-current="page"]) {
       &:hover::after { background: #2f72e0; }
       &:focus-visible::after { outline: 4px solid #12356f; outline-offset: 4px; }
     }
+  }
+  /* T3 Code also shows a closed page in a small player over the chat. Here it would only work unseen behind the button, so it is put away
+     like T3 Code's other hidden pages, and rests. */
+  &:has([data-preview-mini-player]) [data-electron-browser-host] > [data-preview-rendering] {
+    left: -100000px !important;
+    visibility: hidden !important;
   }
   /* It is open. T3 Code would give it a part of the window, and here it gets all of it, so T3 Code's button for that has nothing to do. */
   [data-chat-column]:has(~ [data-preview-panel-mode="inline"]) { flex: none; width: 0; visibility: hidden; }
