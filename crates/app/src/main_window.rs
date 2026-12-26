@@ -423,9 +423,7 @@ impl MainWindow {
                 self.select(None, None);
             }
             Act::ClearSofa => {
-                for s in std::mem::take(&mut self.resting) {
-                    self.store.remove(s.key());
-                }
+                self.store.clear_sofa();
                 self.select(None, None);
             }
             Act::Hours(hours) => {

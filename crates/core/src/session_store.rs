@@ -282,6 +282,17 @@ impl SessionStore {
         self.tell(None);
     }
 
+    /// Removes all who rest there, also those for whom there was no place.
+    pub fn clear_sofa(&self) {
+        loop {
+            let sofa = self.look().sofa;
+            if sofa.is_empty() {
+                break;
+            }
+            sofa.iter().for_each(|s| self.remove(s.key()));
+        }
+    }
+
     /// The person has seen that its task is done: it goes to the sofa. It comes back when something happens in it.
     pub fn dismiss(&self, key: &str) {
         if let Some(s) = self.room().sessions.get_mut(key).filter(|s| s.waits_to_be_seen()) {
