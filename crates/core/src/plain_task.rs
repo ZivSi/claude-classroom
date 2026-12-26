@@ -5,7 +5,7 @@ use std::borrow::Cow;
 /// What a prompt is about. A prompt of a person stays as it is.
 pub fn plain_task(prompt: &str) -> Cow<'_, str> {
     let prompt = without_t3_note(prompt);
-    delegated(prompt).or_else(|| notification(prompt)).map_or(Cow::Borrowed(prompt), Cow::Owned)
+    delegated(prompt).or_else(|| notification(prompt)).or_else(|| resumed(prompt)).map_or(Cow::Borrowed(prompt), Cow::Owned)
 }
 
 /// T3 Code puts a line of its own, "[T3 Code: …]" and an empty line, before a prompt that nobody typed (`orchestrationV2.ts`).
@@ -44,6 +44,12 @@ fn notification(prompt: &str) -> Option<String> {
     Some(summary.unwrap_or("Background task finished").into())
 }
 
+/// After a restart, T3 Code tells a session that was at work to go on, with a paragraph of advice.
+fn resumed(prompt: &str) -> Option<String> {
+    const START: &str = "Continue where you left off";
+    prompt.strip_prefix(START)?.starts_with(". Your last turn was cut short").then(|| START.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,6 +69,8 @@ mod tests {
             ("[T3 Code: Another agent wrote this.]\n\nFix the login".into(), "Fix the login"),
             ("[T3 Code: only this]\n\n".into(), "[T3 Code: only this]\n\n"),
             ("Delegated task lists are slow, fix them".into(), "Delegated task lists are slow, fix them"),
+            ("Continue where you left off. Your last turn was cut short, so a command may still be running.".into(), "Continue where you left off"),
+            ("Continue where you left off. Then fix the tests".into(), "Continue where you left off. Then fix the tests"),
             ("Fix the login".into(), "Fix the login"),
         ] {
             assert_eq!(plain, plain_task(&prompt));
