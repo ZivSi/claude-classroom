@@ -376,3 +376,31 @@ fn the_card_of_a_stopped_session_can_be_reached_and_clicked() {
     }
     assert!(resumed);
 }
+
+/// Nobody looked while a lot happened. Then everybody is where they belong at once, and nothing is acted out again.
+#[test]
+fn nothing_is_made_up_for_after_a_long_absence() {
+    let done = |s: &Arc<Session>| Arc::new(Session { status: SessionStatus::Finished, completed_at: Some(s.last_seen), agents: Vec::new(), ..(**s).clone() });
+    let before = people(24, 3);
+    let mut after = people(24, 3);
+    for i in [0, 4, 8] {
+        after.tables[i] = done(&after.tables[i]); // The one in the middle had a team.
+    }
+    let gone: Vec<_> = [13, 20].iter().map(|i| done(&after.tables[*i])).collect();
+    after.tables.retain(|s| gone.iter().all(|g| g.key() != s.key()));
+    after.sofa.splice(0..0, gone);
+    after.kept = after.sofa[..2].to_vec();
+    let mut screen = open(&before);
+    screen.view.wheel(FLOOR, 3.0);
+    wait(&mut screen, 2000);
+    screen.view.skip_ahead();
+    screen.view.set_sessions(&after.tables, &after.sofa, &after.kept);
+    screen.frame(50);
+    assert!(!screen.view.is_anybody_moving() && screen.view.is_moved());
+    assert_eq!(after.sofa.len(), screen.view.sleepers().len());
+    // Without it, they walk there now.
+    let mut other = open(&before);
+    other.view.set_sessions(&after.tables, &after.sofa, &after.kept);
+    other.frame(50);
+    assert!(other.view.is_anybody_moving());
+}
