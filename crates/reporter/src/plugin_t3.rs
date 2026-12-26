@@ -40,9 +40,12 @@ pub fn title(waiting: usize, stopped: usize, finished: usize) -> String {
     }
 }
 
-/// Another one is from the person, and stays.
+/// Another one is from the person, and stays, also "Classroom · my own".
 fn is_our_title(title: &str) -> bool {
-    title.strip_prefix(TITLE).is_some_and(|rest| rest.is_empty() || rest.starts_with(" · "))
+    let Some(news) = title.strip_prefix(TITLE) else { return false };
+    let news = news.strip_prefix(" · ").and_then(|news| news.split_once(' '));
+    let is_news = |(count, what): (&str, &str)| count.parse::<usize>().is_ok() && ["needs you", "need you", "stopped", "finished"].contains(&what);
+    title == TITLE || news.is_some_and(is_news)
 }
 
 const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#7FB0F2" stroke="#FFD34D" stroke-width="2"/>
@@ -146,9 +149,11 @@ fn here() -> Result<Place, String> {
 pub struct Keeper {
     seen: Option<SystemTime>,
     failures: u32,
-    /// The start of T3 Code, and the name that our thread has since then. No name: it is not ours to change.
-    named: Option<(Option<SystemTime>, Option<String>)>,
+    /// The name that was settled last, since T3 Code has started, and when: our thread has it, or one of the person, or is deleted.
+    named: Option<(String, Instant)>,
     leave_until: Option<Instant>,
+    /// Each name moves this on by `NAME_EVERY`.
+    names_until: Option<Instant>,
     /// With a key, and since when.
     api: Option<(T3Api, Instant)>,
 }
@@ -156,6 +161,11 @@ pub struct Keeper {
 /// T3 Code's key is good for five minutes. Getting one starts a program of T3 Code, so it is used again.
 const KEEP_KEY: Duration = Duration::from_secs(240);
 const LEAVE_ALONE: Duration = Duration::from_secs(20);
+/// T3 Code writes every name into its history. So a few may follow each other at once, and after that only one in this time.
+const NAME_EVERY: Duration = Duration::from_secs(10);
+const NAMES_AT_ONCE: u32 = 4;
+/// While there is news: the person can have taken it away by hand.
+const LOOK_AT_NAME: Duration = Duration::from_secs(600);
 
 /// So often it is tried again after T3 Code has started: when something fails, and when there is no answer yet, which costs less.
 const MAX_FAILURES: u32 = 5;
@@ -172,40 +182,44 @@ impl Keeper {
     }
 
     fn name_at(&mut self, place: &Place, title: &str) -> Result<(), String> {
-        let start = t3_api::last_start(&place.t3_home);
-        if start.is_none() || start != self.seen || self.leave_until.is_some_and(|until| Instant::now() < until) {
+        let (start, now) = (t3_api::last_start(&place.t3_home), Instant::now());
+        if start.is_none() || start != self.seen || self.leave_until.is_some_and(|until| now < until) {
             return Ok(());
         }
-        if self.named.as_ref().is_some_and(|(at, now)| *at == start && now.as_deref().is_none_or(|now| now == title)) {
+        if self.named.as_ref().is_some_and(|(named, at)| named == title && (title == TITLE || at.elapsed() < LOOK_AT_NAME)) {
             return Ok(());
         }
+        let names_until = self.names_until.filter(|until| *until > now).unwrap_or(now);
+        if names_until > now + NAME_EVERY * (NAMES_AT_ONCE - 1) {
+            return Ok(()); // The next look has the newest name.
+        }
+        self.names_until = Some(names_until + NAME_EVERY);
         let result = self.rename(place, title);
         self.leave_until = None;
-        match &result {
-            Ok(Some(named)) => self.named = Some((start, named.clone())),
+        if let Ok(true) = result {
+            self.named = Some((title.to_owned(), Instant::now()));
+        } else {
             // It was closed, or something is wrong. Getting a key costs time, so do not hurry.
-            Ok(None) | Err(_) => (self.api, self.leave_until) = (None, Some(Instant::now() + LEAVE_ALONE)),
+            (self.api, self.leave_until) = (None, Some(Instant::now() + LEAVE_ALONE));
         }
         result.map(drop)
     }
 
-    /// The name that it has now: None inside if it is not ours to change. None if T3 Code does not answer.
-    fn rename(&mut self, place: &Place, title: &str) -> Result<Option<Option<String>>, String> {
-        let Some(room) = place.room().filter(|room| room.is_made) else { return Ok(Some(None)) };
+    /// False if T3 Code does not answer. A name of the person stays, but they can change it back, so the next news looks again.
+    fn rename(&mut self, place: &Place, title: &str) -> Result<bool, String> {
+        let Some(room) = place.room().filter(|room| room.is_made) else { return Ok(true) };
         if self.api.as_ref().is_none_or(|(_, since)| since.elapsed() >= KEEP_KEY) {
             self.api = T3Api::connect(&place.t3_home)?.map(|api| (api, Instant::now()));
         }
-        let Some((api, _)) = &self.api else { return Ok(None) };
+        let Some((api, _)) = &self.api else { return Ok(false) };
         let (status, thread) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
-        match (status, title_in(&thread)) {
-            (200, Some(now)) if now == title => Ok(Some(Some(now))),
-            (200, Some(now)) if is_our_title(&now) => {
-                api.command(&room, RENAME, vec![("title", Json::string(title))])?;
-                Ok(Some(Some(title.into())))
-            }
-            (200 | 404, _) => Ok(Some(None)),
-            _ => Err(format!("T3 Code could not show the thread ({status}).")),
+        if !matches!(status, 200 | 404) {
+            return Err(format!("T3 Code could not show the thread ({status})."));
         }
+        if title_in(&thread).is_some_and(|now| now != title && is_our_title(&now)) {
+            api.command(&room, RENAME, vec![("title", Json::string(title))])?;
+        }
+        Ok(true)
     }
 
     fn tend_at(&mut self, place: &Place, url: &str) -> Result<(), String> {
@@ -223,7 +237,8 @@ impl Keeper {
         };
         self.failures += 1;
         if self.failures >= patience {
-            (self.seen, self.failures) = (start, 0);
+            // What is known about the name, and the key, are from before this start.
+            *self = Keeper { seen: start, names_until: self.names_until, ..Keeper::default() };
         }
         result.map(drop)
     }
@@ -522,7 +537,6 @@ fn check(url: &str) -> Result<(), String> {
     if fits && rest.is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())) { Ok(()) } else { Err("This is not an address on this computer.".into()) }
 }
 
-/// Deleted, archived, settled or snoozed.
 /// None if it was deleted, too.
 fn title_in(snapshot: &str) -> Option<String> {
     let snapshot = Json::parse(snapshot).ok()?;
@@ -533,6 +547,7 @@ fn title_in(snapshot: &str) -> Option<String> {
     thread.text("title").map(Cow::into_owned)
 }
 
+/// Deleted, archived, settled or snoozed.
 fn is_put_away(snapshot: &str) -> bool {
     let snapshot = Json::parse(snapshot).unwrap_or(Json::Null);
     let Some(thread) = snapshot.get("projection").and_then(|p| p.get("thread")) else { return true };
@@ -832,11 +847,19 @@ mod tests {
             }
         }
         assert_eq!(0, depth);
-        let selectors: Vec<_> = outside.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let mut brackets = 0;
+        let is_between = |c: char| {
+            brackets += i32::from(c == '(') - i32::from(c == ')');
+            c == ',' && brackets == 0
+        };
+        let selectors: Vec<_> = outside.split(is_between).map(str::trim).filter(|s| !s.is_empty()).collect();
         assert!(selectors.len() > 5 && selectors.contains(&page.as_str()), "{selectors:?}");
         assert!(selectors.iter().all(|s| s.starts_with(&ours) || *s == page || s.starts_with("@keyframes classroom-")), "{selectors:?}");
         // The colours look for the words of the name.
-        assert!(css.contains("aria-label^=\"Classroom ·\"") && title(0, 0, 2).ends_with(" finished"));
+        assert!(css.contains("aria-label^=\"Classroom ·\""));
+        for name in [title(1, 0, 0), title(2, 0, 0), title(0, 1, 0), title(0, 0, 1)] {
+            assert!(css.contains(&format!("aria-label*=\"{}\"", &name[name.rfind(char::is_numeric).unwrap() + 1..])), "{name}");
+        }
         assert!(!css.contains("url(") && !css.contains("@import"));
     }
 
@@ -844,10 +867,30 @@ mod tests {
     fn our_name_makes_way_for_one_of_the_person() {
         let all = [(0, 0, 0), (0, 0, 3), (0, 2, 3), (1, 0, 3), (1, 2, 0)].map(|(waiting, stopped, finished)| title(waiting, stopped, finished));
         assert_eq!(["Classroom", "Classroom · 3 finished", "Classroom · 2 stopped", "Classroom · 1 needs you", "Classroom · 3 need you"], all.each_ref().map(String::as_str));
-        assert!(all.iter().all(|t| is_our_title(t)) && !["Classrooms", "My room", "", "Classroom 2"].into_iter().any(is_our_title));
+        assert!(all.iter().all(|t| is_our_title(t)) && !["Classrooms", "My room", "", "Classroom 2", "Classroom · x", "Classroom · 2 finished tasks", "Classroom ·"].into_iter().any(is_our_title));
         let thread = |more: &str| format!(r#"{{"projection":{{"thread":{{"title":"My room"{more}}}}}}}"#);
         assert_eq!(Some("My room".to_owned()), title_in(&thread("")));
         assert_eq!([None, None], [title_in(&thread(r#","deletedAt":"2026-01-01""#)), title_in("nonsense")]);
+    }
+
+    #[test]
+    fn a_flood_of_news_is_not_a_flood_of_names() {
+        let (_temp, place) = rig(None);
+        place.place(URL).unwrap();
+        std::fs::write(place.t3_home.join("userdata/server-runtime.json"), "{}").unwrap();
+        let mut keeper = Keeper { seen: t3_api::last_start(&place.t3_home), ..Keeper::default() };
+        let name = |keeper: &Keeper| keeper.named.as_ref().map(|(name, _)| name.clone());
+        for n in 1..=50 {
+            keeper.name_at(&place, &title(n, 0, 0)).unwrap();
+        }
+        assert_eq!(Some(title(NAMES_AT_ONCE as usize, 0, 0)), name(&keeper));
+        keeper.names_until = keeper.names_until.and_then(|until| until.checked_sub(NAME_EVERY));
+        keeper.name_at(&place, &title(50, 0, 0)).unwrap();
+        assert_eq!(Some(title(50, 0, 0)), name(&keeper), "the newest one, once it is time");
+        // T3 Code starts again: its key and what was known are old.
+        (keeper.seen, keeper.failures, keeper.leave_until) = (None, MAX_SILENCE, Some(Instant::now() + LEAVE_ALONE));
+        keeper.tend_at(&place, URL).unwrap();
+        assert!(keeper.seen.is_some() && keeper.named.is_none() && keeper.leave_until.is_none() && keeper.names_until.is_some());
     }
 
     #[test]

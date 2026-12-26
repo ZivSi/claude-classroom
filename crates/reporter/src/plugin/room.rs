@@ -263,10 +263,11 @@ impl Room {
     }
 
     /// What the entry in T3 Code says: who waits for the person, or else who has finished and was not sent to the sofa yet.
+    /// Both also when their Claude Code is closed: they stay at the table.
     pub fn title(&self) -> String {
         let now = time::now();
         let sessions = self.store.look().tables;
-        let count = |status| sessions.iter().filter(|s| s.gone_since(now).is_none() && s.status_at(now) == status).count();
+        let count = |status| sessions.iter().filter(|s| s.status_at(now) == status).count();
         let (waiting, stopped) = (count(SessionStatus::NeedsYou), count(SessionStatus::Failed));
         plugin_t3::title(waiting, stopped, count(SessionStatus::Finished))
     }
@@ -439,6 +440,12 @@ mod tests {
         now("a", SessionStatus::Working);
         room.act(RoomAct::Dismiss { key: "b".into() });
         assert_eq!("Classroom", room.title(), "on the sofa, nobody waits");
+        let close = |id: &str| room.apply(&SessionReport { sent_at: time::now(), session_id: id.into(), ended: true, ..Default::default() });
+        close("a");
+        assert_eq!("Classroom", room.title(), "a ghost");
+        now("c", SessionStatus::Finished);
+        close("c");
+        assert_eq!("Classroom · 1 finished", room.title(), "it still waves");
     }
 
     #[test]
