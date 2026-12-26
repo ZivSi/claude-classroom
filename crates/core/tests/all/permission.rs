@@ -1,0 +1,212 @@
+use crate::*;
+use classroom_core::envelope;
+use std::thread;
+use std::time::Duration;
+use SessionStatus::*;
+
+struct Desk {
+    t: Test,
+    desk: Arc<AskDesk>,
+}
+
+fn desk() -> Desk {
+    let t = test();
+    Desk { desk: Arc::new(AskDesk::new(t.store.clone(), t.clock.clone())), t }
+}
+
+const NEVER: &dyn Fn() -> bool = &|| false;
+
+impl Desk {
+    fn question(&self, id: &str, call: &str) -> Ask {
+        Ask {
+            id: id.into(),
+            sent_at: self.t.now(),
+            session_id: "s1".into(),
+            agent: String::new(),
+            call: call.into(),
+            tool: "Bash".into(),
+            text: "ls".into(),
+            asked_at: time::MIN,
+        }
+    }
+
+    fn report(&self, status: SessionStatus, call: &str, action_done: bool) {
+        self.t.clock.add(SECOND);
+        self.t.store.apply(&SessionReport { call: some(call), activity: some("Allow Bash: ls?"), action_done, ..self.t.report(Some(status), 0) });
+    }
+
+    /// Waits in another thread, and returns when the question has arrived.
+    fn receive(&self, ask: Ask) -> thread::JoinHandle<(Option<Answer>, bool)> {
+        let (desk, news) = (self.desk.clone(), std::sync::mpsc::channel());
+        self.desk.on_changed(Box::new(move || {
+            let _ = news.0.send(());
+        }));
+        let waiting = thread::spawn(move || desk.receive(ask, NEVER));
+        news.1.recv_timeout(Duration::from_secs(5)).unwrap();
+        waiting
+    }
+
+    fn asks(&self) -> Vec<String> {
+        self.desk.for_session("s1").iter().map(|a| a.id.clone()).collect()
+    }
+}
+
+#[test]
+fn an_answer_reaches_the_one_who_asked() {
+    for allow in [true, false] {
+        let d = desk();
+        d.report(NeedsYou, "c", false);
+        let waiting = d.receive(d.question("1", "c"));
+        assert_eq!(["1"], *d.asks());
+        assert!(d.desk.answer("1", allow));
+        let answer = (Some(Answer { id: "1".into(), allow }), true);
+        assert_eq!(answer, waiting.join().unwrap());
+        // The first answer counts, also if the connection broke and it asks again.
+        assert!(!d.desk.answer("1", !allow));
+        assert_eq!(answer, d.desk.receive(d.question("1", "c"), NEVER));
+        assert!(d.asks().is_empty());
+        assert_eq!(Working, d.t.only().status);
+    }
+}
+
+#[test]
+fn an_answer_at_the_computer_ends_the_question() {
+    let d = desk();
+    d.report(NeedsYou, "c", false);
+    let waiting = d.receive(d.question("1", "c"));
+    d.t.clock.add(10 * SECOND);
+    assert_eq!(1, d.asks().len());
+    d.report(Working, "c", true);
+    assert!(d.asks().is_empty());
+    assert_eq!((None, false), waiting.join().unwrap());
+    assert!(!d.desk.answer("1", true));
+}
+
+#[test]
+fn nobody_can_answer_when_nobody_waits() {
+    let d = desk();
+    d.report(NeedsYou, "c", false);
+    assert_eq!((None, false), d.desk.receive(d.question("1", "c"), &|| true));
+    d.t.clock.add(AskDesk::LOST_AFTER + SECOND);
+    assert!(d.asks().is_empty());
+    assert!(!d.desk.answer("1", true));
+    assert!(!d.desk.answer("unknown", true));
+}
+
+#[test]
+fn a_question_counts_even_if_its_report_was_overtaken() {
+    let d = desk();
+    d.report(Working, "", false);
+    d.receive(Ask { asked_at: d.t.now() - 5 * MINUTE, ..d.question("old", "x") });
+    assert_eq!(Working, d.t.only().status);
+    d.receive(Ask { asked_at: d.t.now(), ..d.question("1", "c") });
+    assert_eq!((NeedsYou, "Allow Bash?"), (d.t.only().status, d.t.only().activity.as_str()));
+    d.report(NeedsYou, "c", false);
+    assert_eq!([some("Allow Bash: ls?")], *d.t.only().questions.iter().map(|q| q.activity.clone()).collect::<Vec<_>>());
+    assert!(d.desk.answer("1", false));
+    assert_eq!(Working, d.t.only().status);
+}
+
+#[test]
+fn other_questions_stay_open_after_an_answer() {
+    let d = desk();
+    for (id, call) in [("1", "c"), ("2", "d")] {
+        d.report(NeedsYou, call, false);
+        d.receive(d.question(id, call));
+    }
+    assert!(d.desk.answer("1", true));
+    assert_eq!(NeedsYou, d.t.only().status);
+    assert_eq!(["2"], *d.asks());
+}
+
+#[test]
+fn one_kind_of_message_cannot_pass_for_another() {
+    let d = desk();
+    let key = envelope::parse_key(&envelope::new_key()).unwrap();
+    let (question, yes) = (d.question("1", "c"), Answer { id: "1".into(), allow: true });
+    let (ask, answer) = (envelope::seal_ask(&question, &key), envelope::seal_answer(&yes, &key));
+    assert_eq!(Some(question), envelope::open_ask(&ask, &key));
+    assert_eq!(Some(yes), envelope::open_answer(&answer, &key));
+    assert_eq!(None, envelope::open_answer(&ask, &key));
+    assert_eq!(None, envelope::open_ask(&answer, &key));
+    assert_eq!(Err(envelope::Refusal::NotAReport), envelope::open_report(&ask, &key));
+    assert_eq!(None, envelope::open_answer(&answer, &envelope::parse_key(&envelope::new_key()).unwrap()));
+}
+
+#[test]
+fn the_whole_input_is_shown_or_nothing() {
+    assert_eq!(
+        some("rm -rf x\n\ndescription: List files\n\ndangerouslyDisableSandbox: true"),
+        Ask::describe(r#"{"description":"List files","command":"rm -rf x","dangerouslyDisableSandbox":true}"#)
+    );
+    // Nothing is left out or changed: the order, a name that comes twice, numbers, lists.
+    assert_eq!(some("z: 1.50\n\na: [1, {\"b\":2}]\n\na: x"), Ask::describe(r#" {"z" : 1.50, "a":[1, {"b":2}], "a":"x"} "#));
+    assert_eq!((some("[1, 2]"), some("\"x\"")), (Ask::describe(" [1, 2] "), Ask::describe("\"x\"")));
+    for bad in ["", "{", "{\"a\"}", "{\"command\":\"\\ud83d\"}", "nonsense", "{} x"] {
+        assert_eq!(None, Ask::describe(bad));
+    }
+    assert_eq!(None, Ask::describe(&format!("{{\"command\":\"{}rm\"}}", " ".repeat(Ask::MAX_TEXT))));
+    assert_eq!(Ask::MAX_TEXT, Ask::describe(&format!("{{\"command\":\"{}rm\"}}", " ".repeat(Ask::MAX_TEXT - 2))).unwrap().len());
+    // Reversed text, invisible characters, a lone carriage return and an escape sequence
+    assert_eq!("a[U+202E]b[U+200B]c[U+000D]d[U+001B]e\n\tf[U+00A0]g", Ask::visible("a\u{202E}b\u{200B}c\rd\u{1B}e\r\n\tf\u{A0}g"));
+    assert_eq!("ü 日本 😀 é[U+E0001][U+3164][U+10FFFF][U+0000]", Ask::visible("ü 日本 😀 é\u{E0001}\u{3164}\u{10FFFF}\0"));
+}
+
+#[test]
+fn cans_follow_the_conversation() {
+    let with = |context, context_size| Session { context, context_size, ..Default::default() }.fullness();
+    assert_eq!(None, with(None, Some(200_000)));
+    assert_eq!(None, with(Some(-5), None));
+    assert_eq!(Some(0.75), with(Some(150_000), None));
+    assert_eq!(Some(0.15), with(Some(150_000), Some(1_000_000)));
+    assert_eq!(Some(0.3), with(Some(300_000), None));
+    assert_eq!(Some(1.0), with(Some(210_000), Some(200_000)));
+}
+
+#[test]
+fn the_timeline_remembers_what_happened() {
+    let d = desk();
+    let t = &d.t;
+    let mut timeline = Timeline::new();
+    let start = t.now();
+    d.report(Working, "c", false);
+    for _ in 0..10 {
+        timeline.note(&t.store.snapshot(), t.now());
+        t.clock.add(30 * SECOND);
+    }
+    d.report(NeedsYou, "c", false);
+    timeline.note(&t.store.snapshot(), t.now());
+    t.clock.add(60 * SECOND);
+    timeline.note(&t.store.snapshot(), t.now());
+    let rows = timeline.rows(start);
+    let row = &rows[0];
+    assert_eq!([SpanKind::Working, SpanKind::Waiting], *row.spans.iter().map(|s| s.kind).collect::<Vec<_>>());
+    assert_eq!(60 * SECOND, row.total(SpanKind::Waiting, start));
+    assert_eq!(row.spans[0].to, row.spans[1].from);
+    // The app was off for an hour. Nobody knows about that time.
+    let mut next = Timeline::new();
+    t.clock.add(HOUR);
+    next.load(&timeline.save(), t.now());
+    next.note(&t.store.snapshot(), t.now());
+    assert_eq!(3, next.rows(start)[0].spans.len());
+    assert_eq!(60 * SECOND, next.rows(start)[0].total(SpanKind::Waiting, start));
+    next.load("{\"spans\":[null,{}],\"names\":{\"x\":null}}", t.now());
+    next.load("nonsense", t.now());
+    assert_eq!(1, next.rows(start).len());
+    t.clock.add(Timeline::KEEP);
+    next.note([], t.now());
+    assert!(next.rows(start).is_empty());
+}
+
+#[test]
+fn the_timeline_does_not_grow_without_limit() {
+    let mut timeline = Timeline::new();
+    let mut now = NOON;
+    let mut s = [Arc::new(Session { session_id: "s".into(), ..Default::default() })];
+    for i in 0..50_000 {
+        now += 100;
+        Arc::make_mut(&mut s[0]).status = if i % 2 == 0 { Working } else { NeedsYou };
+        timeline.note(&s, now);
+    }
+    assert!((10_000..=20_000).contains(&timeline.rows(0)[0].spans.len()));
+}

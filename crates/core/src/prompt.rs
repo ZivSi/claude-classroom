@@ -1,0 +1,216 @@
+//! New prompts for sessions, written in the app. A computer that allows it asks for them all the time, and starts them itself.
+
+use crate::listeners::Listeners;
+use crate::{json, text, time, Clock, Time, MINUTE, SECOND};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+/// What a computer sends again and again while it is ready.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ready {
+    /// Random and new each time. The answer repeats it, so that no old answer can start anything again.
+    pub id: String,
+    /// Random, the same as long as the program runs.
+    pub reader: String,
+    #[serde(default = "time::never", with = "time::iso")]
+    pub sent_at: Time,
+    /// The sessions that it can start again.
+    #[serde(default, deserialize_with = "json::or_default")]
+    pub sessions: Vec<String>,
+    /// What became of the last prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<Outcome>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    /// Of the prompt.
+    pub id: String,
+    /// For people to read. Empty if it was started.
+    #[serde(default, deserialize_with = "json::or_default")]
+    pub problem: String,
+}
+
+/// What the person wrote, for exactly one session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
+    /// Of the `Ready` that this answers.
+    pub to: String,
+    pub id: String,
+    pub session_id: String,
+    pub text: String,
+}
+
+impl Prompt {
+    /// In UTF-16 units, see `text::len`.
+    pub const MAX_TEXT: usize = 8_000;
+    pub const PATH: &'static str = "/prompt";
+    /// The most sessions that a `Ready` names.
+    pub const MAX_SESSIONS: usize = 100;
+}
+
+/// What the card of a session shows about its last prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// On the way to its computer.
+    Sending,
+    /// Its computer has started it. It shows up at the table as soon as it works.
+    Started,
+    /// For people to read.
+    Failed(String),
+}
+
+struct Entry {
+    prompt: Prompt,
+    since: Time,
+    /// The computer has it. It is never handed out twice, because it would run twice.
+    taken: Option<Time>,
+    progress: Progress,
+}
+
+struct Reader {
+    /// Of its last message. Older ones are copies that somebody else sends.
+    sent_at: Time,
+    heard: Time,
+    sessions: Vec<String>,
+}
+
+#[derive(Default)]
+struct State {
+    /// At most one for each session.
+    entries: Vec<Entry>,
+    readers: HashMap<String, Reader>,
+}
+
+/// The prompts on their way from the app to the computers. Thread-safe.
+pub struct PromptDesk {
+    clock: Arc<dyn Clock>,
+    state: Mutex<State>,
+    news: Condvar,
+    changed: Listeners<dyn Fn() + Send + Sync>,
+}
+
+const MAX_READERS: usize = 100;
+
+impl PromptDesk {
+    /// Short, because a computer names its new sessions only when it asks again.
+    pub const WAIT: i64 = 5 * SECOND;
+    /// A computer that was silent for this long cannot be reached.
+    pub const LOST_AFTER: i64 = 20 * SECOND;
+    /// Starting a session can take a while.
+    pub const PATIENCE: i64 = MINUTE;
+
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        PromptDesk { clock, state: Mutex::default(), news: Condvar::new(), changed: Listeners::default() }
+    }
+
+    /// Called on the caller's thread when something changed that a card shows.
+    pub fn on_changed(&self, listener: Box<dyn Fn() + Send + Sync>) {
+        self.changed.add(listener);
+    }
+
+    /// Only without the lock.
+    fn tell(&self) {
+        self.changed.all().iter().for_each(|listener| listener());
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the computer of this session takes prompts for it right now.
+    pub fn can_send(&self, session_id: &str) -> bool {
+        let now = self.clock.now();
+        self.state().readers.values().any(|r| now - r.heard < Self::LOST_AFTER && r.sessions.iter().any(|s| s == session_id))
+    }
+
+    /// False if there is nothing to send, it is too long, its computer cannot be reached, or the last one is still on the way.
+    pub fn send(&self, session_id: &str, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() || text::len(text) > Prompt::MAX_TEXT || !self.can_send(session_id) || self.progress(session_id) == Some(Progress::Sending) {
+            return false;
+        }
+        let id = crate::envelope::hex(&crate::envelope::random_bytes::<16>());
+        let prompt = Prompt { to: String::new(), id, session_id: session_id.into(), text: text.into() };
+        {
+            let mut state = self.state();
+            state.entries.retain(|e| e.prompt.session_id != session_id);
+            state.entries.push(Entry { prompt, since: self.clock.now(), taken: None, progress: Progress::Sending });
+        }
+        self.news.notify_all();
+        self.tell();
+        true
+    }
+
+    /// Of the last prompt of this session. Looked at once in a while, because silence is an answer, too.
+    pub fn progress(&self, session_id: &str) -> Option<Progress> {
+        let now = self.clock.now();
+        let mut state = self.state();
+        let entry = state.entries.iter_mut().find(|e| e.prompt.session_id == session_id)?;
+        if entry.progress == Progress::Sending && now - entry.taken.unwrap_or(entry.since) > Self::PATIENCE {
+            // Never handed out later: by then, the person has written it somewhere else.
+            entry.progress = Progress::Failed(
+                if entry.taken.is_some() { "Its computer did not say whether it worked." } else { "Its computer cannot be reached." }.into(),
+            );
+            entry.taken.get_or_insert(now);
+        }
+        Some(entry.progress.clone())
+    }
+
+    /// It works again, or the person has read what went wrong.
+    pub fn forget(&self, session_id: &str) {
+        self.state().entries.retain(|e| e.prompt.session_id != session_id || e.progress == Progress::Sending);
+    }
+
+    /// Blocks for up to `WAIT` for a prompt. `stop` is asked about once per second whether nobody listens any more.
+    pub fn receive(&self, ready: Ready, stop: &dyn Fn() -> bool) -> Option<Prompt> {
+        let mut changed = false;
+        {
+            let now = self.clock.now();
+            let mut state = self.state();
+            let State { entries, readers } = &mut *state;
+            if readers.get(&ready.reader).is_some_and(|r| ready.sent_at <= r.sent_at) {
+                return None;
+            }
+            // Until then, an old copy of its messages has to be recognized.
+            readers.retain(|_, r| now - r.heard < 3 * crate::SessionStore::MAX_CLOCK_DIFFERENCE);
+            if readers.len() >= MAX_READERS && !readers.contains_key(&ready.reader) {
+                return None;
+            }
+            if let Some(done) = &ready.done {
+                if let Some(entry) = entries.iter_mut().find(|e| e.prompt.id == done.id && e.taken.is_some()) {
+                    entry.progress = if done.problem.is_empty() { Progress::Started } else { Progress::Failed(text::head(&done.problem, 300).into()) };
+                    changed = true;
+                }
+            }
+            let sessions: Vec<String> = ready.sessions.into_iter().take(Prompt::MAX_SESSIONS).collect();
+            let before = readers.insert(ready.reader.clone(), Reader { sent_at: ready.sent_at, heard: now, sessions });
+            changed |= before.is_none_or(|b| now - b.heard >= Self::LOST_AFTER || Some(&b.sessions) != readers.get(&ready.reader).map(|r| &r.sessions));
+        }
+        if changed {
+            self.tell();
+        }
+        for _ in 0..Self::WAIT / SECOND {
+            if stop() {
+                return None;
+            }
+            let mut state = self.state();
+            let State { entries, readers } = &mut *state;
+            // It has asked again in the meantime, so nobody reads this any more.
+            let reader = readers.get(&ready.reader).filter(|r| r.sent_at == ready.sent_at)?;
+            let now = self.clock.now();
+            let next = entries.iter_mut().find(|e| e.taken.is_none() && now - e.since <= Self::PATIENCE && reader.sessions.contains(&e.prompt.session_id));
+            if let Some(entry) = next {
+                entry.taken = Some(now);
+                return Some(Prompt { to: ready.id, ..entry.prompt.clone() });
+            }
+            drop(self.news.wait_timeout(state, Duration::from_secs(1)));
+        }
+        None
+    }
+}

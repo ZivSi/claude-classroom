@@ -1,0 +1,560 @@
+//! One small background process per computer, started by the first hook. A session that is killed runs no hook, so
+//! something has to look whether its process still exists. It also repeats what the app missed while it was off.
+//! It ends by itself when no session is left.
+
+use crate::files::{lock_file, write_file};
+use crate::fingerprint;
+use crate::process::{self, ProcessId};
+use crate::reporter_config::ReporterConfig;
+use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime};
+
+/// What the watcher knows about a session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchedSession {
+    /// Its latest state, as one report.
+    state: SessionReport,
+    /// Where the reporter's settings for it are.
+    config_dir: String,
+    /// The Claude Code process, or 0 if unknown.
+    #[serde(default)]
+    process_id: i32,
+    /// Only to compare: what it counts depends on the system.
+    #[serde(default)]
+    process_started: i64,
+    /// The app knows that it ended. Kept for a while, so that a slow hook does not open it again.
+    #[serde(default)]
+    done: bool,
+    /// The app did not get a report, so the next heartbeat has to correct what it shows.
+    #[serde(default)]
+    missed: bool,
+}
+
+impl WatchedSession {
+    fn process(&self) -> ProcessId {
+        (self.process_id, self.process_started)
+    }
+}
+
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+const BEAT_EVERY: i64 = 20 * time::SECOND;
+const A_MINUTE: Duration = Duration::from_secs(60);
+const AN_HOUR: Duration = Duration::from_secs(3600);
+
+/// What the app said to a report.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reply {
+    Accepted,
+    Refused,
+    /// It did not answer.
+    Silent,
+}
+
+pub struct Watcher {
+    state_dir: PathBuf,
+    folder: PathBuf,
+}
+
+impl Watcher {
+    /// The option for a watcher that waits until the one before it has ended.
+    pub const AFTER_UPDATE: &str = "--after-update";
+
+    pub fn new(state_dir: &Path) -> Self {
+        // A home folder can be shared with other computers and containers, whose processes we cannot see.
+        let computer: String = process::machine_name().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        Watcher { state_dir: state_dir.into(), folder: state_dir.join("sessions").join(computer + &process::namespace()) }
+    }
+
+    /// Where the files of this computer's sessions are.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    fn path_of(&self, session_id: &str) -> PathBuf {
+        self.folder.join(fingerprint::of(session_id, 12) + ".json")
+    }
+
+    /// Remembers a hook's report. Returns false if there is nothing to watch.
+    /// `hurry`: Claude Code waits for this hook.
+    pub fn note(&self, report: &SessionReport, config_dir: &str, delivered: bool, hurry: bool) -> io::Result<bool> {
+        self.note_from(process::claude_process(), report, config_dir, delivered, hurry)
+    }
+
+    fn note_from(&self, claude: ProcessId, report: &SessionReport, config_dir: &str, delivered: bool, hurry: bool) -> io::Result<bool> {
+        let path = self.path_of(&report.session_id);
+        let _turn = self.alone(&path, if hurry { 1 } else { 10 });
+        let watch = merge(&path, report, config_dir, delivered, claude)?;
+        // Also from a report that is too late for anything else.
+        if let (Some(news), Some(mut now)) = (&report.docs, read(&path)) {
+            let before = now.state.docs.take().unwrap_or_default();
+            if let Cow::Owned(docs) = ReadDoc::after(&before, news) {
+                now.state.docs = Some(docs);
+                write(&path, &now)?;
+            }
+        }
+        if !delivered {
+            if let Some(latest) = read(&path).filter(|l| !l.missed) {
+                write(&path, &WatchedSession { missed: true, ..latest })?;
+            }
+        }
+        Ok(watch)
+    }
+
+    #[cfg(test)]
+    pub fn note_for_test(&self, report: &SessionReport) {
+        let me = std::process::id() as i32;
+        self.note_from((me, process::started_for_test(me)), report, "", false, false).unwrap();
+    }
+
+    /// Whether a tool call can still wait for the person, as far as the hooks on this computer tell.
+    pub fn is_waiting(&self, session_id: &str, agent: &str, call: &str) -> bool {
+        read(&self.path_of(session_id)).is_none_or(|s| !s.state.ended && s.state.questions.iter().flatten().any(|q| q.agent == agent && q.call == call))
+    }
+
+    /// Many hooks run at the same time, and each reads, changes and writes the file. So they take turns.
+    fn alone(&self, path: &Path, seconds: u64) -> Option<File> {
+        std::fs::create_dir_all(&self.folder).ok()?;
+        // A few locks for all sessions, so that none are left behind.
+        let first = path.file_name()?.to_string_lossy().chars().next()?;
+        let turn = self.folder.join(format!("turn-{first}.lock"));
+        let until = Instant::now() + Duration::from_secs(seconds);
+        while Instant::now() < until {
+            match lock_file(&turn) {
+                Ok(Some(file)) => return Some(file),
+                Ok(None) => {} // Someone else's turn.
+                Err(_) => return None,
+            }
+            // Not all at the same moment.
+            let any = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().subsec_nanos() / 100 + std::process::id();
+            sleep(Duration::from_millis(2 + u64::from(any % 10)));
+        }
+        // Better a small mistake than to hold up Claude Code.
+        None
+    }
+
+    fn try_lock(&self) -> Option<File> {
+        std::fs::create_dir_all(&self.folder).ok()?;
+        lock_file(&self.folder.join("watcher.lock")).ok()?
+    }
+
+    /// Starts the background process unless it runs already.
+    pub fn ensure_running(&self) -> io::Result<()> {
+        if self.try_lock().is_none() {
+            return Ok(());
+        }
+        process::start_watcher(&process::program()?, &[], &self.state_dir)
+    }
+
+    /// After an installation. Our own watcher sees that its file has changed and starts the new one itself. That of the old C#
+    /// reporter can crash instead, so a new one waits here until the old one is gone, whichever it was.
+    pub fn replace(&self) -> io::Result<()> {
+        // Without this folder, there was never anything to watch.
+        if !self.folder.exists() {
+            return Ok(());
+        }
+        process::start_watcher(&process::program_in(&self.state_dir), &[Self::AFTER_UPDATE], &self.state_dir)
+    }
+
+    /// `patience`: how long to wait for another watcher to end.
+    /// `tend` does what else is to do, and says whether to go on although no session is left.
+    /// `send` brings a report to the app that belongs to a config folder. `log` takes problems.
+    pub fn run(&self, patience: Duration, mut send: impl FnMut(&SessionReport, &str) -> io::Result<Reply>, mut log: impl FnMut(String), tend: impl Fn() -> bool) -> io::Result<()> {
+        let program = process::program()?;
+        process::leave_terminal();
+        let start = Instant::now();
+        let only = loop {
+            match self.try_lock() {
+                Some(only) => break only,
+                None if start.elapsed() >= patience => return Ok(()),
+                None => sleep(Duration::from_millis(500)),
+            }
+        };
+        let written = || std::fs::metadata(&program).and_then(|m| m.modified()).ok();
+        let version = written();
+        let mut last_beat = 0;
+        while written() == version {
+            // Also at once after the computer has slept, or after the clock was corrected.
+            let beat = time::now().abs_diff(last_beat) >= BEAT_EVERY.unsigned_abs();
+            if beat {
+                last_beat = time::now();
+            }
+            let others = tend();
+            if !self.look(beat, &mut send, &mut log) && !others {
+                return Ok(());
+            }
+            sleep(LOOK_EVERY);
+        }
+        drop(only);
+        // The program was updated: let the new version go on. While it is being replaced, it can be missing for a moment.
+        for _ in 0..10 {
+            if program.exists() {
+                return process::start_watcher(&program, &[], &self.state_dir);
+            }
+            sleep(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+
+    /// Goes through all sessions once. Returns false if none is left.
+    fn look(&self, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>, log: &mut dyn FnMut(String)) -> bool {
+        let Ok(files) = std::fs::read_dir(&self.folder) else { return false };
+        let mut any = false;
+        // Each config folder can belong to another app, and one that is off must not silence the others.
+        let mut silent = BTreeSet::new();
+        for path in files.flatten().map(|f| f.path()) {
+            match path.extension().and_then(|e| e.to_str()) {
+                // Left behind by hooks that were killed.
+                Some("classroom-tmp") => drop(delete_if_old(&path, AN_HOUR)),
+                Some("json") => {
+                    // One bad file must not end the watch over the others.
+                    any |= self.look_at(&path, beat, send, &mut silent).unwrap_or_else(|e| {
+                        log(format!("watcher: {e}"));
+                        delete_if_old(&path, 24 * AN_HOUR);
+                        true
+                    });
+                }
+                _ => {}
+            }
+        }
+        any
+    }
+
+    /// Returns false if this one needs no watching any more.
+    fn look_at(
+        &self, path: &Path, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>, silent: &mut BTreeSet<String>,
+    ) -> io::Result<bool> {
+        let Some(mut session) = read(path) else { return Ok(!delete_if_old(path, A_MINUTE)) };
+        if session.done {
+            delete_if_old(path, A_MINUTE);
+            return Ok(false);
+        }
+        if !ReporterConfig::path_in(&session.config_dir).exists() {
+            let _ = std::fs::remove_file(path);
+            return Ok(false);
+        }
+        // An app that does not answer for this long lets the ghost go by itself.
+        if session.state.ended && delete_if_old(path, AN_HOUR) {
+            return Ok(false);
+        }
+        let died = !session.state.ended && !process::is_alive(session.process());
+        if died {
+            let _turn = self.alone(path, 10);
+            // It can have been resumed just now.
+            let Some(mut latest) = read(path).filter(|l| l.process() == session.process()) else { return Ok(true) };
+            latest.state.ended = true;
+            latest.state.sent_at = time::now();
+            // Remembered at once: the process number may be used again before the app answers.
+            write(path, &latest)?;
+            session = latest;
+        }
+        if !(beat || died) || silent.contains(&session.config_dir) {
+            return Ok(true);
+        }
+        let state = &session.state;
+        let is_news = session.missed && !state.ended;
+        let repeat = SessionReport { beat: !state.ended, happened_at: Some(state.sent_at + Time::from(is_news)), sent_at: time::now(), ..state.clone() };
+        match send(&repeat, &session.config_dir)? {
+            Reply::Accepted => {}
+            // What is wrong with one session must not hide the others.
+            Reply::Refused => return Ok(true),
+            Reply::Silent => {
+                silent.insert(session.config_dir);
+                return Ok(true);
+            }
+        }
+        if state.ended {
+            let _turn = self.alone(path, 10);
+            // Unless it was resumed in the meantime.
+            if read(path).is_some_and(|now| now.state.sent_at == state.sent_at) {
+                write(path, &WatchedSession { done: true, ..session })?;
+            }
+        } else if session.missed {
+            let _turn = self.alone(path, 10);
+            // Unless something new was missed in the meantime.
+            if read(path).is_some_and(|now| now == session) {
+                write(path, &WatchedSession { missed: false, ..session })?;
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Merges a report into the file of its session, by the same rules as the app.
+fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool, claude: ProcessId) -> io::Result<bool> {
+    let mut before = read(path);
+    if let Some(before) = &mut before {
+        let old = &mut before.state;
+        // Agents can go on for a moment after the end. Only the session itself can come back.
+        if old.ended && report.agent.as_ref().is_some_and(|a| !a.is_empty()) {
+            return Ok(!before.done);
+        }
+        // A state from the future is from before the clock was set back.
+        if old.sent_at <= time::now() && report.is_late_after(old.sent_at, old.rank) {
+            if before.done {
+                return Ok(false);
+            }
+            if add_late(old, report) {
+                write(path, before)?;
+            }
+            return Ok(true);
+        }
+    }
+    if (report.ended && delivered && before.is_none()) || (claude.0 == 0 && !report.ended) {
+        return Ok(false);
+    }
+    let missed = before.as_ref().is_some_and(|b| b.missed);
+    let old = before.map(|b| b.state);
+    if report.if_working && old.as_ref().and_then(|o| o.status) != Some(SessionStatus::Working) {
+        return Ok(old.is_some());
+    }
+    let old = old.unwrap_or_default();
+    let (status, open) = Question::after(old.status, old.questions.as_deref().unwrap_or_default(), report, report.sent_at);
+    let last = open.last();
+    let is_waiting = status == Some(SessionStatus::NeedsYou);
+    let still_waiting = is_waiting && report.status != status;
+    let activity = last.filter(|_| still_waiting).map(|q| q.activity.clone()).unwrap_or(report.activity.clone()).or(old.activity);
+    // An old action would stay in the bubble.
+    let action = last.filter(|_| is_waiting).map_or(Some(String::new()), |q| q.action.clone());
+    let agents = SubAgent::after(old.agents.as_deref().unwrap_or_default(), report, report.sent_at).into_owned();
+    let report = report.clone();
+    let state = SessionReport {
+        account_id: report.account_id.or(old.account_id),
+        account_name: report.account_name.or(old.account_name),
+        t3_environment: report.t3_environment.or(old.t3_environment),
+        t3_thread: report.t3_thread.or(old.t3_thread),
+        t3_parent: report.t3_parent.or(old.t3_parent),
+        t3_title: report.t3_title.or(old.t3_title),
+        status,
+        agent: None,
+        call: None,
+        agent_done: false,
+        agent_name: None,
+        running: None,
+        docs: old.docs,
+        questions: Some(open),
+        agents: Some(agents),
+        folder: old.folder.or(report.folder),
+        task: report.task.or(old.task),
+        activity,
+        model: report.model.or(old.model),
+        started_at: report.started_at.or(old.started_at),
+        tokens: report.tokens.or(old.tokens),
+        context: report.context.or(old.context),
+        context_size: report.context_size.or(old.context_size),
+        action,
+        action_done: false,
+        // Both are in the questions.
+        error: None,
+        reply: false,
+        if_working: false,
+        ..report
+    };
+    let done = state.ended && delivered;
+    write(path, &WatchedSession { state, config_dir: config_dir.into(), process_id: claude.0, process_started: claude.1, done, missed })?;
+    Ok(!done)
+}
+
+/// What a report that was overtaken still tells. Returns false if nothing.
+fn add_late(old: &mut SessionReport, report: &SessionReport) -> bool {
+    let questions = old.questions.take().unwrap_or_default();
+    let agents = old.agents.take().unwrap_or_default();
+    // Several agents report at the same moment. Late for the session can still be news about one of them.
+    let crew = SubAgent::after(&agents, report, report.sent_at);
+    let is_news = matches!(crew, Cow::Owned(_));
+    old.agents = Some(crew.into_owned());
+    // The answer to a question can be overtaken by what somebody else does.
+    if old.status == Some(SessionStatus::NeedsYou) && Question::is_answer(&questions, report, report.sent_at) {
+        let (status, rest) = Question::after(old.status, &questions, report, report.sent_at);
+        old.status = status;
+        old.activity = rest.last().map_or(Some("Thinking".into()), |q| q.activity.clone());
+        old.action = rest.last().map_or(Some(String::new()), |q| q.action.clone());
+        old.questions = Some(rest);
+        return true;
+    }
+    if is_news {
+        if report.status == Some(SessionStatus::NeedsYou) || report.agent_done {
+            let (status, waiting) = Question::after(old.status, &questions, report, report.sent_at);
+            old.status = status;
+            old.questions = Some(waiting);
+        } else {
+            old.questions = Some(questions);
+        }
+        return true;
+    }
+    old.questions = Some(questions);
+    // The prompt is only in this one report.
+    if report.task.is_some() {
+        old.task = report.task.clone();
+    }
+    report.task.is_some()
+}
+
+fn read(path: &Path) -> Option<WatchedSession> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn write(path: &Path, session: &WatchedSession) -> io::Result<()> {
+    write_file(path, &serde_json::to_string_pretty(session)?, true)
+}
+
+fn delete_if_old(path: &Path, age: Duration) -> bool {
+    let is_young = std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().map_or(true, |passed| passed < age));
+    if !is_young {
+        let _ = std::fs::remove_file(path); // Otherwise next time.
+    }
+    !is_young
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hook_translator::translate;
+    use crate::json::Json;
+    use crate::testing::TempDir;
+    use std::cell::RefCell;
+
+    fn hook(at: Time, more: &str) -> SessionReport {
+        translate(&Json::parse(&format!("{{\"session_id\":\"s\",{more}}}")).unwrap(), at, "PC", true).unwrap()
+    }
+
+    fn tool(at: Time, event: &str, command: &str, agent: &str) -> SessionReport {
+        let agent = if agent.is_empty() { String::new() } else { format!(",\"agent_id\":\"{agent}\"") };
+        hook(at, &format!(r#""hook_event_name":"{event}","tool_name":"Bash","tool_input":{{"command":"{command}"}}{agent}"#))
+    }
+
+    struct Desk(TempDir, Watcher);
+
+    impl Desk {
+        fn new() -> Self {
+            let temp = TempDir::new();
+            std::fs::write(ReporterConfig::path_in(&temp.path("")), "{}").unwrap();
+            let watcher = Watcher::new(Path::new(&temp.path("state")));
+            Desk(temp, watcher)
+        }
+
+        fn note(&self, report: SessionReport) -> bool {
+            let me = std::process::id() as i32;
+            self.1.note_from((me, process::started_for_test(me)), &report, &self.0.path(""), true, false).unwrap()
+        }
+
+        fn state(&self) -> WatchedSession {
+            read(&self.1.path_of("s")).unwrap()
+        }
+    }
+
+    #[test]
+    fn repeats_a_missed_goodbye_until_it_arrives_and_then_stops() {
+        let desk = Desk::new();
+        let report = hook(0, r#""hook_event_name":"SessionEnd""#);
+        assert!(desk.1.note(&report, &desk.0.path(""), false, false).unwrap());
+        let mut sent = Vec::new();
+        let send = |r: &SessionReport, _: &str| {
+            sent.push(r.clone());
+            Ok(Reply::Accepted)
+        };
+        desk.1.run(Duration::ZERO, send, |e| panic!("{e}"), || false).unwrap();
+        assert_eq!(1, sent.len());
+        assert_eq!((true, false, Some(0)), (sent[0].ended, sent[0].beat, sent[0].happened_at));
+        assert!(!desk.1.note(&report, &desk.0.path(""), true, false).unwrap());
+    }
+
+    #[test]
+    fn keeps_going_when_one_app_is_off_and_one_file_is_broken() {
+        let desk = Desk::new();
+        let (off, on) = (desk.0.path("off"), desk.0.path("on"));
+        for dir in [&off, &on] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(ReporterConfig::path_in(dir), "{}").unwrap();
+        }
+        for i in 0..10 {
+            let report = SessionReport { machine: "PC".into(), session_id: format!("s{i}"), ended: true, ..Default::default() };
+            desk.1.note(&report, if i % 2 == 0 { &off } else { &on }, false, false).unwrap();
+        }
+        std::fs::write(desk.1.folder.join("0.json"), r#"{"state":null,"configDir":null}"#).unwrap();
+        let (reached, problems) = (RefCell::new(BTreeSet::new()), RefCell::new(0));
+        let mut send = |r: &SessionReport, dir: &str| {
+            if dir == off {
+                return Err(io::Error::other("Damaged settings"));
+            }
+            reached.borrow_mut().insert(r.session_id.clone());
+            Ok(Reply::Accepted)
+        };
+        assert!(desk.1.look(true, &mut send, &mut |_| *problems.borrow_mut() += 1));
+        assert_eq!((5, 5), (reached.borrow().len(), *problems.borrow()));
+        std::fs::remove_dir_all(desk.0.path("state")).unwrap();
+        assert!(!desk.1.look(true, &mut send, &mut |_| ()));
+    }
+
+    #[test]
+    fn a_missed_report_becomes_news_once_and_a_dead_session_says_goodbye() {
+        let desk = Desk::new();
+        let me = std::process::id() as i32;
+        let start = time::now() - 1000;
+        let claude = (me, process::started_for_test(me));
+        assert!(desk.1.note_from(claude, &tool(start, "PermissionRequest", "a", ""), &desk.0.path(""), false, false).unwrap());
+        assert!(desk.state().missed);
+        let sent = RefCell::new(Vec::new());
+        let mut send = |r: &SessionReport, _: &str| {
+            sent.borrow_mut().push(r.clone());
+            Ok(Reply::Accepted)
+        };
+        for _ in 0..2 {
+            assert!(desk.1.look(true, &mut send, &mut |e| panic!("{e}")));
+        }
+        assert!(desk.1.look(false, &mut send, &mut |e| panic!("{e}")));
+        let happened: Vec<_> = sent.borrow().iter().map(|r| (r.beat, r.happened_at)).collect();
+        assert_eq!(vec![(true, Some(start + 1)), (true, Some(start))], happened);
+        write(&desk.1.path_of("s"), &WatchedSession { process_started: 1, ..desk.state() }).unwrap();
+        assert!(desk.1.look(false, &mut send, &mut |e| panic!("{e}")));
+        assert!(sent.borrow().last().unwrap().ended && desk.state().done);
+        assert!(!desk.1.look(true, &mut send, &mut |e| panic!("{e}")));
+    }
+
+    #[test]
+    fn merges_like_the_app() {
+        let desk = Desk::new();
+        let at = time::now() - 100_000;
+        desk.note(hook(at, r#""hook_event_name":"UserPromptSubmit","prompt":"go","cwd":"/a""#));
+        desk.note(tool(at + 1000, "PermissionRequest", "x", "one"));
+        // What another agent does must not hide the question.
+        desk.note(tool(at + 3000, "PreToolUse", "y", "two"));
+        let state = desk.state().state;
+        assert_eq!((Some(SessionStatus::NeedsYou), Some("Allow Bash: x?"), Some("x")), (state.status, state.activity.as_deref(), state.action.as_deref()));
+        assert_eq!((Some("go"), Some("/a"), 2), (state.task.as_deref(), state.folder.as_deref(), state.agents.unwrap().len()));
+        // The answer comes late, and still counts.
+        desk.note(tool(at + 2000, "PostToolUse", "x", "one"));
+        let state = desk.state().state;
+        assert_eq!((Some(SessionStatus::Working), Some("Thinking"), Some(vec![])), (state.status, state.activity.as_deref(), state.questions));
+        // Documents are collected, also from late reports.
+        desk.note(hook(at + 500, r#""hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"/a.md"}"#));
+        desk.note(hook(at + 4000, r#""hook_event_name":"Stop""#));
+        assert_eq!(1, desk.state().state.docs.unwrap().len());
+        // After the end, only the session itself can come back.
+        assert!(!desk.note(hook(at + 5000, r#""hook_event_name":"SessionEnd""#)));
+        assert!(!desk.note(tool(at + 6000, "PostToolUse", "y", "two")));
+        assert!(desk.note(hook(at + 7000, r#""hook_event_name":"SessionStart""#)));
+        assert_eq!((false, Some(SessionStatus::Idle)), (desk.state().state.ended, desk.state().state.status));
+    }
+
+    #[test]
+    fn hooks_take_turns() {
+        let desk = Desk::new();
+        let at = time::now() - 1000;
+        desk.note(hook(at, r#""hook_event_name":"UserPromptSubmit""#));
+        std::thread::scope(|s| {
+            for i in 0..20 {
+                let desk = &desk;
+                s.spawn(move || desk.note(hook(at + 1 + i, &format!(r#""hook_event_name":"SubagentStart","agent_id":"a{i}""#))));
+            }
+        });
+        assert_eq!(20, desk.state().state.agents.unwrap().len());
+    }
+}

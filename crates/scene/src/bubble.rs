@@ -1,0 +1,66 @@
+//! The speech bubble over a robot's head: its current action, or moving dots while it thinks.
+
+use crate::paint;
+use classroom_gfx::{Canvas, Color, Matrix, Point, Rect, Text, Weight};
+
+/// How far the bubble pushes the label up.
+pub const SPACE: f64 = 50.0;
+const HEIGHT: f64 = 32.0;
+const MAX_TEXT: f64 = 142.0;
+const INK: Color = Color::hex("#3A0F2B");
+
+/// What a session was started for, shown while the mouse is on it.
+pub fn draw_mission(c: &mut Canvas, tip: Point, mission: &str) {
+    let text = Text::new(mission, 17.0, Color::WHITE, Weight::Bold, 300.0);
+    let area = Rect::new(tip.x - text.width() / 2.0 - 14.0, tip.y - 43.0, text.width() + 28.0, 34.0);
+    let fill = Color::hex("#5A1440");
+    c.rect(Color::hex("#30A0205F"), None, area.translate(Point::new(0.0, 3.0)), 14.0, 14.0);
+    c.rect(fill, None, area, 14.0, 14.0);
+    c.with_transform(Matrix::translate(tip.x, tip.y), |c| c.polygon(fill, None, &[Point::new(-8.0, -10.0), Point::new(8.0, -10.0), Point::new(0.0, 0.0)]));
+    c.text(&text, Point::new(area.x + 14.0, area.center().y - text.height() / 2.0));
+}
+
+/// The box without its tail.
+pub fn area(tip: Point, action: &str, asking: bool) -> Rect {
+    area_of(tip, text(action, asking).as_ref())
+}
+
+fn area_of(tip: Point, text: Option<&Text>) -> Rect {
+    let width = (text.map_or(0.0, |t| t.width()) + 22.0).max(46.0);
+    Rect::new(tip.x - width / 2.0, tip.y - 9.0 - HEIGHT, width, HEIGHT)
+}
+
+fn text(action: &str, asking: bool) -> Option<Text> {
+    let mono = |text: &str| Text::mono(text, 14.5, INK, Weight::Bold, MAX_TEXT);
+    match (action, asking) {
+        ("", _) => None,
+        (_, true) => Some(mono(&format!("{action}?"))),
+        _ => Some(mono(action)),
+    }
+}
+
+/// `tip`: where the tail points, just above the head.
+pub fn draw(c: &mut Canvas, tip: Point, action: &str, asking: bool, time: f64) {
+    let text = text(action, asking);
+    let area = area_of(tip, text.as_ref());
+    let fill = Color::hex("#FFF6D6");
+    let outline = paint::pen(if asking { Color::hex("#C2410C") } else { INK }, 2.0).round_join();
+
+    c.rect(fill, Some(outline), area, 12.0, 12.0);
+    let (left, right) = (Point::new(tip.x - 7.0, area.bottom()), Point::new(tip.x + 7.0, area.bottom()));
+    // The tail first covers the outline of the box, then gets its own on two sides.
+    const TAIL: [Point; 5] = [Point::new(-6.0, -11.0), Point::new(6.0, -11.0), Point::new(7.0, -9.0), Point::new(0.0, 0.0), Point::new(-7.0, -9.0)];
+    c.with_transform(Matrix::translate(tip.x, tip.y), |c| c.polygon(fill, None, &TAIL));
+    c.line(outline, left, tip);
+    c.line(outline, tip, right);
+
+    let middle = area.center();
+    if let Some(text) = text {
+        c.text(&text, Point::new(middle.x - text.width() / 2.0, middle.y - text.height() / 2.0));
+        return;
+    }
+    for i in 0..3 {
+        let n = i as f64;
+        c.ellipse(INK, None, middle + Point::new((n - 1.0) * 10.0, (time * 5.0 - n * 0.9).sin() * 3.0), 2.8, 2.8);
+    }
+}

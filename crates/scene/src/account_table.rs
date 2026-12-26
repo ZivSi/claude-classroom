@@ -1,0 +1,883 @@
+//! One account: a shared table with a chair and a figure for each session.
+
+use crate::crew::{Crew, Member};
+use crate::figure::{typing_hold, Figure};
+use crate::iso::{p3, Camera, Outline, Sprite, P3};
+use crate::merge;
+use crate::place::{Place, Scene};
+use crate::table_shape::{TableShape, Wing, DEPTH, PITCH};
+use crate::table_state::TableState;
+use crate::together::{self, Moment};
+use crate::{alert_bubble, bubble, drinks, dust, failure, ghost, label, night, paint, shared_screen};
+use classroom_core::{Session, SessionStatus, Time};
+use classroom_gfx::{Canvas, Color, Matrix, Picture, Point, Rect, Size, Text, Weight};
+use std::cell::{Cell, OnceCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
+const TOP_Z: f64 = 82.0;
+/// Name and number of sessions.
+const PLATE_HEIGHT: f64 = 62.0;
+const DRINKS_X: f64 = -58.0;
+const WOOD: Color = Color::hex("#F0BC80");
+const METAL: Color = Color::hex("#B9798F");
+const FOOT: Color = Color::hex("#43202F");
+const AHEAD: P3 = p3(0.0, 1.0, 0.0);
+
+pub struct Seat {
+    pub session: Arc<Session>,
+    pub figure: Rc<Figure>,
+    /// Counted along the table. Even ones are on the first side, odd ones on the second.
+    pub number: usize,
+    /// On the second side of its part of the table.
+    pub second: bool,
+    /// Where the session itself sits.
+    pub position: P3,
+    /// The middle of its place, where a shared screen stands.
+    pub middle: P3,
+    /// Whether it has subagents.
+    pub has_crew: bool,
+    /// Which straight part of the table it is at.
+    pub wing: usize,
+    /// Which way it looks.
+    pub turn: Camera,
+}
+
+impl Seat {
+    /// From how the seat's occupant sees it to the table: X to their left, Y ahead.
+    pub fn turn(&self, x: f64, y: f64, z: f64) -> P3 {
+        self.turn.rotate(p3(x, y, z))
+    }
+
+    /// A little closer to the table than the session, because helpers are smaller.
+    fn helper_position(&self, m: &Member) -> P3 {
+        self.middle + self.turn(m.x, 12.0, 0.0)
+    }
+
+    fn status_of(&self, m: &Member) -> SessionStatus {
+        if m.leaving {
+            SessionStatus::Finished
+        } else if self.session.questions.iter().any(|q| q.agent == m.id) {
+            SessionStatus::NeedsYou
+        } else {
+            SessionStatus::Working
+        }
+    }
+
+    fn has_bubble(&self, now: Time) -> bool {
+        match self.session.status_at(now) {
+            SessionStatus::Working => true,
+            SessionStatus::NeedsYou => !self.session.action_at(now).is_empty(),
+            _ => false,
+        }
+    }
+
+    /// The sign of an error, in place of a bubble.
+    fn has_sign(&self, now: Time) -> bool {
+        self.session.status_at(now) == SessionStatus::Failed
+    }
+
+    fn asks(&self) -> bool {
+        self.session.status == SessionStatus::NeedsYou
+    }
+
+    fn label_center(&self, camera: Camera, now: Time) -> Point {
+        let bubble = if self.has_bubble(now) || self.has_sign(now) {
+            1.0
+        } else if self.session.status_at(now) == SessionStatus::Gone {
+            0.6 // Its halo
+        } else {
+            0.0
+        };
+        label_center(camera, self.position, self.turn.angle(), bubble)
+    }
+
+    /// The area in which a click means its figure.
+    fn body(&self, camera: Camera, offset: P3) -> Rect {
+        let foot = camera.project(self.position + offset);
+        Rect::new(foot.x - 45.0, foot.y - 165.0, 95.0, 135.0)
+    }
+}
+
+/// `lengths`: the lengths of the straight parts for which it was made.
+pub(crate) struct Furniture {
+    lengths: Vec<f64>,
+    shadow: Sprite,
+    parts: Vec<Sprite>,
+}
+
+struct Chairs {
+    chair: Sprite,
+    /// A separate model, because it comes before or after the figure.
+    back: Sprite,
+    stool: Sprite,
+}
+
+thread_local! {
+    static CHAIRS: Chairs = build_chairs();
+}
+
+pub struct AccountTable {
+    pub name: String,
+    state: TableState,
+    total: usize,
+    shape: TableShape,
+    final_shape: OnceCell<TableShape>,
+    seats: Vec<Seat>,
+    /// For which time the current moment was worked out.
+    moment_at: Cell<f64>,
+}
+
+impl AccountTable {
+    /// `sessions`: at least one, all of one account. `figure` supplies the figure for a session or, with an id, for one of its
+    /// subagents, so that it can be reused between updates. `kept` has the keys of those who are on the sofa, but whose chair stays free.
+    pub fn new(mut state: TableState, sessions: &[Arc<Session>], figure: &mut dyn FnMut(&Session, &str) -> Rc<Figure>, kept: &HashSet<String>) -> AccountTable {
+        let now = classroom_core::time::now();
+        state.seat(sessions, now);
+        // The newest name wins if the computers disagree about the label.
+        let newest = sessions.iter().rev().max_by_key(|s| s.last_seen);
+        let name = newest.map(|s| s.account_name.as_str()).filter(|n| !n.is_empty()).unwrap_or("Unknown account").to_owned();
+        let here = || sessions.iter().filter(|s| !kept.contains(s.key()));
+        // The teams first: nobody in a team gets a colour that is taken, so the order decides who looks how.
+        for s in here() {
+            let mut agents = |agent: &str| figure(s, agent);
+            state.set_crew(s, &mut agents, now);
+        }
+        // Seats alternate between the long sides, so both fill evenly.
+        let mut seats = Vec::with_capacity(sessions.len());
+        for s in here() {
+            let who = figure(s, "");
+            let Some(number) = state.set_desk(s, &who) else { continue };
+            seats.push(Seat {
+                session: s.clone(),
+                figure: who,
+                number,
+                second: number % 2 == 1,
+                position: P3::default(),
+                middle: P3::default(),
+                has_crew: false,
+                wing: 0,
+                turn: Camera::new(0.0),
+            });
+        }
+        let shape = TableShape::new(&state.account_id, state.columns, |seat| state.room_of(seat, false));
+        let mut table = AccountTable { name, state, total: sessions.len(), shape, final_shape: OnceCell::new(), seats, moment_at: Cell::new(f64::NAN) };
+        table.arrange();
+        table
+    }
+
+    pub fn account_id(&self) -> &str {
+        &self.state.account_id
+    }
+
+    pub fn seats(&self) -> &[Seat] {
+        &self.seats
+    }
+
+    pub fn state(&self) -> &TableState {
+        &self.state
+    }
+
+    pub fn state_mut(&mut self) -> &mut TableState {
+        &mut self.state
+    }
+
+    /// For the table that takes its place.
+    pub fn into_state(self) -> TableState {
+        self.state
+    }
+
+    /// Works out where everybody sits right now.
+    fn arrange(&mut self) {
+        self.final_shape.take();
+        for s in &mut self.seats {
+            let (wing, middle, angle) = self.shape.seat(s.number);
+            let crew = self.state.crew(s.number);
+            (s.middle, s.wing, s.turn, s.has_crew) = (middle, wing.index, Camera::new(angle), crew.is_some());
+            s.position = middle + s.turn(crew.map_or(0.0, |c| c.main_x), 0.0, 0.0);
+        }
+        self.build_furniture();
+    }
+
+    /// Lets the table grow or shrink towards the length it needs. Returns true if it moved.
+    pub fn grow(&mut self, seconds: f64) -> bool {
+        if !self.state.grow(seconds) {
+            return false;
+        }
+        let state = &self.state;
+        self.shape = TableShape::new(&state.account_id, state.columns, |seat| state.room_of(seat, false));
+        self.arrange();
+        true
+    }
+
+    fn crew(&self, seat: &Seat) -> Option<&Crew> {
+        self.state.crew(seat.number)
+    }
+
+    fn helpers(&self, seat: &Seat) -> &[Member] {
+        self.crew(seat).map_or(&[], |c| &c.members)
+    }
+
+    fn crew_width(&self, seat: &Seat) -> f64 {
+        self.crew(seat).map_or(1.0, |c| c.width)
+    }
+
+    /// Not still on the way back from the sofa.
+    fn is_here(&self, seat: &Seat) -> bool {
+        !self.state.walking.contains(seat.session.key())
+    }
+
+    /// Where someone stands who gets up from their chair: the chair itself, and a place behind it.
+    pub fn way_out(&self, key: &str) -> Option<(P3, P3)> {
+        let (_, chair, angle) = self.shape.seat(self.state.find_seat(key)?);
+        Some((chair, chair + Camera::new(angle).rotate(p3(0.0, -62.0, 0.0))))
+    }
+
+    /// How much of a column fits on the table: chairs fade in and out while the length changes.
+    fn presence(&self, column: usize) -> f64 {
+        ((self.state.columns - column as f64) * 2.0 - 1.0).clamp(0.0, 1.0)
+    }
+
+    /// Whether the table is not still growing towards a seat.
+    fn is_settled(&self, seat: &Seat) -> bool {
+        self.presence(seat.number / 2) >= 0.9
+    }
+
+    /// What goes on between two of them in this picture.
+    fn moment(&self, scene: &Scene) -> Option<Moment> {
+        let mut together = self.state.together.borrow_mut();
+        if self.moment_at.replace(scene.time) != scene.time {
+            together.at(self.seats.iter().filter(|s| self.is_here(s)), scene.time, scene.now);
+        }
+        together.current
+    }
+
+    fn build_furniture(&mut self) {
+        let wings = &self.shape.wings;
+        // The same table as before the update, most of the time.
+        if self.state.furniture.as_ref().is_some_and(|f| f.lengths.iter().copied().eq(wings.iter().map(|w| w.length))) {
+            return;
+        }
+        // Soft shadow: several see-through layers, each a little larger. In one piece, or it would be darker at the corners.
+        let mut shadow = Sprite::new();
+        for i in 0..7 {
+            let grow = 34.0 - i as f64 * 9.0;
+            let outline: Vec<P3> = self.shape.around(grow - 30.0, 70.0 + grow, 50.0 + grow, 45.0 + grow, 60.0).iter().map(|p| p3(p.x, p.y, 0.0)).collect();
+            shadow.mark(outline, p3(0.0, 0.0, 1.0), Color::hex("#17E8408F"));
+        }
+        self.state.furniture = Some(Furniture { lengths: wings.iter().map(|w| w.length).collect(), shadow, parts: wings.iter().map(build_part).collect() });
+    }
+
+    fn draw_top(&self, c: &mut Canvas, scene: &Scene, w: &Wing, moment: Option<&Moment>) {
+        let (camera, time, now) = (scene.camera, scene.time, scene.now);
+        if let Some(part) = self.state.furniture.as_ref().and_then(|f| f.parts.get(w.index)) {
+            part.draw(c, camera);
+        }
+        if night::level() > 0.0 {
+            c.with_opacity(w.shown, |c| at(c, camera, lamp_at(w), |c| night::draw_lamp(c, camera)));
+        }
+        let mut seats: Vec<&Seat> = self.seats.iter().filter(|s| s.wing == w.index && is_near(scene, s.middle, self.crew_width(s))).collect();
+        seats.sort_by(|a, b| camera.depth(a.position).total_cmp(&camera.depth(b.position)));
+        for seat in seats {
+            let status = seat.session.status_at(now);
+            let own = camera.turned(seat.turn.angle());
+            let shared = self.crew(seat).map_or(0.0, |c| c.presence);
+            seat.figure.has_mouse.set(shared > 0.5);
+            let drinks_in_front = camera.depth(seat.turn(DRINKS_X, 0.0, 0.0)) > 0.0;
+            c.with_opacity(self.presence(seat.number / 2) * if status == SessionStatus::Gone { 0.45 } else { 1.0 }, |c| {
+                if !drinks_in_front {
+                    self.draw_things(c, camera, own, seat, status, now);
+                }
+                // Hands lie between the figure and the lid of its computer.
+                if own.facing(AHEAD) > 0.0 {
+                    self.draw_kits(c, camera, own, seat);
+                    self.draw_hands(c, camera, own, seat, status, time, moment);
+                    self.draw_computer(c, camera, own, seat, status, time);
+                } else {
+                    self.draw_computer(c, camera, own, seat, status, time);
+                    self.draw_kits(c, camera, own, seat);
+                    self.draw_hands(c, camera, own, seat, status, time, moment);
+                }
+                if drinks_in_front {
+                    self.draw_things(c, camera, own, seat, status, now);
+                }
+            });
+        }
+    }
+
+    /// Beside its place, on the side away from the mouse.
+    fn draw_things(&self, c: &mut Canvas, camera: Camera, own: Camera, seat: &Seat, status: SessionStatus, now: Time) {
+        if let Some(fullness) = seat.session.fullness() {
+            let edge = match self.crew(seat) {
+                None => seat.position + seat.turn(DRINKS_X, 78.0, TOP_Z),
+                Some(crew) => seat.middle + seat.turn(DRINKS_X - (crew.width - 1.0) * PITCH / 2.0, 78.0, TOP_Z),
+            };
+            at(c, camera, edge, |c| drinks::draw(c, own, fullness, seat.session.key()));
+        }
+        let dust = if status == SessionStatus::Working { 0.0 } else { dust::level(now - seat.session.last_seen) };
+        if dust <= 0.0 {
+            return;
+        }
+        at(c, camera, seat.position + seat.turn(0.0, 74.0, TOP_Z), |c| dust::draw(c, dust, 58.0, 25.0));
+        at(c, camera, seat.position + seat.turn(20.0, 70.0, TOP_Z + 30.0), |c| dust::draw_web(c, dust, 46.0));
+    }
+
+    fn draw_kits(&self, c: &mut Canvas, camera: Camera, own: Camera, seat: &Seat) {
+        let Some(chair) = self.state.chair(seat.number) else { return };
+        let (Some(crew), Some(desk)) = (&chair.crew, &chair.desk) else { return };
+        c.with_opacity(crew.presence, |c| at(c, camera, seat.position + seat.turn(0.0, 53.0, TOP_Z), |c| desk.kit.draw(c, own)));
+        for m in &crew.members {
+            c.with_opacity(m.presence * merge::furniture(m.merge), |c| at(c, camera, seat.helper_position(m) + seat.turn(0.0, 40.0, TOP_Z), |c| m.kit.draw(c, own)));
+        }
+    }
+
+    fn draw_hands(&self, c: &mut Canvas, camera: Camera, own: Camera, seat: &Seat, status: SessionStatus, time: f64, moment: Option<&Moment>) {
+        if !self.is_here(seat) {
+            return;
+        }
+        let place = seat.position + moment.map_or(P3::default(), |m| m.offset_of(seat.number));
+        let goal = moment.and_then(|m| m.reach_of(seat.number));
+        seat.figure.reach.set(goal.map(|goal| Camera::new(-seat.turn.angle()).rotate(goal - place)));
+        at(c, camera, place, |c| c.with_transform(self.swallow(seat), |c| seat.figure.draw_hands(c, own, status, time)));
+        for m in self.helpers(seat).iter().filter(|m| m.merge <= 0.0) {
+            helper(c, camera, seat, m, |c| m.figure.draw_hands(c, own, seat.status_of(m), time));
+        }
+    }
+
+    fn draw_computer(&self, c: &mut Canvas, camera: Camera, own: Camera, seat: &Seat, status: SessionStatus, time: f64) {
+        let Some(chair) = self.state.chair(seat.number) else { return };
+        let shared = chair.crew.as_ref().map_or(0.0, |c| c.presence);
+        // Seen from behind, it moves aside and forward so that its user does not hide the screen.
+        let aside = (-own.facing(AHEAD) / 0.6).clamp(0.0, 1.0);
+        if let (true, Some(desk)) = (shared < 1.0, &chair.desk) {
+            let mut place = p3(16.0 * aside, 68.0 + 22.0 * aside, TOP_Z);
+            let typing = if self.is_here(seat) { seat.figure.typing(status, time) } else { None }.unwrap_or_default();
+            place = place + (typing_hold(own) - place) * typing.lift + p3(0.0, 0.0, typing.jump);
+            c.with_opacity(1.0 - shared, |c| {
+                at(c, camera, seat.position + seat.turn(place.x, place.y, place.z), |c| {
+                    if typing.lift > 0.12 { desk.computer.draw_held(c, own) } else { desk.computer.draw(c, own, status, time) }
+                })
+            });
+        }
+        if let Some(crew) = &chair.crew {
+            let team: Vec<Color> = std::iter::once(seat.figure.color()).chain(crew.members.iter().map(|m| m.figure.color())).collect();
+            c.with_opacity(shared, |c| at(c, camera, seat.middle + seat.turn(0.0, 100.0, TOP_Z), |c| shared_screen::draw_screen(c, own, status, time, &team)));
+        }
+    }
+
+    fn draw_side(&self, c: &mut Canvas, scene: &Scene, w: &Wing, second: bool, moment: Option<&Moment>) {
+        let (camera, time, now) = (scene.camera, scene.time, scene.now);
+        let own = camera.turned(w.facing(second));
+        // From far to near. They stand in a row, so it is one way or the other.
+        let depth = |column: usize| camera.depth(w.seat(column as f64, second));
+        let backwards = depth(0) > depth(w.count - 1);
+        for i in 0..w.count {
+            let in_wing = if backwards { w.count - 1 - i } else { i };
+            let column = w.first + in_wing;
+            let presence = self.presence(column);
+            if presence <= 0.0 {
+                continue;
+            }
+            let number = column * 2 + second as usize;
+            let seat = self.seats.iter().find(|s| s.number == number);
+            let chair = w.seat(in_wing as f64, second);
+            let place = seat.map_or(chair, |s| s.position);
+            if !is_near(scene, seat.map_or(chair, |s| s.middle), seat.map_or(1.0, |s| self.crew_width(s))) {
+                continue;
+            }
+            c.with_opacity(presence, |c| {
+                let mut helpers: Vec<(f64, &Seat, &Member)> = Vec::new();
+                if let Some(seat) = seat {
+                    helpers.extend(self.helpers(seat).iter().map(|m| (camera.depth(seat.helper_position(m)), seat, m)));
+                    helpers.sort_by(|a, b| a.0.total_cmp(&b.0));
+                }
+                let nearer = helpers.partition_point(|h| h.0 < camera.depth(place));
+                for (_, seat, m) in &helpers[..nearer] {
+                    draw_helper(c, camera, own, seat, m, time);
+                }
+                at(c, camera, place, |c| {
+                    CHAIRS.with(|s| s.chair.draw(c, own));
+                    let behind = own.facing(AHEAD) > 0.0;
+                    if behind {
+                        CHAIRS.with(|s| s.back.draw(c, own));
+                    }
+                    if let Some(seat) = seat.filter(|s| self.is_here(s)) {
+                        let status = seat.session.status_at(now);
+                        if status == SessionStatus::Gone {
+                            ghost::draw(c, own, &seat.figure, time);
+                        } else {
+                            let shift = camera.project(moment.map_or(P3::default(), |m| m.offset_of(seat.number)));
+                            c.with_transform(self.swallow(seat) * Matrix::translate(shift.x, shift.y), |c| seat.figure.draw(c, own, status, time));
+                        }
+                    }
+                    if !behind {
+                        CHAIRS.with(|s| s.back.draw(c, own));
+                    }
+                });
+                for (_, seat, m) in &helpers[nearer..] {
+                    draw_helper(c, camera, own, seat, m, time);
+                }
+            });
+        }
+    }
+
+    fn swallow(&self, seat: &Seat) -> Matrix {
+        merge::swallow(self.crew(seat).map_or(0.0, |c| c.pop))
+    }
+
+    /// Agents on their way back into their session. Above the table, so that nothing covers them.
+    fn draw_merging(&self, c: &mut Canvas, scene: &Scene, w: &Wing, second: bool) {
+        for seat in self.seats.iter().filter(|s| s.wing == w.index && s.second == second) {
+            let Some(crew) = self.crew(seat) else { continue };
+            let (camera, to) = (scene.camera, scene.camera.project(seat.position));
+            for m in crew.members.iter().filter(|m| m.merge > 0.0) {
+                let from = camera.project(seat.helper_position(m));
+                merge::draw(c, camera.turned(seat.turn.angle()), m, from, to, HELPER_SIZE, scene.time);
+            }
+            if crew.pop > 0.0 {
+                merge::draw_pop(c, to, crew.pop, crew.pop_color);
+            }
+        }
+    }
+
+    fn draw_alerts(&self, c: &mut Canvas, scene: &Scene, w: &Wing, second: bool) {
+        for seat in &self.seats {
+            if seat.wing == w.index && seat.second == second && seat.session.status_at(scene.now) == SessionStatus::NeedsYou {
+                alert_bubble::draw(c, scene.camera.project(seat.position), scene.time);
+            }
+        }
+    }
+
+    /// Just above the head. From behind, a shared screen stands there, so the bubble goes above that.
+    fn bubble_tip(&self, camera: Camera, seat: &Seat) -> Point {
+        let behind = (-camera.turned(seat.turn.angle()).facing(AHEAD) / 0.6).clamp(0.0, 1.0);
+        camera.project(seat.position) + Point::new(-6.0, -167.0 - 52.0 * behind * self.crew(seat).map_or(0.0, |c| c.presence))
+    }
+
+    /// Where the label of someone is on screen right now.
+    fn shown_label(&self, camera: Camera, seat: &Seat, now: Time) -> Point {
+        seat.label_center(camera, now) + self.state.chair(seat.number).and_then(|c| c.label_shift.get()).unwrap_or_default()
+    }
+
+    /// Labels glide to where they do not cover each other. The way out can change its side while the room turns.
+    fn move_labels(&self, scene: &Scene) {
+        let step = 1.0 - (-(scene.time - self.state.labels_at.replace(scene.time)).clamp(0.0, 1.0) * 10.0).exp();
+        let goals = self.label_goals(scene.camera, scene.now);
+        for chair in self.state.chairs() {
+            let goal = goals.iter().find(|g| g.0 == chair.number).map(|g| g.1);
+            chair.label_shift.set(goal.map(|goal| chair.label_shift.get().map_or(goal, |shift| shift + (goal - shift) * step)));
+        }
+    }
+
+    /// How far each label should move aside, by seat number. At the inside of a corner some would cover each other or a bubble,
+    /// above all in a turned room. These push each other away.
+    fn label_goals(&self, camera: Camera, now: Time) -> Vec<(usize, Point)> {
+        struct Tag {
+            number: usize,
+            natural: Point,
+            center: Point,
+        }
+        // Not those whose part of the table is still coming.
+        let seats = || self.seats.iter().filter(|s| self.is_settled(s));
+        let mut tags: Vec<Tag> = seats()
+            .map(|s| {
+                let natural = s.label_center(camera, now);
+                Tag { number: s.number, natural, center: natural }
+            })
+            .collect();
+        if self.shape.wings.len() > 1 || camera.angle() != 0.0 {
+            // Bubbles, and whoever needs the person
+            let bubbles = seats().filter(|s| s.has_bubble(now) || s.has_sign(now)).map(|s| (self.bubble_tip(camera, s) + Point::new(0.0, -27.0), Size::new(84.0, 40.0)));
+            let alerts = seats()
+                .filter(|s| s.session.status_at(now) == SessionStatus::NeedsYou)
+                .map(|s| (camera.project(s.position) + Point::new(0.0, -100.0), Size::new(80.0, 110.0)));
+            let fixed: Vec<(Point, Size)> = bubbles.chain(alerts).collect();
+            let size = label::area(Point::default()).size();
+            for _ in 0..24 {
+                let mut moved = false;
+                for i in 0..tags.len() {
+                    for j in 0..i {
+                        if let Some(push) = apart(tags[i].center - tags[j].center, size.w + 4.0, size.h + 5.0) {
+                            tags[i].center += push * 0.5;
+                            tags[j].center -= push * 0.5;
+                            moved = true;
+                        }
+                    }
+                    let tag = &mut tags[i];
+                    for (center, room) in &fixed {
+                        if let Some(push) = apart(tag.center - *center, (size.w + room.w) / 2.0, (size.h + room.h) / 2.0) {
+                            tag.center += push;
+                            moved = true;
+                        }
+                    }
+                    // Everybody still has to see whose it is.
+                    let way = tag.center - tag.natural;
+                    tag.center = tag.natural + Point::new(way.x.clamp(-90.0, 90.0), way.y.clamp(-80.0, 80.0));
+                }
+                if !moved {
+                    break;
+                }
+            }
+        }
+        tags.iter().map(|t| (t.number, t.center - t.natural)).collect()
+    }
+
+    /// The one that is drawn on top, among those that fit.
+    fn nearest(&self, camera: Camera, fits: impl Fn(&Seat) -> bool) -> Option<&Seat> {
+        let depth = |s: &Seat| camera.depth(s.position);
+        self.seats.iter().rev().filter(|s| fits(s)).max_by(|a, b| depth(a).total_cmp(&depth(b)))
+    }
+
+    fn helper_at(&self, camera: Camera, seat: &Seat, point: Point) -> Option<&Member> {
+        let foot = |m: &Member| camera.project(seat.helper_position(m));
+        let under = self.helpers(seat).iter().filter(|m| {
+            let p = foot(m);
+            Rect::new(p.x - 30.0, p.y - 138.0, 60.0, 105.0).contains(point)
+        });
+        under.min_by(|a, b| (foot(a).x - point.x).abs().total_cmp(&(foot(b).x - point.x).abs()))
+    }
+
+    /// The subagent of a session under a point. The session's own label and figure come first.
+    pub fn hit_helper(&self, camera: Camera, key: &str, point: Point, now: Time) -> Option<String> {
+        let seat = self.seats.iter().find(|s| s.session.key() == key)?;
+        if label::area(self.shown_label(camera, seat, now)).contains(point) {
+            return None;
+        }
+        let agent = self.helper_at(camera, seat, point)?;
+        let far = |place: P3| (camera.project(place).x - point.x).abs();
+        let is_session = seat.body(camera, P3::default()).contains(point) && far(seat.position) < far(seat.helper_position(agent));
+        (!is_session).then(|| agent.id.clone())
+    }
+}
+
+/// Each wing has three parts: its two rows of chairs, and the table itself.
+const PARTS: usize = 3;
+
+impl Place for AccountTable {
+    fn center(&self) -> P3 {
+        let middle = self.shape.area.center();
+        p3(middle.x, middle.y, 0.0)
+    }
+
+    /// The floor under each part of the table and under each row of chairs, measured from the table's corner.
+    fn footprints(&self) -> Vec<Rect> {
+        let mut floor = Vec::with_capacity(self.shape.wings.len() * PARTS);
+        for w in self.shape.wings.iter().filter(|w| w.shown > 0.0) {
+            floor.push(w.floor());
+            if self.presence(w.first) > 0.0 {
+                floor.extend([w.row(false), w.row(true)]);
+            }
+        }
+        floor
+    }
+
+    /// Space the table and its labels need on screen, before scaling. The soft shadow is left out, so shadows of
+    /// neighbouring tables may overlap.
+    fn bounds(&self, camera: Camera) -> Rect {
+        bounds(camera, &self.shape)
+    }
+
+    fn final_bounds(&self, camera: Camera) -> Rect {
+        let state = &self.state;
+        bounds(camera, self.final_shape.get_or_init(|| TableShape::new(&state.account_id, state.target_columns as f64, |seat| state.room_of(seat, true))))
+    }
+
+    fn is_lively(&self, now: Time, time: f64) -> bool {
+        self.state.together.borrow().current.is_some()
+            || self.seats.iter().any(|s| matches!(s.session.status_at(now), SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Failed))
+            || self.seats.iter().any(|s| self.is_here(s) && s.figure.wave(s.session.status_at(now), time) > 0.0)
+    }
+
+    fn draw_shadow(&self, c: &mut Canvas, camera: Camera) {
+        if let Some(furniture) = &self.state.furniture {
+            furniture.shadow.draw(c, camera);
+        }
+    }
+
+    fn parts(&self, out: &mut Vec<Rect>) {
+        for w in self.shape.wings.iter().filter(|w| w.shown > 0.0) {
+            out.extend([w.row(false), w.row(true), w.floor()]);
+        }
+    }
+
+    fn draw_part(&self, index: usize, c: &mut Canvas, scene: &Scene) {
+        let Some(w) = self.shape.wings.iter().filter(|w| w.shown > 0.0).nth(index / PARTS) else { return };
+        let moment = self.moment(scene);
+        // Whoever looks towards the viewer sits behind the table.
+        let second_is_behind = scene.camera.turned(w.facing(true)).facing(AHEAD) > 0.0;
+        let here = moment.as_ref().filter(|m| m.first.wing == w.index);
+        if index % PARTS == 2 {
+            self.draw_top(c, scene, w, moment.as_ref());
+            if let Some(m) = here.filter(|m| !m.visits() || m.first.second == second_is_behind) {
+                together::draw_thing(c, scene.camera, m);
+            }
+            self.draw_alerts(c, scene, w, second_is_behind); // Before the front row, which covers it.
+            self.draw_merging(c, scene, w, second_is_behind);
+            return;
+        }
+        let second = index % PARTS == 1;
+        self.draw_side(c, scene, w, second, moment.as_ref());
+        if second == second_is_behind {
+            return;
+        }
+        if let Some(m) = here.filter(|m| m.visits() && m.first.second == second) {
+            together::draw_thing(c, scene.camera, m);
+        }
+        self.draw_alerts(c, scene, w, second);
+        self.draw_merging(c, scene, w, second);
+    }
+
+    /// Everything with text. Drawn after all tables, so that nothing covers it.
+    fn draw_labels(&self, c: &mut Canvas, scene: &Scene, selected: Option<&str>, hovered: Option<&str>, ghosts_stay_for: Option<i64>) {
+        let (camera, time, now) = (scene.camera, scene.time, scene.now);
+        self.move_labels(scene);
+        // The table may still be growing towards some.
+        let mut seats: Vec<&Seat> = self.seats.iter().filter(|s| self.is_settled(s) && is_near(scene, s.position, 1.0)).collect();
+        seats.sort_by(|a, b| camera.depth(a.position).total_cmp(&camera.depth(b.position)));
+        let visit = self.moment(scene).filter(|m| m.visits());
+        for seat in &seats {
+            // Whoever comes for a high five may stand right under it.
+            let opacity = visit.filter(|v| v.second.number == seat.number).map_or(1.0, |v| 1.0 - 0.85 * v.presence());
+            let key = Some(seat.session.key());
+            c.with_opacity(opacity, |c| label::draw(c, self.shown_label(camera, seat, now), &seat.session, now, time, key == selected, key == hovered, ghosts_stay_for));
+        }
+        // Over the labels, which can pass in front while the room is turned.
+        for seat in &seats {
+            // Whoever visits a neighbour left the chair that the bubble belongs to.
+            if seat.has_bubble(now) && visit.is_none_or(|v| v.first.number != seat.number) {
+                bubble::draw(c, self.bubble_tip(camera, seat), seat.session.action_at(now), seat.asks(), time);
+            } else if seat.has_sign(now) {
+                failure::draw_sign(c, self.bubble_tip(camera, seat), time);
+            }
+        }
+    }
+
+    fn draw_light(&self, c: &mut Canvas, scene: &Scene) {
+        for w in self.shape.wings.iter().filter(|w| w.shown > 0.5) {
+            night::draw_light(c, scene.camera.project(lamp_at(w)));
+        }
+        // Whoever needs the person must not disappear in the dark.
+        for seat in self.seats.iter().filter(|s| s.session.status_at(scene.now) == SessionStatus::NeedsYou) {
+            alert_bubble::draw(c, scene.camera.project(seat.position), scene.time);
+        }
+    }
+
+    fn draw_plate(&self, c: &mut Canvas, camera: Camera, now: Time) {
+        let bounds = self.bounds(camera);
+        // Long email addresses get smaller letters before they get cut off.
+        let natural = Text::new(&self.name, 25.0, night::title(), Weight::Bold, f64::INFINITY).width();
+        let size = (25.0 * (bounds.w - 4.0) / natural.max(1.0)).clamp(15.0, 25.0);
+        let waiting = self.seats.iter().filter(|s| s.session.status_at(now) == SessionStatus::NeedsYou).count();
+        let mut summary = format!("{} session{}", self.total, if self.total == 1 { "" } else { "s" });
+        if self.total > self.seats.len() {
+            summary += &format!("  ·  {} on the sofa", self.total - self.seats.len());
+        }
+        if waiting > 0 {
+            summary += &format!("  ·  {waiting} need{} you", if waiting == 1 { "s" } else { "" });
+        }
+        let stopped = self.seats.iter().filter(|s| s.has_sign(now)).count();
+        if stopped > 0 {
+            summary += &format!("  ·  {stopped} stopped");
+        }
+        let title = Text::new(&self.name, size, night::title(), Weight::Bold, bounds.w);
+        let line = Text::new(&summary, 16.0, night::subtitle(), Weight::Medium, bounds.w);
+        // In a turned room, the name can end up in front of another table.
+        if camera.angle() != 0.0 {
+            c.rect(night::floor().with_alpha(0xD8), None, Rect::new(bounds.x - 10.0, bounds.y - 6.0, title.width().max(line.width()) + 20.0, 64.0), 14.0, 14.0);
+        }
+        c.text(&title, bounds.top_left());
+        c.text(&line, bounds.top_left() + Point::new(0.0, 32.0));
+    }
+
+    fn hit(&self, camera: Camera, point: Point, now: Time, labels: bool) -> Option<Arc<Session>> {
+        // The nearest first, because it is drawn on top.
+        let seat = if labels {
+            let sign = |s: &Seat| s.has_sign(now) && Rect::new(-30.0, -56.0, 60.0, 56.0).translate(self.bubble_tip(camera, s)).contains(point);
+            let bubble = |s: &Seat| sign(s) || s.has_bubble(now) && bubble::area(self.bubble_tip(camera, s), s.session.action_at(now), s.asks()).contains(point);
+            self.nearest(camera, bubble).or_else(|| self.nearest(camera, |s| label::area(self.shown_label(camera, s, now)).contains(point)))
+        } else {
+            let moment = self.state.together.borrow().current;
+            self.nearest(camera, |s| {
+                s.body(camera, moment.map_or(P3::default(), |m| m.offset_of(s.number))).contains(point) || self.helper_at(camera, s, point).is_some()
+            })
+        };
+        seat.map(|s| s.session.clone())
+    }
+
+    fn hit_close(&self, camera: Camera, point: Point, now: Time) -> Option<Arc<Session>> {
+        let on = |s: &&Seat| label::has_close(&s.session, s.session.status_at(now)) && label::close_area(self.shown_label(camera, s, now)).contains(point);
+        self.seats.iter().find(on).map(|s| s.session.clone())
+    }
+
+    fn mission_tip(&self, camera: Camera, key: &str, now: Time) -> Option<Point> {
+        let seat = self.seats.iter().find(|s| s.session.key() == key)?;
+        let label = label::area(self.shown_label(camera, seat, now));
+        let head = camera.project(seat.position) + Point::new(-6.0, -167.0 - if seat.has_bubble(now) || seat.has_sign(now) { bubble::SPACE - 6.0 } else { 0.0 });
+        // Above its label if that is over the head, too.
+        Some(if label.y < head.y { Point::new(label.center().x, label.y - 3.0) } else { head })
+    }
+}
+
+fn bounds(camera: Camera, shape: &TableShape) -> Rect {
+    let mut all = [f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN];
+    for w in &shape.wings {
+        let full = if w.shown > 0.0 { w.length / w.shown } else { 0.0 }; // Once it is out. What is there already is taken into account below.
+        let [mut l, mut t, mut r, mut b, mut corners] = all;
+        for corner in [w.at(0.0, 0.0, 0.0), w.at(full, 0.0, 0.0), w.at(0.0, DEPTH, 0.0), w.at(full, DEPTH, 0.0)] {
+            let p = camera.project(corner);
+            (l, t, r, corners) = (l.min(p.x), t.min(p.y), r.max(p.x), corners.max(p.y));
+        }
+        for second in [false, true] {
+            // A team can make the row of chairs much wider than its labels.
+            let row = w.row(second);
+            for corner in [row.top_left(), row.top_right(), row.bottom_left(), row.bottom_right()] {
+                let p = camera.project(p3(corner.x, corner.y, 0.0));
+                (l, t, r, b) = (l.min(p.x), t.min(p.y), r.max(p.x), b.max(p.y));
+            }
+            // Empty seats and missing bubbles count too, so nothing moves when someone comes or goes.
+            for column in [0.0, w.columns - 1.0] {
+                let seat = w.seat(column, second);
+                let foot = camera.project(seat);
+                for area in [label::area(label_center(camera, seat, w.facing(second), 1.0)), Rect::new(foot.x - 45.0, foot.y - 170.0, 90.0, 170.0)] {
+                    (l, t, r, b) = (l.min(area.x), t.min(area.y), r.max(area.right()), b.max(area.bottom()));
+                }
+            }
+        }
+        let goal = [l, t, r, b, corners];
+        if w.index == 0 {
+            all = goal;
+            continue;
+        }
+        // Makes room at the speed at which the part comes out of the one before.
+        for (from, to) in all.iter_mut().zip(goal) {
+            *from += (to - *from) * w.shown;
+        }
+    }
+    let [left, top, right, bottom, corners] = all;
+    // The name goes on top, where even a long email address covers nothing.
+    Rect::new(left - 22.0, top - PLATE_HEIGHT, right - left + 50.0, bottom.max(corners) - top + PLATE_HEIGHT + 5.0)
+}
+
+fn build_part(w: &Wing) -> Sprite {
+    let (mut frame, mut top, mut grain) = (Sprite::new(), Sprite::new(), Sprite::new());
+    if w.length < 40.0 {
+        return frame;
+    }
+    let first = w.index == 0;
+    let ends = [10.0, w.length - 10.0];
+    let legs = if first { &ends[..] } else { &ends[1..] };
+    for y in [10.0, DEPTH - 10.0] {
+        for &x in legs {
+            frame.bar(w.at(x, y, 0.0), w.at(x, y, TOP_Z - 8.0), 5.0, METAL);
+            frame.bar(w.at(x, y, 0.0), w.at(x, y, 5.0), 7.0, FOOT).bias(40.0);
+        }
+        frame.bar(w.at(if first { 10.0 } else { 0.0 }, y, 20.0), w.at(w.length - 10.0, y, 20.0), 3.5, METAL);
+    }
+    for &x in legs {
+        frame.bar(w.at(x, 10.0, 20.0), w.at(x, DEPTH - 10.0, 20.0), 3.5, METAL);
+    }
+    let mut slab = |inset: f64, z: f64, thickness: f64, radius: f64, color: Color| {
+        // Where two parts meet, there is no edge and no round corner.
+        let from = if first { inset } else { 0.0 };
+        let joint = w.has_next.then_some(if w.index.is_multiple_of(2) { 0 } else { 3 });
+        let corners = [(w.length - inset, DEPTH - inset), (from, DEPTH - inset), (from, inset), (w.length - inset, inset)].map(Point::from);
+        let outline = Outline::round(&corners, |i| if Some(i) == joint || (!first && (i == 1 || i == 2)) { 0.0 } else { radius });
+        top.solid(outline.iter().map(|p| w.at(p.x, p.y, z)).collect::<Vec<_>>(), p3(0.0, 0.0, -thickness), color);
+    };
+    slab(6.0, TOP_Z - 5.0, 14.0, 12.0, Color::hex("#E79BB4"));
+    slab(0.0, TOP_Z, 6.0, 18.0, WOOD);
+    let pen = paint::pen(Color::hex("#30B8743A"), 1.2);
+    for i in 1..9 {
+        let y = DEPTH * i as f64 / 9.0 + ((i % 3) as f64 - 1.0) * 3.0;
+        let start = w.length * (0.06 + (i * 37 % 23) as f64 / 100.0);
+        let end = w.length * (0.94 - (i * 53 % 29) as f64 / 100.0);
+        grain.groove(w.at(start, y, TOP_Z), w.at(end, y, TOP_Z), pen);
+    }
+    frame.then(top);
+    frame.then(grain);
+    frame
+}
+
+fn build_chairs() -> Chairs {
+    let (mut chair, mut back, mut stool) = (Sprite::new(), Sprite::new(), Sprite::new());
+    for (x, y) in [(-24.0, -20.0), (24.0, -20.0), (-24.0, 20.0), (24.0, 20.0)] {
+        chair.bar(p3(x, y, 0.0), p3(x, y, 40.0), 4.5, METAL);
+        chair.bar(p3(x, y, 0.0), p3(x, y, 4.0), 6.5, FOOT).bias(22.0);
+    }
+    chair.slab(-29.0, -25.0, 45.0, 58.0, 52.0, 6.0, 10.0, WOOD);
+    for (x, y) in [(-13.0, -11.0), (13.0, -11.0), (-13.0, 11.0), (13.0, 11.0)] {
+        let foot = p3(x * 1.3, y * 1.3, 0.0);
+        stool.bar(foot, p3(x, y, 53.0), 4.0, METAL);
+        stool.bar(foot, foot + p3(0.0, 0.0, 4.0), 6.0, FOOT).bias(22.0);
+    }
+    stool.slab(-19.0, -17.0, 58.0, 38.0, 34.0, 6.0, 12.0, WOOD);
+    for x in [-24.0, 24.0] {
+        back.bar(p3(x, -28.0, 40.0), p3(x, -28.0, 84.0), 4.5, METAL).bias(-25.0);
+    }
+    back.box_(-29.0, -25.0, 62.0, 58.0, 5.0, 26.0, 8.0, WOOD);
+    Chairs { chair, back, stool }
+}
+
+/// In the middle of a part of the table.
+fn lamp_at(w: &Wing) -> P3 {
+    w.at(w.length / 2.0, DEPTH / 2.0, TOP_Z)
+}
+
+/// Whether someone at a place, with everything around them, can be in the window.
+fn is_near(scene: &Scene, position: P3, width: f64) -> bool {
+    let p = scene.camera.project(position);
+    scene.visible.intersects(Rect::new(p.x - 190.0 - 90.0 * width, p.y - 330.0 - 45.0 * width, 380.0 + 180.0 * width, 460.0 + 90.0 * width))
+}
+
+/// Labels float above the back row and sit below the front row, off the table. When the table is seen from its
+/// end, everybody has a neighbour above and below, so labels move to the outside. In between they glide.
+fn label_center(camera: Camera, position: P3, angle: f64, bubble: f64) -> Point {
+    let own = camera.turned(angle);
+    let facing = own.facing(AHEAD);
+    let row = if facing < 0.0 { Point::new(12.0, 48.0) } else { Point::new(4.0, -193.0 - bubble::SPACE * bubble) };
+    let outward = if own.project(p3(0.0, -1.0, 0.0)).x < 0.0 { -1.0 } else { 1.0 };
+    let end = Point::new(outward * 122.0, -100.0);
+    let k = (facing.abs() / 0.45).clamp(0.0, 1.0);
+    // Around the bubble instead of through it.
+    let detour = if facing < 0.0 { 0.0 } else { outward * 70.0 * bubble * 4.0 * k * (1.0 - k) };
+    camera.project(position) + end * (1.0 - k) + row * k + Point::new(detour, 0.0)
+}
+
+/// The shortest way out, or none if they are far enough apart already.
+fn apart(between: Point, width: f64, height: f64) -> Option<Point> {
+    let (x, y) = (width - between.x.abs(), height - between.y.abs());
+    if x <= 0.01 || y <= 0.01 {
+        return None;
+    }
+    Some(if x < y { Point::new(if between.x < 0.0 { -x } else { x }, 0.0) } else { Point::new(0.0, if between.y < 0.0 { -y } else { y }) })
+}
+
+fn at(c: &mut Canvas, camera: Camera, position: P3, draw: impl FnOnce(&mut Canvas)) {
+    let mut p = camera.project(position);
+    // On whole pixels, where images stay sharp.
+    let scale = Picture::scale();
+    if Picture::is_still() && scale > 0.0 {
+        p = Point::new((p.x * scale).round_ties_even() / scale, (p.y * scale).round_ties_even() / scale);
+    }
+    c.with_transform(Matrix::translate(p.x, p.y), draw);
+}
+
+const HELPER_SIZE: f64 = 0.72;
+
+/// Someone small on a high stool.
+fn helper(c: &mut Canvas, camera: Camera, seat: &Seat, m: &Member, draw: impl FnOnce(&mut Canvas)) {
+    let p = camera.project(seat.helper_position(m));
+    let size = HELPER_SIZE * (0.4 + 0.6 * m.presence);
+    c.with_transform(Matrix::scale(size, size) * Matrix::translate(p.x, p.y - 25.0), draw);
+}
+
+fn draw_helper(c: &mut Canvas, camera: Camera, own: Camera, seat: &Seat, m: &Member, time: f64) {
+    c.with_opacity(m.presence, |c| {
+        c.with_opacity(merge::furniture(m.merge), |c| at(c, camera, seat.helper_position(m), |c| CHAIRS.with(|s| s.stool.draw(c, own))));
+        if m.merge > 0.0 {
+            return;
+        }
+        helper(c, camera, seat, m, |c| m.figure.draw(c, own, seat.status_of(m), time));
+    });
+}

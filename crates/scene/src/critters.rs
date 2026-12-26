@@ -1,0 +1,63 @@
+//! Little blocky figures in a warm orange. An unofficial drawing. They all share that colour, so
+//! each session gets its own shade, hat and scarf.
+
+use crate::figure::{Eyes, Face, Look, Picks, INK, SEAT_HEIGHT};
+use crate::iso::p3;
+use crate::paint::{self, WHITE};
+use classroom_gfx::{Canvas, Color};
+use std::f64::consts::PI;
+
+const HEAD_Z: f64 = 72.0;
+/// Shade, hat and scarf
+pub(crate) const CHOICES: [u32; 3] = [3, 4, 6];
+
+pub(crate) fn build(picks: Picks) -> Look {
+    const SHADES: [Color; 3] = [Color::hex("#D97757"), Color::hex("#E08A68"), Color::hex("#C9653F")];
+    const SCARVES: [Color; 6] =
+        [Color::hex("#2F63E8"), Color::hex("#19A68A"), Color::hex("#F7C83E"), Color::hex("#9A35D6"), Color::hex("#F583B4"), Color::hex("#3A3340")];
+    let (body, hat, accent) = (SHADES[picks[0] % 3], picks[1], SCARVES[picks[2] % 6]);
+    let mut look = Look::new(body, accent, Face::Claude);
+    (look.sleeve, look.hand) = (paint::shade(body, -0.18), body);
+
+    for x in [-28.0, -12.0, 4.0, 20.0] {
+        look.torso.box_(x, 5.0, SEAT_HEIGHT, 8.0, 10.0, 28.0, 1.5, paint::shade(body, -0.12));
+    }
+    let head = &mut look.head;
+    head.box_(-47.0, 8.0, HEAD_Z + 20.0, 12.0, 16.0, 14.0, 2.0, body);
+    head.box_(-38.0, 22.0, HEAD_Z, 76.0, 44.0, 54.0, 5.0, body);
+    head.box_(38.0, 8.0, HEAD_Z + 20.0, 9.0, 16.0, 14.0, 2.0, body);
+    // Scarf, front and back
+    head.box_(-39.0, 24.0, HEAD_Z + 1.0, 78.0, 3.0, 10.0, 2.0, accent);
+    head.box_(-39.0, -21.0, HEAD_Z + 1.0, 78.0, 3.0, 10.0, 2.0, accent);
+    // A spark on the back
+    let center = p3(0.0, -24.0, HEAD_Z + 32.0);
+    for i in 0..8 {
+        let a = i as f64 * PI / 4.0;
+        head.bar(center, center + p3(a.cos() * 13.0, 0.0, a.sin() * 13.0), 4.0, Color::hex("#FFE9DD"));
+    }
+    const TOP: f64 = HEAD_Z + 54.0;
+    match hat {
+        0 => {
+            // Party hat
+            head.cone(p3(0.0, 0.0, TOP), 14.0, p3(0.0, 0.0, TOP + 27.0), accent);
+            head.ball(p3(0.0, 0.0, TOP + 27.0), 4.5, WHITE);
+        }
+        1 => {
+            // Top hat
+            head.slab(-22.0, -18.0, TOP + 3.0, 44.0, 34.0, 3.0, 12.0, accent);
+            head.box_(-14.0, 10.0, TOP + 3.0, 28.0, 24.0, 18.0, 3.0, accent);
+        }
+        2 => {
+            // A sprout
+            head.bar(p3(0.0, 0.0, TOP), p3(0.0, 0.0, TOP + 14.0), 3.5, Color::hex("#3F8F4F"));
+            head.leaf(p3(-7.0, 0.0, TOP + 17.0), 8.0, 4.5, Color::hex("#5DBB63"));
+            head.leaf(p3(7.0, 0.0, TOP + 17.0), 8.0, 4.5, Color::hex("#7BD07F"));
+        }
+        _ => {}
+    }
+    look
+}
+
+pub(crate) fn draw_face(c: &mut Canvas, face: &Eyes) {
+    face.eyes(c, p3(0.0, 22.0, HEAD_Z + 34.0), 17.0, 10.5, INK, Some(0.5));
+}

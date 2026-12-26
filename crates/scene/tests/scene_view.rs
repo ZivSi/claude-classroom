@@ -1,0 +1,306 @@
+//! What the mouse does in the room, and that nothing that arrives can upset it.
+
+#[path = "../examples/common/mod.rs"]
+mod common;
+
+use classroom_core::{Question, Session, SessionStatus};
+use classroom_gfx::Point;
+use classroom_scene::failure::Offer;
+use classroom_scene::scene_view::{SceneCursor, SceneEvent};
+use common::{crowd, demo, people, People, Screen};
+use std::sync::Arc;
+
+const FLOOR: Point = Point::new(600.0, 250.0);
+
+fn open(people: &People) -> Screen {
+    let mut screen = Screen::new(people, 1280, 800, 1.0);
+    wait(&mut screen, 5000);
+    screen
+}
+
+fn wait(screen: &mut Screen, ms: i64) {
+    for _ in 0..ms / 50 {
+        screen.frame(50);
+    }
+}
+
+fn click(screen: &mut Screen, at: Point) -> Option<SceneEvent> {
+    screen.view.pointer_pressed(at, false, false);
+    screen.view.pointer_released(at, false)
+}
+
+fn drag(screen: &mut Screen, from: Point, by: Point, right: bool) {
+    screen.view.pointer_pressed(from, right, false);
+    screen.view.pointer_moved(from + by * 0.5);
+    screen.view.pointer_moved(from + by);
+}
+
+/// Everything that someone can click, found with the mouse.
+fn everybody(screen: &mut Screen) -> Vec<String> {
+    let mut found = Vec::new();
+    for x in 0..106 {
+        for y in 7..66 {
+            screen.later(451); // Never a double-click
+            if let Some(SceneEvent::SessionClicked(Some(s), _)) = click(screen, Point::new(x as f64 * 12.0, y as f64 * 12.0)) {
+                found.push(s.key().to_owned());
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+#[test]
+fn everybody_can_be_clicked_from_every_side() {
+    let people = demo();
+    let mut all: Vec<String> = people.tables.iter().chain(&people.sofa).map(|s| s.key().to_owned()).collect();
+    all.sort();
+    let mut screen = open(&people);
+    assert_eq!(all, everybody(&mut screen));
+    drag(&mut screen, FLOOR, Point::new(-300.0, 0.0), true);
+    screen.view.pointer_released(FLOOR, true);
+    wait(&mut screen, 3000);
+    assert_eq!(all, everybody(&mut screen));
+}
+
+#[test]
+fn a_ghost_leaves_with_its_cross_and_the_sofa_opens_the_list() {
+    let mut screen = open(&demo());
+    assert!(matches!(click(&mut screen, Point::new(1064.0, 477.0)), Some(SceneEvent::RemoveClicked(s)) if s.key() == "demo-ghost"));
+    assert!(matches!(click(&mut screen, Point::new(890.0, 110.0)), Some(SceneEvent::SofaClicked)));
+    screen.view.pointer_moved(Point::new(890.0, 110.0));
+    assert_eq!(SceneCursor::Hand, screen.view.cursor());
+    assert!(matches!(click(&mut screen, FLOOR), Some(SceneEvent::SessionClicked(None, None))));
+    // One of the team, on the left of the table called Work
+    assert!(matches!(click(&mut screen, Point::new(510.0, 620.0)), Some(SceneEvent::SessionClicked(Some(s), Some(_))) if s.key() == "demo-5"));
+}
+
+#[test]
+fn a_drag_is_no_click_and_a_double_click_shows_the_whole_room() {
+    let mut screen = open(&demo());
+    let usual = screen.pixels.clone();
+    drag(&mut screen, FLOOR, Point::new(80.0, 40.0), false);
+    assert_eq!(SceneCursor::Move, screen.view.cursor());
+    assert!(screen.view.pointer_released(FLOOR, false).is_none());
+    assert!(screen.view.is_moved() && screen.view.needs_draw());
+    screen.frame(50);
+    assert!(usual != screen.pixels);
+    assert!(click(&mut screen, FLOOR).is_some());
+    assert!(screen.view.is_moved());
+    assert!(click(&mut screen, FLOOR).is_none());
+    assert!(!screen.view.is_moved());
+    // A double-click on someone is just a click.
+    screen.view.wheel(FLOOR, 1.0);
+    screen.frame(5000);
+    let mut events = Vec::new();
+    for _ in 0..2 {
+        events.push(click(&mut screen, Point::new(890.0, 650.0)).is_some());
+    }
+    assert_eq!(vec![true, false], events);
+}
+
+#[test]
+fn zooming_glides_and_stops_at_the_whole_room() {
+    let mut screen = open(&demo());
+    screen.view.wheel(FLOOR, 3.0);
+    screen.frame(16);
+    assert_eq!(Some(16), screen.view.next_frame().map(|t| t.as_millis()));
+    wait(&mut screen, 2000);
+    assert_eq!(Some(50), screen.view.next_frame().map(|t| t.as_millis()));
+    assert!(screen.view.is_moved());
+    screen.view.wheel(FLOOR, -20.0);
+    wait(&mut screen, 2000);
+    screen.view.show_all();
+    assert!(!screen.view.is_moved());
+}
+
+#[test]
+fn zooming_out_ends_with_the_whole_room() {
+    let mut screen = open(&demo());
+    screen.view.wheel(FLOOR, 6.0);
+    wait(&mut screen, 2000);
+    drag(&mut screen, FLOOR, Point::new(90.0, 40.0), false);
+    screen.view.pointer_released(FLOOR, false);
+    screen.view.wheel(Point::new(300.0, 600.0), -6.0);
+    wait(&mut screen, 2000);
+    assert!(!screen.view.is_moved());
+}
+
+#[test]
+fn newcomers_wait_while_the_room_turns() {
+    let (some, more) = (crowd(8), crowd(30));
+    let mut screen = open(&some);
+    drag(&mut screen, FLOOR, Point::new(60.0, 0.0), true);
+    assert_eq!(SceneCursor::Turn, screen.view.cursor());
+    screen.view.set_sessions(&more.tables, &more.sofa, &more.kept);
+    screen.frame(50);
+    screen.view.pointer_released(FLOOR, true);
+    wait(&mut screen, 3000);
+    assert_eq!(more.tables.len() + more.sofa.len(), everybody(&mut screen).len());
+}
+
+/// The second corner of the lounge makes the room stand differently.
+#[test]
+fn whoever_walks_goes_on_when_the_room_is_arranged_anew() {
+    let done = |s: &Arc<Session>| Arc::new(Session { status: SessionStatus::Finished, completed_at: Some(s.last_seen), ..(**s).clone() });
+    let mut now = people(9, 8);
+    let mut screen = Screen::new(&now, 1920, 1080, 1.0);
+    wait(&mut screen, 3000);
+    let leave = |screen: &mut Screen, now: &mut People| {
+        let one = done(&now.tables.remove(0));
+        now.sofa.insert(0, one.clone());
+        now.kept.push(one);
+        screen.view.set_sessions(&now.tables, &now.sofa, &now.kept);
+    };
+    leave(&mut screen, &mut now);
+    wait(&mut screen, 2000);
+    let (first, before) = (now.sofa[0].key().to_owned(), screen.view.sleepers().len());
+    leave(&mut screen, &mut now);
+    let second = now.sofa[0].key().to_owned();
+    wait(&mut screen, 1500);
+    let lies = |screen: &Screen, key: &str| screen.view.sleepers().iter().any(|s| s.0 == key);
+    assert_eq!(8, before);
+    assert!(!lies(&screen, &first) && !lies(&screen, &second) && screen.view.is_anybody_moving());
+    // Back to work on the way: walks to the chair, also when the window gets another shape meanwhile.
+    let back = now.sofa.remove(0);
+    now.kept.retain(|s| s.key() != back.key());
+    now.tables.push(Arc::new(Session { status: SessionStatus::Working, completed_at: None, ..(*back).clone() }));
+    screen.view.set_sessions(&now.tables, &now.sofa, &now.kept);
+    screen.view.resize(classroom_gfx::Size::new(700.0, 1000.0), 1.0);
+    wait(&mut screen, 200);
+    assert!(screen.view.is_anybody_moving());
+    wait(&mut screen, 90_000);
+    assert!(lies(&screen, &first) && !lies(&screen, &second) && !screen.view.is_anybody_moving());
+}
+
+#[test]
+fn a_click_on_someone_walking_stops_them() {
+    let arrival = |clicks: bool| {
+        let mut now = people(3, 0);
+        let mut screen = Screen::new(&now, 1280, 800, 1.0);
+        wait(&mut screen, 3000);
+        let one = Arc::new(Session { status: SessionStatus::Finished, completed_at: Some(now.tables[0].last_seen), ..(*now.tables.remove(0)).clone() });
+        screen.view.set_sessions(&now.tables, std::slice::from_ref(&one), std::slice::from_ref(&one));
+        wait(&mut screen, 2500);
+        if clicks {
+            // Only those who walk are not at a table and not on the sofa yet.
+            let at = (0..106 * 60).map(|i| Point::new((i % 106 * 12) as f64, (84 + i / 106 * 12) as f64)).find(|at| {
+                screen.later(451);
+                screen.ticks -= 451;
+                screen.view.pointer_moved(*at);
+                screen.view.cursor() == SceneCursor::Hand && matches!(click(&mut screen, *at), Some(SceneEvent::SessionClicked(Some(s), _)) if s.key() == one.key())
+            });
+            assert!(at.is_some());
+        }
+        let mut ms = 0;
+        while screen.view.sleepers().is_empty() && ms < 60_000 {
+            wait(&mut screen, 50);
+            ms += 50;
+        }
+        ms
+    };
+    let longer = arrival(true) - arrival(false);
+    assert!((2900..=3600).contains(&longer), "{longer}");
+}
+
+/// Its popup would stay behind.
+#[test]
+fn nobody_is_under_a_resting_mouse_after_they_left() {
+    let now = people(3, 0);
+    let mut screen = open(&now);
+    let spot = (0..106 * 60).map(|i| Point::new((i % 106 * 12) as f64, (84 + i / 106 * 12) as f64)).find(|at| {
+        screen.view.pointer_moved(*at);
+        screen.view.cursor() == SceneCursor::Hand
+    });
+    assert!(spot.is_some());
+    screen.view.set_sessions(&[], &now.tables[..1], &[]);
+    assert_eq!(SceneCursor::Default, screen.view.cursor());
+}
+
+#[test]
+fn an_empty_room_needs_no_pictures() {
+    let nobody = People { tables: Vec::new(), sofa: Vec::new(), kept: Vec::new() };
+    let mut screen = Screen::new(&nobody, 640, 480, 1.0);
+    screen.frame(50);
+    assert!(screen.view.next_frame().is_none() && !screen.view.needs_draw());
+}
+
+#[test]
+fn whatever_happens_it_goes_on() {
+    let mut state = 7u64;
+    let mut random = move |count: u64| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state >> 33) % count
+    };
+    let all: Vec<Session> = crowd(40).tables.iter().map(|s| (**s).clone()).collect();
+    let mut screen = open(&crowd(8));
+    for _ in 0..1500 {
+        let at = Point::new(random(1300) as f64, random(820) as f64);
+        match random(12) {
+            0 | 1 => {
+                let (mut tables, mut sofa, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+                let count = random(all.len() as u64) as usize;
+                for s in &all[..count] {
+                    let mut s = s.clone();
+                    match random(5) {
+                        0 => {
+                            s.completed_at = Some(s.last_seen);
+                            let s = Arc::new(s);
+                            sofa.push(s.clone());
+                            if random(2) == 0 {
+                                kept.push(s);
+                            }
+                        }
+                        1 => {}
+                        n => {
+                            s.status = [SessionStatus::Working, SessionStatus::Working, SessionStatus::Finished][n as usize - 2];
+                            tables.push(Arc::new(s));
+                        }
+                    }
+                }
+                screen.view.set_sessions(&tables, &sofa, &kept);
+            }
+            2 => screen.view.pointer_pressed(at, random(2) == 0, random(4) == 0),
+            3 => drop(screen.view.pointer_released(at, random(2) == 0)),
+            4 => screen.view.wheel(at, random(9) as f64 - 4.0),
+            5 => screen.view.pointer_left(),
+            6 if random(6) == 0 => screen.view.capture_lost(),
+            7 if random(8) == 0 => screen.view.resize(classroom_gfx::Size::new(random(1300) as f64, random(800) as f64), 1.0),
+            8 => screen.view.set_insets(24.0, 96.0, if random(2) == 0 { 24.0 } else { 408.0 }, 24.0),
+            9 if random(9) == 0 => screen.view.show_all(),
+            _ => screen.view.pointer_moved(at),
+        }
+        screen.frame([0, 16, 50, 400, 3000][random(5) as usize]);
+    }
+}
+
+#[test]
+fn the_card_of_a_stopped_session_can_be_reached_and_clicked() {
+    let mut now = people(3, 0);
+    let error = Question { agent: String::new(), call: String::new(), at: 0, activity: None, action: None, error: Some("API Error: 529 Overloaded".into()), reply: false };
+    let one = Arc::new(Session { status: SessionStatus::NeedsYou, questions: vec![error], ..(*now.tables[0]).clone() });
+    now.tables[0] = one.clone();
+    let mut screen = open(&now);
+    let offer = Offer { hint: "Hint".into(), button: "Resume" };
+    screen.view.set_offers([(one.key().to_owned(), offer)].into());
+    // The one that answers to a click on its body
+    let body = (0..106 * 60).map(|i| Point::new((i % 106 * 12) as f64, (84 + i / 106 * 12) as f64)).filter(|at| {
+        screen.later(451);
+        matches!(click(&mut screen, *at), Some(SceneEvent::SessionClicked(Some(s), _)) if s.key() == one.key())
+    });
+    let body = body.max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    // Straight up from there, the mouse gets to the card and its button.
+    screen.view.pointer_moved(body);
+    let mut resumed = false;
+    for up in 0..400 {
+        for aside in [0.0, -60.0, -120.0] {
+            let at = body + Point::new(aside, -up as f64);
+            screen.later(451);
+            screen.view.pointer_moved(at);
+            resumed |= matches!(click(&mut screen, at), Some(SceneEvent::OfferClicked(s)) if s.key() == one.key());
+        }
+        screen.view.pointer_moved(body + Point::new(0.0, -up as f64));
+    }
+    assert!(resumed);
+}

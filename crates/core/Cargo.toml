@@ -1,0 +1,13 @@
+[package]
+name = "classroom-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+# raw_value: a permission question shows the input of a tool exactly as it came.
+serde_json = { workspace = true, features = ["raw_value"] }
+# The envelope. Only the cipher itself, without helpers.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
+# Keys and nonces from the system's random source.
+getrandom = "0.4"

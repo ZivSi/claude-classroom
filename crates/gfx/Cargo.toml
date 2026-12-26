@@ -1,0 +1,4 @@
+[package]
+name = "classroom-gfx"
+version.workspace = true
+edition.workspace = true

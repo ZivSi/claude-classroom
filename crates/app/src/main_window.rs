@@ -1,0 +1,818 @@
+//! The only window: the scene fills it, and the header and cards float on top.
+
+mod details;
+mod middle;
+
+use crate::services::app_settings::AppSettings;
+use crate::services::hub_server::HubServer;
+use crate::services::notifier::Notifier;
+use crate::services::persistence::{load_sessions, Saver};
+use crate::services::{connect, demo_data, links, lock, net};
+use crate::ui::cards::{Cards, Done, Layer};
+use crate::ui::field;
+use crate::ui::node::*;
+use crate::ui::window::{open_folder, App, Area, Cursor, Event, Key, MouseButton, Waker, Window};
+use classroom_core::time::{local, now};
+use classroom_core::{AskDesk, Progress, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
+use classroom_gfx::{Brush, Color, Point, Rect, Size, Surface, Weight};
+use classroom_scene::figure::FigureTheme;
+use classroom_scene::scene_view::{SceneCursor, SceneEvent, SceneView};
+use classroom_scene::{night, together};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use details::Shown;
+
+const PROBLEM: Color = Color::hex("#B3261E");
+/// Faster than the screen shows anyway.
+const SHORTEST_FRAME: Duration = Duration::from_millis(15);
+
+/// What a click on a control means.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    WholeRoom,
+    ShowTimeline,
+    ShowSettings,
+    ShowConnect,
+    CloseCard,
+    Select(Option<String>),
+    Answer(String, bool),
+    OpenInT3(String),
+    OpenDoc(String),
+    CloseDoc,
+    /// The technical rows of the details card.
+    More,
+    /// What was written for this session.
+    SendPrompt(String),
+    /// The session of the card goes on after an error.
+    Resume,
+    Remove(String),
+    ToSofa(String),
+    ClearSofa,
+    Hours(i64),
+    Theme(FigureTheme),
+    GhostMinutes(usize),
+    Evenings,
+    ClickOpensT3,
+    NotifyNeedsYou,
+    NotifyFinished,
+    SaveName,
+    OwnName,
+    Answers,
+    /// Whether the command for another computer is for Windows.
+    ForWindows(bool),
+    ConnectHere,
+    Copy(String),
+    OpenFolder(PathBuf),
+}
+
+/// What other threads have to tell.
+#[derive(Default)]
+struct News {
+    changed: AtomicBool,
+    statuses: Mutex<Vec<StatusChange>>,
+    refusal: Mutex<Option<String>>,
+    /// How connecting this computer went.
+    connected: Mutex<Option<Result<String, String>>>,
+}
+
+#[derive(Clone, PartialEq, Default)]
+struct HeaderText {
+    summary: String,
+    problem: String,
+    moved: bool,
+    narrow: bool,
+    dark: bool,
+}
+
+pub struct MainWindow {
+    store: Arc<SessionStore>,
+    desk: Arc<AskDesk>,
+    prompts: Arc<PromptDesk>,
+    timeline: Timeline,
+    settings: AppSettings,
+    demo: bool,
+    busy: bool,
+    news: Arc<News>,
+    waker: Waker,
+    scene: SceneView,
+    surface: Surface,
+    cards: Cards,
+    size: Size,
+    machine: String,
+
+    header: HeaderText,
+    summary: String,
+    problem: String,
+    refusal: Option<(String, Instant)>,
+    timeline_hours: i64,
+    notifier: Option<Notifier>,
+    selected: Option<String>,
+    shown: Option<Shown>,
+    /// Who gets a new name, and what was written so far.
+    naming: Option<(String, field::Shared)>,
+    /// Sessions that work as agents of others.
+    helpers: Vec<Arc<Session>>,
+    /// The subagent whose card is open, and the file that is shown on it.
+    agent: Option<String>,
+    doc: Option<String>,
+    ghosts: bool,
+    more: bool,
+    /// What the person has written but not sent, by session.
+    drafts: HashMap<String, field::Shared>,
+    /// Sessions with a prompt on its way, and whether they have worked since.
+    sent: HashMap<String, bool>,
+    /// Where an input method was told to be.
+    caret: Option<Point>,
+    /// Finished tasks, and whether the card lists them all.
+    resting: Vec<Arc<Session>>,
+    lists_finished: bool,
+    listed: String,
+    connect_answers: bool,
+    connect_windows: bool,
+    connecting: bool,
+    connected: Option<Result<String, String>>,
+    /// The question that was answered too late.
+    late: Option<String>,
+
+    /// The mouse was pressed on the room, which gets all of its moves until it is let go.
+    holds_room: bool,
+    in_room: bool,
+    minimized: bool,
+    covered: bool,
+    dirty: bool,
+    drawn: Option<Instant>,
+
+    second_at: Instant,
+    refresh_at: Option<Instant>,
+    frame_at: Option<Instant>,
+    cover_at: Instant,
+    demo_at: Option<Instant>,
+    demo_step: usize,
+    hub: Option<HubServer>,
+    hub_at: Option<Instant>,
+    saver: Saver,
+    save_at: Instant,
+    wake_at: Instant,
+    closed: bool,
+}
+
+impl MainWindow {
+    pub fn new(window: &mut Window, demo: bool, busy: bool) -> Self {
+        let settings = AppSettings::load();
+        let store = Arc::new(SessionStore::new(Arc::new(SystemClock)));
+        let desk = Arc::new(AskDesk::new(store.clone(), Arc::new(SystemClock)));
+        let prompts = Arc::new(PromptDesk::new(Arc::new(SystemClock)));
+        let mut timeline = Timeline::new();
+        if demo {
+            demo_data::fill(&store, busy);
+            if !busy {
+                demo_data::ask(desk.clone());
+            }
+            demo_data::fill_timeline(&mut timeline, &store);
+            together::set_lively(true);
+            demo_data::step(&store, 0, busy);
+            demo_data::answer_prompts(prompts.clone(), store.clone());
+        }
+
+        let (news, waker) = (Arc::new(News::default()), window.waker());
+        let changed = || {
+            let (news, waker) = (news.clone(), waker.clone());
+            Box::new(move || {
+                news.changed.store(true, Ordering::Release);
+                waker.wake();
+            })
+        };
+        store.on_changed(changed());
+        desk.on_changed(changed());
+        prompts.on_changed(changed());
+        store.on_status_changed({
+            let (news, waker) = (news.clone(), waker.clone());
+            Box::new(move |change| {
+                lock(&news.statuses).push(change.clone());
+                waker.wake();
+            })
+        });
+
+        let mut scene = SceneView::new();
+        scene.has_evenings = settings.evenings;
+        scene.set_characters(FigureTheme::parse(&settings.theme).unwrap_or_default());
+        let start = Instant::now();
+        let mut this = MainWindow {
+            store, desk, prompts, timeline, settings, demo, busy, news, waker, scene, surface: Surface::new(), cards: Cards::new(), size: Size::new(1280.0, 800.0), machine: net::machine_name(),
+            header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())),
+            selected: None, shown: None, naming: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
+            late: None, holds_room: false, in_room: false, minimized: false, covered: false, dirty: true, drawn: None, second_at: start,
+            refresh_at: None, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
+            saver: Saver::new(), save_at: start + Duration::from_secs(3), wake_at: start + Duration::from_secs(60), closed: false,
+        };
+        this.use_ghost_minutes();
+        this.resize(window);
+        this.scene.update_light();
+        this.refresh();
+        this
+    }
+
+    fn resize(&mut self, window: &Window) {
+        let ((width, height), scale) = (window.size(), window.scale());
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.size = Size::new(width as f64 / scale, height as f64 / scale);
+        self.scene.resize(self.size, scale);
+        self.cards.resize(self.size, scale);
+        self.dirty = true;
+    }
+
+    fn use_ghost_minutes(&mut self) {
+        let stay = (self.settings.ghost_minutes > 0).then(|| self.settings.ghost_minutes * MINUTE);
+        self.store.set_ghosts_stay_for(stay);
+        self.scene.ghosts_stay_for = stay;
+    }
+
+    /// Shows why a computer is not accepted, for a minute after its last attempt.
+    fn show_refusal(&mut self, text: String) {
+        self.problem.clone_from(&text);
+        self.refusal = Some((text, Instant::now()));
+    }
+
+    fn start_hub(&mut self) {
+        let (news, waker) = (self.news.clone(), self.waker.clone());
+        let refused = Box::new(move |text: String| {
+            *lock(&news.refusal) = Some(text);
+            waker.wake();
+        });
+        match HubServer::start(self.store.clone(), self.desk.clone(), self.prompts.clone(), &self.settings, refused) {
+            Ok(hub) => {
+                // Waiting sessions send nothing until they are answered, so remember them between runs. Only the copy of
+                // the app that receives reports may touch that file.
+                load_sessions(&self.store, &mut self.timeline);
+                (self.hub, self.hub_at) = (Some(hub), None);
+                self.problem = self.settings.problem().to_owned();
+                connect::wake_reporter();
+            }
+            Err(_) => {
+                self.problem = format!("Port {} cannot be used, so no sessions can be received. Is Claude Classroom already open? Trying again.", self.settings.port);
+                self.hub_at = Some(Instant::now() + Duration::from_secs(5));
+            }
+        }
+        self.update_header();
+    }
+
+    fn refresh(&mut self) {
+        let look = self.store.look();
+        self.resting = look.sofa;
+        self.helpers = look.helpers;
+        if self.refusal.as_ref().is_some_and(|(text, at)| *text == self.problem && at.elapsed() > Duration::from_secs(60)) {
+            self.problem.clear();
+            self.refusal = None;
+        }
+        let now = now();
+        self.timeline.note(look.tables.iter().chain(self.resting.iter().filter(|s| s.ended_at.is_none())), now);
+        if self.cards.is_open(Layer::Timeline) {
+            self.fill_timeline();
+        }
+        self.dirty |= self.scene.update_light();
+        self.scene.table_order = self.store.table_order();
+        self.scene.set_sessions(&look.tables, &self.resting, &look.kept);
+        // Also for whoever gets up soon.
+        self.ghosts = look.tables.iter().any(|s| s.status_at(now) == SessionStatus::Gone || s.failure().is_some());
+        let offers = look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Failed).map(|s| (s.key().to_owned(), self.offer(s))).collect();
+        self.scene.set_offers(offers);
+        // Its card must not open again by itself if it returns.
+        if self.selected.as_ref().is_some_and(|key| look.tables.iter().chain(&self.resting).chain(&self.helpers).all(|s| s.key() != key)) {
+            self.selected = None;
+            self.scene.selected_key = None;
+        }
+        self.settle_prompts(&look.tables, now);
+        let empty = look.tables.is_empty() && self.resting.is_empty();
+        if empty != self.cards.is_open(Layer::Empty) {
+            if empty {
+                self.show_empty_room();
+            } else {
+                self.cards.set(Layer::Empty, None, false);
+            }
+        }
+        let count = |status| look.tables.iter().filter(|s| s.status_at(now) == status).count();
+        let today = local(now).day_number;
+        let finished = count(SessionStatus::Finished) + self.resting.iter().filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
+        let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
+        let parts = self.demo.then(|| "Demo data".to_owned()).into_iter().chain(counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")));
+        self.summary = parts.collect::<Vec<_>>().join("  ·  ");
+        self.update_header();
+        if self.lists_finished {
+            self.show_finished();
+        } else {
+            let session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();
+            self.show_details(session);
+        }
+    }
+
+    fn notify(&self, change: &StatusChange) {
+        let (s, Some(notifier)) = (&change.session, &self.notifier) else { return };
+        let or_account = |text: &str| if text.is_empty() { s.account_name.clone() } else { text.to_owned() };
+        if let Some(error) = s.failure() {
+            if self.settings.notify_needs_you {
+                notifier.show(&format!("{} stopped", s.name()), error);
+            }
+        } else if s.status == SessionStatus::NeedsYou && self.settings.notify_needs_you {
+            notifier.show(&format!("{} needs you", s.name()), &or_account(&s.activity));
+        } else if s.status == SessionStatus::Finished && change.before.is_some() && self.settings.notify_finished {
+            notifier.show(&format!("{} is finished", s.name()), &or_account(&s.task));
+        }
+    }
+
+    fn select(&mut self, key: Option<String>, agent: Option<String>) {
+        // An agent that is a session of its own has a card of its own.
+        let (key, agent) = match agent {
+            Some(id) if self.helpers.iter().any(|s| s.key() == id) => (Some(id), None),
+            agent => (key, agent),
+        };
+        (self.agent, self.doc, self.more, self.naming) = (agent, None, false, None);
+        // Whoever comes back to it may write again.
+        if let Some(key) = key.as_ref().filter(|k| self.prompts.progress(k) == Some(Progress::Started)) {
+            self.prompts.forget(key);
+        }
+        self.lists_finished = false;
+        self.scene.selected_key.clone_from(&key);
+        self.selected = key;
+        self.refresh();
+    }
+
+    /// The header stands in the room, so its colours follow the light there.
+    fn update_header(&mut self) {
+        // A narrow window needs the space for the summary.
+        let new = HeaderText {
+            summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(), narrow: self.size.w < 860.0, dark: night::is_dark(),
+        };
+        if new == self.header && self.cards.is_open(Layer::Header) {
+            return;
+        }
+        let on_floor = |day, at_night| if new.dark { Color::hex(at_night) } else { day };
+        let mut buttons = Vec::new();
+        if new.moved {
+            buttons.push(button("Whole room", Act::WholeRoom).tip("Or double-click on the floor"));
+        }
+        buttons.push(button("Timeline", Act::ShowTimeline));
+        buttons.push(button("Settings", Act::ShowSettings));
+        buttons.push(button("Connect", Act::ShowConnect));
+        let texts = vec![
+            text("Claude Classroom", 24.0, on_floor(INK, "#FFFFFF"), Weight::Bold),
+            text(&new.summary, 14.0, on_floor(MUTED, "#F6DCE8"), Weight::Regular),
+            text(&new.problem, 13.0, on_floor(PROBLEM, "#FFB9AE"), Weight::SemiBold),
+        ];
+        let dark_changed = new.dark != self.header.dark;
+        self.header = new;
+        let header = dock(row(if self.header.narrow { 8.0 } else { 14.0 }, buttons).upright(Side::Left), column(2.0, texts).upright(Side::Left));
+        self.cards.set(Layer::Header, Some(header), false);
+        if dark_changed && self.cards.is_open(Layer::Empty) {
+            self.show_empty_room();
+        }
+    }
+
+    fn act(&mut self, window: &mut Window, act: Act, layer: Layer, id: u32) {
+        match act {
+            Act::WholeRoom => {
+                self.scene.show_all();
+                self.update_header();
+            }
+            Act::ShowTimeline => self.show_timeline(),
+            Act::ShowSettings => self.show_settings(),
+            Act::ShowConnect => self.show_connect(),
+            Act::CloseCard => self.cards.set(layer, None, false),
+            Act::Select(key) => self.select(key, None),
+            Act::Answer(id, allow) => self.answer(&id, allow),
+            Act::OpenInT3(key) => self.open_in_t3(&key),
+            Act::More => {
+                self.more = !self.more;
+                self.refresh();
+            }
+            Act::SendPrompt(key) => self.send_prompt(&key),
+            Act::SaveName => self.save_name(),
+            Act::OwnName => {
+                if let Some((_, editor)) = &self.naming {
+                    let mut editor = editor.borrow_mut();
+                    editor.key(Key::A, true, false);
+                    editor.erase();
+                }
+                self.save_name();
+            }
+            Act::Resume => {
+                if let Some(session) = self.shown.as_ref().map(|s| s.session.clone()) {
+                    self.resume(&session);
+                }
+            }
+            Act::OpenDoc(path) => {
+                self.doc = Some(path);
+                self.refresh();
+            }
+            Act::CloseDoc => {
+                self.doc = None;
+                self.refresh();
+            }
+            Act::Remove(key) => {
+                self.store.remove(&key);
+                self.select(None, None);
+            }
+            Act::ToSofa(key) => {
+                self.store.dismiss(&key);
+                self.select(None, None);
+            }
+            Act::ClearSofa => {
+                for s in std::mem::take(&mut self.resting) {
+                    self.store.remove(s.key());
+                }
+                self.select(None, None);
+            }
+            Act::Hours(hours) => {
+                self.timeline_hours = hours;
+                self.show_timeline();
+            }
+            Act::Theme(theme) => {
+                self.scene.set_characters(theme);
+                self.settings.theme = theme.name().to_owned();
+                self.settings.save();
+                self.refresh();
+                self.show_settings();
+            }
+            Act::GhostMinutes(i) => {
+                if let Some((minutes, _)) = self.stays().get(i) {
+                    self.settings.ghost_minutes = *minutes;
+                    self.settings.save();
+                    self.use_ghost_minutes();
+                    self.refresh();
+                    self.show_settings();
+                }
+            }
+            Act::Evenings => {
+                self.settings.evenings = !self.settings.evenings;
+                self.scene.has_evenings = self.settings.evenings;
+                self.scene.update_light();
+                self.update_header();
+                self.saved_setting();
+            }
+            Act::ClickOpensT3 => {
+                self.settings.open_in_t3 = !self.settings.open_in_t3;
+                self.saved_setting();
+            }
+            Act::NotifyNeedsYou => {
+                self.settings.notify_needs_you = !self.settings.notify_needs_you;
+                self.saved_setting();
+            }
+            Act::NotifyFinished => {
+                self.settings.notify_finished = !self.settings.notify_finished;
+                self.saved_setting();
+            }
+            Act::Answers => {
+                self.connect_answers = !self.connect_answers;
+                self.show_connect();
+            }
+            Act::ForWindows(windows) => {
+                self.connect_windows = windows;
+                self.show_connect();
+            }
+            Act::ConnectHere => self.connect_here(),
+            Act::Copy(text) => {
+                if window.set_clipboard(&text) {
+                    self.cards.set_label(layer, id, "Copied");
+                }
+            }
+            Act::OpenFolder(folder) => open_folder(&folder),
+        }
+    }
+
+    fn saved_setting(&mut self) {
+        self.settings.save();
+        self.show_settings();
+    }
+
+    fn done(&mut self, window: &mut Window, done: Option<Done>) {
+        match done {
+            Some(Done::Act(act, layer, id)) => self.act(window, act, layer, id),
+            Some(Done::Row(key)) => {
+                self.cards.set(Layer::Timeline, None, false);
+                self.select(Some(key), None);
+            }
+            Some(Done::Pointed(text)) => self.say_in_timeline(text),
+            Some(Done::Copy(text)) => {
+                window.set_clipboard(&text);
+            }
+            Some(Done::Cut(text)) => {
+                if window.set_clipboard(&text) {
+                    self.cards.erase();
+                }
+            }
+            Some(Done::Paste) => {
+                if let Some(text) = window.paste() {
+                    self.cards.write(&text);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn scene_event(&mut self, event: SceneEvent) {
+        match event {
+            SceneEvent::RemoveClicked(session) => {
+                if session.waits_to_be_seen() {
+                    self.store.dismiss(session.key());
+                } else {
+                    self.store.remove(session.key());
+                }
+                if self.selected.as_deref() == Some(session.key()) {
+                    self.select(None, None);
+                } else {
+                    self.refresh();
+                }
+            }
+            SceneEvent::SofaClicked => {
+                (self.selected, self.scene.selected_key, self.shown) = (None, None, None);
+                self.lists_finished = true;
+                self.listed.clear();
+                self.refresh();
+            }
+            SceneEvent::OfferClicked(session) => self.resume(&session),
+            SceneEvent::RenameClicked(session, agent) => {
+                // An agent inside of a session is gone in a moment, so the name is for the session.
+                let agent = agent.filter(|id| self.helpers.iter().any(|s| s.key() == id));
+                self.select(Some(session.key().to_owned()), agent);
+                self.start_naming();
+            }
+            SceneEvent::SessionClicked(session, agent) => {
+                // Whoever is done or was stopped waits here for a new prompt.
+                let is_done = |s: &Session| {
+                    self.resting.iter().any(|r| r.key() == s.key()) || matches!(s.status_at(now()), SessionStatus::Finished | SessionStatus::Failed)
+                };
+                if let Some(link) = session.as_ref().filter(|s| self.settings.open_in_t3 && !is_done(s)).and_then(|s| s.t3_link()) {
+                    links::open_link(&link);
+                }
+                self.select(session.map(|s| s.key().to_owned()), agent);
+            }
+        }
+    }
+
+    fn leave_room(&mut self) {
+        if std::mem::take(&mut self.in_room) {
+            self.scene.pointer_left();
+        }
+    }
+
+    fn update_cursor(&mut self, window: &mut Window) {
+        let cursor = match self.cards.cursor() {
+            Some(cursor) if !self.holds_room => cursor,
+            _ if self.in_room || self.holds_room => match self.scene.cursor() {
+                SceneCursor::Default => Cursor::Default,
+                SceneCursor::Hand => Cursor::Hand,
+                SceneCursor::Move => Cursor::SizeAll,
+                SceneCursor::Turn => Cursor::SizeWestEast,
+            },
+            _ => Cursor::Default,
+        };
+        window.set_cursor(cursor);
+    }
+
+    fn draw(&mut self, window: &mut Window) {
+        let ((width, height), scale) = (window.size(), window.scale());
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.dirty = false;
+        let (scene, surface, cards, size) = (&mut self.scene, &mut self.surface, &mut self.cards, self.size);
+        let c = surface.begin(width, height, scale);
+        scene.draw(c);
+        // Keeps the header readable when the room is moved behind it. In the usual view, nothing is there.
+        let floor = night::floor();
+        let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
+        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, 104.0));
+        cards.draw(c);
+        window.paint(|pixels, kept| {
+            let areas = surface.finish(pixels, kept);
+            areas.into_iter().map(|a| Area { x: a.x as i32, y: a.y as i32, width: a.w as i32, height: a.h as i32 }).collect()
+        });
+    }
+
+    /// Draws if something has changed or moves, and says when to look again.
+    fn draw_when_due(&mut self, window: &mut Window) -> Option<Instant> {
+        let now = Instant::now();
+        self.dirty |= self.cards.dirty || self.scene.needs_draw() || self.frame_at.is_some_and(|at| at <= now) || self.cards.is_due();
+        if let (true, Some(drawn)) = (self.dirty, self.drawn) {
+            if now < drawn + SHORTEST_FRAME {
+                return Some(drawn + SHORTEST_FRAME);
+            }
+            // Behind other windows there is nobody to see it. Looks at most twice per second.
+            if self.cover_at <= now {
+                self.covered = window.is_covered();
+                self.cover_at = now + Duration::from_millis(450);
+            }
+            if self.covered {
+                return Some(self.cover_at);
+            }
+        }
+        if self.dirty {
+            self.draw(window);
+            self.follow_caret(window);
+            self.drawn = Some(now);
+            self.frame_at = self.scene.next_frame().map(|wait| now + wait.max(SHORTEST_FRAME));
+        }
+        [self.frame_at, self.cards.next()].into_iter().flatten().min()
+    }
+
+    /// Tells input methods where the person writes.
+    fn follow_caret(&mut self, window: &mut Window) {
+        let caret = self.cards.caret();
+        if let Some(at) = caret.filter(|_| caret != self.caret) {
+            window.set_caret(at);
+        }
+        self.caret = caret;
+    }
+
+    fn save(&mut self, now: bool) {
+        if self.hub.is_some() {
+            self.saver.save(&self.store, &self.timeline, now);
+        }
+    }
+}
+
+impl App for MainWindow {
+    fn event(&mut self, window: &mut Window, event: Event) {
+        if self.closed {
+            return;
+        }
+        match event {
+            Event::Resized => {
+                self.resize(window);
+                self.update_header();
+            }
+            Event::Minimized(minimized) => {
+                if minimized && !self.minimized {
+                    self.scene.forget_pictures();
+                    self.surface = Surface::new();
+                    window.forget_picture();
+                }
+                self.minimized = minimized;
+                self.dirty = true;
+            }
+            Event::Moved { x, y } => {
+                let p = Point::new(x, y);
+                if self.holds_room {
+                    self.scene.pointer_moved(p);
+                    self.update_header();
+                } else {
+                    let (covered, done) = self.cards.moved(p);
+                    if covered {
+                        self.leave_room();
+                    } else {
+                        self.in_room = true;
+                        self.scene.pointer_moved(p);
+                    }
+                    self.done(window, done);
+                }
+                self.update_cursor(window);
+            }
+            Event::Pressed { x, y, button, ctrl, shift } => {
+                let p = Point::new(x, y);
+                let (covered, done) = if self.holds_room { (false, None) } else { self.cards.press(p, button, shift) };
+                if !covered {
+                    self.holds_room = true;
+                    self.in_room = true;
+                    self.scene.pointer_pressed(p, button == MouseButton::Right, ctrl);
+                }
+                self.done(window, done);
+            }
+            Event::Released { x, y, button } => {
+                let p = Point::new(x, y);
+                if self.holds_room {
+                    self.holds_room = false;
+                    if let Some(event) = self.scene.pointer_released(p, button == MouseButton::Right) {
+                        self.scene_event(event);
+                    }
+                    self.update_header();
+                } else {
+                    let was_pressing = self.cards.pressing;
+                    let done = self.cards.release(p, button);
+                    self.done(window, done);
+                    // What was held back while the button was down.
+                    if was_pressing {
+                        self.refresh();
+                    }
+                }
+                self.cards.moved(p);
+                self.update_cursor(window);
+            }
+            Event::Left => {
+                if !self.holds_room {
+                    self.leave_room();
+                }
+                let done = self.cards.left();
+                self.done(window, done);
+            }
+            Event::CaptureLost => {
+                self.cards.capture_lost();
+                if std::mem::take(&mut self.holds_room) {
+                    self.scene.capture_lost();
+                }
+            }
+            Event::Wheel { x, y, by } => {
+                let p = Point::new(x, y);
+                if !self.cards.wheel(p, by) {
+                    self.scene.wheel(p, by);
+                    self.update_header();
+                }
+            }
+            Event::Key { key, ctrl, shift } => {
+                let (used, done) = self.cards.key(key, ctrl, shift);
+                self.done(window, done);
+                if !used && key == Key::Escape {
+                    let middle = [Layer::Connect, Layer::Settings, Layer::Timeline];
+                    if middle.iter().any(|l| self.cards.is_open(*l)) {
+                        for layer in middle {
+                            self.cards.set(layer, None, false);
+                        }
+                    } else {
+                        self.select(None, None);
+                    }
+                }
+            }
+            Event::Typed(c) => self.cards.write(c.encode_utf8(&mut [0; 4])),
+            Event::Activated => self.cards.activated(),
+            Event::Deactivated => self.cards.deactivated(),
+            Event::Woken => {}
+            Event::Resumed => self.second_at = Instant::now(),
+            Event::Closing => {
+                self.save(true);
+                self.notifier = None;
+                self.hub = None;
+                self.closed = true;
+            }
+        }
+    }
+
+    fn tick(&mut self, window: &mut Window) -> Option<Instant> {
+        if self.closed {
+            return None;
+        }
+        let start = Instant::now();
+        // Reports come in bursts on other threads: update the window once for each burst.
+        if self.news.changed.swap(false, Ordering::AcqRel) && self.refresh_at.is_none() {
+            self.refresh_at = Some(start + Duration::from_millis(80));
+        }
+        for change in std::mem::take(&mut *lock(&self.news.statuses)) {
+            self.notify(&change);
+        }
+        let refusal = lock(&self.news.refusal).take();
+        if let Some(text) = refusal {
+            self.show_refusal(text);
+            self.update_header();
+        }
+        let connected = lock(&self.news.connected).take();
+        if connected.is_some() {
+            (self.connecting, self.connected) = (false, connected);
+            self.show_connecting();
+        }
+        if self.hub_at.is_some_and(|at| at <= start) {
+            self.start_hub();
+        }
+        if self.demo_at.is_some_and(|at| at <= start) {
+            self.demo_step += 1;
+            demo_data::step(&self.store, self.demo_step, self.busy);
+            self.demo_at = Some(start + Duration::from_secs(3));
+        }
+        if self.refresh_at.is_some_and(|at| at <= start) || self.second_at <= start {
+            self.refresh();
+            self.refresh_at = None;
+            // Durations and "no signal" change without any report arriving. Ghosts count down by the second.
+            self.second_at = start + Duration::from_secs(if self.ghosts { 1 } else { 10 });
+        }
+        if self.save_at <= start {
+            self.save(false);
+            self.save_at = start + Duration::from_secs(3);
+        }
+        if self.wake_at <= start {
+            self.wake_at = start + Duration::from_secs(60);
+            if self.hub.is_some() && self.store.knows_t3() {
+                connect::wake_reporter();
+            }
+        }
+
+        let mut next = [self.refresh_at, self.hub_at, self.demo_at, self.hub.is_some().then_some(self.save_at), Some(self.second_at)].into_iter().flatten().min();
+        if !self.minimized {
+            let at = self.draw_when_due(window);
+            next = [next, at].into_iter().flatten().min();
+        }
+        next
+    }
+}
+
+// Small building blocks
+
+fn card(content: Node, width: f64) -> Node {
+    let frame = Kind::Frame { child: Some(Box::new(content)), fill: Color::WHITE, border: None, radius: 18.0, padding: Edges::both(22.0, 22.0), shadow: true };
+    Node::new(frame).with_width(width)
+}
+
+fn title_row(title: &str, close: Act) -> Node {
+    dock(button("Close", close), text(title, 20.0, INK, Weight::Bold))
+}

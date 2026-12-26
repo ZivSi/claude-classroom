@@ -1,0 +1,631 @@
+//! claude-reporter: tells Claude Classroom what the Claude Code sessions on this computer are doing.
+//! Commands: install, test, uninstall (run by a person), hook and ask (run by Claude Code) and watch (started by hook).
+
+mod action_name;
+mod asks;
+mod files;
+mod fingerprint;
+mod hook_installer;
+mod hook_translator;
+mod hub_link;
+mod json;
+mod local_files;
+#[cfg(any(target_env = "musl", test))]
+#[cfg_attr(not(target_env = "musl"), allow(dead_code))]
+mod local_name;
+mod process;
+mod reporter_config;
+mod restart;
+#[cfg(test)]
+mod scenarios;
+mod sqlite;
+mod t3_threads;
+#[cfg(test)]
+mod testing;
+mod watcher;
+
+use classroom_core::envelope::{self, MAX_BYTES, REPORT_PATH};
+use classroom_core::{time, Ask, AskDesk, SessionReport, SessionStatus};
+use files::{copy_to_stable_place, full_path, paths_equal};
+use hub_link::{HubLink, Problem};
+use json::Json;
+use local_files::variable;
+use reporter_config::ReporterConfig;
+use restart::{Known, Restarts};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use t3_threads::{Followed, Threads};
+use watcher::{Reply, Watcher};
+
+const HELP: &str = "\
+claude-reporter: tells Claude Classroom what the Claude Code sessions on this computer are doing.
+
+  install --hub <name> --key <pairing key>   Connect this computer (copy this from the app)
+      --label <name>       Name to show for this account instead of its email address
+      --no-text            Do not send prompts, commands or file names
+      --text               Send them again after --no-text
+      --allow-answers      Let the app allow or deny what Claude asks on this computer
+      --no-answers         Stop that again
+      --allow-prompts      Let the app start finished sessions of this computer again
+      --no-prompts         Stop that again
+      --config-dir <dir>   Claude Code config folder, if you use CLAUDE_CONFIG_DIR
+  update                   Give the hooks this version, if this computer is connected (the Windows setup does this)
+  test                     Check the connection
+  uninstall                Remove the hooks";
+
+/// What is worth telling a person, or the log.
+type Res<T> = Result<T, String>;
+/// A command that Claude Code or a hook starts.
+type Background = fn(&Program, &[String]) -> Res<()>;
+
+fn main() {
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    let command = args.first().map_or("help", String::as_str);
+    let program = Program { state_dir: local_files::home().join(".claude-classroom") };
+    let options = args.get(1..).unwrap_or_default();
+    let background: Option<Background> = match command {
+        "hook" => Some(Program::hook),
+        "ask" => Some(Program::ask),
+        "watch" => Some(Program::watch),
+        _ => None,
+    };
+    let Some(run) = background else { std::process::exit(program.run(command, options)) };
+    // These must never disturb Claude Code: they print nothing (for some events, output would be added to the
+    // conversation), always exit with 0, and write problems to a log file instead. Also when something is wrong in here.
+    let state_dir = program.state_dir.clone();
+    std::panic::set_hook(Box::new(move |panic| {
+        log(&state_dir, &panic.to_string().replace('\n', " "));
+        std::process::exit(0);
+    }));
+    if let Err(problem) = run(&program, options) {
+        let prefix = if command == "hook" { String::new() } else { format!("{command}: ") };
+        log(&program.state_dir, &(prefix + &problem));
+    }
+    // Lookups of names can still be running, and nobody needs them any more.
+    std::process::exit(0);
+}
+
+#[derive(Default)]
+struct Options {
+    hub: Option<String>,
+    key: Option<String>,
+    label: Option<String>,
+    config_dir: Option<String>,
+    text: bool,
+    no_text: bool,
+    allow_answers: bool,
+    no_answers: bool,
+    allow_prompts: bool,
+    no_prompts: bool,
+}
+
+impl Options {
+    fn read(args: &[String]) -> Res<Options> {
+        let mut options = Options::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            let place = match arg.as_str() {
+                "--text" | "--no-text" | "--allow-answers" | "--no-answers" | "--allow-prompts" | "--no-prompts" => {
+                    let flag = match arg.as_str() {
+                        "--text" => &mut options.text,
+                        "--no-text" => &mut options.no_text,
+                        "--allow-answers" => &mut options.allow_answers,
+                        "--no-answers" => &mut options.no_answers,
+                        "--allow-prompts" => &mut options.allow_prompts,
+                        _ => &mut options.no_prompts,
+                    };
+                    *flag = true;
+                    continue;
+                }
+                "--hub" => &mut options.hub,
+                "--key" => &mut options.key,
+                "--label" => &mut options.label,
+                "--config-dir" => &mut options.config_dir,
+                _ => return Err(format!("Unknown option {arg}.")),
+            };
+            *place = Some(args.next().filter(|v| !v.starts_with("--")).ok_or_else(|| format!("{arg} needs a value."))?.clone());
+        }
+        Ok(options)
+    }
+
+    fn config_dir(&self) -> Res<String> {
+        let dir = match &self.config_dir {
+            Some(given) if given == "~" || given.starts_with("~/") || given.starts_with("~\\") => format!("{}{}", local_files::home().display(), &given[1..]),
+            Some(given) => given.clone(),
+            None => variable("CLAUDE_CONFIG_DIR").unwrap_or_else(local_files::default_config_dir),
+        };
+        full_path(&dir).map_err(|e| e.to_string())
+    }
+}
+
+/// Where a session's settings are.
+struct Running {
+    /// What the session uses.
+    config_dir: String,
+    /// Where the reporter was installed for it.
+    installed_in: String,
+    config: ReporterConfig,
+}
+
+impl Running {
+    /// Several config folders can share one settings.json, so what the session itself uses comes first.
+    fn find(options: &Options) -> Res<Running> {
+        let installed = options.config_dir()?;
+        let actual = match variable("CLAUDE_CONFIG_DIR") {
+            Some(dir) => full_path(&dir).map_err(|e| e.to_string())?,
+            None => installed.clone(),
+        };
+        let installed_in = if ReporterConfig::path_in(&actual).exists() { actual.clone() } else { installed };
+        let config = ReporterConfig::load(&installed_in).map_err(|e| e.to_string())?;
+        Ok(Running { config_dir: actual, installed_in, config })
+    }
+}
+
+/// Why a report did not arrive.
+enum Undelivered {
+    /// Nobody answered in time.
+    NoAnswer,
+    NoConnection(String),
+    /// The app answered, or the settings are wrong.
+    Refused(String),
+}
+
+impl std::fmt::Display for Undelivered {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Undelivered::NoAnswer => f.write_str("No connection: no answer in time."),
+            Undelivered::NoConnection(why) => write!(f, "No connection: {why}"),
+            Undelivered::Refused(why) => f.write_str(why),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Program {
+    state_dir: PathBuf,
+}
+
+impl Program {
+    /// The commands for people. Returns the exit code.
+    fn run(&self, command: &str, args: &[String]) -> i32 {
+        let result = Options::read(args).and_then(|options| {
+            let dir = options.config_dir()?;
+            match command {
+                "install" => self.install(&options, &dir),
+                "update" => self.update().map(|()| 0),
+                "test" if !ReporterConfig::path_in(&dir).exists() => {
+                    eprint_line("The reporter is not installed here yet. Run the install command from the app first.");
+                    Ok(1)
+                }
+                "test" => ReporterConfig::load(&dir).map_err(|e| e.to_string()).map(|config| self.test(&config)),
+                "uninstall" => {
+                    let extra = if options.config_dir.is_none() { self.t3_folders(&dir) } else { Vec::new() };
+                    let removed = self.uninstall(&dir)?;
+                    for dir in extra {
+                        if self.uninstall(&dir)? {
+                            print_line(&format!("Removed from {dir}."));
+                        }
+                    }
+                    print_line(&if removed { format!("Removed from {dir}.") } else { format!("Nothing was installed in {dir}.") });
+                    Ok(0)
+                }
+                _ => {
+                    print_line(HELP);
+                    Ok(if matches!(command, "help" | "--help" | "-h") { 0 } else { 2 })
+                }
+            }
+        });
+        result.unwrap_or_else(|problem| {
+            eprint_line(&format!("Error: {problem}"));
+            1
+        })
+    }
+
+    /// The hooks run a copy of this program. Does nothing if this computer was never connected.
+    fn update(&self) -> Res<()> {
+        let copy = process::program_in(&self.state_dir);
+        let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+        if !copy.is_file() || read(&copy)? == read(&process::program().map_err(|e| e.to_string())?)? {
+            return Ok(());
+        }
+        copy_to_stable_place(&self.state_dir).map_err(|e| e.to_string())?;
+        Watcher::new(&self.state_dir).replace().map_err(|e| e.to_string())
+    }
+
+    fn uninstall(&self, dir: &str) -> Res<bool> {
+        let removed = hook_installer::uninstall(dir).map_err(|e| e.to_string())?;
+        match std::fs::remove_file(ReporterConfig::path_in(dir)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(removed),
+        }
+    }
+
+    fn install(&self, options: &Options, dir: &str) -> Res<i32> {
+        let (Some(hub), Some(key)) = (&options.hub, &options.key) else {
+            return Err("install needs --hub and --key. Copy the whole command from \"Connect a computer\" in the app.".into());
+        };
+        envelope::parse_key(key)?;
+        if options.text && options.no_text {
+            return Err("Use --text or --no-text, not both.".into());
+        }
+        if !Path::new(dir).is_dir() && !paths_equal(dir, &local_files::default_config_dir()) {
+            return Err(format!("There is no folder {dir}. Check --config-dir."));
+        }
+        if options.allow_answers && options.no_answers {
+            return Err("Use --allow-answers or --no-answers, not both.".into());
+        }
+        if options.allow_prompts && options.no_prompts {
+            return Err("Use --allow-prompts or --no-prompts, not both.".into());
+        }
+        let hub = ReporterConfig::normalize_hub(hub)?;
+        ReporterConfig::place_of(&hub)?;
+        let extra = if options.config_dir.is_none() && variable("CLAUDE_CONFIG_DIR").is_none() { self.t3_folders(dir) } else { Vec::new() };
+        let config = self.install_in(options, dir, &hub, key)?;
+        print_line(&format!("Installed for {dir}."));
+        for dir in extra {
+            // One damaged folder must not stop the others.
+            match self.install_in(options, &dir, &hub, key) {
+                Ok(_) => print_line(&format!("Installed for {dir}, which T3 Code uses.")),
+                Err(problem) => eprint_line(&format!("{dir} was left out: {problem}")),
+            }
+        }
+        if let Err(problem) = Watcher::new(&self.state_dir).replace() {
+            log(&self.state_dir, &format!("install: {problem}")); // The next hook tries it again.
+        }
+        if !config.include_text {
+            print_line("Prompts, commands and file names stay on this computer. Use --text to send them.");
+        }
+        if config.allow_answers {
+            print_line("Permission questions of this computer can be answered in the app. Use --no-answers to stop that.");
+        }
+        if config.allow_prompts {
+            print_line("Finished sessions of this computer can be started again from the app. Use --no-prompts to stop that.");
+        }
+        print_line("Restart Claude Code sessions that are already open if they do not show up after their next prompt.");
+        Ok(self.test(&config))
+    }
+
+    /// Other config folders in which T3 Code runs Claude.
+    fn t3_folders(&self, dir: &str) -> Vec<String> {
+        restart::t3_claude_folders(&local_files::t3_home()).into_iter().filter(|f| Path::new(f).is_dir() && !paths_equal(f, dir)).collect()
+    }
+
+    fn install_in(&self, options: &Options, dir: &str, hub: &str, key: &str) -> Res<ReporterConfig> {
+        // Installing again, for example for a new address, must not undo earlier choices.
+        let before = ReporterConfig::load(dir).ok();
+        let config = ReporterConfig {
+            hub: hub.into(),
+            key: key.trim().into(),
+            label: match &options.label {
+                Some(label) => Some(label.trim().to_owned()).filter(|l| !l.is_empty()),
+                None => before.as_ref().and_then(|b| b.label.clone()),
+            },
+            include_text: options.text || (!options.no_text && before.as_ref().is_none_or(|b| b.include_text)),
+            allow_answers: options.allow_answers || (!options.no_answers && before.as_ref().is_some_and(|b| b.allow_answers)),
+            allow_prompts: options.allow_prompts || (!options.no_prompts && before.as_ref().is_some_and(|b| b.allow_prompts)),
+        };
+        if config.allow_answers && !config.include_text {
+            return Err("--allow-answers needs --text: the app has to show the whole command before anybody can allow it. Use --no-answers to keep text on this computer.".into());
+        }
+        config.save(dir).map_err(|e| e.to_string())?;
+        let executable = copy_to_stable_place(&self.state_dir).map_err(|e| e.to_string())?;
+        hook_installer::install(dir, &executable.to_string_lossy(), config.allow_answers).map_err(|e| e.to_string())?;
+        Ok(config)
+    }
+
+    fn test(&self, config: &ReporterConfig) -> i32 {
+        let report = SessionReport { sent_at: time::now(), machine: process::machine_name(), ..SessionReport::default() };
+        let Err(problem) = self.send(config, &report, Duration::from_secs(5)) else {
+            print_line(&format!("Connected to {}.", config.hub));
+            return 0;
+        };
+        eprint_line(&format!("Could not reach the app at {}: {problem}", config.hub));
+        if ReporterConfig::place_of(&config.hub).is_ok_and(|(host, _)| host.parse::<std::net::IpAddr>().is_err()) {
+            eprint_line("If this computer cannot find the other one by its name, install again with its address instead, for example --hub 192.168.1.5:47800.");
+        }
+        eprint_line("Check that Claude Classroom is running and that Windows Firewall allows it on private networks, then run: claude-reporter test");
+        1
+    }
+
+    fn hook(&self, args: &[String]) -> Res<()> {
+        // The start time, not the current time: several hooks can run at once and finish in any order.
+        let sent_at = process::own_start().unwrap_or_else(time::now);
+        // Closing the terminal also signals this process, but the goodbye still has to get out.
+        process::ignore_goodbyes(true);
+        let options = Options::read(args)?;
+        let Running { config_dir, installed_in, config } = Running::find(&options)?;
+        let input = read_input()?;
+        let hook = parse_input(&input)?;
+        let Some(mut report) = hook_translator::translate(&hook, sent_at, &process::machine_name(), config.include_text) else { return Ok(()) };
+        let event = hook.text("hook_event_name").unwrap_or_default();
+        let is_turn = matches!(&*event, "SessionStart" | "UserPromptSubmit" | "Stop");
+        if let Some((environment, thread)) = local_files::t3_place() {
+            if matches!(&*event, "SessionStart" | "UserPromptSubmit") {
+                if let Some(known) = t3_threads::look_up(&local_files::t3_home(), &thread) {
+                    (report.t3_parent, report.t3_title) = (known.parent, config.include_text.then_some(known.title));
+                }
+            }
+            // T3 Code closes the session of a thread that gets settled, and with it often the watcher that would tell.
+            if report.ended && t3_threads::look_up(&local_files::t3_home(), &thread).is_some_and(|known| known.is_away) {
+                report.hidden = Some(true);
+            }
+            report.t3_environment = Some(environment);
+            report.t3_thread = Some(thread);
+        }
+        if !report.ended {
+            add_facts(&mut report, &hook, is_turn, &config_dir, &config);
+        }
+        // Claude Code waits for these two.
+        let blocking = report.ended || event == "Interrupt";
+        let delivered = self.deliver(&config, &report, blocking);
+        let watcher = Watcher::new(&self.state_dir);
+        if config.allow_prompts && is_turn {
+            restart::remember(watcher.folder(), &Known::of_hook(&report.session_id, &installed_in, report.folder.as_deref().unwrap_or_default())).map_err(|e| e.to_string())?;
+        }
+        if let (Some(thread), true) = (&report.t3_thread, is_turn || report.hidden == Some(true)) {
+            let known = Followed { session_id: report.session_id.clone(), installed_in: installed_in.clone(), t3_home: local_files::t3_home(), thread: thread.clone(), is_away: report.hidden == Some(true) };
+            t3_threads::follow(watcher.folder(), known).map_err(|e| e.to_string())?;
+        }
+        if watcher.note(&report, &installed_in, delivered, blocking).map_err(|e| e.to_string())? {
+            watcher.ensure_running().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Sends a hook's report. Returns false if the app did not take it.
+    fn deliver(&self, config: &ReporterConfig, report: &SessionReport, blocking: bool) -> bool {
+        // The app's computer is off: do not pile up processes that all wait for it.
+        // One mark for each app, because config folders can belong to different ones.
+        let offline = self.state_dir.join(format!("offline-{}", fingerprint::of(&config.hub, 4)));
+        let is_off = || std::fs::metadata(&offline).and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().map_or(true, |e| e < Duration::from_secs(10)));
+        if (blocking || report.status == Some(SessionStatus::Working)) && is_off() {
+            return false;
+        }
+        let Err(problem) = self.send(config, report, Duration::from_millis(if blocking { 1200 } else { 4000 })) else { return true };
+        if matches!(problem, Undelivered::NoAnswer) {
+            let _ = std::fs::write(&offline, "");
+        }
+        log(&self.state_dir, &problem.to_string());
+        false
+    }
+
+    /// Waits until somebody allows or denies a tool in the app, and prints that for Claude Code. The question is on the terminal
+    /// at the same time. Whatever goes wrong here, nothing is printed, and the terminal decides.
+    fn ask(&self, args: &[String]) -> Res<()> {
+        let options = Options::read(args)?;
+        // Scripts have nobody at the terminal either, and would wait for an hour instead of going on.
+        // A session that was started again from the app has somebody there.
+        if variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk")) && variable(restart::FROM_APP).is_none() {
+            return Ok(());
+        }
+        let config = Running::find(&options)?.config;
+        if !config.allow_answers || !config.include_text {
+            return Ok(());
+        }
+        let input = read_input()?;
+        let hook = parse_input(&input)?;
+        let (Some(tool), Some(session)) = (hook.text("tool_name"), hook.text("session_id").filter(|s| !s.is_empty())) else { return Ok(()) };
+        // Questions and plans need more than a yes.
+        if tool == "AskUserQuestion" || tool == "ExitPlanMode" {
+            return Ok(());
+        }
+        let Some(details) = hook.get("tool_input") else { return Ok(()) };
+        let Some(text) = Ask::describe(&details.compact()) else { return Ok(()) };
+        let ask = Ask {
+            id: envelope::hex(&envelope::random_bytes::<16>()).to_uppercase(),
+            sent_at: time::now(),
+            session_id: session.into_owned(),
+            agent: hook.text("agent_id").unwrap_or_default().into_owned(),
+            call: hook_translator::call_id(&tool, Some(details)),
+            tool: tool.into_owned(),
+            text,
+            asked_at: time::now(),
+        };
+        let claude = process::claude_process();
+        let is_there = || claude.0 != 0 && process::is_alive(claude);
+        let decision = match self.ask_app(&config, ask, is_there, hook_installer::ASK_TIMEOUT - Duration::from_secs(30))? {
+            Some(true) => r#"{"behavior":"allow"}"#,
+            Some(false) => r#"{"behavior":"deny","message":"The user denied this in Claude Classroom."}"#,
+            None => return Ok(()),
+        };
+        print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"PermissionRequest","decision":{decision}}}}}"#));
+        Ok(())
+    }
+
+    fn ask_app(&self, config: &ReporterConfig, mut ask: Ask, claude_is_there: impl Fn() -> bool, patience: Duration) -> Res<Option<bool>> {
+        let link = self.link(config)?;
+        let key = envelope::parse_key(&config.key)?;
+        let watcher = Watcher::new(&self.state_dir);
+        let start = Instant::now();
+        while start.elapsed() < patience && claude_is_there() {
+            ask.sent_at = time::now();
+            let round = Instant::now();
+            let timeout = Duration::from_millis(AskDesk::WAIT.unsigned_abs()) + Duration::from_secs(10);
+            match link.post(Ask::PATH, &envelope::seal_ask(&ask, &key), timeout) {
+                // Only the app knows the key, and only this question has this id.
+                Ok((200, answer)) => return Ok(envelope::open_answer(&answer, &key).filter(|a| a.id == ask.id).map(|a| a.allow)),
+                // Not yet. The app takes its time before it says so. Whoever is quicker is not the app, or it would never rest.
+                Ok((204, _)) => std::thread::sleep(Duration::from_secs(1).saturating_sub(round.elapsed())),
+                Ok(_) => return Ok(None), // Answered elsewhere, or an app that does not know this.
+                // Without the app, only the other hooks know whether the terminal was quicker. They can take a while to note the question.
+                Err(_) if ask.sent_at - ask.asked_at > 30 * time::SECOND && !watcher.is_waiting(&ask.session_id, &ask.agent, &ask.call) => return Ok(None),
+                Err(_) => std::thread::sleep(Duration::from_secs(5)), // The app may come back.
+            }
+        }
+        Ok(None)
+    }
+
+    fn watch(&self, args: &[String]) -> Res<()> {
+        let patience = if args.iter().any(|a| a == Watcher::AFTER_UPDATE) { Duration::from_secs(15) } else { Duration::ZERO };
+        process::ignore_goodbyes(false);
+        let mut last_problem = String::new();
+        let send = |report: &SessionReport, dir: &str| {
+            let config = ReporterConfig::load(dir)?;
+            Ok(match self.send(&config, report, Duration::from_secs(2)) {
+                Ok(()) => Reply::Accepted,
+                Err(Undelivered::Refused(_)) => Reply::Refused,
+                Err(_) => Reply::Silent,
+            })
+        };
+        // It looks every few seconds, so the same problem would fill the log.
+        let log_once = |problem: String| {
+            if problem != last_problem {
+                log(&self.state_dir, &problem);
+                last_problem = problem;
+            }
+        };
+        let watcher = Watcher::new(&self.state_dir);
+        let (poster, logger) = (self.clone(), self.clone());
+        let post = move |config: &ReporterConfig, path: &str, body: &[u8], timeout| poster.link(config).map_err(Problem::Failed)?.post(path, body, timeout);
+        let restarts = Restarts::new(watcher.folder(), Arc::new(post), Arc::new(move |problem| log(&logger.state_dir, problem)));
+        let threads = Threads::new(watcher.folder());
+        let tell = |report: &SessionReport, dir: &str| ReporterConfig::load(dir).is_ok_and(|c| self.send(&c, report, Duration::from_secs(2)).is_ok());
+        // Both, always.
+        watcher.run(patience, send, log_once, || threads.tend(tell) | restarts.tend()).map_err(|e| e.to_string())
+    }
+
+    fn link(&self, config: &ReporterConfig) -> Res<HubLink> {
+        let (host, port) = ReporterConfig::place_of(&config.hub)?;
+        Ok(HubLink::new(&config.hub, &host, port, &self.state_dir))
+    }
+
+    fn send(&self, config: &ReporterConfig, report: &SessionReport, timeout: Duration) -> Result<(), Undelivered> {
+        let link = self.link(config).map_err(Undelivered::Refused)?;
+        let key = envelope::parse_key(&config.key).map_err(|e| Undelivered::Refused(e.into()))?;
+        let mut packet = envelope::seal(report, &key);
+        // The status matters more than the lists.
+        if packet.len() > MAX_BYTES {
+            packet = envelope::seal(&SessionReport { docs: None, questions: None, agents: None, running: None, ..report.clone() }, &key);
+        }
+        let refused = |why: &str| Err(Undelivered::Refused(why.into()));
+        match link.post(REPORT_PATH, &packet, timeout) {
+            Ok((204, _)) => Ok(()),
+            Ok((409, _)) => refused("the clocks differ by more than 10 minutes. Turn on automatic time on both computers."),
+            Ok((code, _)) => {
+                link.forget_address();
+                if code == 401 {
+                    return refused("the pairing key does not match. Copy the command from the app again.");
+                }
+                refused(&format!("unexpected answer {code}."))
+            }
+            Err(Problem::Timeout) => Err(Undelivered::NoAnswer),
+            Err(Problem::Failed(why)) => Err(Undelivered::NoConnection(why)),
+        }
+    }
+}
+
+/// Adds what the hook's input does not say: whose session it is, where it was started, and what its transcript tells.
+fn add_facts(report: &mut SessionReport, hook: &Json, is_turn: bool, config_dir: &str, config: &ReporterConfig) {
+    let (account_id, account_name) = local_files::read_account(config_dir, &report.machine).unzip();
+    report.account_id = account_id;
+    report.account_name = config.label.clone().or(account_name);
+    // The hook's own "cwd" follows every "cd".
+    report.folder = variable("CLAUDE_PROJECT_DIR").or(report.folder.take());
+    // A long transcript takes time to read, so then only when a turn starts or ends.
+    let transcript = hook.text("transcript_path").unwrap_or_default();
+    if !is_turn && !local_files::is_small(&transcript) {
+        return;
+    }
+    let Some(facts) = local_files::read_transcript(&transcript) else { return };
+    report.started_at = facts.started_at;
+    report.model = report.model.take().or(facts.model);
+    report.tokens = facts.tokens;
+    report.context = facts.context;
+    // The whole list only now and then. In between, each file is reported as it is read.
+    if config.include_text && is_turn {
+        report.docs = Some(facts.docs);
+    }
+}
+
+fn read_input() -> Res<String> {
+    let mut input = Vec::new();
+    io::stdin().lock().read_to_end(&mut input).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8(input).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
+fn parse_input(input: &str) -> Res<Json<'_>> {
+    Json::parse(input).map_err(|e| format!("The hook's input is not valid JSON. {e}"))
+}
+
+/// Unlike println!, these do not mind if nobody listens any more.
+fn print_line(text: &str) {
+    let _ = writeln!(io::stdout(), "{text}");
+}
+
+fn eprint_line(text: &str) {
+    let _ = writeln!(io::stderr(), "{text}");
+}
+
+fn log(state_dir: &Path, message: &str) {
+    let _ = std::fs::create_dir_all(state_dir);
+    let path = state_dir.join("reporter.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let t = time::utc(time::now());
+    let line = format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}Z {message}\n", t.year, t.month, t.day, t.hour, t.minute, t.second);
+    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
+        let _ = file.write_all(line.as_bytes()); // There is nowhere left to report to.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use testing::TempDir;
+
+    fn ask() -> Ask {
+        let now = time::now();
+        Ask { id: "A".repeat(32), sent_at: now, session_id: "s".into(), agent: String::new(), call: "c".into(), tool: "Bash".into(), text: "ls".into(), asked_at: now }
+    }
+
+    fn config(port: u16) -> ReporterConfig {
+        ReporterConfig { hub: format!("http://127.0.0.1:{port}"), key: "ab".repeat(32), label: None, include_text: true, allow_answers: true, allow_prompts: false }
+    }
+
+    #[test]
+    fn asking_does_not_spin_when_something_else_answers_at_once() {
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let counter = count.clone();
+        std::thread::spawn(move || {
+            for mut stream in other.incoming().flatten() {
+                counter.fetch_add(1, Ordering::Relaxed);
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
+            }
+        });
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        assert_eq!(Ok(None), program.ask_app(&config(port), ask(), || true, Duration::from_millis(1500)));
+        assert!((1..=3).contains(&count.load(Ordering::Relaxed)), "{count:?}");
+    }
+
+    #[test]
+    fn asking_ends_when_the_terminal_answered_while_the_app_is_off() {
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        let watcher = Watcher::new(&program.state_dir);
+        let note = |status, done| {
+            let report = SessionReport { sent_at: time::now(), session_id: "s".into(), status: Some(status), call: Some("c".into()), action_done: done, ..Default::default() };
+            watcher.note_for_test(&report);
+        };
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // Nobody is there any more.
+        let old = Ask { asked_at: time::now() - 60_000, ..ask() };
+        let asks = |ask: Ask| {
+            let start = Instant::now();
+            assert_eq!(Ok(None), program.ask_app(&config(port), ask, || true, Duration::from_secs(1)));
+            start.elapsed() > Duration::from_secs(1)
+        };
+        note(SessionStatus::NeedsYou, false);
+        assert!(asks(old.clone()), "nobody has answered yet");
+        note(SessionStatus::Working, true);
+        assert!(!asks(old));
+        assert!(asks(ask()), "the hook that notes the question can be slower");
+    }
+}

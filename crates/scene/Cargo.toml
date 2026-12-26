@@ -1,0 +1,8 @@
+[package]
+name = "classroom-scene"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+classroom-core.workspace = true
+classroom-gfx.workspace = true

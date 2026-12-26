@@ -1,0 +1,810 @@
+//! The pink room with one table per account. The wheel zooms, dragging moves, dragging with the right button (or Ctrl)
+//! turns, a double-click on the floor resets.
+
+mod mouse;
+mod walking;
+
+use crate::account_table::AccountTable;
+use crate::cast::Cast;
+use crate::failure::{Card, Offer};
+use crate::figure::FigureTheme;
+use crate::floor_plan::{self, Layout, Which};
+use crate::iso::{Camera, Sprite, P3};
+use crate::lounge::{self, Lounge};
+use crate::place::{Place, Scene};
+use crate::table_state::TableState;
+use crate::walk::Walk;
+use crate::{bubble, draw_order, night};
+use classroom_core::{mission, time, Session, SessionStatus, Time};
+use classroom_gfx::{Canvas, Matrix, Picture, Point, Rect, Size};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// What a click was on.
+#[derive(Clone, Debug)]
+pub enum SceneEvent {
+    /// Someone, and if it was on one of the subagents, which one. None: the floor.
+    SessionClicked(Option<Arc<Session>>, Option<String>),
+    /// The sofa itself or its name was clicked, not someone on it.
+    SofaClicked,
+    /// The × of a ghost was pressed.
+    RemoveClicked(Arc<Session>),
+    /// The button on the card of a session that an error stopped.
+    OfferClicked(Arc<Session>),
+    /// Someone was clicked with the right button, and if it was on one of the subagents, which one.
+    RenameClicked(Arc<Session>, Option<String>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SceneCursor {
+    #[default]
+    Default,
+    Hand,
+    Move,
+    Turn,
+}
+
+const MAX_SCALE: f64 = 1.25;
+const MIN_ZOOM: f64 = 0.4;
+const MAX_ZOOM: f64 = 5.0;
+/// Between two pictures while something glides, in milliseconds.
+const GLIDE: u64 = 16;
+
+/// The part of the room that fills the window at zoom 1.
+#[derive(Clone, Copy)]
+struct Frame {
+    center: Point,
+    scale: f64,
+}
+
+impl Default for Frame {
+    fn default() -> Frame {
+        Frame { center: Point::default(), scale: 1.0 }
+    }
+}
+
+/// Which spot on the floor is in the middle of the window, measured from the corner of the nearest table.
+struct Anchor {
+    /// The account of the table, or none for the sofa.
+    account: Option<String>,
+    from: P3,
+}
+
+#[derive(Clone, Copy)]
+struct Click {
+    time: i64,
+    at: Point,
+    on_floor: bool,
+}
+
+type Sessions = Vec<Arc<Session>>;
+
+pub struct SceneView {
+    pub selected_key: Option<String>,
+    /// Account ids in the order of their tables. Takes effect with the next `set_sessions`.
+    pub table_order: Vec<String>,
+    /// For the countdown on ghosts, in milliseconds. None: they stay.
+    pub ghosts_stay_for: Option<i64>,
+    /// Whether it gets dark in the evening.
+    pub has_evenings: bool,
+
+    started: Instant,
+    /// Stands still for tests: milliseconds since the start, and the time of day.
+    fixed_time: Option<(i64, Time)>,
+    size: Size,
+    /// Pixels of the screen per unit.
+    pixels: f64,
+    /// Room for the header and, when details are open, for the card on the right: left, top, right, bottom.
+    insets: [f64; 4],
+    cast: Cast,
+    tables: Vec<AccountTable>,
+    /// In the room as soon as there is anybody.
+    sofa: Option<Lounge>,
+    walks: Vec<Walk>,
+    has_opened: bool,
+    /// By session, for those that an error stopped.
+    offers: HashMap<String, Offer>,
+    camera: Camera,
+    frame: Option<Frame>,
+    frame_time: i64,
+    zoom: f64,
+    zoom_goal: f64,
+    zoom_time: i64,
+    /// The spot in the window that stays where it is while the zoom changes.
+    zoom_at: Point,
+    pan: Point,
+    anchor: Option<Anchor>,
+    /// Where everything stands. Worked out anew when something changes.
+    plan: Vec<(Which, P3)>,
+    /// The window size for which the arrangement was chosen, or none if something changed since.
+    chosen_for: Option<Size>,
+    layout: Layout,
+    /// The accounts at the tables, and whether there is a sofa. If this or the layout changes, the room fades in anew instead of
+    /// tables jumping about.
+    arranged: (Vec<String>, bool),
+    arranged_at: i64,
+    reroute: bool,
+    next_route: i64,
+    last_scale: f64,
+    last_angle: f64,
+
+    pressed_at: Option<Point>,
+    last_pointer: Point,
+    /// Where the mouse was last on whoever is hovered.
+    hovered_at: Point,
+    is_pointer_over: bool,
+    dragging: bool,
+    turning: bool,
+    right_button: bool,
+    waiting: Option<(Sessions, Sessions, Sessions)>,
+    hovered: Option<String>,
+    cursor: SceneCursor,
+    click: Option<Click>,
+    /// Something changed since the last picture.
+    is_stale: bool,
+    /// The next picture should follow at once, because something glides.
+    glides: bool,
+    interval: u64,
+}
+
+impl Default for SceneView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Over whoever is under the mouse: the name that the person gave it, or what it was started for.
+fn hover_text(session: &Session) -> String {
+    if session.nickname.is_empty() { mission::in_two_words(session) } else { session.nickname.clone() }
+}
+
+impl SceneView {
+    pub fn new() -> SceneView {
+        SceneView {
+            selected_key: None,
+            table_order: Vec::new(),
+            ghosts_stay_for: None,
+            has_evenings: true,
+            started: Instant::now(),
+            fixed_time: None,
+            size: Size::default(),
+            pixels: 1.0,
+            insets: [24.0, 96.0, 24.0, 24.0],
+            cast: Cast::new(FigureTheme::Robots),
+            tables: Vec::new(),
+            sofa: None,
+            walks: Vec::new(),
+            has_opened: false,
+            offers: HashMap::new(),
+            camera: Camera::new(0.0),
+            frame: None,
+            frame_time: 0,
+            zoom: 1.0,
+            zoom_goal: 1.0,
+            zoom_time: 0,
+            zoom_at: Point::default(),
+            pan: Point::default(),
+            anchor: None,
+            plan: Vec::new(),
+            chosen_for: None,
+            layout: Layout::default(),
+            arranged: (Vec::new(), false),
+            arranged_at: 0,
+            reroute: false,
+            next_route: 0,
+            last_scale: 0.0,
+            last_angle: 0.0,
+            pressed_at: None,
+            last_pointer: Point::default(),
+            hovered_at: Point::default(),
+            is_pointer_over: false,
+            dragging: false,
+            turning: false,
+            right_button: false,
+            waiting: None,
+            hovered: None,
+            cursor: SceneCursor::Default,
+            click: None,
+            is_stale: true,
+            glides: false,
+            interval: 50,
+        }
+    }
+
+    pub fn characters(&self) -> FigureTheme {
+        self.cast.theme
+    }
+
+    /// Who sits at the tables. Takes effect with the next `set_sessions`.
+    pub fn set_characters(&mut self, theme: FigureTheme) {
+        self.cast = Cast::new(theme);
+    }
+
+    pub fn set_offers(&mut self, offers: HashMap<String, Offer>) {
+        self.is_stale |= self.offers != offers;
+        self.offers = offers;
+    }
+
+    pub fn set_insets(&mut self, left: f64, top: f64, right: f64, bottom: f64) {
+        let insets = [left, top, right, bottom];
+        self.is_stale |= self.insets != insets;
+        self.insets = insets;
+    }
+
+    /// The size of the window, and how many pixels a unit has.
+    pub fn resize(&mut self, size: Size, scale: f64) {
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        self.is_stale |= self.size != size || self.pixels != scale;
+        (self.size, self.pixels) = (size, scale);
+    }
+
+    /// Whether the view is not the usual one: moved, zoomed or turned.
+    pub fn is_moved(&self) -> bool {
+        self.zoom_goal != 1.0 || self.pan != Point::default() || self.camera.angle() != 0.0
+    }
+
+    /// For tests and measuring: time only goes on with the next call. Milliseconds since the start, and the time of day.
+    pub fn set_time(&mut self, ticks: i64, now: Time) {
+        self.fixed_time = Some((ticks, now));
+    }
+
+    fn ticks(&self) -> i64 {
+        // It does not start at 0, so that everything that never happened was long ago.
+        self.fixed_time.map_or_else(|| self.started.elapsed().as_millis() as i64, |t| t.0) + 100_000
+    }
+
+    fn seconds(&self) -> f64 {
+        self.ticks() as f64 / 1000.0
+    }
+
+    fn now(&self) -> Time {
+        self.fixed_time.map_or_else(time::now, |t| t.1)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tables.is_empty() && self.sofa.is_none()
+    }
+
+    /// `resting`: those who finished, for the sofa. The latest first. `kept`: those on the sofa whose chair stays free.
+    pub fn set_sessions(&mut self, sessions: &[Arc<Session>], resting: &[Arc<Session>], kept: &[Arc<Session>]) {
+        // Nothing may move while the person turns the room, so newcomers wait until they let go.
+        if self.dragging && self.turning {
+            self.waiting = Some((sessions.to_vec(), resting.to_vec(), kept.to_vec()));
+            return;
+        }
+        self.waiting = None;
+        // Where everybody was until now
+        let exits: Vec<(&str, P3, P3)> = resting.iter().take(lounge::PLACES).filter_map(|s| self.exit(s.key())).collect();
+        let sat = |s: &Session| self.sofa.as_ref().and_then(|sofa| sofa.spot_of(s.key()));
+        let spots: Vec<(&str, usize)> = sessions.iter().filter_map(|s| Some((s.key(), sat(s)?))).collect();
+
+        self.set_tables(sessions, kept);
+        if sessions.is_empty() && resting.is_empty() {
+            self.sofa = None;
+        } else {
+            self.sofa.get_or_insert_with(Lounge::new);
+        }
+        self.chosen_for = None;
+        self.make_plan();
+
+        let (now, time) = (self.now(), self.seconds());
+        // At the start, everybody is where they belong.
+        let calm = !self.has_opened || self.size.w <= 0.0;
+        let jumping: Vec<&str> = self.walks.iter().filter(|w| w.is_jumping(time)).map(|w| w.session.key()).collect();
+        let newcomers = self.sofa.as_mut().map_or(Vec::new(), |sofa| sofa.invite(resting, time, calm, &jumping, &mut |s, agent| self.cast.figure(s, agent)));
+        self.follow_seats(time);
+        self.send_to_sofa(newcomers, &exits, calm, time);
+        self.call_back(sessions, &spots, now, time);
+        let here: Vec<&Arc<Session>> = sessions.iter().chain(resting.iter().take(lounge::PLACES)).collect();
+        self.walks.retain(|w| here.iter().any(|s| s.key() == w.session.key()));
+        // They can have a new name.
+        for walk in &mut self.walks {
+            if let Some(s) = here.iter().find(|s| s.key() == walk.session.key()) {
+                walk.session = Arc::clone(s);
+            }
+        }
+        for table in &mut self.tables {
+            let walking = &mut table.state_mut().walking;
+            walking.clear();
+            walking.extend(self.walks.iter().filter(|w| w.back).map(|w| w.session.key().to_owned()));
+        }
+        self.has_opened = true;
+        self.cast.keep(&here);
+        self.look_under_pointer();
+        self.is_stale = true;
+    }
+
+    /// One table for each account, with the seats and everything else that the tables had until now.
+    fn set_tables(&mut self, sessions: &[Arc<Session>], kept: &[Arc<Session>]) {
+        let mut all: Vec<&Arc<Session>> = sessions.iter().chain(kept).collect();
+        all.sort_by(|a, b| (a.first_seen, a.key()).cmp(&(b.first_seen, b.key())));
+        let mut accounts: Vec<(&str, Sessions)> = Vec::new();
+        for s in all {
+            match accounts.iter_mut().find(|a| a.0 == s.account_id) {
+                Some(account) => account.1.push(s.clone()),
+                None => accounts.push((&s.account_id, vec![s.clone()])),
+            }
+        }
+        let free: HashSet<String> = kept.iter().map(|s| s.key().to_owned()).collect();
+        // Tables keep their order, also when the session that brought an account leaves.
+        let mut states: Vec<TableState> = std::mem::take(&mut self.tables).into_iter().map(AccountTable::into_state).collect();
+        states.retain(|s| accounts.iter().any(|a| a.0 == s.account_id));
+        for (id, _) in &accounts {
+            if states.iter().all(|s| s.account_id != *id) {
+                states.push(TableState::new(id));
+            }
+        }
+        states.sort_by_key(|s| self.table_order.iter().position(|id| *id == s.account_id).unwrap_or(usize::MAX));
+        for state in states {
+            let Some((_, seated)) = accounts.iter().find(|a| a.0 == state.account_id) else { continue };
+            self.tables.push(AccountTable::new(state, seated, &mut |s, agent| self.cast.figure(s, agent), &free));
+        }
+    }
+
+    /// Who lies or sits where in the lounge right now: the key, and a number in `lounge::SPOTS`.
+    pub fn sleepers(&self) -> Vec<(&str, usize)> {
+        self.sofa.iter().flat_map(|s| s.sleepers()).collect()
+    }
+
+    /// Somebody goes to the lounge or back, or moves over there, or a place still grows.
+    pub fn is_anybody_moving(&self) -> bool {
+        !self.walks.is_empty() || self.glides || self.sofa.as_ref().is_some_and(Lounge::is_moving)
+    }
+
+    /// Call now and then. Returns true if the light has changed.
+    pub fn update_light(&mut self) -> bool {
+        let level = if self.has_evenings {
+            let at = time::local(self.now());
+            night::at(at.hour as f64 + at.minute as f64 / 60.0 + at.second as f64 / 3600.0)
+        } else {
+            0.0
+        };
+        if level == night::level() {
+            return false;
+        }
+        night::set_level(level);
+        self.is_stale = true;
+        true
+    }
+
+    fn place(&self, which: Which) -> Option<&dyn Place> {
+        match which {
+            Which::Table(i) => self.tables.get(i).map(|t| t as &dyn Place),
+            Which::Sofa => self.sofa.as_ref().map(|s| s as &dyn Place),
+        }
+    }
+
+    /// All places, and where the middle of each is on the floor.
+    fn places(&self) -> impl Iterator<Item = (Which, &dyn Place, P3)> {
+        self.plan.iter().filter_map(|(which, floor)| Some((*which, self.place(*which)?, *floor)))
+    }
+
+    fn make_plan(&mut self) {
+        self.plan = floor_plan::make(&self.tables, self.sofa.as_ref(), self.layout);
+    }
+
+    /// From a place's own coordinates to those of the room.
+    fn in_room(&self, which: Which, at: P3) -> P3 {
+        self.places().find(|p| p.0 == which).map_or(at, |(_, place, floor)| floor + at - place.center())
+    }
+
+    pub fn draw(&mut self, c: &mut Canvas) {
+        if !self.walks.is_empty() {
+            self.look_under_pointer();
+        }
+        (self.is_stale, self.glides) = (false, false);
+        let window = Rect::from_size(self.size);
+        c.fill_rect(night::DAY, window);
+        let (time, now) = (self.seconds(), self.now());
+        self.update_frame();
+        self.keep_place();
+        self.update_zoom();
+        self.finish_walks(time);
+        if let Some(sofa) = &mut self.sofa {
+            sofa.advance(time);
+        }
+        let places = self.arrange();
+        let scale = self.frame.map_or(1.0, |f| f.scale) * self.zoom * self.pixels;
+        let turns = self.camera.angle() != self.last_angle;
+        let still = scale == self.last_scale && !turns;
+        (self.last_scale, self.last_angle) = (scale, self.camera.angle());
+        // Nobody sees small bevels in a turning room, and all shapes have to be made anew for every picture of it.
+        if still || turns {
+            Sprite::set_coarse(scale < if turns { 1.2 } else { 0.5 });
+        }
+        Picture::begin(scale, still);
+        let fade = ((self.ticks() - self.arranged_at) as f64 / 350.0).clamp(0.0, 1.0);
+        c.with_opacity(fade, |c| self.draw_room(c, window, &places, time, now));
+        Picture::end();
+        self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(Lounge::is_moving) {
+            33
+        } else if self.tables.iter().any(|t| t.is_lively(now, time)) {
+            50
+        } else {
+            125
+        };
+    }
+
+    fn draw_room(&self, c: &mut Canvas, window: Rect, places: &[(Which, Matrix)], time: f64, now: Time) {
+        let camera = self.camera;
+        // Whoever looks closely at one table does not have to wait for the others. Shadows reach a little further.
+        let shown: Vec<(Which, &dyn Place, Matrix, Scene)> = places
+            .iter()
+            .filter_map(|(which, matrix)| {
+                let (place, visible) = (self.place(*which)?, window.transform(matrix.invert()?));
+                let reach = place.bounds(camera);
+                let reach = Rect::new(reach.x - 90.0, reach.y - 90.0, reach.w + 180.0, reach.h + 200.0);
+                visible.intersects(reach).then_some((*which, place, *matrix, Scene { camera, time, now, visible }))
+            })
+            .collect();
+        for (_, place, matrix, _) in &shown {
+            c.with_transform(*matrix, |c| place.draw_shadow(c, camera));
+        }
+        let view = self.view();
+        if !places.is_empty() {
+            self.draw_parts(c, &shown, view, time);
+        }
+        if night::level() > 0.0 {
+            night::draw_dark(c, window);
+            for (_, place, matrix, scene) in &shown {
+                c.with_transform(*matrix, |c| place.draw_light(c, scene));
+            }
+        }
+        for (_, place, matrix, _) in &shown {
+            c.with_transform(*matrix, |c| place.draw_plate(c, camera, now));
+        }
+        let (selected, hovered) = (self.selected_key.as_deref(), self.hovered.as_deref());
+        for (_, place, matrix, scene) in &shown {
+            c.with_transform(*matrix, |c| place.draw_labels(c, scene, selected, hovered, self.ghosts_stay_for));
+        }
+        if !places.is_empty() {
+            for (at, i) in self.walkers(time) {
+                let walk = &self.walks[i];
+                if !walk.back {
+                    let key = Some(walk.session.key());
+                    c.with_transform(view, |c| lounge::draw_tag(c, self.walker_tag(at), &walk.session, now, key == selected, key == hovered));
+                }
+            }
+        }
+        if let (Some(key), false) = (hovered, self.dragging) {
+            match self.failure_card(places) {
+                Some((_, card)) => card.draw(c, card.button.is_some_and(|b| b.contains(self.last_pointer))),
+                None => self.draw_mission(c, places, key, time, now),
+            }
+        }
+    }
+
+    /// Who is on the way, and where. The farthest first.
+    fn walkers(&self, time: f64) -> Vec<(P3, usize)> {
+        let mut walkers: Vec<(P3, usize)> = self.walks.iter().enumerate().map(|(i, w)| (w.position(time).0, i)).collect();
+        walkers.sort_by(|a, b| self.camera.depth(a.0).total_cmp(&self.camera.depth(b.0)));
+        walkers
+    }
+
+    /// Everything that stands on the floor or walks there, from far to near.
+    fn draw_parts(&self, c: &mut Canvas, shown: &[(Which, &dyn Place, Matrix, Scene)], view: Matrix, time: f64) {
+        let mut walkers = self.walkers(time);
+        // Inside the L, the sofa draws them together with its beanbags.
+        let sofa_corner = self.in_room(Which::Sofa, P3::default());
+        let mut visitors = Vec::new();
+        if self.sofa.is_some() {
+            walkers.retain(|(at, i)| {
+                let own = *at - sofa_corner;
+                let corner = self.sofa.as_ref().and_then(|s| s.corner_at(own));
+                if let Some(corner) = corner {
+                    visitors.push((corner, own, *i));
+                }
+                corner.is_none()
+            });
+        }
+        let draw_walk = |c: &mut Canvas, i: usize| {
+            let walk = &self.walks[i];
+            walk.draw(c, self.camera, time, sofa_corner + lounge::SPOTS[walk.spot].at);
+        };
+        let mut floors = Vec::new();
+        // Whose part it is, and which one of its parts
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        for (owner, (which, place, ..)) in shown.iter().enumerate() {
+            let first = floors.len();
+            place.parts(&mut floors);
+            let corner = self.in_room(*which, P3::default());
+            for floor in &mut floors[first..] {
+                *floor = floor.translate(Point::new(corner.x, corner.y));
+            }
+            parts.extend((0..floors.len() - first).map(|i| (owner, i)));
+        }
+        for (at, i) in &walkers {
+            floors.push(Rect::new(at.x - 6.0, at.y - 6.0, 12.0, 12.0));
+            parts.push((shown.len(), *i));
+        }
+        for i in draw_order::sort(&floors, self.camera) {
+            let (owner, index) = parts[i];
+            let Some((which, place, matrix, scene)) = shown.get(owner) else {
+                c.with_transform(view, |c| draw_walk(c, index));
+                continue;
+            };
+            c.with_transform(*matrix, |c| match (&self.sofa, which) {
+                (Some(sofa), Which::Sofa) => {
+                    let visitors: Vec<(P3, usize)> = visitors.iter().filter(|v| v.0 == index).map(|v| (v.1, v.2)).collect();
+                    sofa.draw(index, c, scene, &visitors, &|c, i| {
+                        let shift = self.camera.project(sofa_corner);
+                        c.with_transform(Matrix::translate(-shift.x, -shift.y), |c| draw_walk(c, i));
+                    })
+                }
+                _ => place.draw_part(index, c, scene),
+            });
+        }
+    }
+
+    fn walker_tag(&self, at: P3) -> Rect {
+        let at = self.camera.project(at);
+        Rect::new(at.x - 48.0, at.y + 16.0, 96.0, 36.0)
+    }
+
+    fn draw_mission(&self, c: &mut Canvas, places: &[(Which, Matrix)], key: &str, time: f64, now: Time) {
+        if let Some(walk) = self.walks.iter().find(|w| w.session.key() == key) {
+            let (at, size, _) = walk.position(time);
+            let tip = self.camera.project(at) + Point::new(0.0, -165.0 * size);
+            c.with_transform(self.view(), |c| bubble::draw_mission(c, tip, &hover_text(&walk.session)));
+            return;
+        }
+        for (which, matrix) in places {
+            let tip = self.place(*which).and_then(|p| p.mission_tip(self.camera, key, now));
+            if let (Some(tip), Some(session)) = (tip, self.find_session(key)) {
+                c.with_transform(*matrix, |c| bubble::draw_mission(c, tip, &hover_text(session)));
+                return;
+            }
+        }
+    }
+
+    /// The card of whoever is under the mouse, if an error stopped them.
+    fn failure_card(&self, places: &[(Which, Matrix)]) -> Option<(Arc<Session>, Card)> {
+        let (key, now) = (self.hovered.as_deref()?, self.now());
+        let session = self.find_session(key).filter(|s| s.status_at(now) == SessionStatus::Failed)?;
+        let tip = places.iter().find_map(|(which, matrix)| Some(matrix.apply(self.place(*which)?.mission_tip(self.camera, key, now)?)))?;
+        let [_, _, right, _] = self.insets;
+        let room = Rect::new(12.0, 82.0, (self.size.w - right - 12.0).max(0.0), (self.size.h - 94.0).max(0.0));
+        let offer = self.offers.get(key).cloned().unwrap_or_default();
+        Some((session.clone(), Card::new(tip, session.failure()?, &offer, room)))
+    }
+
+    fn find_session(&self, key: &str) -> Option<&Arc<Session>> {
+        let mut seated = self.tables.iter().flat_map(|t| t.seats()).map(|s| &s.session);
+        seated.find(|s| s.key() == key).or_else(|| self.sofa.as_ref()?.guest(key))
+    }
+
+    /// From a place's own screen coordinates to those of the room. The floor turns as one solid piece: the distances between
+    /// tables never change.
+    fn offset(&self, place: &dyn Place, floor: P3) -> Point {
+        self.camera.project(floor) - self.camera.project(place.center())
+    }
+
+    /// The parts of the picture of the room that the places need.
+    fn areas(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.places().map(|(_, place, floor)| place.bounds(self.camera).translate(self.offset(place, floor)))
+    }
+
+    /// What is not covered by the header or a card.
+    fn space(&self) -> Rect {
+        let [left, top, right, bottom] = self.insets;
+        Rect::from_size(self.size).deflate_sides(left, top, right, bottom)
+    }
+
+    /// From each place's own screen coordinates to the window. Farthest table first, because nearer ones cover it.
+    fn arrange(&self) -> Vec<(Which, Matrix)> {
+        let space = self.space();
+        if self.is_empty() || space.w <= 0.0 || space.h <= 0.0 || self.frame.is_none() {
+            return Vec::new();
+        }
+        let view = self.view();
+        // Not while the size changes, or everything would tremble.
+        let is_still = view.m11 * self.pixels == self.last_scale && self.camera.angle() == self.last_angle;
+        let on_pixel = |d: f64| if is_still { (d * self.pixels).round_ties_even() / self.pixels } else { d };
+        let mut all: Vec<(f64, Which, Matrix)> = self
+            .places()
+            .map(|(which, place, floor)| {
+                let offset = self.offset(place, floor);
+                let m = Matrix::translate(offset.x, offset.y) * view;
+                (self.camera.depth(floor), which, Matrix { dx: on_pixel(m.dx), dy: on_pixel(m.dy), ..m })
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().map(|(_, which, matrix)| (which, matrix)).collect()
+    }
+
+    /// From the room to the window.
+    fn view(&self) -> Matrix {
+        let frame = self.frame.unwrap_or_default();
+        let (scale, middle) = (frame.scale * self.zoom, self.space().center() + self.pan);
+        Matrix::translate(-frame.center.x, -frame.center.y) * Matrix::scale(scale, scale) * Matrix::translate(middle.x, middle.y)
+    }
+
+    /// Whether the room is arranged like this already.
+    fn is_arranged(&self, layout: Layout) -> bool {
+        let (accounts, sofa) = &self.arranged;
+        layout == self.layout && *sofa == self.sofa.is_some() && accounts.iter().map(String::as_str).eq(self.tables.iter().map(|t| t.account_id()))
+    }
+
+    /// Chooses again how the tables stand, for a window of this size.
+    fn rearrange(&mut self, window: Size) {
+        let layout = floor_plan::choose(&self.tables, self.sofa.as_ref(), Size::new(window.w.max(1.0), window.h.max(1.0)), MAX_SCALE);
+        if self.is_arranged(layout) {
+            return;
+        }
+        self.layout = layout;
+        if let Some(sofa) = &mut self.sofa {
+            sofa.rearrange(layout.sofa_behind);
+        }
+        self.arranged = (self.tables.iter().map(|t| t.account_id().to_owned()).collect(), self.sofa.is_some());
+        self.arranged_at = self.ticks();
+        self.make_plan();
+        self.frame = None;
+        self.move_walks();
+    }
+
+    /// Moves the view towards showing the whole room. It holds still while the person turns the room, because a
+    /// real room does not change its size either, and glides into place when they let go.
+    fn update_frame(&mut self) {
+        let now = self.ticks();
+        let seconds = 0.1f64.min((now - self.frame_time) as f64 / 1000.0);
+        self.frame_time = now;
+        let space = self.space();
+        if self.is_empty() || space.w <= 0.0 || space.h <= 0.0 {
+            self.frame = None;
+            return;
+        }
+        if self.frame.is_some() && self.dragging && self.turning {
+            return;
+        }
+        // The details card only pushes the room aside: that is no reason to move tables.
+        let window = Rect::from_size(self.size).deflate_sides(24.0, 96.0, 24.0, 24.0).size();
+        if self.chosen_for != Some(window) {
+            self.chosen_for = Some(window);
+            self.rearrange(window);
+        }
+        let mut growing = false;
+        for table in &mut self.tables {
+            growing |= table.grow(seconds);
+        }
+        growing |= self.sofa.as_mut().is_some_and(|s| s.grow(seconds));
+        if growing {
+            self.make_plan();
+            self.glides = true;
+        }
+        self.reroute_walks(growing);
+        let time = self.seconds();
+        for walk in self.walks.iter_mut().filter(|w| w.is_held() && self.selected_key.as_deref() != Some(w.session.key())) {
+            walk.let_go(time);
+        }
+
+        let Some(all) = self.areas().reduce(|a, b| a.union(b)) else { return };
+        let goal = Frame { center: all.center(), scale: MAX_SCALE.min((space.w / all.w).min(space.h / all.h)) };
+        let step = 1.0 - (-seconds * 6.0).exp();
+        self.frame = match self.frame {
+            Some(old) if (old.scale / goal.scale - 1.0).abs() >= 0.001 || old.center.distance(goal.center) >= 0.5 => {
+                // Smoother than the timer, and only for as long as the view moves.
+                self.glides = true;
+                Some(Frame { center: old.center + (goal.center - old.center) * step, scale: old.scale + (goal.scale - old.scale) * step })
+            }
+            _ => Some(goal),
+        };
+    }
+
+    /// Moves the zoom a step towards its goal.
+    fn update_zoom(&mut self) {
+        let now = self.ticks();
+        let seconds = 0.05f64.min((now - self.zoom_time) as f64 / 1000.0);
+        self.zoom_time = now;
+        if self.zoom == self.zoom_goal {
+            return;
+        }
+        let zoom = if (self.zoom / self.zoom_goal - 1.0).abs() < 0.003 {
+            self.zoom_goal
+        } else {
+            self.zoom * (self.zoom_goal / self.zoom).powf(1.0 - (-seconds * 16.0).exp())
+        };
+        let pan = if self.zoom_goal == 1.0 {
+            // Ends with the whole room in the middle, so that it also stays in sight when somebody comes or goes.
+            self.pan * ((zoom - 1.0) / (self.zoom - 1.0))
+        } else {
+            // Keep the spot under the pointer where it is.
+            self.pan - (self.zoom_at - self.space().center() - self.pan) * (zoom / self.zoom - 1.0)
+        };
+        self.zoom = zoom;
+        self.set_pan(pan);
+        if self.zoom != self.zoom_goal {
+            self.glides = true;
+        } else if self.is_pointer_over && !self.dragging {
+            self.hovered = self.hit(self.last_pointer).map(|s| s.key().to_owned()); // Somebody else may be under the pointer now.
+        }
+    }
+
+    /// Glides closer or further away. `at` stays in place.
+    fn zoom_by(&mut self, factor: f64, at: Point) {
+        let mut goal = (self.zoom_goal * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        // Stops at the whole room on the way past it.
+        if (goal - 1.0).abs() < 0.001 || (goal - 1.0) * (self.zoom_goal - 1.0) < 0.0 {
+            goal = 1.0;
+        }
+        if goal == self.zoom_goal || goal.is_nan() {
+            return;
+        }
+        (self.zoom_goal, self.zoom_at) = (goal, at);
+        self.is_stale = true;
+    }
+
+    /// The whole room again, from its usual side.
+    pub fn show_all(&mut self) {
+        (self.zoom, self.zoom_goal, self.pan, self.anchor, self.camera) = (1.0, 1.0, Point::default(), None, Camera::new(0.0));
+        self.is_stale = true;
+    }
+
+    /// Moves the view. There is always a table or the sofa in the window.
+    fn set_pan(&mut self, pan: Point) {
+        let frame = self.frame.unwrap_or_default();
+        let scale = frame.scale * self.zoom;
+        let space = self.space();
+        // The spot of the room that would be in the middle of the window
+        let middle = frame.center - pan / scale;
+        let nearest = self
+            .areas()
+            .map(|a| {
+                let a = a.inflate_xy(space.w * 0.3 / scale, space.h * 0.3 / scale);
+                Point::new(middle.x.max(a.x).min(a.right()), middle.y.max(a.y).min(a.bottom()))
+            })
+            .min_by(|a, b| a.distance(middle).total_cmp(&b.distance(middle)));
+        self.pan = match nearest {
+            Some(nearest) if nearest != middle => (frame.center - nearest) * scale,
+            _ => pan,
+        };
+        self.set_anchor();
+    }
+
+    fn set_anchor(&mut self) {
+        let before = self.anchor.take();
+        let Some(frame) = self.frame else { return };
+        if (self.zoom == 1.0 && self.pan == Point::default()) || self.is_empty() {
+            return;
+        }
+        let middle = Camera::floor_at(frame.center - self.pan / (frame.scale * self.zoom));
+        let middle = Camera::new(-self.camera.angle()).rotate(middle);
+        let far = |p: P3| (p - middle).dot(p - middle);
+        let Some((which, place, floor)) = self.places().min_by(|a, b| far(a.2).total_cmp(&far(b.2))) else { return };
+        let from = middle - (floor - place.center());
+        let name = self.account_of(which);
+        // This happens in every picture, so the name is used again.
+        let account = before.map(|a| a.account).filter(|a| a.as_deref() == name).unwrap_or_else(|| name.map(str::to_owned));
+        self.anchor = Some(Anchor { account, from });
+    }
+
+    fn account_of(&self, which: Which) -> Option<&str> {
+        match which {
+            Which::Table(i) => self.tables.get(i).map(AccountTable::account_id),
+            Which::Sofa => None,
+        }
+    }
+
+    /// Whoever looks at a part of the room goes on looking at it, also when tables come, grow or make room, when the window changes
+    /// its size, and while the room turns.
+    fn keep_place(&mut self) {
+        let (Some(anchor), Some(frame)) = (&self.anchor, self.frame) else { return };
+        let Some(corner) = self.places().find(|p| self.account_of(p.0) == anchor.account.as_deref()).map(|(_, place, floor)| floor - place.center()) else { return };
+        self.set_pan((frame.center - self.camera.project(corner + anchor.from)) * (frame.scale * self.zoom));
+    }
+
+    /// How long after the last picture the next one should follow. None: nothing moves in an empty room.
+    pub fn next_frame(&self) -> Option<Duration> {
+        (!self.is_empty()).then(|| Duration::from_millis(if self.glides { GLIDE } else { self.interval }))
+    }
+
+    /// Whether something changed since the last picture, so that it should not wait for `next_frame`.
+    pub fn needs_draw(&self) -> bool {
+        self.is_stale
+    }
+
+    /// When the window is minimised, nobody needs images of anything.
+    pub fn forget_pictures(&mut self) {
+        Picture::forget_all();
+    }
+}

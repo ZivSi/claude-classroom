@@ -1,0 +1,532 @@
+//! Starts finished sessions again with a prompt that the person wrote in the app. Only on computers where that was allowed,
+//! and only sessions that ran here with this reporter. Sessions of T3 Code continue there; others continue in the background.
+
+use crate::files::{paths_equal, write_file};
+use crate::hub_link::Problem;
+use crate::process::{self, ProcessId};
+use crate::reporter_config::ReporterConfig;
+use crate::{fingerprint, local_files};
+use classroom_core::{envelope, time, Outcome, Prompt, PromptDesk, Ready, SessionStore};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime};
+
+/// Tells our own `ask` hook that somebody in the app looks at this session, although it has no terminal.
+pub const FROM_APP: &str = "CLAUDE_CLASSROOM_PROMPT";
+
+/// What is needed to start a session again.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Known {
+    pub session_id: String,
+    /// Where the reporter's settings for it are.
+    pub installed_in: String,
+    /// CLAUDE_CONFIG_DIR, if it was set.
+    pub claude_dir: Option<String>,
+    pub folder: String,
+    pub t3_thread: Option<String>,
+    pub t3_home: Option<PathBuf>,
+    pub process_id: i32,
+    pub process_started: i64,
+}
+
+impl Known {
+    /// Of the session that this hook belongs to.
+    pub fn of_hook(session_id: &str, installed_in: &str, folder: &str) -> Known {
+        let (process_id, process_started) = process::claude_process();
+        let t3_thread = local_files::variable("T3CODE_THREAD_ID");
+        Known {
+            session_id: session_id.into(),
+            installed_in: installed_in.into(),
+            claude_dir: local_files::variable("CLAUDE_CONFIG_DIR"),
+            folder: folder.into(),
+            t3_home: t3_thread.as_ref().map(|_| local_files::t3_home()),
+            t3_thread,
+            process_id,
+            process_started,
+        }
+    }
+
+    fn process(&self) -> ProcessId {
+        (self.process_id, self.process_started)
+    }
+}
+
+/// Posts a message to the app: (settings, path, body, timeout).
+pub type Post = Arc<dyn Fn(&ReporterConfig, &str, &[u8], Duration) -> Result<(u16, Vec<u8>), Problem> + Send + Sync>;
+type Log = Arc<dyn Fn(&str) + Send + Sync>;
+
+pub struct Restarts {
+    folder: PathBuf,
+    post: Post,
+    log: Log,
+    /// The apps that somebody asks right now, as address and key.
+    busy: Arc<Mutex<BTreeSet<(String, String)>>>,
+}
+
+/// Like the finished sessions in the app.
+const KEEP: Duration = Duration::from_millis(SessionStore::REST_FOR.unsigned_abs());
+
+/// Remembers a session. `watched` is the folder of this computer's session files.
+pub fn remember(watched: &Path, known: &Known) -> io::Result<()> {
+    if !is_name(&known.session_id) {
+        return Ok(());
+    }
+    let folder = folder_in(watched);
+    std::fs::create_dir_all(&folder)?;
+    write_file(&folder.join(fingerprint::of(&known.session_id, 12) + ".json"), &serde_json::to_string(known)?, true)
+}
+
+fn folder_in(watched: &Path) -> PathBuf {
+    watched.join("known")
+}
+
+impl Restarts {
+    pub fn new(watched: &Path, post: Post, log: Log) -> Self {
+        Restarts { folder: folder_in(watched), post, log, busy: Arc::default() }
+    }
+
+    /// Looks who may be started again, and asks their apps for prompts in the background. Returns false if there is nobody.
+    pub fn tend(&self) -> bool {
+        let mut apps = BTreeSet::new();
+        for (_, config) in all(&self.folder) {
+            apps.insert((config.hub, config.key));
+        }
+        for app in &apps {
+            if !lock(&self.busy).insert(app.clone()) {
+                continue;
+            }
+            let (folder, post, log, busy, mine) = (self.folder.clone(), self.post.clone(), self.log.clone(), self.busy.clone(), app.clone());
+            let work = move || {
+                ask_app(&folder, &mine, &post, &log);
+                lock(&busy).remove(&mine);
+            };
+            if std::thread::Builder::new().stack_size(256 * 1024).spawn(work).is_err() {
+                lock(&self.busy).remove(app); // Tried again at the next look.
+            }
+        }
+        !apps.is_empty()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Those that may be started again, latest first, with the settings of now.
+fn all(folder: &Path) -> Vec<(Known, ReporterConfig)> {
+    let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let Ok(at) = file.metadata().and_then(|m| m.modified()) else { continue };
+        if at.elapsed().is_ok_and(|age| age > KEEP) {
+            let _ = std::fs::remove_file(file.path());
+        } else if file.path().extension().is_some_and(|e| e == "json") {
+            found.push((at, file.path()));
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    for (_, old) in found.drain(found.len().min(Prompt::MAX_SESSIONS)..) {
+        let _ = std::fs::remove_file(old);
+    }
+    let read = |path: &Path| -> Option<(Known, ReporterConfig)> {
+        let known: Known = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let config = ReporterConfig::load(&known.installed_in).ok().filter(|c| c.allow_prompts)?;
+        Some((known, config))
+    };
+    found.iter().filter_map(|(_, path)| read(path)).collect()
+}
+
+/// Asks one app until none of its sessions may be started any more.
+fn ask_app(folder: &Path, app: &(String, String), post: &Post, log: &Log) {
+    let Ok(key) = envelope::parse_key(&app.1) else { return };
+    let reader = envelope::hex(&envelope::random_bytes::<16>());
+    let mut done = None;
+    let mut pause = 1;
+    loop {
+        let mine: Vec<(Known, ReporterConfig)> = all(folder).into_iter().filter(|(_, c)| (&c.hub, &c.key) == (&app.0, &app.1)).collect();
+        let Some((_, config)) = mine.first() else { return };
+        let ready = Ready {
+            id: envelope::hex(&envelope::random_bytes::<16>()),
+            reader: reader.clone(),
+            sent_at: time::now(),
+            sessions: mine.iter().map(|(known, _)| known.session_id.clone()).collect(),
+            done: done.clone(),
+        };
+        let start = Instant::now();
+        let timeout = Duration::from_millis(PromptDesk::WAIT.unsigned_abs()) + Duration::from_secs(10);
+        match post(config, Prompt::PATH, &envelope::seal_ready(&ready, &key), timeout) {
+            Ok((200, answer)) => {
+                (done, pause) = (None, 1);
+                // Only the app knows the key, and only this message has this id: an old answer cannot start anything again.
+                let Some(prompt) = envelope::open_prompt(&answer, &key).filter(|p| p.to == ready.id) else {
+                    sleep(Duration::from_secs(5));
+                    continue;
+                };
+                // Looked up again: the person can have forbidden it while we waited.
+                let known = all(folder).into_iter().find(|(k, c)| k.session_id == prompt.session_id && (&c.hub, &c.key) == (&app.0, &app.1));
+                let result = known.map_or(Err("This computer does not know this session any more.".into()), |(known, _)| start_again(&known, &prompt.text, folder));
+                if let Err(problem) = &result {
+                    log(&format!("restart: {problem}"));
+                }
+                done = Some(Outcome { id: prompt.id, problem: result.err().unwrap_or_default() });
+            }
+            Ok((204, _)) => {
+                (done, pause) = (None, 1);
+                // Not in circles, whatever the app does.
+                sleep(Duration::from_secs(1).saturating_sub(start.elapsed()));
+            }
+            // An app that does not know this, or has another key.
+            Ok(_) => sleep(Duration::from_secs(30)),
+            Err(_) => {
+                sleep(Duration::from_secs(pause));
+                pause = (pause * 2).min(10);
+            }
+        }
+    }
+}
+
+/// The error is for the person at the app.
+fn start_again(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("The prompt is empty.".into());
+    }
+    match &known.t3_thread {
+        Some(thread) => send_to_t3(known, thread, text, folder),
+        None => resume(known, text, folder),
+    }
+}
+
+/// T3 Code's own command starts the next turn in the same thread, as if it was written there.
+fn send_to_t3(known: &Known, thread: &str, text: &str, folder: &Path) -> Result<(), String> {
+    if !is_name(thread) {
+        return Err("This thread has an unusual name.".into());
+    }
+    let home = known.t3_home.clone().unwrap_or_else(local_files::t3_home);
+    let program = find("t3", &[home.join("bin")]).ok_or("T3 Code's command \"t3\" was not found on that computer. Update T3 Code and open it once.")?;
+    let mut command = quiet(&program);
+    command.args(["thread", "send", thread, "-"]).env("T3CODE_HOME", &home).current_dir(&home);
+    let (mut child, errors) = run(command, text, folder)?;
+    // It ends as soon as T3 Code has the prompt.
+    let Some(end) = wait_for_end(&mut child, &errors, Duration::from_secs(45)) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("T3 Code did not answer. Look there before you send this again.".into());
+    };
+    end.map_err(|why| if why.contains("No running T3 Code") { "T3 Code is not open on that computer. Open it there, then send this again.".into() } else { format!("T3 Code: {why}") })
+}
+
+/// Continues the same conversation without a terminal. What Claude asks there can be answered in the app.
+fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
+    if known.process_id != 0 && process::is_alive(known.process()) {
+        return Err("It is still open in its terminal. Write there.".into());
+    }
+    if !is_name(&known.session_id) {
+        return Err("This session has an unusual name.".into());
+    }
+    if !Path::new(&known.folder).is_dir() {
+        return Err(format!("Its folder {} does not exist any more.", known.folder));
+    }
+    let home = local_files::home();
+    let mut places = vec![home.join(".local/bin"), home.join(".claude/local")];
+    places.extend(local_files::variable("APPDATA").map(|dir| Path::new(&dir).join("npm")));
+    places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    let program = find("claude", &places).ok_or("Claude Code was not found on that computer.")?;
+    let mut command = quiet(&program);
+    command.args(["--resume", &known.session_id, "--print"]).env(FROM_APP, "1").current_dir(&known.folder);
+    match &known.claude_dir {
+        Some(dir) => command.env("CLAUDE_CONFIG_DIR", dir),
+        None => command.env_remove("CLAUDE_CONFIG_DIR"),
+    };
+    let (mut child, errors) = run(command, text, folder)?;
+    // What goes wrong goes wrong at the start. Afterwards, its hooks tell the rest.
+    if let Some(end) = wait_for_end(&mut child, &errors, Duration::from_secs(5)) {
+        return end.map_err(|why| format!("Claude Code: {why}"));
+    }
+    // Somebody has to take note of its end.
+    let _ = std::thread::Builder::new().stack_size(64 * 1024).spawn(move || child.wait());
+    Ok(())
+}
+
+/// The first of these that exists: in the usual places, then where the system looks.
+fn find(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    places.iter().cloned().chain(std::env::split_paths(&path)).filter(|p| p.is_absolute()).flat_map(|p| names.iter().map(move |end| p.join(format!("{name}{end}")))).find(|p| p.is_file())
+}
+
+/// Without a window, and without what the session left behind that started this process: it would look like a part of that one.
+fn quiet(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy().to_uppercase();
+        if text.starts_with("T3CODE_") || OF_A_SESSION.contains(&text.as_str()) {
+            command.env_remove(name);
+        }
+    }
+    // Hooks run with the folders of node in front of all others, but a hook itself may have been started with less.
+    let mut path = std::env::var_os("PATH").unwrap_or_default();
+    if let Some(folder) = program.parent() {
+        path.push(if cfg!(windows) { ";" } else { ":" });
+        path.push(OsString::from(folder));
+    }
+    command.env("PATH", path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+}
+
+/// What Claude Code sets for the programs of one session.
+const OF_A_SESSION: [&str; 13] = [
+    "CLAUDECODE",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PROJECT_DIR",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_HOST_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_AGENT_SDK_VERSION",
+];
+
+/// The prompt goes in through a pipe: never through a shell, and nobody sees it in the list of processes.
+/// Errors go into a file, because this process can end before the other one.
+fn run(mut command: Command, text: &str, folder: &Path) -> Result<(Child, PathBuf), String> {
+    let errors = folder.join("last-start.log");
+    let explain = |e: io::Error| format!("It could not be started: {e}");
+    let file = File::create(&errors).map_err(explain)?;
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(file).spawn().map_err(explain)?;
+    if let Some(mut input) = child.stdin.take() {
+        let _ = input.write_all(text.as_bytes()); // If it ended already, its own message says more.
+    }
+    Ok((child, errors))
+}
+
+/// How it ended: well, or with the last thing that it said. None if it still runs after that time.
+fn wait_for_end(child: &mut Child, errors: &Path, patience: Duration) -> Option<Result<(), String>> {
+    let start = Instant::now();
+    while start.elapsed() < patience {
+        match child.try_wait() {
+            Ok(None) => sleep(Duration::from_millis(100)),
+            Ok(Some(status)) if status.success() => return Some(Ok(())),
+            _ => return Some(Err(last_line(errors))),
+        }
+    }
+    None
+}
+
+fn last_line(path: &Path) -> String {
+    let text = std::fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("it did not say why it stopped.");
+    line.chars().filter(|c| !c.is_control()).take(250).collect()
+}
+
+/// Ids only, so that they can never be read as an option or a path.
+fn is_name(text: &str) -> bool {
+    (1..=200).contains(&text.len()) && text.starts_with(|c: char| c.is_ascii_alphanumeric()) && text.chars().all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c))
+}
+
+/// Claude's config folders that T3 Code uses besides the normal one. The reporter has to be in each of them.
+pub fn t3_claude_folders(t3_home: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read(t3_home.join("userdata").join("settings.json")) else { return Vec::new() };
+    let Ok(settings) = serde_json::from_slice::<serde_json::Value>(&text) else { return Vec::new() };
+    let instances = settings["providerInstances"].as_object().into_iter().flatten().map(|(_, i)| i).filter(|i| i["driver"] == "claudeAgent").map(|i| &i["config"]);
+    let mut folders: Vec<String> = Vec::new();
+    for config in instances.chain([&settings["providers"]["claudeAgent"]]) {
+        let Some(path) = config["homePath"].as_str().map(str::trim).filter(|p| !p.is_empty()) else { continue };
+        let path = match path.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => local_files::home().join(rest.trim_start_matches(['/', '\\'])),
+            _ => PathBuf::from(path),
+        };
+        let path = path.to_string_lossy().into_owned();
+        if Path::new(&path).is_absolute() && !folders.iter().any(|f| paths_equal(f, &path)) {
+            folders.push(path);
+        }
+    }
+    folders
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::mpsc;
+
+    fn program(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    struct Rig {
+        temp: TempDir,
+        key: String,
+    }
+
+    fn rig(allow: bool) -> Rig {
+        let rig = Rig { temp: TempDir::new(), key: envelope::new_key() };
+        rig.allow(allow);
+        rig
+    }
+
+    impl Rig {
+        fn allow(&self, allow_prompts: bool) {
+            let config = ReporterConfig { hub: "http://pc:1".into(), key: self.key.clone(), label: None, include_text: true, allow_answers: false, allow_prompts };
+            config.save(&self.temp.path("config")).unwrap();
+        }
+
+        fn watched(&self) -> PathBuf {
+            self.temp.path("sessions").into()
+        }
+
+        fn t3(&self, session: &str) -> Known {
+            Known {
+                session_id: session.into(),
+                installed_in: self.temp.path("config"),
+                t3_thread: Some("thread:1".into()),
+                t3_home: Some(self.temp.path("t3").into()),
+                ..Known::default()
+            }
+        }
+    }
+
+    #[test]
+    fn a_prompt_goes_to_t3_code_as_it_is() {
+        let rig = rig(true);
+        let out = rig.temp.path("out");
+        program(Path::new(&rig.temp.path("t3/bin/t3")), &format!("echo \"$@\" $T3CODE_HOME > {out}; cat >> {out}"));
+        remember(&rig.watched(), &rig.t3("s1")).unwrap();
+        let known = all(&folder_in(&rig.watched())).remove(0).0;
+        assert_eq!(rig.t3("s1"), known);
+        let text = "--help $(rm -rf x) \"a\" 'b'\nsecond `line` 😀 %PATH%";
+        assert_eq!(Ok(()), start_again(&known, text, &rig.watched()));
+        assert_eq!(format!("thread send thread:1 - {}\n{text}", rig.temp.path("t3")), std::fs::read_to_string(out).unwrap());
+
+        program(Path::new(&rig.temp.path("t3/bin/t3")), "echo 'Error: No running T3 Code server uses x. Start T3 Code, then retry.' >&2; exit 1");
+        assert!(start_again(&known, text, &rig.watched()).unwrap_err().starts_with("T3 Code is not open"));
+        program(Path::new(&rig.temp.path("t3/bin/t3")), "echo 'Thread not found' >&2; exit 1");
+        assert_eq!(Err("T3 Code: Thread not found".into()), start_again(&known, text, &rig.watched()));
+        assert!(start_again(&Known { t3_thread: Some("--help".into()), ..known }, text, &rig.watched()).is_err());
+    }
+
+    #[test]
+    fn a_session_in_an_open_terminal_is_left_alone() {
+        let rig = rig(true);
+        let me = std::process::id() as i32;
+        let known = Known { session_id: "s".into(), process_id: me, process_started: process::started_for_test(me), folder: "/".into(), ..Known::default() };
+        std::fs::create_dir_all(rig.watched()).unwrap();
+        assert!(start_again(&known, "go", &rig.watched()).unwrap_err().contains("terminal"));
+        let gone = Known { process_id: 0, folder: rig.temp.path("gone"), ..known };
+        assert!(start_again(&gone, "go", &rig.watched()).unwrap_err().contains("does not exist"));
+    }
+
+    #[test]
+    fn only_allowed_and_only_real_names() {
+        let rig = rig(false);
+        remember(&rig.watched(), &rig.t3("s1")).unwrap();
+        for bad in ["", "-x", "a/b", "a b", "../x"] {
+            remember(&rig.watched(), &rig.t3(bad)).unwrap();
+        }
+        assert_eq!(1, std::fs::read_dir(folder_in(&rig.watched())).unwrap().count());
+        assert!(all(&folder_in(&rig.watched())).is_empty());
+        rig.allow(true);
+        assert_eq!(1, all(&folder_in(&rig.watched())).len());
+    }
+
+    #[test]
+    fn asks_the_app_starts_once_and_tells_how_it_went() {
+        let rig = rig(true);
+        let out = rig.temp.path("out");
+        program(Path::new(&rig.temp.path("t3/bin/t3")), &format!("cat >> {out}"));
+        remember(&rig.watched(), &rig.t3("s1")).unwrap();
+        let key = envelope::parse_key(&rig.key).unwrap();
+        let (tell, told) = mpsc::channel();
+        let count = Mutex::new(0);
+        let post: Post = Arc::new(move |_, path, body, _| {
+            assert_eq!(Prompt::PATH, path);
+            let ready = envelope::open_ready(body, &key).unwrap();
+            let mut count = lock(&count);
+            *count += 1;
+            let prompt = Prompt { to: ready.id.clone(), id: "p".into(), session_id: "s1".into(), text: "go".into() };
+            tell.send(ready).unwrap();
+            Ok(match *count {
+                1 => (200, envelope::seal_prompt(&prompt, &key)),
+                _ => (204, Vec::new()),
+            })
+        });
+        let restarts = Restarts::new(&rig.watched(), post, Arc::new(|_| ()));
+        assert!(restarts.tend() && restarts.tend());
+        let wait = || told.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (first, second, third) = (wait(), wait(), wait());
+        assert_eq!((None, vec!["s1".to_owned()]), (first.done, first.sessions));
+        assert_eq!(Some(Outcome { id: "p".into(), problem: String::new() }), second.done);
+        assert!(third.done.is_none() && first.id != second.id && first.reader == second.reader && first.sent_at <= second.sent_at);
+        assert_eq!("go", std::fs::read_to_string(out).unwrap());
+        // Forbidden: it stops by itself.
+        rig.allow(false);
+        assert!(!restarts.tend());
+        let end = Instant::now() + Duration::from_secs(10);
+        while !lock(&restarts.busy).is_empty() {
+            assert!(Instant::now() < end);
+            sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn an_old_answer_starts_nothing() {
+        let rig = rig(true);
+        let out = rig.temp.path("out");
+        program(Path::new(&rig.temp.path("t3/bin/t3")), &format!("cat >> {out}"));
+        remember(&rig.watched(), &rig.t3("s1")).unwrap();
+        let key = envelope::parse_key(&rig.key).unwrap();
+        let (tell, told) = mpsc::channel();
+        let post: Post = Arc::new(move |_, _, _, _| {
+            tell.send(()).unwrap();
+            Ok((200, envelope::seal_prompt(&Prompt { to: "another".into(), id: "p".into(), session_id: "s1".into(), text: "go".into() }, &key)))
+        });
+        Restarts::new(&rig.watched(), post, Arc::new(|_| ())).tend();
+        told.recv_timeout(Duration::from_secs(5)).unwrap();
+        sleep(Duration::from_millis(500));
+        assert!(!Path::new(&out).exists());
+        rig.allow(false);
+    }
+
+    #[test]
+    fn finds_the_claude_folders_of_t3_code() {
+        let temp = TempDir::new();
+        let home = PathBuf::from(temp.path(""));
+        assert!(t3_claude_folders(&home).is_empty());
+        std::fs::create_dir(home.join("userdata")).unwrap();
+        let settings = r#"{"providers":{"claudeAgent":{"homePath":"/a"}},"providerInstances":{
+            "claude_work":{"driver":"claudeAgent","config":{"homePath":" ~/work "}},"again":{"driver":"claudeAgent","config":{"homePath":"/a/"}},
+            "codex":{"driver":"codex","config":{"homePath":"/c"}},"bare":{"driver":"claudeAgent"},"odd":7,"rel":{"driver":"claudeAgent","config":{"homePath":"x"}}}}"#;
+        std::fs::write(home.join("userdata/settings.json"), settings).unwrap();
+        let work = local_files::home().join("work").to_string_lossy().into_owned();
+        let mut found = t3_claude_folders(&home);
+        found.sort();
+        let mut wanted = vec!["/a/".to_owned(), work];
+        wanted.sort();
+        assert_eq!(wanted, found);
+    }
+}

@@ -1,0 +1,322 @@
+# Architecture
+
+```
+ other computer                                        app PC
+ Claude Code ──hook JSON──▶ claude-reporter ──HTTP──▶ HubServer ▶ SessionStore ▶ SceneView
+                            reads transcript           decrypts     merges         draws
+                            and account name                          └─────────▶ Notifier
+```
+
+| Crate | Role |
+| --- | --- |
+| `core` | What both programs share: report format, encryption, `SessionStore`, `AskDesk`, `PromptDesk`, `Timeline` |
+| `reporter` | `claude-reporter`, a small command-line program that Claude Code starts on each event |
+| `app` | `ClaudeClassroom`: the window and its cards (`main_window.rs`, `ui/`), and server, files and notifications (`services/`) |
+| `scene` | The room and everybody in it. It knows nothing about windows |
+| `gfx` | A small software renderer. It has no dependencies |
+
+## The timeline
+
+`Timeline` (`core`) looks at all sessions after each change and at least once a minute, and lengthens or starts a span. A gap of over 90
+seconds means that the app was off, and stays empty. It keeps 12 hours in `timeline.json`.
+
+## Why hooks
+
+Transcript files alone do not say that Claude is waiting for permission. Hooks do, at the moment it happens.
+The cost is one short process per event; `async` keeps
+Claude from waiting for it. The [hooks reference](https://code.claude.com/docs/en/hooks) describes the input.
+
+`hook_installer.rs` adds one entry for each event in the list of `hook_translator.rs`. It uses `args`, so Claude Code starts the
+program without a shell and paths with spaces are safe. All are async except `SessionEnd` and `Interrupt`: there Claude Code may
+exit or ignores `async`. The first install saves `settings.json.before-classroom`.
+
+| Hook event | Status |
+| --- | --- |
+| SessionStart | Idle (unchanged after compaction) |
+| UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure | Working. A tool that failed because of an interruption changes nothing |
+| PreToolUse for AskUserQuestion or ExitPlanMode | Needs you |
+| PermissionRequest, Notification that asks for input | Needs you |
+| Stop whose `last_assistant_message` ends with a question (`asks.rs`) | Needs you, with `reply`: the next prompt answers it. If the session closes by itself, it goes on waiting; if the person closes it (`prompt_input_exit`), it counts as finished |
+| StopFailure | Needs you, with `error` in the words of Claude Code. The app shows it as `Failed` (see `Session::failure`) until the next prompt. `claude --print` ends right after it; such a session stays and can be resumed |
+| Stop | Finished, or Working while `background_tasks` still lists running agents or a workflow |
+| Interrupt | Idle |
+| SubagentStart | Unchanged; the agent joins the team. A session whose agents still work counts as Working |
+| SubagentStop | Unchanged; the agent leaves, and that subagent's questions are over |
+| SessionEnd | Gone: a ghost. If its work was finished, it stays at the table as Finished until the person sends it to the sofa. After /clear and /resume it is removed at once, because another session continues |
+| Notification `idle_prompt` | Finished, if it still counted as working: its end was missed |
+
+`Session::status_at` adds what only time can tell: Working becomes Quiet after 15 minutes, Finished becomes Idle after 30 on
+the sofa, and missing heartbeats make a session Gone, unless it has finished and nobody has seen that yet.
+
+Several agents and tools work at the same time, so a session keeps a list of open questions (`question.rs`, by `agent` and
+`call`). What one agent does never hides that another waits. The app and the watcher use the same rules.
+Hooks do not say when a permission is given, so "Needs you" stays until that tool has finished.
+
+## Agents
+
+`Session::agents` lists the subagents (`sub_agent.rs`, the same rules in the app and the watcher). Any report with an `agent`
+that was not known adds it, so a lost start does no harm. Several agents report at the same moment, so each has its own
+order: a report that is late for the session can still be news about its agent. Agents that ended are remembered for
+2 minutes, so that a late report does not bring them back. An interruption or the end of the session ends them all, and one
+that was silent for 30 minutes is dropped. At the end of a turn, `SessionReport::running` names the agents that really go on, and
+all others are done. That repairs whatever was lost.
+
+## The watcher
+
+A session that is killed runs no hook. So the first hook starts `claude-reporter watch`, one small background process
+per computer. Hooks leave each session's latest state in `~/.claude-classroom/sessions`. The watcher (`watcher.rs`):
+
+- checks every 5 seconds whether the Claude Code process still exists, and says goodbye for it if not;
+- sends a heartbeat every 20 seconds, which repeats the latest state with `happenedAt`. If the app missed the original,
+  because it was off, this repairs it, and an app that starts later sees every open session;
+- notes when a hook could not deliver its report (`missed`). The next heartbeat then counts as news and corrects
+  the app, instead of only repeating what is known;
+- tells the app when a thread of T3 Code is settled, archived or brought back (`t3_threads.rs`, see below);
+- ends by itself when no session is left, none can be started again and no thread is followed, and hands over to the new version when the program was updated;
+- treats every config folder by itself: one app that is off, or one damaged file, must not stop heartbeats for the others.
+  A report that an app refuses concerns only its own session.
+
+Hooks that run at the same moment take turns on a session's file with a lock file, or they would lose each other's
+news. When Claude Code waits for the hook, it waits for its turn for at most a second.
+
+Its files are kept per computer (and per container on Linux), because a home folder can be shared.
+
+If heartbeats stop for 2 minutes, that computer is off or asleep: its sessions become ghosts too, and return as they
+were with the next heartbeat, even after their ghost disappeared. The status line would be a simpler heartbeat, but Claude
+Code does not run it while a permission question is open, and it belongs to the user.
+
+Ghosts leave after the time in the settings, with their ×, or when the app closes. `SessionStore` allows for its own computer having
+slept, by checking when it was last looked at.
+
+## Finished tasks
+
+`Session::completed_at` is when a session last finished and has not started on something new. When such a session leaves the
+table, for any reason, `SessionStore` keeps it in a separate list (at most 20, for 7 days, saved in `sessions.json`).
+`SessionStore::look` splits everything between the tables and the sofa: a finished task goes to the sofa
+once the person has sent it there (`Session::dismissed`, set by `SessionStore::dismiss`), and a new task resets that. Files from
+before that existed have no `dismissals`: who had finished then counts as seen. `kept` are the seats that stay empty for those who can still come back: their session is open,
+and it finished today.
+
+`Session::hidden` takes a session out of the room, but not out of the lists: it is set while its thread of T3 Code is settled or archived.
+Names that the person gave are kept by session id in `names`, apart from the sessions, so they outlive them (at most 40 letters).
+
+## Mission and .md files
+
+`Session::goal` is the first prompt. `mission.rs` picks the two words from it, on the app's computer and without a model.
+
+`Session::docs` (`read_doc.rs`) are the .md files that were read, at most 50, latest first, each with the agent that read it. A
+hook reports each file as it is read. `local_files.rs` takes the earlier ones from the transcript. Only paths travel.
+`local_doc.rs` opens a file only if the session runs on the app's own computer, and only a full local path to an .md file.
+
+## Actions
+
+`action_name.rs` makes the speech bubble text. For shell commands it takes program names only, never arguments, because those
+can hold secrets. A first word in quotes is data too, unless it is a path. The end of a tool call repeats the name with
+`actionDone`, so a fast command is seen even if its first report is lost. The bubble keeps it on screen for 4 seconds.
+
+## Accounts
+
+`local_files.rs` reads `oauthAccount` from Claude Code's `.claude.json`. The table's identity is account id
+plus organization id, so one person in two organizations gets two tables. Without a signed-in account, sessions
+are grouped as "API key" per computer. A label changes the name on the table, not the grouping.
+
+## Protocol
+
+`POST /report` on port 47800, with a binary body: nonce (12 bytes), tag (16 bytes), ciphertext. The cipher is AES-256-GCM
+with the pairing key, and `claude-classroom/1` as associated data. Inside is a `SessionReport` as camelCase JSON.
+
+| Answer | Meaning |
+| --- | --- |
+| 204 | Accepted. Also for old reports that were ignored, and for connection tests (empty `sessionId`) |
+| 400 | Encrypted with the right key, but without a session or with an unknown status. Also for broken HTTP |
+| 401 | Wrong key, or not a report |
+| 409 | `sentAt` differs more than 10 minutes from the hub's clock |
+| 413 | Larger than 64 KB. The reporter leaves out its lists before it comes to that |
+| 503 | Too much to do right now |
+
+`hub_server.rs` is a small HTTP server of its own, with one thread per connection. The network is not trusted, so everything has a
+limit: how many connections and waiting questions there are, how long a request may take, and how large each part of it is.
+
+Reports carry `sentAt`. The hub ignores one that is older than the last it applied, and remembers when a session
+ended so that a late report cannot bring it back. A step back of more than a minute means that the clock was corrected.
+Start times are too coarse for hooks that start together, so within 50 ms the higher `rank` wins. The clock check limits replays to 10 minutes.
+The hub cleans and shortens all text, because it is shown on screen.
+
+Encryption protects against others on the network. Anyone who has the pairing key can send reports, but the hub has no
+way to act on a computer by itself. There are two exceptions, each only where the person allowed it at the installation:
+answers to permission questions and new prompts.
+
+### Finding the app
+
+The install command holds the name of the app's PC, not its address, which a router can change. `hub_link.rs` looks up `NAME` and
+`NAME.local` (what Macs and Linux need for a Windows PC) and tries the address that worked last, all at once. The first
+that connects wins and is remembered in `address-*`. An answer that is not the app's makes it forget the address.
+
+### Answers
+
+Only a computer installed with `--allow-answers` has a second, synchronous `PermissionRequest` hook: `claude-reporter ask`. Claude
+Code shows its own dialog at the same time, and the first answer wins.
+
+- `ask` sends an `Ask` (`permission.rs`) to `POST /ask`, sealed like a report. The hub (`AskDesk`) holds the request for up to 20
+  seconds: 200 is a sealed `Answer`, 204 means ask again, 410 that the question was settled elsewhere.
+- Claude Code does not stop this process when the person answers in the terminal. So it ends on 410, when Claude Code itself is
+  gone, or when the hook's time is up. It prints a decision only for an answer from the app. On any error it prints
+  nothing, and the terminal decides.
+- Reports, asks and answers are sealed with different associated data, so none can pass for another. An answer names the random id
+  of its question, so an old one is useless.
+- The whole input is shown, with hidden and direction-changing characters made visible (`hidden.rs`). What is too long to show
+  can only be answered in the terminal.
+- Both hooks for one question run at once, so the question itself also sets "Needs you" (`SessionStore::asked`).
+- It leaves at once in scripts (`claude -p`), where nobody sees a question.
+
+### New prompts
+
+Only a computer installed with `--allow-prompts` takes prompts. Its hooks then remember each session in `known/` beside the watcher's
+files: config folder, folder, T3 Code thread, process. The watcher (`restart.rs`) asks each app with `POST /prompt`:
+
+- It sends a `Ready` (`prompt.rs`), sealed like a report, with a new random id and the sessions it knows. The hub (`PromptDesk`)
+  holds the request for up to 5 seconds and answers 204 (nothing, ask again) or 200 with a sealed `Prompt`.
+- The prompt repeats the id of the `Ready`. An answer to another id is ignored, so a recorded one starts nothing. The hub refuses a
+  `Ready` that it has seen before.
+- The hub hands each prompt out once. If the outcome never comes, the card says so after a minute, and nothing is sent again.
+- The next `Ready` tells the outcome.
+
+Sessions of T3 Code go on with its own command, `<T3 home>/bin/t3 thread send <thread> -`. Others go on with
+`claude --resume <id> --print` in their folder, unless their process still lives: two would write into one conversation. The prompt
+goes through standard input in both cases. `CLAUDE_CLASSROOM_PROMPT` tells `ask` that somebody in the app can answer, although
+the session has no terminal.
+
+The watcher stays as long as there are sessions to start again (7 days). The app starts it as well, for its own computer.
+
+## Drawing
+
+Everything is code, with no image files.
+
+- `iso.rs`: `P3` is a point in the room (X along the table, Y towards the viewer, Z up). `Camera` knows how far the room
+  is turned, puts points on screen, and tells what faces the viewer and what is nearer. `Sprite` is a small 3D model. It is
+  turned into flat shapes once per angle, with its parts sorted from far to near. `bias` corrects that order where parts
+  wrap around each other.
+- `figure.rs`: everyone who sits at a table, and the list of themes. It has the arms, eyes and movement for each status, and
+  chooses looks from a hash of the session, so a session keeps its look.
+- `robot.rs`, `smirk.rs`, `goofs.rs`, `ninja.rs`, `pips.rs`, `critters.rs` (Claude): the themes. A Pip and the head of a smirk are round, so
+  their outline is flat and only their surface turns.
+- `table_shape.rs`: where a table goes on the floor. It is a chain of straight parts (`Wing`), each with its own direction and
+  its own two rows. After every two or three columns it turns, alternately towards the viewer and back. How many depends on the
+  account only, so a table never changes its shape while people come and go. It also says who gets which part: a team moves
+  along until it is past all teams on the other side.
+- `account_table.rs`: furniture and seats. Sessions alternate between the two sides.
+- `picture.rs`: the flat shapes of a model. Once the view stands still or is only dragged, they are painted into an image and only that is
+  copied, which makes a picture of the room about 2.5 times cheaper. While the zoom glides, images are stretched and get
+  sharp afterwards. While the room turns, shapes are drawn. All images together stay below one and a half times the size of
+  the window (6 to 24 MB), and unused ones go. It is part of `gfx`.
+- `draw_order.rs`: which part of which place is drawn first.
+- `computer.rs`: the tiny laptop in front of each figure.
+- `crew.rs`: a session with agents. Who sits where around the shared screen, and how wide their place is. Neighbours move
+  aside and the table grows. At most 8 are drawn; the details card counts them all.
+- `shared_screen.rs`: that screen, with everybody's pointer in their own colour, and `DeskKit`, a keyboard with a mouse.
+- `merge.rs`: an agent that is done rises, is pulled into its parent along lines of a magnetic field, and a ring spreads.
+- `label.rs`: the status pill. Status is always written out, never shown by colour alone.
+- `bubble.rs`: the speech bubble with the current action, or dots while Claude thinks.
+- `alert_bubble.rs`: the big beating bubble around a robot that needs the person.
+- `table_state.rs`: what survives an update: who sits where, and the length of the table. Seats never change. The length
+  moves smoothly, and `floor_plan.rs` works out all places anew for each picture, so tables never touch (`tests/room.rs`).
+- `failure.rs`: the sign, the eyes and the card of a session that an error stopped.
+- `typing.rs`: the moves of someone who works, shared by hands, head and computer. One round takes 4 minutes: a slam, then typing with short rests.
+- `ghost.rs`: someone whose session is gone.
+- `together.rs`: a high five when `table_state.rs` sees that a session has just finished (with agents: when they are done too),
+  and now and then tossing something. No words.
+- `lounge.rs`: the corner sofa and the beanbags, 9 places. The longest finished lie furthest from the tables. From the 10th
+  guest on there is a second, lilac corner with more beanbags (20 places together), until 7 or fewer are left. When all places are
+  taken, the oldest leaves and the others move up. A sleeper is the normal upright picture, tipped over. The floor plan puts
+  the sofa behind or beside the tables, wherever everything stays largest.
+- `drinks.rs`: how full a conversation is. Half of the characters, chosen by their session, drink tall cans with a claw mark.
+- `walk.rs`: the way from a seat to the sofa: stand up, walk, jump. `path_finder.rs` finds a way around the furniture, and
+  `stride.rs` is the waddle on tiny legs. A walk that is held has a clock that stands still.
+- `scene_view.rs`: arranges tables to be as large as possible, handles the mouse, and says when the next picture is due: 30 per
+  second while someone walks, 20 while someone is busy, otherwise 8. `scene_view/walking.rs` has those on the way to the sofa and back,
+  `scene_view/mouse.rs` the mouse, and `cast.rs` who plays whom.
+
+Everyone is modelled looking along +Y, and is turned by the angle of their seat. A table can reach in front of one thing and
+behind another, so `Place::parts` gives each straight piece and each row of chairs separately, with the floor it covers. `draw_order.rs`
+sorts the parts of all places and those who walk together. Areas on the floor must not overlap, or there is no right order.
+Labels at the inside of a corner push each other apart (`account_table.rs`).
+`SceneView` turns the floor plan as one solid piece. The view holds still during the turn and then glides until the
+whole room fits again.
+
+The room is drawn many times per second, so what does not change is kept: text is laid out once, a `Sprite` remembers its shapes for
+eight angles, and furniture and computers stay in `TableState` between updates. What moves is drawn with ellipses, rectangles or
+a kept shape that is shifted: a new shape in every picture costs far more. `Camera::surface` gives the transform for drawing on a
+screen. What is outside the window is left out (`visible`). In a very small picture, `Sprite::set_coarse` leaves out the fine steps of
+rounded corners. It is on in small views and, for speed, while the room turns.
+
+When other windows hide the app completely, it draws nothing and looks twice per second whether that is still so
+(`window_cover.rs`). When minimised, it draws nothing either, and lets go of its images.
+
+To add a theme: add it to `FigureTheme` with its choices of looks, and write its drawing like `robot.rs`. Its name is what the settings card shows and
+what the settings file holds.
+
+### The renderer
+
+- `Canvas` only records what is drawn. `Surface::finish` gives each tile of the screen a number for all that touches it, compares it
+  with the last picture, and paints only the tiles that changed, with up to 4 threads. A still picture costs almost nothing.
+- Shapes, brushes and pens follow the rules of Avalonia: gradients are relative to the bounds, and `a * b` applies `a` first.
+- The typeface is Inter (SIL Open Font License), Regular and Bold in one file, with the weights between them worked out. To make
+  `fonts/inter.bin` anew, use `fonts/make.py`. Monospaced text and characters that Inter does not have, such as Hebrew, Chinese and
+  emoji, come from the system: GDI with Uniscribe on Windows, the DejaVu fonts on Linux.
+
+## Files on disk
+
+| File | Content |
+| --- | --- |
+| `%APPDATA%\ClaudeClassroom\settings.json` | Pairing key, port, theme, notification choices |
+| `%APPDATA%\ClaudeClassroom\sessions.json` | Last known sessions, so waiting ones survive a restart, the order of the tables, and names |
+| `%APPDATA%\ClaudeClassroom\timeline.json` | The bars of the timeline |
+| `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |
+| `~/.claude-classroom/` | Reporter: installed program (`bin/`), `reporter.log`, `address-*`, and the watcher's `sessions/` |
+
+On Linux, the app uses `~/.config/ClaudeClassroom`. A `settings.json` that cannot be read is kept as `settings.json.damaged`.
+
+## Evening, drinks and dust
+
+`night.rs` puts one translucent dark layer over the finished room, then the light of each lamp, then bubbles and name plates, so
+that text stays readable. At level 0 nothing of this is drawn. `drinks.rs` shows how full a conversation is: the tokens of the last
+request in the main conversation, from the transcript, divided by the window size that the hook input gives. `dust.rs` depends on
+when a session was last seen at a table, and on when it finished on the sofa.
+
+## T3 Code
+
+T3 Code starts Claude Code with `T3CODE_THREAD_ID` in the environment, and hooks inherit it. The reporter sends it with the id of
+the T3 Code installation (`<T3 home>/userdata/environment-id`). The app builds `t3code://threads/<environment>/<thread>` from the two
+ids. A click on a character opens it unless the session is finished, and the card has a button for it. Where T3 Code is not
+registered, `https://app.t3.codes/threads/…` opens instead. Both ids come from the network, so nothing but this one form of link is
+ever opened, with everything in the ids percent-encoded.
+
+Before a prompt that nobody typed (scheduled tasks, other agents, `t3 thread start`), T3 Code puts a line `[T3 Code: …]`, and it wakes a
+parent with long texts about its agents. `plain_task.rs` (`core`) turns all of them into a few words. The app does it as well, for older reporters.
+
+### Agents and settled threads
+
+T3 Code's own agents (`delegate_task`) are Claude sessions of their own, each in a child thread. Hooks do not say so. It stands only in
+T3 Code's database, `<T3 home>/userdata/statev2.sqlite`, table `orchestration_v2_projection_threads`: `lineage.parentThreadId` in `payload_json`,
+`archived_at`, `deleted_at` and `settledOverride`. `sqlite.rs` reads single rows of it, with the write-ahead log and without ever writing or locking. It
+is our own because the Linux reporter is static and SQLite itself would be larger than the whole reporter. What it does not understand counts as unknown.
+
+- A hook looks up title and parent when a session starts or gets a prompt (`t3Title`, `t3Parent`). `SessionStore::look` puts such a session
+  beside its parent (`Look::helpers`) while it works.
+- Hooks remember the thread of each session in `threads/` beside the watcher's files. The watcher looks every 5 seconds whether the database has
+  changed, and reports `hidden`.
+- T3 Code closes Claude when its thread is settled, and ends all that this Claude has started: by a mark in the environment, or on Windows with
+  its job. So the goodbye already says `hidden`, the watcher does not inherit the mark, and the app wakes the watcher of its own computer once a minute.
+- `testdata/threads.sqlite` was written by the real SQLite. `T3_DATABASE=… T3_KEYS=… cargo test -p claude-reporter reads_a_real -- --ignored --nocapture`
+  shows what is read from any other one.
+
+In T3 Code, a permission question appears in both places. Claude Code starts the `PermissionRequest` hook and calls `canUseTool` at
+the same time, so `ask` never delays T3 Code's own question. The first answer counts: if it comes from the app, Claude Code aborts
+T3 Code's question; if it comes from T3 Code, the app withdraws its question and `ask` ends without printing anything.
+
+## Updating the reporter
+
+The Windows setup runs `claude-reporter update`: if this computer is connected, the copy in `~/.claude-classroom/bin` that the
+hooks use gets the new version. On other computers, `install` does that. Both replace the program and start `claude-reporter
+watch --after-update`, which waits up to 15 seconds for the old watcher to end. A watcher hands over by itself when its program
+file changes.

@@ -1,0 +1,33 @@
+//! Small helpers for texts. Lengths count in UTF-16 units, because the limits of messages and files do.
+
+/// The length in UTF-16 units.
+pub fn len(text: &str) -> usize {
+    text.chars().map(char::len_utf16).sum()
+}
+
+/// The longest start of a text with at most that many UTF-16 units. Never cuts a character in half.
+pub fn head(text: &str, max: usize) -> &str {
+    let mut units = 0;
+    for (at, c) in text.char_indices() {
+        units += c.len_utf16();
+        if units > max {
+            return text.get(..at).unwrap_or("");
+        }
+    }
+    text
+}
+
+/// Flattens control characters and shortens, because report text is shown on screen.
+pub fn clean(text: &str, max: usize) -> String {
+    let start = head(text, max + 1);
+    // What does not fit was cut off in the middle of a character.
+    let cut = start.len() < text.len() && len(start) <= max;
+    let flat: String = start.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let trimmed = if cut { flat.trim_start() } else { flat.trim() };
+    if len(trimmed) + usize::from(cut) <= max {
+        return trimmed.into();
+    }
+    let mut result = String::from(head(trimmed, max.saturating_sub(1)));
+    result.push('…');
+    result
+}

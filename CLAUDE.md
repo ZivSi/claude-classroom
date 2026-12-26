@@ -1,0 +1,110 @@
+# Claude Classroom: notes for Claude
+
+Windows 11 desktop app in Rust, without a UI framework: Claude Code sessions as characters, one table per account. Read
+`docs/ARCHITECTURE.md` before changing the protocol, hooks or drawing. All code is in `crates/`: `core`, `gfx`, `scene`, `app`, `reporter`.
+
+## Commands
+
+```
+cargo test --workspace                                  # everything
+cargo clippy --workspace --all-targets                  # no warnings
+cargo run --release -p claude-classroom -- --demo       # made-up sessions, no server; add --busy for more life
+scripts/publish.sh                                      # dist/: Windows installer, reporters for all systems
+```
+
+The app also runs on Linux, which is how to look at a change without Windows:
+
+```
+cargo build --release -p claude-classroom
+xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
+  'target/release/ClaudeClassroom --demo & sleep 5; import -window root shot.png; kill $!'
+```
+
+## Decisions the user made
+
+- One big shared table per account, with that account's sessions seated around it.
+- Flat 2D isometric drawing in the style of a pink classroom with toy robots. Keep the robots original.
+- Sessions run on other computers, so status arrives over the network.
+- Robots are spread out, with speech bubbles that show their current action (find, cd).
+- A big bubble with a beating animation surrounds a robot when action is needed.
+- Themes in Settings: robots, smirks, goofs, ninjas, Pips, Claude figures. The user had tiny humans and tiny figures removed.
+- Smirks (`smirk.rs`) are many tiny people with the face from a comic drawing that the user sent: bald, white, one eyebrow up, half-closed
+  eyes, a smirk. Keep that expression in every status, and the head round from all sides.
+- Goofs (`goofs.rs`) are the user's wish for film-like little helpers, as characters of our own. Pips are our own characters too
+  (drop-shaped, with a sprout and a scarf). They replaced a theme that came too close to film characters: never draw those.
+  One clear Pip per seat and a tiny one on the table: a heap of them on one chair looked weird to the user.
+- An L-shaped sofa with some beanbags stands away from the tables: never one long sofa. Finished tasks lie there. When a
+  person dismisses a finished session (× on its label, or its card), its character stands up, walks slowly to a free place and jumps
+  on it. Never before, also not when the session is closed or lost (`Session::waits_to_be_seen`).
+- A session has the same character for ever, also after a restart: its look is a hash of the session id and of nothing else
+  (`cast.rs`). Never let anything else decide it, such as the order, the computer or who else is there.
+- A click on someone who walks to the sofa holds them still until the person is no longer focused on them (`Walk::hold_still`). Those on their
+  way back to work only look up for a moment.
+- Whoever has finished waves for attention from the table, with pauses (`Figure::wave`). "Needs you" stays the louder one.
+- A right click on a character gives it a name for good, also after a restart. That name is then also what hovering shows.
+- An agent that is done is pulled into its parent like by a magnet (`merge.rs`).
+- A thread of T3 Code that is settled or archived has no character. When it goes on, the same character is back.
+- Automatic messages are shown in easy words: `Delegated task "Review primes.py"`, no ids and no results (`plain_task.rs`).
+- Characters walk on tiny legs and waddle from side to side like a small creature. No long human legs.
+- On the sofa, the latest finished sits nearest to the tables and the oldest furthest away. At most 20 rest there.
+- A finished session can get a new prompt from the app and goes on. Only for a computer installed with `--allow-prompts`.
+- Sessions of T3 Code must appear on their own, and everything between the app and T3 Code has to work end to end: test it with the
+  real T3 Code. A click on a working character opens its session there.
+- The program stays clean and simple: few controls, few words.
+- Small and light: the installer stays far below 10 MB, and memory use as low as possible.
+- Hovering over a character shows its original mission in two words.
+- Clicking a character, or one of its agents, shows the .md files it has read. Clicking a file shows its text.
+- Everyone works on a tiny computer.
+- Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
+  the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
+  change to the drawing, compare a `--demo` screenshot with `docs/images/classroom.png`.
+- A turn that ends with a question to the person is not finished: it needs them (`asks.rs`), however Claude asks.
+- A session that an API error or a limit stopped: lightning in its eyes, a red warning sign that floats and spins above it, the error when
+  the mouse is over it, and a button to resume. It is no ghost, even if its Claude Code has closed.
+- Everybody who works moves like the Claude Code mascot in the GIF that the user chose (`typing.rs`): grabs the laptop, slams it on the table, both
+  arms up, then bent over the keys and hammering at them. Nothing flies around. The slam is rare, once in 4 minutes: more was too much for the user.
+- Ghosts: a session that ends or dies with unfinished work stays as a ghost until its × is pressed, the app restarts, or a timer runs out.
+- Long tables turn corners instead of getting long and boring. They never touch another table, the sofa or their own chairs.
+- The mouse alone is enough: the wheel zooms, dragging moves, no keys and no zoom buttons. The right button turns.
+- It must run fast on a weak Windows computer. Measure before and after any change to the drawing.
+- A high five happens only when a session has just completed its work, never at random. Neighbours toss things now and
+  then. Nothing else: the user had hugs, visits to help and chatting removed, and any words with it. Bubbles only show
+  real actions.
+- When a session fans out agents, they all sit at one shared computer, and each has its own keyboard and mouse, like a
+  team that works on something together. Teams never face each other: each has its own stretch of the table.
+- Tables keep their order, also after a restart of the app.
+- No budget on the tables: it was there and the user had it removed.
+- Energy cans pile up next to a character as its context fills. Dust and cobwebs collect where nothing happens for days.
+- It gets dark in the evening, with lamps. By day the pink look stays exactly as it was.
+- Permission questions can be answered in the app, but only for a computer that was installed with `--allow-answers`. Always show
+  the whole command, and never make this the default.
+- A timeline shows one bar per session. Not chosen: branch stacks, replaying the day, sounds, search.
+- Computers find the app by host name, never only by address: the address can change.
+- Do not touch the user's Claude Code status line.
+- First version: details on click, and Windows notifications. Not chosen: widget mode.
+
+## Rules that are easy to break
+
+- No crash, ever: no `unwrap`, index or arithmetic that outside data can make panic. Everything from the network is hostile.
+- Memory: no needless copies per picture, no caches without a limit, and small stacks for threads.
+- Few and small dependencies, each with a reason. No async runtime, GPU, regex or date crate.
+- Everything must compile for Windows (`cargo check --target x86_64-pc-windows-gnu`) and Linux, the reporter also for macOS.
+- `crates/reporter/src/scenarios.rs` plays real hook input, `crates/core/tests/all/random_life.rs` whole random days.
+  Extend them when a rule about sessions changes.
+- The watcher must never hold on to pipes of a hook, or Claude Code waits for it.
+- `claude-reporter ask` is the only command that may print a decision, and only one that a person made in the app.
+- `claude-reporter hook` must print nothing and exit with 0, whatever happens. Output from some hooks is
+  added to the user's conversation, and exit code 2 blocks Claude. Errors go to `reporter.log`.
+- Hooks are async and finish in any order. The hub orders reports by `sent_at`, the hook's process start time.
+- The user's `settings.json` is theirs. Refuse to write if it is not understood, and remove only our own entries.
+- Never read or send Claude credentials. From `.claude.json`, only `oauthAccount` ids and email are used.
+- Every hook starts the reporter, so its start time and size matter: few dependencies.
+- A prompt never goes through a shell or into arguments, only through a pipe, and one that was handed out is never handed out again.
+- Report fields are optional, and null means "unchanged". New fields must follow that, so versions can mix.
+- Events of `SessionStore`, `AskDesk` and `PromptDesk` arrive on server threads. They only wake the window.
+- In a scene, whatever is added or drawn first is behind.
+
+## Not verified yet
+
+Written and built on Linux, and tried in Wine. These have never run on a real Windows 11: notifications, the firewall rule of the
+installer, the click that opens T3 Code, and new prompts through T3 Code's `t3.cmd`. Remove this section once the user confirms them.

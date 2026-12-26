@@ -1,0 +1,205 @@
+# Claude Classroom
+
+A Windows 11 app that shows your running Claude Code sessions as robots in a classroom. Each account
+has its own table, each session has its own seat, and a big orange bubble shows who needs you.
+
+![The classroom with demo data](docs/images/classroom.png)
+
+## Try it
+
+Run `ClaudeClassroom.exe --demo` in a terminal to see made-up sessions. It connects to nothing.
+
+## Set it up
+
+There are two programs:
+
+- **ClaudeClassroom.exe** is the app. Run it on the PC where you want to see the classroom.
+- **claude-reporter** runs on every computer that uses Claude Code, and tells the app what is happening there.
+
+1. Run `ClaudeClassroom-Setup.exe` and start the app. The setup asks for an administrator once, to let other computers through
+   the firewall. If Windows Firewall asks later, allow the app on **private networks**.
+2. Click **Connect**, then **Connect this computer**. Your Claude Code sessions now appear on their own, also those
+   that you start in T3 Code.
+3. For another computer, copy the reporter there, open a terminal in its folder, and run the command that the app shows.
+   It says `Connected` when everything works. There are reporters for Windows, Linux (x64) and Macs with Apple silicon.
+
+A session that was open before appears at its next prompt.
+
+Windows may warn about an unknown publisher, because the programs are not signed.
+On macOS and Linux, first run `chmod +x claude-reporter`.
+
+### Several accounts
+
+The reporter sees which account is signed in, so each account gets a table by itself. If you use
+separate config folders on one computer (`CLAUDE_CONFIG_DIR`), run the install command once for each. Without `--config-dir`,
+folders that T3 Code uses for its Claude accounts are found by themselves. Connect again after you add one there.
+
+```
+claude-reporter install --hub ... --key ... --config-dir "C:\Users\me\.claude-work" --label "Work"
+```
+
+### Options for install
+
+| Option | Effect |
+| --- | --- |
+| `--label "Work"` | Shows this name instead of the email address |
+| `--no-text` | Keeps prompts, commands and file names on that computer, also the names of .md files |
+| `--text` | Sends them again, after an earlier `--no-text` |
+| `--allow-answers` | Lets you allow or deny permission questions of that computer in the app |
+| `--no-answers` | Turns that off again |
+| `--allow-prompts` | Lets you start finished sessions of that computer again from the app |
+| `--no-prompts` | Turns that off again |
+| `--config-dir <folder>` | Uses another Claude Code config folder |
+
+`claude-reporter test` checks the connection. `claude-reporter uninstall` removes everything it added to
+Claude Code's settings. The installed copy is in `.claude-classroom/bin` in your home folder.
+
+## Answer from the app
+
+When Claude asks for permission, you can click its character, read the whole command, and press **Allow once** or **Deny**.
+Claude Code still asks in its terminal as well: the first answer counts.
+
+This is off until you turn it on for a computer: tick the box in **Connect** before you connect, or add `--allow-answers` to the
+install command. Think about who can reach the app first: anyone who uses it, or has your pairing key and can act as the
+app in your network, could approve commands on that computer. It does not work together with `--no-text`, because you have to
+see what you approve. Questions with several choices and plans still need the terminal, and so does a command that is
+too long to show.
+
+## Start a finished session again
+
+Click a character on the sofa, write what to do next, and press **Enter**. The session goes on where it stopped, and its
+character walks back to its table.
+
+- Sessions of T3 Code go on in the same thread there. T3 Code has to be open on that computer.
+- Other sessions go on in the background, without a terminal. What Claude asks there, you answer in the app.
+- A session that is still open in a terminal gets no prompt from the app: write there.
+
+This is off until you turn it on for a computer, with the same box in **Connect** or with `--allow-prompts`. Then
+anyone who uses the app, or has your pairing key, can give Claude work on that computer. After a restart, a computer takes prompts
+again as soon as Claude Code or the app has run there.
+
+## T3 Code
+
+A click on a character at a table opens its session in T3 Code, if it was started there and is not finished. You can turn this
+off in **Settings**. The card of such a session also has the button **Open in T3 Code**.
+Only Claude sessions are shown, not those of other agents such as Codex.
+
+When you settle or archive a thread there, its character leaves within a few seconds. Go on with the thread, and the same character is back.
+
+## Timeline
+
+Click **Timeline** for one bar per session: when it worked (blue), when it waited for you (orange) and when it was open with
+nothing to do. It covers up to 12 hours, and only time in which the app was running.
+
+## Energy cans, evenings and dust
+
+- The drinks next to a character show how full its conversation is: a mug below 25 %, then one to five energy cans, the fifth
+  at 85 %. For the exact number, click the character, then **More**. Some characters drink tall cans with a claw mark, in many flavours.
+- From six in the evening it gets dark in the room, and the lamps on the tables go on. At half past seven in the morning it is
+  light again. You can turn this off in **Settings**.
+- Where nothing happens for more than a day, dust collects. Cobwebs follow.
+
+## Ghosts
+
+When a session ends or is killed before its work was finished, its character turns into a ghost. The ghost leaves after
+10 minutes, when you press its ×, or when you restart the app. You can change the time in **Settings**. If a computer only
+slept, its characters come back as they were.
+
+To notice this, the reporter keeps one small process running on each computer while Claude Code sessions are open.
+
+## The sofa
+
+A character that has finished stays at its table and waves at you now and then, also when its session is closed. Once you have
+seen it, press the × on its label, or **Send to sofa** on its card: it stands up, walks slowly to the sofa and jumps on a free place.
+
+The latest sits nearest to the tables, and who finished longest ago sits furthest away. At most 20 rest there, for up to 7 days: then the
+oldest leaves first. Click a sleeper for its details or to start it again, or click the sofa to see all of them and to clear them.
+
+Click someone who walks to the sofa: they stop, turn to you and wait until you close their card or click somebody else. Someone who
+hurries back to work only looks up for three seconds.
+
+## Themes
+
+Click **Settings** to choose who sits at the tables: robots, smirks (tiny people who all
+raise one eyebrow), goofs (silly little helpers), ninjas, Pips or Claude figures. The change is immediate, and a session keeps its character for ever, also after a restart. The switches for notifications
+are there too.
+
+## What the statuses mean
+
+| Status | Meaning |
+| --- | --- |
+| Working | Claude is thinking or using a tool |
+| Needs you | Claude asked a question (in its question box, or at the end of its answer), wants permission, or has a plan ready |
+| Stopped | An error or a usage limit of the API stopped Claude |
+| Finished | Claude completed its reply, and its agents are done too. Becomes Idle after 30 minutes |
+| Idle | The session is open with nothing running, or you interrupted it |
+| No signal | It was working, but has been silent for 15 minutes |
+
+A stopped character has lightning in its eyes, and a red warning sign spins above it. Point at it to read the error. The card
+also has a **Resume** button that tells the session to continue. This needs "Let me answer questions and send prompts from this app" for that
+computer in **Connect**, like every prompt from the app. A session that is still open in a terminal goes on there: write "continue".
+After a restart of the app, stopped sessions are still there; after a day they leave.
+
+A character that needs you sits in a big orange bubble that beats like a heart until you respond.
+
+Everyone works on a tiny computer. Code runs over the screen while Claude works, and it shows `!` or a check mark
+when it needs you or is finished.
+
+A speech bubble shows what a character is doing right now: the commands it runs (`cd · find`, `git push`), the file it
+edits, or three dots while it thinks. Each action stays for at least 4 seconds unless a newer one replaces it.
+With `--no-text`, bubbles only name the tool.
+
+When a session starts several agents, they sit down next to it as a team: all look at one big screen, and each has its own
+keyboard and mouse. Click them to see which agents they are. An agent that is done is pulled into its parent like by a magnet.
+Agents that T3 Code runs as threads of their own sit with their parent in the same way. When a session finishes, a neighbour gives it a high five.
+
+Hold the mouse over a character to see its original mission in two words.
+
+Right-click a character to give it a name. It keeps the name for good, also after a restart. **Use its own name** takes it away.
+
+Click a character for details, among them the .md files that Claude read with its Read tool, latest first. Click one of its
+agents to see only that agent's files. For sessions on the app's own computer, click a file to read it right there. For other
+computers only the name is shown, because the app never fetches files. Files that Claude Code loads by itself, such as
+`CLAUDE.md`, are not in the list.
+
+| Mouse | Effect |
+| --- | --- |
+| Wheel | Zoom |
+| Drag | Move the room |
+| Right-click on a character | Give it a name |
+| Drag with the right button, or **Ctrl** + drag | Turn the room |
+| Double-click on the floor, or **Whole room** | Back to the normal view |
+
+## Good to know
+
+- Only Claude Code sessions that run on a computer with the reporter are shown. Sessions in the claude.ai
+  cloud are not, and neither are normal Claude chats.
+- After you approve something in the terminal, "Needs you" stays until that tool has finished: Claude Code does not report
+  the approval itself. **Remove from table** on its card clears the character at once.
+- When Claude runs several tools at once and one waits for permission, another one finishing can briefly show Working.
+- Reports are encrypted with your pairing key. The app needs no cloud service. Do not open its port to the
+  internet: to connect a computer elsewhere, use a VPN.
+- The reporters find the app by its PC's name, so a new network address does not matter. If you rename that PC, run the install
+  command again. If a computer cannot find the name (this can happen in WSL, some Linux systems and over a VPN), use the PC's
+  address in `--hub` and give it a fixed one in your router.
+
+## Problems
+
+| What you see | What to do |
+| --- | --- |
+| `no answer in time` | Is the app open? Is it allowed in the firewall? Is the network set to Private in Windows? |
+| `pairing key does not match` | Copy the command from the app again |
+| `clocks differ` | Turn on automatic time on both computers |
+| No character appears | Restart that Claude Code session, then look in `.claude-classroom/reporter.log` in the home folder |
+
+## Build it yourself
+
+Install [Rust](https://rustup.rs), then:
+
+```
+cargo run --release -p claude-classroom -- --demo
+cargo test --workspace
+scripts/publish.sh      # on Linux; its first lines say what it needs. Writes everything to dist/
+```
+
+How it works inside: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

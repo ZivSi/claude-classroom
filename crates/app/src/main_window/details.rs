@@ -1,0 +1,551 @@
+//! The card at the side: one session, one of its agents, a file that was read, or all finished tasks.
+
+use super::{card, title_row, Act, MainWindow, PROBLEM};
+use crate::services::{links, local_doc};
+use crate::timeline_view::clock;
+use crate::ui::cards::Layer;
+use crate::ui::field::Editor;
+use crate::ui::node::*;
+use crate::ui::window::Key;
+use classroom_core::time::{local, now, DateTime, MONTHS, WEEKDAYS};
+use classroom_core::{Ask, Progress, Prompt, ReadDoc, Session, SessionStatus, SessionStore, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_gfx::{Color, Weight};
+use classroom_scene::failure::Offer;
+use classroom_scene::label;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// What the details card shows: the session, its status and the minute.
+#[derive(Clone, PartialEq)]
+pub(super) struct Shown {
+    pub(super) session: Arc<Session>,
+    status: SessionStatus,
+    minute: i64,
+    agent: Option<String>,
+    doc: Option<String>,
+    asks: String,
+    more: bool,
+    naming: bool,
+    writing: Writing,
+}
+
+const NOT_ALLOWED: &str = "Its computer does not take prompts from here yet. Turn this on with the check box in Connect.";
+
+/// What the card of a finished session has for a new prompt.
+#[derive(Clone, PartialEq, Debug)]
+enum Writing {
+    /// It works, or never began.
+    No,
+    /// Its terminal is still open, and only that can go on with it.
+    InTerminal,
+    /// Its computer takes no prompts. With what went wrong before.
+    Off(Option<String>),
+    Open(Option<String>),
+    Sending,
+    Started,
+}
+
+/// `done`: it is finished, at the table or on the sofa.
+fn writing(session: &Session, done: bool, can_send: bool, progress: Option<Progress>) -> Writing {
+    let problem = match progress {
+        _ if !done => return Writing::No,
+        Some(Progress::Sending) => return Writing::Sending,
+        Some(Progress::Started) => return Writing::Started,
+        Some(Progress::Failed(problem)) => Some(problem),
+        None => None,
+    };
+    if session.t3_link().is_none() && session.ended_at.is_none() {
+        Writing::InTerminal
+    } else if can_send {
+        Writing::Open(problem)
+    } else {
+        Writing::Off(problem)
+    }
+}
+
+/// What a stopped session is told when the person only presses a button.
+const GO_ON: &str = "Continue";
+
+impl MainWindow {
+    fn writing_of(&self, session: &Session, done: bool) -> Writing {
+        writing(session, done, self.prompts.can_send(session.key()), self.prompts.progress(session.key()))
+    }
+
+    /// What can be done from here for a session that an error stopped.
+    pub(super) fn offer(&self, session: &Session) -> Offer {
+        let (hint, button) = match self.writing_of(session, true) {
+            Writing::Open(problem) => (problem.unwrap_or_default(), "Resume"),
+            Writing::Sending => ("Starting it again…".into(), ""),
+            Writing::Started => ("Started. It goes on in a moment.".into(), ""),
+            Writing::InTerminal => ("Still open in its terminal. Write \"continue\" there.".into(), ""),
+            Writing::Off(problem) if session.t3_link().is_some() => (problem.unwrap_or_default(), "Open in T3 Code"),
+            Writing::Off(_) => (NOT_ALLOWED.into(), ""),
+            Writing::No => (String::new(), ""),
+        };
+        Offer { hint, button }
+    }
+
+    pub(super) fn resume(&mut self, session: &Session) {
+        if self.prompts.send(session.key(), GO_ON) {
+            self.sent.insert(session.key().to_owned(), false);
+        } else if let (Writing::Off(_), Some(link)) = (self.writing_of(session, true), session.t3_link()) {
+            links::open_link(&link);
+        }
+        self.refresh();
+    }
+
+    fn set_room(&mut self, card: bool) {
+        // Move the tables aside so that the card covers nothing.
+        self.scene.set_insets(24.0, 96.0, if card { 408.0 } else { 24.0 }, 24.0);
+    }
+
+    pub(super) fn show_details(&mut self, session: Option<Arc<Session>>) {
+        self.set_room(session.is_some());
+        let Some(session) = session else {
+            if self.cards.is_open(Layer::Details) {
+                self.cards.set(Layer::Details, None, false);
+            }
+            self.shown = None;
+            return;
+        };
+        // Rebuilding clears selected text, so only do it when something on the card changed.
+        let now = now();
+        let asks = self.desk.for_session(session.key());
+        let rests = self.resting.iter().any(|s| s.key() == session.key());
+        let failed = session.status_at(now) == SessionStatus::Failed;
+        let done = rests || failed || session.waits_for_reply() || session.status_at(now) == SessionStatus::Finished;
+        let writing = self.writing_of(&session, done);
+        let content = Shown {
+            status: session.status_at(now), minute: now.div_euclid(MINUTE), agent: self.agent.clone(), doc: self.doc.clone(),
+            asks: asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(" "), session: session.clone(),
+            more: self.more, naming: self.naming.is_some(), writing: writing.clone(),
+        };
+        let open = self.cards.is_open(Layer::Details);
+        if self.cards.pressing || (open && self.late.is_none() && self.shown.as_ref() == Some(&content)) {
+            return;
+        }
+        let same = self.shown.as_ref().filter(|_| open).is_some_and(|s| s.agent == self.agent && s.doc == self.doc && s.session.key() == session.key());
+        // Reading goes on while the session works.
+        if asks.is_empty() && self.doc.is_some() && same {
+            return;
+        }
+        self.shown = Some(content);
+
+        if let Some(doc) = &self.doc {
+            let panel = show_doc(doc);
+            self.fill_details(panel, same);
+            return;
+        }
+        let helper = self.agent.as_ref().and_then(|id| session.agents.iter().find(|a| a.id == *id));
+        if let Some(helper) = helper {
+            let panel = self.show_helper(&session, helper);
+            self.fill_details(panel, same);
+            return;
+        }
+
+        let (status, color) = label::describe(if rests { SessionStatus::Finished } else { session.status_at(now) });
+        let mut panel = vec![title_row(session.name(), Act::Select(None))];
+        if let Some((_, editor)) = &self.naming {
+            let mut buttons = vec![primary_button("Save name", Act::SaveName)];
+            if !session.nickname.is_empty() {
+                buttons.push(button("Use its own name", Act::OwnName));
+            }
+            panel.push(column(8.0, vec![Node::new(Kind::Field { editor: editor.clone(), hint: "Write a name…", act: Act::SaveName }), row(10.0, buttons)]));
+        }
+        let activity = if failed || session.activity.is_empty() { String::new() } else { format!("  ·  {}", session.activity) };
+        panel.push(text(&format!("{status}{activity}"), 14.0, color, Weight::SemiBold));
+        if session.t3_link().is_some() {
+            panel.push(button("Open in T3 Code", Act::OpenInT3(session.key().to_owned())));
+        }
+        for ask in &asks {
+            panel.push(self.ask_box(&session, ask));
+        }
+        self.late = None;
+        if failed {
+            add_row(&mut panel, "Error", session.failure().unwrap_or_default());
+        }
+        add_row(&mut panel, "Task", &session.task);
+        if failed && matches!(writing, Writing::Open(_)) {
+            panel.push(primary_button("Resume", Act::Resume));
+        }
+        self.add_writing(&mut panel, session.key(), &writing);
+        if !session.docs.is_empty() {
+            panel.push(self.docs(&session, &session.docs.iter().collect::<Vec<_>>(), if self.more { usize::MAX } else { 5 }));
+        }
+        if self.more {
+            self.add_more(&mut panel, &session, now);
+        }
+        let to_sofa = !rests && session.waits_to_be_seen() && session.status_at(now) != SessionStatus::Working;
+        panel.push(row(10.0, vec![
+            button(if self.more { "Less" } else { "More" }, Act::More),
+            match rests {
+                _ if to_sofa => button("Send to sofa", Act::ToSofa(session.key().to_owned())),
+                true => button("Remove from sofa", Act::Remove(session.key().to_owned())),
+                false => button("Remove from table", Act::Remove(session.key().to_owned())),
+            },
+        ]));
+        self.fill_details(column(14.0, panel), same);
+    }
+
+    pub(super) fn open_in_t3(&self, key: &str) {
+        if let Some(link) = self.shown.as_ref().filter(|s| s.session.key() == key).and_then(|s| s.session.t3_link()) {
+            links::open_link(&link);
+        }
+    }
+
+    /// What only matters now and then.
+    fn add_more(&self, panel: &mut Vec<Node>, session: &Session, now: Time) {
+        let crew = session.crew_at(now);
+        if !crew.is_empty() {
+            let mut names: Vec<(&str, usize)> = Vec::new();
+            for agent in &crew {
+                match names.iter_mut().find(|n| n.0 == agent.name) {
+                    Some(name) => name.1 += 1,
+                    None => names.push((&agent.name, 1)),
+                }
+            }
+            let lines: Vec<String> = names
+                .into_iter()
+                .map(|(name, count)| (if name.is_empty() { "agent" } else { name }, count))
+                .map(|(name, count)| if count > 1 { format!("{name} × {count}") } else { name.to_owned() })
+                .collect();
+            add_row(panel, &format!("{} agent{}", crew.len(), plural(crew.len())), &lines.join("\n"));
+        }
+        add_row(panel, "Account", &session.account_name);
+        add_row(panel, "Computer", &session.machine);
+        add_row(panel, "Folder", &session.folder);
+        add_row(panel, "Model", &session.model);
+        if let Some(done) = session.completed_at {
+            add_row(panel, "Finished", &when(done));
+        }
+        if session.ended_at.is_none() {
+            add_row(panel, "Open for", &duration(now - session.started_at));
+            let silent = now - session.last_heard();
+            add_row(panel, "Last signal", &if silent < MINUTE { "just now".to_owned() } else { duration(silent) + " ago" });
+        }
+        if let (Some(full), Some(context)) = (session.fullness(), session.context) {
+            let size = session.context_size.map_or(String::new(), |size| format!(" of {}", short(size)));
+            add_row(panel, "Conversation", &format!("{}% full  ·  {}{size} tokens", (full * 100.0).round(), short(context)));
+        }
+        if let Some(t) = &session.tokens {
+            let read = t.input.saturating_add(t.cache_write);
+            add_row(panel, "Tokens", &format!("{} written  ·  {} read\n{} read from cache", short(t.output), short(read), short(t.cache_read)));
+        }
+    }
+
+    /// The box for a new prompt, or why there is none.
+    fn add_writing(&mut self, panel: &mut Vec<Node>, key: &str, writing: &Writing) {
+        let line = |t: &str| text(t, 13.0, MUTED, Weight::Regular);
+        if let Writing::Open(Some(problem)) | Writing::Off(Some(problem)) = writing {
+            panel.push(text(problem, 13.0, PROBLEM, Weight::SemiBold));
+        }
+        match writing {
+            Writing::No => {}
+            Writing::InTerminal => panel.push(line("Still open in its terminal. Write there.")),
+            Writing::Sending => panel.push(line("Sending…")),
+            Writing::Started => panel.push(line("Started. It goes back to its table by itself.")),
+            Writing::Off(_) => panel.push(line(NOT_ALLOWED)),
+            Writing::Open(_) => {
+                let editor = self.drafts.entry(key.to_owned()).or_insert_with(|| Editor::shared(Prompt::MAX_TEXT)).clone();
+                let send = Act::SendPrompt(key.to_owned());
+                panel.push(column(8.0, vec![Node::new(Kind::Field { editor, hint: "Write a new prompt…", act: send.clone() }), primary_button("Send", send)]));
+            }
+        }
+    }
+
+    /// Opens the box for a new name on the card that is open.
+    pub(super) fn start_naming(&mut self) {
+        let Some(session) = self.shown.as_ref().map(|s| s.session.clone()) else { return };
+        let editor = Editor::shared(SessionStore::MAX_NAME);
+        editor.borrow_mut().insert(session.name());
+        editor.borrow_mut().key(Key::A, true, false); // The first letter replaces the old name.
+        self.naming = Some((session.key().to_owned(), editor.clone()));
+        self.refresh();
+        self.cards.write_in(Layer::Details, &editor);
+    }
+
+    pub(super) fn save_name(&mut self) {
+        let Some((key, editor)) = self.naming.take() else { return };
+        self.store.rename(&key, editor.borrow().text());
+        self.save(true);
+        self.refresh();
+    }
+
+    pub(super) fn send_prompt(&mut self, key: &str) {
+        let Some(text): Option<String> = self.drafts.get(key).map(|e| e.borrow().text().trim().to_owned()).filter(|t| !t.is_empty()) else { return };
+        if self.prompts.send(key, &text) {
+            self.sent.insert(key.to_owned(), false);
+        }
+        self.refresh();
+    }
+
+    /// What was written is only forgotten once its session goes on.
+    pub(super) fn settle_prompts(&mut self, tables: &[Arc<Session>], now: Time) {
+        let (prompts, drafts) = (&self.prompts, &mut self.drafts);
+        self.sent.retain(|key, worked| {
+            *worked |= tables.iter().any(|s| s.key() == key && s.status_at(now) == SessionStatus::Working);
+            let progress = prompts.progress(key);
+            if *worked || progress == Some(Progress::Started) {
+                drafts.remove(key);
+            }
+            let is_over = *worked && progress != Some(Progress::Sending);
+            if is_over {
+                prompts.forget(key);
+            }
+            progress.is_some() && !is_over
+        });
+        let resting = &self.resting;
+        drafts.retain(|key, editor| {
+            let is_here = tables.iter().chain(resting).any(|s| s.key() == key);
+            is_here && (self.selected.as_deref() == Some(key) || !editor.borrow().text().is_empty())
+        });
+    }
+
+    /// What Claude wants to do, in full, and the two answers.
+    fn ask_box(&self, session: &Session, ask: &Ask) -> Node {
+        let hint = if self.late.as_ref() == Some(&ask.id) {
+            "Too late: nobody waits for this answer any more.".to_owned()
+        } else {
+            format!("Runs on {}. You can also answer in {}.", session.machine, if session.t3_link().is_some() { "T3 Code" } else { "its terminal" })
+        };
+        let who = session.agents.iter().find(|a| !ask.agent.is_empty() && a.id == ask.agent).map_or("", |a| a.name.as_str());
+        let who = if who.is_empty() { "Claude" } else { who };
+        let command = frame(scroll(selectable(&Ask::visible(&ask.text), 12.5, true)), Color::WHITE, None, 8.0, Edges::both(10.0, 8.0)).with_max_height(280.0);
+        let answers = row(10.0, vec![primary_button("Allow once", Act::Answer(ask.id.clone(), true)), button("Deny", Act::Answer(ask.id.clone(), false))]);
+        let content = column(10.0, vec![
+            text(&format!("{who} wants to use {}", Ask::visible(&ask.tool)), 14.0, INK, Weight::SemiBold), command, answers, text(&hint, 12.0, MUTED, Weight::Regular),
+        ]);
+        frame(content, Color::hex("#FFF1E8"), Some((2.0, Color::hex("#EE7B30"))), 12.0, Edges::both(14.0, 12.0))
+    }
+
+    pub(super) fn answer(&mut self, id: &str, allow: bool) {
+        // Nobody may hit a button that has just appeared, or that has just moved to where another one was.
+        if self.cards.seen_for(id, allow).is_none_or(|time| time < Duration::from_millis(700)) {
+            return;
+        }
+        if !self.desk.answer(id, allow) {
+            self.late = Some(id.to_owned());
+        }
+        self.refresh();
+    }
+
+    /// Changes the content of the card at the side. The same card stays scrolled where it was.
+    fn fill_details(&mut self, panel: Node, same: bool) {
+        // For the scroll bar
+        let panel = panel.margin(Edges::new(0.0, 0.0, 12.0, 0.0));
+        self.cards.set(Layer::Details, Some(card(scroll(panel), 360.0)), same);
+    }
+
+    /// One subagent, with what it has read itself.
+    fn show_helper(&self, session: &Session, helper: &SubAgent) -> Node {
+        let (state, color) = if helper.done { ("Done", Color::hex("#15803D")) } else { ("Working", Color::hex("#2457D6")) };
+        let docs: Vec<&ReadDoc> = session.docs.iter().filter(|d| d.agent == helper.id).collect();
+        let mut panel = vec![
+            title_row(if helper.name.is_empty() { "Agent" } else { &helper.name }, Act::Select(None)),
+            text(state, 14.0, color, Weight::SemiBold),
+            text(&format!("Agent of {}", session.name()), 14.0, INK, Weight::Regular),
+        ];
+        if session.t3_link().is_some() {
+            panel.push(button("Open in T3 Code", Act::OpenInT3(session.key().to_owned())));
+        }
+        panel.push(self.docs(session, &docs, usize::MAX));
+        panel.push(button(&format!("Show {}", session.name()), Act::Select(Some(session.key().to_owned()))));
+        column(14.0, panel)
+    }
+
+    /// The Markdown files that someone has read. Those on this computer can be opened.
+    fn docs(&self, session: &Session, docs: &[&ReadDoc], most: usize) -> Node {
+        let title = if docs.is_empty() { "Read".to_owned() } else { format!("Read {} .md file{}", docs.len(), plural(docs.len())) };
+        let mut list = vec![text(&title, 12.0, MUTED, Weight::SemiBold)];
+        if docs.is_empty() {
+            list.push(text("No .md files yet", 14.0, INK, Weight::Regular));
+        }
+        let here = session.machine == self.machine;
+        for doc in docs.iter().take(most) {
+            let (folder, name) = split_path(&doc.path);
+            let folder = without_own(folder, &session.folder);
+            let by = match (&self.agent, doc.agent.is_empty()) {
+                (None, false) => format!("by {}", if doc.agent_name.is_empty() { "an agent" } else { &doc.agent_name }),
+                _ => String::new(),
+            };
+            let day = local(doc.at);
+            let at = format!("{} {} {}", day.day, month(&day).get(..3).unwrap_or_default(), clock(doc.at));
+            let about: Vec<&str> = [folder, &by, &at].into_iter().filter(|t| !t.is_empty()).collect();
+            let lines = column(0.0, vec![text(name, 14.0, INK, Weight::SemiBold), text(&about.join("  ·  "), 12.0, MUTED, Weight::Regular)]);
+            if !here || local_doc::find(&doc.path).is_none() {
+                list.push(lines.margin(Edges::both(0.0, 3.0)));
+                continue;
+            }
+            list.push(button_with(lines, PLAIN, Edges::both(10.0, 6.0), Act::OpenDoc(doc.path.clone())).side(Side::Stretch));
+        }
+        if docs.len() > most {
+            list.push(text(&format!("and {} more", docs.len() - most), 12.0, MUTED, Weight::Regular));
+        }
+        if !docs.is_empty() && !here {
+            list.push(text(&format!("These files are on {}, so they cannot be opened here.", session.machine), 12.0, MUTED, Weight::Regular));
+        }
+        column(4.0, list)
+    }
+
+    /// All finished tasks, in the details card.
+    pub(super) fn show_finished(&mut self) {
+        if self.resting.is_empty() {
+            self.select(None, None);
+            return;
+        }
+        self.set_room(true);
+        // Rebuilding loses the scroll position, so only do it when the list changed.
+        let listed: String = self.resting.iter().map(|s| format!("{}{:?}\n", s.key(), s.completed_at)).collect();
+        if listed == self.listed || self.cards.pressing {
+            return;
+        }
+        let same = !self.listed.is_empty();
+        self.listed = listed;
+        let mut panel = vec![title_row("Finished", Act::Select(None))];
+        for s in &self.resting {
+            let mut lines = vec![text(s.name(), 14.0, INK, Weight::SemiBold)];
+            if !s.task.is_empty() {
+                lines.push(text(&s.task, 13.0, INK, Weight::Regular));
+            }
+            lines.push(text(&s.completed_at.map(when).unwrap_or_default(), 12.0, MUTED, Weight::Regular));
+            panel.push(button_with(column(1.0, lines), PLAIN, Edges::both(12.0, 8.0), Act::Select(Some(s.key().to_owned()))).side(Side::Stretch));
+        }
+        panel.push(button("Clear the sofa", Act::ClearSofa));
+        self.fill_details(column(8.0, panel), same);
+    }
+}
+
+/// One text under a small title, if there is one.
+fn add_row(panel: &mut Vec<Node>, name: &str, value: &str) {
+    if !value.is_empty() {
+        panel.push(column(2.0, vec![text(name, 12.0, MUTED, Weight::SemiBold), selectable(value, 14.0, false)]));
+    }
+}
+
+/// The text of a file as it is now.
+fn show_doc(path: &str) -> Node {
+    let mut parts: Vec<Words> = Vec::new();
+    let mut body: Vec<&str> = Vec::new();
+    let content = local_doc::read(path);
+    let flush = |body: &mut Vec<&str>, parts: &mut Vec<Words>| {
+        if !body.is_empty() {
+            parts.push(Words::new(&body.join("\n"), 13.0, INK, Weight::Regular));
+            body.clear();
+        }
+    };
+    for line in content.split('\n') {
+        if line.starts_with('#') {
+            flush(&mut body, &mut parts);
+            parts.push(Words::new(line.trim_start_matches('#').trim(), 16.0, INK, Weight::Bold));
+            continue;
+        }
+        body.push(line.trim_end_matches('\r'));
+        // In pieces, because only those in view are drawn.
+        if body.len() >= 50 {
+            flush(&mut body, &mut parts);
+        }
+    }
+    body.push("");
+    flush(&mut body, &mut parts);
+    column(12.0, vec![title_row(split_path(path).1, Act::Select(None)), button("Back", Act::CloseDoc), selectable_parts(parts)])
+}
+
+/// Folder and name. The path can come from any system.
+fn split_path(path: &str) -> (&str, &str) {
+    path.rfind(['/', '\\']).and_then(|at| Some((path.get(..at)?, path.get(at + 1..)?))).unwrap_or(("", path))
+}
+
+/// A folder without the part that is the folder of the session.
+fn without_own<'a>(folder: &'a str, own: &str) -> &'a str {
+    const SLASHES: [char; 2] = ['/', '\\'];
+    match folder.split_at_checked(own.len()) {
+        Some((start, rest)) if !own.is_empty() && start.eq_ignore_ascii_case(own) && (rest.is_empty() || rest.starts_with(SLASHES) || own.ends_with(SLASHES)) => {
+            rest.trim_start_matches(SLASHES)
+        }
+        _ => folder,
+    }
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
+fn month(at: &DateTime) -> &'static str {
+    MONTHS.get((at.month as usize).wrapping_sub(1)).copied().unwrap_or_default()
+}
+
+fn when(time: Time) -> String {
+    let at = local(time);
+    format!("{} {} {}, {}", WEEKDAYS.get(at.weekday as usize).copied().unwrap_or_default(), at.day, month(&at), clock(time))
+}
+
+fn duration(ms: i64) -> String {
+    if ms < MINUTE {
+        "less than a minute".to_owned()
+    } else if ms < HOUR {
+        format!("{} min", ms / MINUTE)
+    } else if ms < DAY {
+        format!("{} h {} min", ms / HOUR, ms % HOUR / MINUTE)
+    } else {
+        format!("{} d {} h", ms / DAY, ms % DAY / HOUR)
+    }
+}
+
+fn short(n: i64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else if n < 1_000_000 {
+        format!("{}K", (n as f64 / 100.0).round() / 10.0)
+    } else {
+        format!("{}M", (n as f64 / 10_000.0).round() / 100.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_numbers_and_times() {
+        assert_eq!(short(999), "999");
+        assert_eq!(short(74_000), "74K");
+        assert_eq!(short(11_150), "11.2K");
+        assert_eq!(short(1_234_000), "1.23M");
+        assert_eq!(duration(59_000), "less than a minute");
+        assert_eq!(duration(18 * MINUTE), "18 min");
+        assert_eq!(duration(HOUR + MINUTE), "1 h 1 min");
+        assert_eq!(duration(2 * DAY + 3 * HOUR), "2 d 3 h");
+    }
+
+    #[test]
+    fn splits_paths_of_any_system() {
+        assert_eq!(split_path(r"C:\code\a.md"), (r"C:\code", "a.md"));
+        assert_eq!(split_path("/code/a.md"), ("/code", "a.md"));
+        assert_eq!(split_path("a.md"), ("", "a.md"));
+    }
+
+    #[test]
+    fn leaves_out_the_folder_of_the_session() {
+        assert_eq!(without_own(r"c:\Codelog\docs", r"C:\codelog"), "docs");
+        assert_eq!(without_own("/code/blog", "/code/blog"), "");
+        assert_eq!(without_own("/code/blog-old/docs", "/code/blog"), "/code/blog-old/docs", "another folder");
+        assert_eq!(without_own("/docs", "/"), "docs");
+        assert_eq!(without_own("/docs", ""), "/docs");
+    }
+
+    #[test]
+    fn knows_who_can_get_a_prompt() {
+        let ended = Session { ended_at: Some(5), ..Default::default() };
+        let open = Session::default();
+        let t3 = Session { t3_environment: Some("e".into()), t3_thread: Some("t".into()), ..Default::default() };
+        assert!(t3.t3_link().is_some());
+        assert_eq!(writing(&ended, false, true, None), Writing::No);
+        assert_eq!(writing(&ended, true, true, None), Writing::Open(None));
+        assert_eq!(writing(&ended, true, false, None), Writing::Off(None));
+        assert_eq!(writing(&open, true, true, None), Writing::InTerminal);
+        assert_eq!(writing(&t3, true, true, None), Writing::Open(None));
+        assert_eq!(writing(&ended, true, true, Some(Progress::Sending)), Writing::Sending);
+        assert_eq!(writing(&ended, true, false, Some(Progress::Started)), Writing::Started);
+        assert_eq!(writing(&ended, true, true, Some(Progress::Failed("No".into()))), Writing::Open(Some("No".into())));
+    }
+}

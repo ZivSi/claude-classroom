@@ -1,0 +1,341 @@
+//! Turns the JSON that Claude Code gives a hook into a report. Has no side effects.
+
+use crate::action_name::{file_name, name_for};
+use crate::asks;
+use crate::fingerprint;
+use crate::json::Json;
+use classroom_core::{plain_task, text, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
+
+/// Events registered in settings.json. True means the hook must finish before Claude Code goes on:
+/// SessionEnd and Interrupt, because Claude Code may exit or ignores "async" there.
+pub const EVENTS: [(&str, bool); 13] = [
+    ("SessionStart", false),
+    ("UserPromptSubmit", false),
+    ("PreToolUse", false),
+    ("PermissionRequest", false),
+    ("PostToolUse", false),
+    ("PostToolUseFailure", false),
+    ("Notification", false),
+    ("Stop", false),
+    ("StopFailure", false),
+    ("SubagentStart", false),
+    ("SubagentStop", false),
+    ("Interrupt", true),
+    ("SessionEnd", true),
+];
+
+fn owned(hook: &Json, name: &str) -> Option<String> {
+    hook.text(name).map(|t| t.into_owned())
+}
+
+/// Returns None for events that say nothing about the session's state.
+pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) -> Option<SessionReport> {
+    let session_id = owned(hook, "session_id").filter(|id| !id.is_empty())?;
+    let event = hook.text("hook_event_name");
+    let event = event.as_deref().unwrap_or("");
+    let agent = owned(hook, "agent_id");
+    let is_agent = agent.is_some();
+    let has_agent = agent.as_ref().is_some_and(|a| !a.is_empty());
+    let called = hook.text("tool_name");
+    let tool = called.as_deref().unwrap_or("tool");
+    let mut report = SessionReport {
+        sent_at,
+        machine: machine.into(),
+        session_id,
+        folder: owned(hook, "cwd"),
+        // In a subagent's hook, this is the subagent's model.
+        model: if is_agent { None } else { owned(hook, "model") },
+        agent: Some(agent.unwrap_or_default()),
+        agent_name: if is_agent { owned(hook, "agent_type") } else { None },
+        call: called.as_deref().map(|tool| call_id(tool, hook.get("tool_input"))),
+        context_size: hook.get("context_window").filter(|_| !is_agent).and_then(|w| w.integer("context_window_size")).filter(|fits| *fits > 0),
+        rank: match event {
+            "PermissionRequest" => 1,
+            "UserPromptSubmit" | "Stop" | "StopFailure" | "Interrupt" => 2,
+            "SessionEnd" => 3,
+            _ => 0,
+        },
+        ..SessionReport::default()
+    };
+    let action = || Some(text::head(&name_for(tool, hook, include_text), 200).to_owned());
+    let words = |text: &str| Some(text.to_owned());
+    let prefix = if is_agent { "Subagent · " } else { "" };
+    let mut say = |status: SessionStatus, activity: Option<String>, action: Option<String>| {
+        report.status = Some(status);
+        report.activity = activity;
+        report.action = action;
+    };
+
+    use SessionStatus::*;
+    match event {
+        // Compaction restarts the session in the middle of a turn: keep the status.
+        "SessionStart" if hook.text("source").as_deref() == Some("compact") => {}
+        "SessionStart" => say(Idle, words(""), words("")),
+        "UserPromptSubmit" => {
+            say(Working, words("Thinking"), words(""));
+            report.task = hook.text("prompt").filter(|_| include_text).map(|p| text::head(&plain_task(&p), 300).to_owned());
+        }
+        "PreToolUse" if tool == "AskUserQuestion" => say(NeedsYou, words("Asked you a question"), action()),
+        "PreToolUse" if tool == "ExitPlanMode" => say(NeedsYou, words("Plan ready for review"), action()),
+        "PreToolUse" => say(Working, Some(prefix.to_owned() + &describe(tool, hook, include_text)), action()),
+        "PermissionRequest" => {
+            let activity = match tool {
+                "AskUserQuestion" => "Asked you a question".to_owned(),
+                "ExitPlanMode" => "Plan ready for review".to_owned(),
+                _ => format!("Allow {}?", describe(tool, hook, include_text)),
+            };
+            say(NeedsYou, Some(activity), action());
+        }
+        // Arrives after the interruption, which already said everything.
+        "PostToolUseFailure" if hook.is_true("is_interrupt") => return None,
+        "SubagentStart" if has_agent => report.folder = None,
+        "SubagentStop" if has_agent => {
+            report.agent_done = true;
+            report.folder = None;
+            report.call = None;
+        }
+        "PostToolUse" | "PostToolUseFailure" => {
+            say(Working, Some(prefix.to_owned() + "Thinking"), action());
+            report.action_done = true;
+            let read = hook.get("tool_input").filter(|i| i.is_object() && include_text && tool == "Read" && event == "PostToolUse");
+            if let Some(path) = read.and_then(|r| owned(r, "file_path")).filter(|p| ReadDoc::is_doc(p)) {
+                let agent = report.agent.clone().unwrap_or_default();
+                report.docs = Some(vec![ReadDoc { path, at: sent_at, agent, agent_name: report.agent_name.clone().unwrap_or_default() }]);
+            }
+        }
+        "Notification" => match hook.text("notification_type").as_deref() {
+            // Still marked as working after a minute without input: the report of its end was lost.
+            Some("idle_prompt") => {
+                say(Finished, words(""), words(""));
+                report.if_working = true;
+            }
+            Some("quota_auto_resume_fired" | "elicitation_complete" | "elicitation_response") => say(Working, words("Thinking"), None),
+            // The matching PermissionRequest already said which tool it is, so keep that text.
+            Some("permission_prompt") => say(NeedsYou, None, None),
+            Some("elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input") => say(NeedsYou, words("Needs your input"), None),
+            _ => return None,
+        },
+        "Stop" => {
+            // Claude Code goes on by itself when they are done.
+            let running = running(hook, sent_at);
+            // A workflow starts one agent after the other, and nobody lists them here.
+            if hook.list("background_tasks").is_some_and(|tasks| tasks.iter().any(|t| t.text("type").as_deref() == Some("workflow") && goes_on(t))) {
+                say(Working, words("Waiting for a workflow"), words(""));
+                return Some(report);
+            }
+            let question = hook.text("last_assistant_message").and_then(|said| asks::question_of(&said));
+            match running.as_ref().map_or(0, Vec::len) {
+                0 if question.is_some() && !is_agent => {
+                    let shown = question.filter(|_| include_text).map(|q| text::head(&q, 200).to_owned());
+                    say(NeedsYou, shown.or(words("Asked you a question")), words("question"));
+                    report.reply = true;
+                }
+                0 => say(Finished, words(""), words("")),
+                1 => say(Working, words("Waiting for 1 agent"), words("")),
+                count => say(Working, Some(format!("Waiting for {count} agents")), words("")),
+            }
+            report.running = running;
+        }
+        "StopFailure" => {
+            let kind = hook.text("error").filter(|e| e != "unknown").map_or("API error".into(), |e| e.replace('_', " "));
+            say(NeedsYou, Some(format!("Stopped: {kind}")), words(""));
+            if !is_agent {
+                // What Claude Code shows to the person, such as "API Error: 529 Overloaded".
+                let said = hook.text("last_assistant_message").filter(|said| include_text && !said.trim().is_empty());
+                report.error = Some(said.map_or(kind, |said| text::head(&said, 400).to_owned()));
+            }
+        }
+        "Interrupt" => say(Idle, words("Interrupted"), words("")),
+        "SessionEnd" => {
+            report.ended = true;
+            // Whoever closes it has seen its question.
+            if hook.text("reason").as_deref() == Some("prompt_input_exit") {
+                report.status = Some(Finished);
+            }
+            report.replaced = matches!(hook.text("reason").as_deref(), Some("clear" | "resume"));
+        }
+        _ => return None,
+    }
+    Some(report)
+}
+
+fn goes_on(task: &Json) -> bool {
+    matches!(task.text("status").as_deref(), None | Some("running" | "pending"))
+}
+
+/// The subagents that go on in the background, or None if this version of Claude Code does not tell.
+fn running(hook: &Json, at: Time) -> Option<Vec<SubAgent>> {
+    let agent = |task: &Json| {
+        let is_agent = task.text("type").as_deref() == Some("subagent") && goes_on(task);
+        let id = owned(task, "id").filter(|id| is_agent && !id.is_empty())?;
+        Some(SubAgent { id, name: owned(task, "agent_type").unwrap_or_default(), at, done: false })
+    };
+    Some(hook.list("background_tasks")?.iter().filter_map(agent).collect())
+}
+
+/// A short fingerprint, the same before and after the call. The input itself is not sent.
+pub fn call_id(tool: &str, input: Option<&Json>) -> String {
+    // The answer becomes part of the input of these two.
+    if tool == "AskUserQuestion" || tool == "ExitPlanMode" {
+        return tool.into();
+    }
+    // Nothing for half an emoji.
+    let text = input.filter(|i| **i != Json::Null).and_then(Json::canonical).unwrap_or_default();
+    fingerprint::of(&format!("{tool}\n{text}"), 8)
+}
+
+fn describe(tool: &str, hook: &Json, include_text: bool) -> String {
+    // MCP tools are named mcp__server__tool.
+    let name = tool.strip_prefix("mcp__").map_or(tool.to_owned(), |t| t.replace("__", " · "));
+    let Some(input) = hook.get("tool_input").filter(|i| i.is_object() && include_text) else { return name };
+    let path = input.text("file_path");
+    let detail = match &path {
+        Some(path) => Some(file_name(path).into()),
+        None => ["description", "command", "pattern", "query", "url"].iter().find_map(|part| input.text(part)),
+    };
+    match detail {
+        Some(detail) => format!("{name}: {}", text::head(&detail, 120)),
+        None => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use SessionStatus::*;
+
+    fn translate_text(json: &str, include_text: bool) -> Option<SessionReport> {
+        let whole = format!("{{\"session_id\":\"s\",{}", &json[1..]);
+        translate(&Json::parse(&whole).unwrap(), 0, "PC", include_text)
+    }
+
+    fn t(json: &str) -> SessionReport {
+        translate_text(json, true).unwrap()
+    }
+
+    #[test]
+    fn events_become_statuses() {
+        for (json, status, activity) in [
+            (r#"{"hook_event_name":"SessionStart","source":"startup"}"#, Some(Idle), Some("")),
+            (r#"{"hook_event_name":"SessionStart","source":"compact"}"#, None, None),
+            (r#"{"hook_event_name":"UserPromptSubmit","prompt":"hi"}"#, Some(Working), Some("Thinking")),
+            (r#"{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"C:\\a\\b.cs"}}"#, Some(Working), Some("Edit: b.cs")),
+            (r#"{"hook_event_name":"PreToolUse","tool_name":"mcp__git__log","agent_id":"x"}"#, Some(Working), Some("Subagent · git · log")),
+            (r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}"#, Some(NeedsYou), Some("Asked you a question")),
+            (r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}"#, Some(NeedsYou), Some("Allow Bash: ls?")),
+            (r#"{"hook_event_name":"Notification","notification_type":"permission_prompt"}"#, Some(NeedsYou), None),
+            (r#"{"hook_event_name":"Stop"}"#, Some(Finished), Some("")),
+            (r#"{"hook_event_name":"StopFailure","error":"rate_limit"}"#, Some(NeedsYou), Some("Stopped: rate limit")),
+            (r#"{"hook_event_name":"Interrupt"}"#, Some(Idle), Some("Interrupted")),
+        ] {
+            let report = t(json);
+            assert_eq!((status, activity), (report.status, report.activity.as_deref()), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_workflow_goes_on_after_the_turn() {
+        let stop = r#"{"hook_event_name":"Stop","background_tasks":[{"id":"w","type":"workflow","status":"running"}]}"#;
+        let report = t(stop);
+        // Its agents stay as they are.
+        assert_eq!((Some(Working), Some("Waiting for a workflow"), None), (report.status, report.activity.as_deref(), report.running));
+        assert_eq!(Some(Finished), t(&stop.replace("running", "completed")).status);
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_a_question_needs_the_person() {
+        let asks = r#"{"hook_event_name":"Stop","last_assistant_message":"Sure! What is your favourite colour?","background_tasks":[]}"#;
+        let report = t(asks);
+        assert_eq!((Some(NeedsYou), Some("What is your favourite colour?"), true), (report.status, report.activity.as_deref(), report.reply));
+        assert_eq!(Some("Asked you a question"), translate_text(asks, false).unwrap().activity.as_deref());
+        // It goes on by itself when its agent is done.
+        let waits = asks.replace("[]", r#"[{"type":"subagent","id":"x"}]"#);
+        assert_eq!((Some(Working), false), (t(&waits).status, t(&waits).reply));
+        assert_eq!(Some(Finished), t(&asks.replace('?', ".")).status);
+    }
+
+    #[test]
+    fn an_error_is_told_in_the_words_of_claude_code() {
+        // As version 2.1.358 sends it
+        let overloaded = r#"{"hook_event_name":"StopFailure","error":"server_error","last_assistant_message":"API Error: 529 Overloaded."}"#;
+        assert_eq!(Some("API Error: 529 Overloaded."), t(overloaded).error.as_deref());
+        assert_eq!(Some("server error"), translate_text(overloaded, false).unwrap().error.as_deref());
+        assert_eq!(Some("API error"), t(r#"{"hook_event_name":"StopFailure","error":"unknown"}"#).error.as_deref());
+        assert_eq!(None, t(r#"{"hook_event_name":"StopFailure","error":"rate_limit","agent_id":"x"}"#).error, "only an agent");
+    }
+
+    #[test]
+    fn actions_follow_the_tool() {
+        let bash = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"find ."}}"#;
+        let (before, after) = (t(bash), t(&bash.replace("PreToolUse", "PostToolUse")));
+        assert_eq!((Some("find"), false), (before.action.as_deref(), before.action_done));
+        assert_eq!((Some("find"), true), (after.action.as_deref(), after.action_done));
+        assert_eq!(Some("bash"), translate_text(bash, false).unwrap().action.as_deref());
+        assert_eq!(Some("edit b.cs"), t(r#"{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"C:\\a\\b.cs"}}"#).action.as_deref());
+        assert_eq!(Some("log"), t(r#"{"hook_event_name":"PreToolUse","tool_name":"mcp__git__log"}"#).action.as_deref());
+    }
+
+    #[test]
+    fn a_turn_that_waits_for_agents_is_not_the_end() {
+        let waiting = t(r#"{"hook_event_name":"Stop","background_tasks":[{"id":"x","type":"subagent","status":"running","agent_type":"Explore"},{"id":"b","type":"shell","status":"running"},7]}"#);
+        assert_eq!((Some(Working), Some("Waiting for 1 agent")), (waiting.status, waiting.activity.as_deref()));
+        assert_eq!(vec![SubAgent { id: "x".into(), name: "Explore".into(), at: 0, done: false }], waiting.running.unwrap());
+        let done = t(r#"{"hook_event_name":"Stop","background_tasks":[{"id":"b","type":"shell","status":"running"}]}"#);
+        assert_eq!((Some(Finished), Some(vec![])), (done.status, done.running));
+        assert_eq!(None, t(r#"{"hook_event_name":"Stop"}"#).running);
+    }
+
+    #[test]
+    fn idle_reminder_only_repairs_working_and_end_is_reported() {
+        assert!(t(r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#).if_working);
+        assert!(t(r#"{"hook_event_name":"SessionEnd","reason":"clear"}"#).replaced);
+        assert!(t(r#"{"hook_event_name":"SessionEnd"}"#).ended);
+        assert_eq!(None, translate_text(r#"{"hook_event_name":"Unheard"}"#, true));
+        assert_eq!(None, translate(&Json::parse(r#"{"hook_event_name":"Stop"}"#).unwrap(), 0, "PC", true));
+    }
+
+    #[test]
+    fn no_text_keeps_prompts_and_commands_private() {
+        assert_eq!(None, translate_text(r#"{"hook_event_name":"UserPromptSubmit","prompt":"secret"}"#, false).unwrap().task);
+        let private = translate_text(r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"secret"}}"#, false).unwrap();
+        assert_eq!(Some("Bash"), private.activity.as_deref());
+    }
+
+    #[test]
+    fn a_read_markdown_file_is_reported_unless_text_is_private() {
+        let hook = r#"{"hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"/a/GUIDE.md"},"agent_id":"x","agent_type":"Explore"}"#;
+        assert_eq!(Some(vec![ReadDoc { path: "/a/GUIDE.md".into(), at: 0, agent: "x".into(), agent_name: "Explore".into() }]), t(hook).docs);
+        assert_eq!(None, translate_text(hook, false).unwrap().docs);
+        assert_eq!(None, t(&hook.replace("GUIDE.md", "a.cs")).docs);
+        assert_eq!(None, t(&hook.replace("PostToolUse", "PostToolUseFailure")).docs);
+    }
+
+    #[test]
+    fn same_call_has_the_same_id_before_and_after_and_half_an_emoji_does_no_harm() {
+        let before = t(r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}"#);
+        let after = t(r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"\u006cs"}}"#);
+        assert_eq!(before.call, after.call);
+        assert_eq!(None, t(r#"{"hook_event_name":"UserPromptSubmit","prompt":"bad \ud83d end"}"#).task);
+        assert!(t(r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"echo \ud83d"}}"#).call.is_some());
+    }
+
+    #[test]
+    fn the_window_of_the_main_conversation_counts() {
+        let hook = r#"{"hook_event_name":"Stop","context_window":{"context_window_size":1000000}}"#;
+        assert_eq!(Some(1_000_000), t(hook).context_size);
+        assert_eq!(None, t(&hook.replace("}}", "},\"agent_id\":\"x\"}")).context_size);
+    }
+
+    #[test]
+    fn the_note_of_t3_code_is_not_the_task() {
+        for (prompt, task) in [
+            ("[T3 Code: this message came through T3 Code's tools.]\n\nFix the menu", "Fix the menu"),
+            ("[T3 Code: the agent in T3 thread \"a]b\" sent this message, not the user.]\n\nFix\n\nit [now]", "Fix\n\nit [now]"),
+            ("[T3 Code: something]\n\n", "[T3 Code: something]\n\n"),
+            ("[T3 Code: something] Fix it", "[T3 Code: something] Fix it"),
+            ("Why does [T3 Code: x]\n\nshow up?", "Why does [T3 Code: x]\n\nshow up?"),
+        ] {
+            assert_eq!(plain_task(prompt), task);
+        }
+    }
+}
