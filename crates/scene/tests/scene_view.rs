@@ -219,6 +219,21 @@ fn nobody_is_under_a_resting_mouse_after_they_left() {
 }
 
 #[test]
+fn nobody_is_under_a_resting_mouse_after_the_room_made_way_for_a_card() {
+    let mut screen = open(&people(3, 0));
+    // The one furthest to the right moves the most.
+    let spot = (0..106 * 60).rev().map(|i| Point::new((i / 60 * 12) as f64, (84 + i % 60 * 12) as f64)).find(|at| {
+        screen.later(451);
+        matches!(click(&mut screen, *at), Some(SceneEvent::SessionClicked(Some(_), _)))
+    });
+    screen.view.pointer_moved(spot.unwrap());
+    assert_eq!(SceneCursor::Hand, screen.view.cursor());
+    screen.view.set_insets(24.0, 96.0, 700.0, 24.0);
+    wait(&mut screen, 3000);
+    assert_eq!(SceneCursor::Default, screen.view.cursor());
+}
+
+#[test]
 fn an_empty_room_needs_no_pictures() {
     let nobody = People { tables: Vec::new(), sofa: Vec::new(), kept: Vec::new() };
     let mut screen = Screen::new(&nobody, 640, 480, 1.0);

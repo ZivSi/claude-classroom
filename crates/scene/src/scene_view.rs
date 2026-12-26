@@ -390,7 +390,8 @@ impl SceneView {
     }
 
     pub fn draw(&mut self, c: &mut Canvas) {
-        if !self.walks.is_empty() {
+        // Also while the room glides away from under the mouse.
+        if self.glides || !self.walks.is_empty() {
             self.look_under_pointer();
         }
         (self.is_stale, self.glides) = (false, false);
