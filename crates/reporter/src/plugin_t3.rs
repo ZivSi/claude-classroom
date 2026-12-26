@@ -3,7 +3,7 @@
 //!   settings.json, which T3 Code's own command writes in the same way while the server runs;
 //! - in the desktop app, a pinned thread "Classroom" at the top of the list, which holds the page in its browser panel. It never
 //!   starts Claude. T3 Code forgets the tabs of its browser at each start, so `Keeper` puts this one back;
-//! - a theme, T3 Code's own look with a bold pink Classroom entry. The person chooses it, and it rests on T3 Code's documented custom CSS.
+//! - a theme, T3 Code's own look with a soft pink Classroom entry. The person chooses it, and it rests on T3 Code's documented custom CSS.
 //!
 //! The thread needs a way into T3 Code that can change. If it does, the action remains.
 
@@ -23,7 +23,7 @@ const ACTIONS: &str = "defaultProjectScripts";
 /// Every action runs a command in a terminal. This one closes it again, in all shells.
 const COMMAND: &str = "exit";
 
-const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#FF2E93"/>
+const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#EBA9C4"/>
 <path d="M16 4v6" stroke="#1F0010" stroke-width="2.5"/><circle cx="16" cy="4.5" r="2.5" fill="#1F0010"/>
 <rect x="5" y="9" width="22" height="17" rx="6" fill="#fff" stroke="#1F0010" stroke-width="2.5"/>
 <circle cx="11.5" cy="17.5" r="2.5" fill="#1F0010"/><circle cx="20.5" cy="17.5" r="2.5" fill="#1F0010"/></svg>
@@ -117,11 +117,15 @@ impl Place {
             self.remember(&Room { id: new_id(), is_begun: false, is_made: false })?;
         }
         self.publish_theme();
-        const BOLD: &str = "\nFor the bold pink button, choose \"T3 Code + Classroom\" in T3 Code's Settings, Appearance.";
+        // The icon of an earlier version. A new thread gets its own later.
+        if let Some(folder) = self.room().map(|room| self.folder(&room)).filter(|f| f.is_dir()) {
+            let _ = write_file(&folder.join("favicon.svg"), ICON, false);
+        }
+        const PINK: &str = "\nFor the pink button, click both circles of \"T3 Code + Classroom\" in T3 Code's Settings, Appearance.";
         const FIRST: &str = "The first time, open the right panel there and maximize it.";
         let next = match self.show(url) {
-            Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {FIRST}{BOLD}"),
-            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {FIRST}{BOLD}"),
+            Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {FIRST}{PINK}"),
+            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {FIRST}{PINK}"),
             Ok(Shown::PutAway) | Err(_) => "Click \"Classroom\" in the details of any thread in T3 Code.".into(),
         };
         Ok(next)

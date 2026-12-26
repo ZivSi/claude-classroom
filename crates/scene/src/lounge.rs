@@ -471,6 +471,13 @@ impl Lounge {
         if !long_front {
             long(c);
         }
+        // Seen from behind the corner, the back of the short part also hides the cushion in the corner, which is one of the long part.
+        if !side_front && !long_front {
+            c.with_transform(corner_shift(camera, corner == 1), |c| {
+                m.side_back.draw(c, camera);
+                m.long_back.draw(c, camera);
+            });
+        }
         // They hop over everything else.
         for guest in self.guests.iter().filter(|g| !g.walking) {
             if let Some(hop) = guest.hops.first().filter(|h| h.start <= self.time && is_second(h.to) == (corner == 1)) {
@@ -799,32 +806,37 @@ fn build(corner: usize) -> Model {
             long_seat.bar(p3(x, y, 0.0), p3(x, y, 12.0), 7.0, WOOD).bias(-400.0);
         }
     }
-    long_seat.slab(4.0, 4.0, 26.0, LONG - 8.0, DEEP - 6.0, 16.0, 10.0, dark);
+    // The base first: it is so long that its middle can be nearer than some of the cushions on it.
+    long_seat.slab(4.0, 4.0, 26.0, LONG - 8.0, DEEP - 6.0, 16.0, 10.0, dark).bias(-300.0);
     for i in 0..3 {
         long_seat.slab(ARM + i as f64 * EACH + 1.0, 12.0, SEAT_Z, EACH - 2.0, DEEP - 13.0, 14.0, 9.0, light);
     }
     long_seat.slab(SIDE + 1.0, 12.0, SEAT_Z, DEEP - 14.0, DEEP - 13.0, 14.0, 9.0, light);
     long_seat.box_(0.0, DEEP, 12.0, ARM, DEEP - 2.0, 46.0, 9.0, main).bias(-4.0);
     let mut long_back = Sprite::new();
-    long_back.box_(2.0, 14.0, 14.0, LONG - 4.0, 14.0, BACK_Z - 14.0, 14.0, main);
+    long_back.solid(back(LONG - 2.0, |along, z| p3(LONG - along, 14.0, z)), p3(0.0, -14.0, 0.0), main);
 
     let mut side_seat = Sprite::new();
     for x in [SIDE + 10.0, LONG - 12.0] {
         side_seat.bar(p3(x, END - 10.0, 0.0), p3(x, END - 10.0, 12.0), 7.0, WOOD).bias(-400.0);
     }
-    side_seat.slab(SIDE + 2.0, DEEP - 4.0, 26.0, DEEP - 6.0, END - DEEP, 16.0, 10.0, dark);
+    side_seat.slab(SIDE + 2.0, DEEP - 4.0, 26.0, DEEP - 6.0, END - DEEP, 16.0, 10.0, dark).bias(-300.0);
     for i in 0..2 {
         side_seat.slab(SIDE + 1.0, DEEP + i as f64 * EACH + 1.0, SEAT_Z, DEEP - 14.0, EACH - 2.0, 14.0, 9.0, light);
     }
     side_seat.box_(SIDE, END, 12.0, DEEP, ARM, 46.0, 9.0, main).bias(4.0);
-    // The back of the short part looks along X, so its outline is turned.
     let mut side_back = Sprite::new();
-    let outline: Vec<P3> = Outline::upright(0.0, 0.0, 14.0, END - 4.0, BACK_Z - 14.0, 14.0).points().iter().map(|p| p3(LONG, p.x + 2.0, p.z)).collect();
-    side_back.solid(outline, p3(-14.0, 0.0, 0.0), main);
+    side_back.solid(back(END - 16.0, |along, z| p3(LONG, 14.0 + along, z)), p3(-14.0, 0.0, 0.0), main);
 
     let cloth = SPOTS[beans(corner)].iter().map(|s| (soft(s.color), soft(paint::shade(s.color, 0.08)))).collect();
     let (empty, full, lip) = (blob(-46.0, -50.0, 46.0, 8.0), blob(-52.0, -60.0, 52.0, 9.0), blob(-45.0, -25.0, 46.0, 8.0));
     Model { shadow, long_seat, long_back, side_seat, side_back, empty, full, lip, cloth }
+}
+
+/// The outline of a back. It begins in the corner of the sofa, with sharp edges, so that both backs look like one there.
+fn back(length: f64, at: impl Fn(f64, f64) -> P3) -> Vec<P3> {
+    let corners = [(0.0, 14.0), (0.0, BACK_Z), (length, BACK_Z), (length, 14.0)].map(|(x, y)| Point::new(x, y));
+    Outline::round(&corners, |i| if i < 2 { 0.0 } else { 14.0 }).iter().map(|p| at(p.x, p.y)).collect()
 }
 
 fn blob(left: f64, top: f64, right: f64, bottom: f64) -> Geometry {

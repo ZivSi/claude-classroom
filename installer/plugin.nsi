@@ -32,7 +32,7 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDE}"
 !define MUI_FINISHPAGE_TITLE "The classroom is in T3 Code"
 !define MUI_FINISHPAGE_TEXT_LARGE
-!define MUI_FINISHPAGE_TEXT "Open T3 Code and click the pink Classroom at the top of the list.$\r$\n$\r$\nOnly the first time:$\r$\n1. Open the panel at the top right and click Maximize.$\r$\n2. In Settings, Appearance, choose the theme T3 Code + Classroom. It makes the button bold.$\r$\n$\r$\nNew Claude Code sessions appear by themselves."
+!define MUI_FINISHPAGE_TEXT "Open T3 Code and click Classroom at the top of the list.$\r$\n$\r$\nOnly the first time:$\r$\n1. Open the panel at the top right and click Maximize.$\r$\n2. In Settings, Appearance, click both circles of T3 Code + Classroom. It makes the button pink.$\r$\n$\r$\nNew Claude Code sessions appear by themselves."
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM

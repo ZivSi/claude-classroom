@@ -8,10 +8,10 @@ again; `t3_api.rs` talks to T3 Code's server on this computer.
 | **Classroom** in the list | A pinned thread that holds the page in its browser panel. It never starts Claude. | Desktop app |
 | **Classroom** in the details of every thread | An action in T3 Code's `settings.json` (`defaultProjectScripts`) that opens the page beside the chat | Desktop app and web |
 
-![The entry in light and dark: normal, under the mouse, pressed, with keyboard focus](../../docs/images/t3-button.png)
+![The entry in light, under the mouse, and in dark](../../docs/images/t3-button.png)
 
-The bold pink comes from the theme **T3 Code + Classroom**, which `place()` publishes in T3 Code's `themes` folder: T3 Code's own colours,
-light and dark, and custom CSS (`plugin_t3.css`) for our entry alone. The person chooses it once in Settings → Appearance. We do not switch
+The soft pink comes from the theme **T3 Code + Classroom**, which `place()` publishes in T3 Code's `themes` folder: T3 Code's own colours,
+light and dark, and custom CSS (`plugin_t3.css`) for our entry alone. The person chooses it once in Settings → Appearance, for light and dark each. We do not switch
 to it ourselves, because T3 Code would not remember which theme they had. With any other theme, only the icon is pink. T3 Code shows the
 starry picture above the list only with its own themes, so it is missing here.
 
