@@ -237,8 +237,18 @@ pub struct Words {
 /// Only in capital letters, as it was asked for: "Tip: ..." and "Steps: File > Open" are things that Claude says to the person.
 /// Behind a ">" stand the words of somebody else.
 fn after_mark<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
-    let rest = line.trim().trim_matches(['*', '`', '_', ' ']).strip_prefix(mark)?;
+    let is_sign = ['*', '`', '_', ' '];
+    // "**TIP**: ..." as well.
+    let rest = without_bullet(line).trim_matches(is_sign).strip_prefix(mark)?.trim_start_matches(is_sign).strip_prefix(':')?;
     Some(rest.trim_matches(['*', '_', ' '])).filter(|rest| !rest.is_empty())
+}
+
+/// What stands behind "- " or "1. " at the beginning.
+fn without_bullet(line: &str) -> &str {
+    let line = line.trim();
+    let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = if number.len() < line.len() { number.strip_prefix(['.', ')']) } else { line.strip_prefix(['-', '*', '+']) };
+    rest.filter(|rest| rest.starts_with(' ')).map_or(line, str::trim_start)
 }
 
 /// The sign and the length of a line that begins or ends a block of code, and whether something follows it.
@@ -256,9 +266,10 @@ pub fn sort_out(said: &str) -> Words {
     let mut words = Words::default();
     let mut todo = Todo::default();
     let mut block: Option<(char, usize)> = None;
-    let mut lines = said.trim_end().split('\n').peekable();
+    let mut lines = said.trim_end().split('\n');
     while let Some(line) = lines.next() {
-        let edge = fence(line);
+        // A list can begin with a block, and then only its end stands alone.
+        let edge = fence(if block.is_none() { without_bullet(line) } else { line });
         let is_code = block.is_some() || edge.is_some();
         block = match (block, edge) {
             (None, Some((sign, length, _))) => Some((sign, length)),
@@ -266,13 +277,14 @@ pub fn sort_out(said: &str) -> Words {
             _ => block,
         };
         let marked = |mark: &str| after_mark(line, mark).filter(|_| !is_code);
-        // The last line of all, or it is a tip in some text that Claude wrote about something else.
-        let tip = marked("TIP:").filter(|_| lines.peek().is_none()).map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
+        // The last words of all, or it is a tip in some text that Claude wrote about something else.
+        let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP"].iter().any(|mark| after_mark(line, mark).is_some());
+        let tip = marked("TIP").filter(|_| lines.clone().all(is_ours)).map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
         if tip.is_some() {
             words.tip = tip;
-        } else if let Some(steps) = marked("STEPS:").map(told_steps).filter(|steps| steps.len() > 1) {
+        } else if let Some(steps) = marked("STEPS").map(told_steps).filter(|steps| steps.len() > 1) {
             (todo.all, todo.told, todo.steps) = (true, true, steps);
-        } else if let Some(now) = marked("STEP:") {
+        } else if let Some(now) = marked("STEP") {
             todo.now = Some(text::clean(now, 80));
         } else {
             words.said.push_str(line);
@@ -558,6 +570,23 @@ mod tests {
         let steps = sort_out("STEPS: Compare sizes (a > b) > Fix it (it crashes)").todo.unwrap().steps;
         assert_eq!(vec![("Compare sizes", "a > b"), ("Fix it", "it crashes")], steps.iter().map(|s| (&*s.words, &*s.why)).collect::<Vec<_>>());
         assert_eq!(3, sort_out("STEPS: Read it (why > Fix it > Test it").todo.unwrap().steps.len());
+    }
+
+    #[test]
+    fn a_tip_is_found_wherever_claude_puts_it_at_the_end() {
+        for (said, rest, tip) in [
+            ("Run it:\n- ```sh\n  npm i\n  ```\nTIP: Give me access", "Run it:\n- ```sh\n  npm i\n  ```", "Give me access"),
+            ("1. ```\n   npm i\n   ```\n\nTIP: Give me access", "1. ```\n   npm i\n   ```", "Give me access"),
+            ("Done.\n- TIP: Give me access", "Done.", "Give me access"),
+            ("Done.\n**TIP**: Give me access", "Done.", "Give me access"),
+            ("Now the menu.\nTIP: Give me access\n\nSTEP: Fix menu", "Now the menu.", "Give me access"),
+        ] {
+            let words = sort_out(said);
+            assert_eq!((rest, Some(tip)), (&*words.said, words.tip.as_deref()), "{said}");
+        }
+        let words = sort_out("TIP: Give me access\nSTEPS: Read it > Fix it");
+        assert_eq!((Some("Give me access"), 2, ""), (words.tip.as_deref(), words.todo.unwrap().steps.len(), &*words.said));
+        assert_eq!(2, sort_out("**STEPS**: Read it > Fix it").todo.unwrap().steps.len());
     }
 
     #[test]
