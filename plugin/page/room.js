@@ -261,7 +261,7 @@ function control(words, message, name) {
 $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('timeline').onclick = () => command({ do: 'showTimeline' });
 $('themes').onclick = () => command({ do: 'showThemes' });
-$('next').onclick = () => command({ do: 'nextStep' });
+$('next').onclick = () => { if (header.next !== 'nobody') command({ do: 'nextStep' }); };
 $('monitoring').onclick = () => command({ do: 'monitoring', on: !header.monitoring });
 
 let header = { empty: true }, isKnown = false, hint = '', problem = '';
@@ -271,7 +271,8 @@ function showHeader(news) {
   $('whole').disabled = !header.moved;
   $('next').hidden = !header.monitoring;
   $('next').classList.toggle('inviting', header.next === 'go');
-  $('next').disabled = header.next === 'nobody';
+  // Not `disabled`, which would take the keyboard away from it for good.
+  $('next').setAttribute('aria-disabled', header.next === 'nobody');
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;

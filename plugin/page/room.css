@@ -130,11 +130,14 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 /* "Next step" is gray while there is nobody to go to, or the one in view still needs something. When it is time to go on, it turns green. */
 #next { position: relative; background: #E4DEE3; color: #5F5662; transition: background-color .3s, color .3s }
 #next:hover { background: #D8D0D7 }
-#next:disabled { background: #E4DEE3; color: #857B87; opacity: 1 }
+#next[aria-disabled=true] { background: #E4DEE3; color: #857B87; cursor: default }
 #next.inviting { color: #FFF; background: #15803D; box-shadow: 0 0 0 3px #86EFAC; animation: beat 1.6s ease-in-out infinite }
 #next.inviting:hover { background: #116A32 }
 #next.inviting:active { background: #0D5427 }
 #next.inviting > span::after { content: " \2192" }
+/* Where others stand to its right, they stay in their places when the arrow comes. */
+@media (max-width: 919px) { #next { min-width: 104px } }
+@media (max-width: 599px) { #next { min-width: 64px } }
 #next.inviting::after { content: ""; position: absolute; inset: -3px; border-radius: 13px; border: 4px solid #22C55E; pointer-events: none; animation: invite 1.6s ease-out infinite }
 @keyframes beat { 0%, 45%, to { transform: none } 20% { transform: scale(1.1) } }
 /* "none" looks needless, but without it the browser moves both by hand, in every single picture. */
