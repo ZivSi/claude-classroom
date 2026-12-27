@@ -68,7 +68,11 @@ Function ${un}CloseApp
     ${EndIf}
     IntOp $R0 $R1 % 10
     ${If} $R0 = 0
-      FindWindow $R0 "" "${APP}"
+      ; By its kind first: a note on the screen can have the same title.
+      FindWindow $R0 "ClaudeClassroomWindow"
+      ${If} $R0 = 0
+        FindWindow $R0 "" "${APP}"
+      ${EndIf}
       ${If} $R0 <> 0
         System::Call "user32::PostMessageW(p R0, i 0x10, p 0, p 0)"
       ${EndIf}
