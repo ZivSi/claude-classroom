@@ -33,7 +33,7 @@ fn the_list_of_claude_one_step_at_a_time() {
     t.clock.add(9 * SECOND);
     assert_eq!(vec![("Find login code".into(), Now, Some(9 * SECOND)), ("Run tests".into(), Next, None)], steps(&t));
     let all = t.only().steps(t.now());
-    assert_eq!(["We must know where it is.", "Claude has put this on its list: Run the tests."], [&*all[0].why, &*all[1].why]);
+    assert_eq!(["We must know where it is.", "To see whether everything works."], [&*all[0].why, &*all[1].why]);
     news(&t, false, &[("1", "", "", Some(Done))]);
     news(&t, false, &[("7", "", "", Some(Done))]);
     t.clock.add(MINUTE);
@@ -43,6 +43,21 @@ fn the_list_of_claude_one_step_at_a_time() {
     assert_eq!(t.only().steps(t.now()), other.snapshot()[0].steps(t.now()));
     prompt(&t);
     assert_eq!(1, steps(&t).len(), "what is not done stays on the list");
+}
+
+#[test]
+fn a_step_without_a_reason_says_what_it_is_for() {
+    let why = |words: &str| {
+        let t = test();
+        prompt(&t);
+        news(&t, true, &[("", words, "", Some(Next))]);
+        t.only().steps(t.now())[0].why.clone()
+    };
+    assert_eq!("To get rid of the problem.", why("Fix the parser"));
+    assert_eq!("Add a dark mode switch to the settings page. To make what you asked for.", why("Add a dark mode switch to the settings page"));
+    assert_eq!("Write tests for the new parser. To see whether everything works.", why("Write tests for the new parser"));
+    assert_eq!("Hebrew words go from right to left.", why("Hebrew words go from right to left"));
+    assert_eq!("Claude gave no reason for this step.", why("Dark mode"));
 }
 
 #[test]

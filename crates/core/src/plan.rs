@@ -406,7 +406,7 @@ impl Session {
         let until = if is_at_work { now } else { self.completed_at.unwrap_or(self.last_seen).min(now) };
         let took = |s: &Step| s.from.map(|from| if s.state == State::Now { until } else { s.until.unwrap_or(until) } - from).filter(|ms| *ms >= 0);
         if self.has_plan() {
-            let why = |s: &Step| if s.why.is_empty() { format!("Claude has put this on its list: {}", ended(&s.words)) } else { first_sentence(&s.why) };
+            let why = |s: &Step| if s.why.is_empty() { purpose(&s.words) } else { first_sentence(&s.why) };
             return self.plan.todo.iter().filter(|s| !s.words.is_empty()).map(|s| PlanStep { words: mission::in_words(&s.words, 3), why: why(s), state: s.state, took: took(s) }).collect();
         }
         let kind = |name: &str| KINDS.iter().find(|k| k.name == name);
@@ -421,6 +421,38 @@ impl Session {
             all.push(guess("Tell you", "At the end it says what it has done."));
         }
         all
+    }
+}
+
+/// What steps are for, by the word that they begin with.
+const PURPOSES: [(&[&str], &str); 11] = [
+    (&["test", "tests", "verify", "check", "validate", "confirm", "ensure"], "To see whether everything works."),
+    (&["fix", "repair", "solve", "resolve", "debug", "correct", "handle"], "To get rid of the problem."),
+    (&["read", "find", "look", "explore", "search", "understand", "investigate", "analyze", "analyse", "inspect", "locate", "study", "examine", "identify"],
+        "To understand it before anything is changed."),
+    (&["plan", "design", "decide", "choose", "outline"], "To know the way before the work begins."),
+    (&["review", "audit"], "To find mistakes before you do."),
+    (&["remove", "delete", "clean", "drop"], "To get rid of what is not needed any more."),
+    (&["commit", "push", "save", "merge"], "To keep the changes in git."),
+    (&["document", "explain", "describe"], "So that others can understand it."),
+    (&["install", "set", "setup", "configure", "prepare"], "To have everything ready for the work."),
+    (&["tell", "report", "summarize", "summarise"], "So that you know what was done."),
+    (&["add", "create", "write", "implement", "build", "make", "draw", "change", "update", "edit", "refactor", "rename", "move", "improve", "replace"],
+        "To make what you asked for."),
+];
+
+/// What a step is for if Claude has not said it: all of its words if the screen only shows some, and what such steps are for.
+fn purpose(words: &str) -> String {
+    let all: Vec<String> = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    let of = |word: &str| PURPOSES.iter().find(|p| p.0.contains(&word)).map(|p| p.1);
+    // "Run the tests" and "Write tests" are about tests.
+    let is_test = all.iter().take(4).any(|w| w == "test" || w == "tests");
+    let what = if is_test { of("test") } else { all.first().and_then(|w| of(w)) };
+    match (all.len() > 4, what) {
+        (true, Some(what)) => format!("{} {what}", ended(words)),
+        (true, None) => ended(words),
+        (false, Some(what)) => what.into(),
+        (false, None) => "Claude gave no reason for this step.".into(),
     }
 }
 

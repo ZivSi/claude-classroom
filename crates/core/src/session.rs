@@ -22,7 +22,7 @@ pub struct Session {
     #[serde(deserialize_with = "json::or_default")]
     pub folder: String,
     /// Where Claude is now. It follows every "cd" and every worktree, while `folder` stays the project it was started in.
-    #[serde(deserialize_with = "json::or_default")]
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub cwd: String,
     #[serde(deserialize_with = "json::or_default")]
     pub task: String,
