@@ -201,7 +201,7 @@ function listen() {
 // The mouse. The program knows what it is on.
 
 const CURSORS = ['', 'pointer', 'move', 'ew-resize'];
-let button = -1; // The one that is down
+let button = -1, finger = 0; // The one that is down, and whose: a second finger does nothing
 function mouse(run) {
   safely(() => {
     run();
@@ -212,19 +212,20 @@ function mouse(run) {
 }
 canvas.addEventListener('pointerdown', e => {
   if (button >= 0 || e.button === 1) return;
-  button = e.button;
+  [button, finger] = [e.button, e.pointerId];
   canvas.setPointerCapture(e.pointerId);
   document.activeElement?.blur();
   mouse(() => room.pressed(e.offsetX, e.offsetY, button === 2, e.ctrlKey));
 });
-canvas.addEventListener('pointermove', e => mouse(() => room.moved(e.offsetX, e.offsetY)));
+canvas.addEventListener('pointermove', e => { if (button < 0 || e.pointerId === finger) mouse(() => room.moved(e.offsetX, e.offsetY)); });
 canvas.addEventListener('pointerup', e => {
-  if (button < 0) return;
+  if (button < 0 || e.pointerId !== finger) return;
   const right = button === 2;
   button = -1;
   mouse(() => room.released(e.offsetX, e.offsetY, right));
 });
-canvas.addEventListener('lostpointercapture', () => {
+canvas.addEventListener('lostpointercapture', e => {
+  if (e.pointerId !== finger) return;
   if (button >= 0) mouse(() => room.lost());
   button = -1;
 });
