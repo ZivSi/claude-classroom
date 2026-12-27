@@ -298,6 +298,8 @@ function showCard(news) {
   waiting = undefined;
   // The same card stays scrolled where it was, and what was written stays too.
   const same = id(card) === id(news), top = same ? cardBox.scrollTop : 0;
+  // What was said about another one is over.
+  if (!same && news && hint && !going) say('');
   // Reading goes on while the session works.
   if (same && news?.kind === 'doc') {
     card = news;
@@ -308,7 +310,7 @@ function showCard(news) {
   card = news;
   cardBox.hidden = !news;
   cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
-  const input = cardBox.querySelector('input');
+  const input = cardBox.querySelector('form input');
   if (input) {
     if (old) input.value = old.value;
     input.focus({ preventScroll: true });
@@ -450,7 +452,12 @@ function themesCard(c) {
     b.append(picture, name);
     choice.append(b);
   });
-  return [title('Settings'), choice];
+  if (c.notes === null) return [title('Settings'), choice];
+  const line = make('label', 'switch'), box = make('input');
+  [box.type, box.checked] = ['checkbox', c.notes];
+  box.onchange = () => command({ do: 'notes', on: box.checked });
+  line.append(box, 'Show a note on the screen until I answer');
+  return [title('Settings'), choice, line];
 }
 
 /** Who worked how long. The longest bar has all the room, and the others are as long beside it as their time is. */
@@ -529,6 +536,8 @@ async function openInT3(act, alone) {
     words = 'The classroom does not answer. Wait a moment and click again.';
   }
   if (!words && await isLeft(mine)) {
+    // Whoever comes back finds the whole room again, where it was.
+    if (going === mine && card?.key === act.key && !card.naming) command({ do: 'close' });
     // Our page can also stand in front of that chat, and would look as if nothing had happened.
     if (!alone && going === mine) await send({ act: 'uncover', key: act.key, late: true });
   } else {
@@ -545,11 +554,11 @@ function say(words) {
   if (words) hintTimer = setTimeout(() => say(''), 20000);
   showHeader();
 }
-/** Within 8 seconds: the first start of a program on a slow computer takes that long. A page that is not shown gets no frames. */
+/** Whether the page was left, also if somebody is back soon. Within 8 seconds: the first start of a program on a slow computer takes that long. A page that is not shown gets no frames. */
 async function isLeft(mine) {
   const end = performance.now() + 8000;
   let drawn = true, missed = 0;
-  while (performance.now() < end && missed < 3 && going === mine) {
+  while (performance.now() < end && missed < 2 && going === mine) {
     if (document.hidden || isPassed) return true;
     if (drawn) {
       [drawn, missed] = [false, 0];
@@ -557,7 +566,7 @@ async function isLeft(mine) {
     } else missed++;
     await new Promise(done => setTimeout(done, 400));
   }
-  return missed >= 3;
+  return missed >= 2;
 }
 
 /** The secret stands in the address at first. Once news come, the cookie has it, and a reload works without. */

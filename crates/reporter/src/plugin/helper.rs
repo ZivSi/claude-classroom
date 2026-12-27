@@ -66,7 +66,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     };
     let is_current = || version_of(&file) == version && Settings::load(state_dir).is_some_and(|now| (now.port, &now.secret, &now.key) == (settings.port, &settings.secret, &settings.key));
 
-    let room = Arc::new(Room::load(state_dir));
+    let room = Arc::new_cyclic(|me| Room::load(state_dir, me.clone()));
     let threads = Threads::new(watcher.folder());
     let quiet = Quiet::default();
     let mut last_problem = String::new();
@@ -125,6 +125,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
             ReporterConfig::load(dir).is_ok_and(|config| quiet.send(program, &config, report) == Reply::Accepted)
         };
         threads.tend(tell);
+        room.show_notes();
         is_busy |= restarts.tend() | (room.viewers() > 0);
         // Only an app on another computer has to hear about its threads although nobody looks here.
         is_busy = is_busy || threads.all().iter().any(|t| ReporterConfig::load(&t.installed_in).is_ok_and(|c| !c.hub.is_empty()));

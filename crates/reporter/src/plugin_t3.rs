@@ -13,7 +13,7 @@ use crate::json::{decode, is_name, Json};
 use crate::t3_api::{self, T3Api};
 use crate::plugin::PORTS;
 use crate::{fingerprint, local_files};
-use classroom_core::time;
+use classroom_core::{time, Session};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::io;
@@ -118,6 +118,13 @@ pub fn is_placed(state_dir: &Path) -> bool {
 /// Whether this is the thread that holds the page.
 pub fn is_home(state_dir: &Path, thread: &str) -> bool {
     Place { t3_home: PathBuf::new(), state_dir: state_dir.into() }.room().is_some_and(|room| room.id == thread)
+}
+
+/// Leads to that thread.
+pub fn home_link(state_dir: &Path) -> Option<String> {
+    let room = Place { t3_home: PathBuf::new(), state_dir: state_dir.into() }.room()?;
+    let (environment, thread) = local_files::t3_place_of(&room.id)?;
+    Session { t3_environment: Some(environment), t3_thread: Some(thread), ..Session::default() }.t3_link()
 }
 
 /// The page's tabs beside another thread. They can hide its chat.

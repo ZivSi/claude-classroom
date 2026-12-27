@@ -38,6 +38,7 @@ pub enum Command {
     /// Without hours: opens or closes it.
     ShowTimeline { hours: Option<i64> },
     Theme { name: String },
+    Notes { on: bool },
     WholeRoom,
 }
 
@@ -94,13 +95,14 @@ pub struct Page {
     news: News,
     header: Header,
     card: Option<Card>,
+    notes: Option<bool>,
 }
 
 impl Page {
     pub fn new() -> Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
-            look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN, news: News::default(), header: Header::default(), card: None,
+            look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN, news: News::default(), header: Header::default(), card: None, notes: None,
         }
     }
 
@@ -119,6 +121,7 @@ impl Page {
         }
         self.look = state.look();
         self.scene.table_order = state.order;
+        self.notes = state.notes;
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
             self.scene.set_characters(theme);
@@ -236,7 +239,7 @@ impl Page {
             Shown::Nothing => None,
             Shown::Finished => Some(card::finished(&self.look.sofa)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
-            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name) })),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
                 if let Some(path) = &self.doc {
                     return card::doc(s, path);
@@ -378,6 +381,7 @@ impl Page {
                 hours => Shown::Timeline(hours.unwrap_or(4)),
             }),
             Command::Theme { name } => self.news.acts.push(RoomAct::Theme { name }),
+            Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
             Command::WholeRoom => {
                 self.scene.show_all();
                 self.update_moved();
@@ -477,6 +481,8 @@ mod tests {
         let card = said(&mut page)["card"].clone();
         assert_eq!((json!("session"), json!("blog"), json!(true)), (card["kind"].clone(), card["name"].clone(), card["naming"].clone()));
         assert_eq!("Send to sofa", card["leave"]);
+        page.command(br#"{"do":"notes","on":false}"#);
+        assert_eq!(json!([{ "act": "notes", "on": false }]), said(&mut page)["acts"]);
         page.command(br#"{"do":"rename","key":"a","name":"Rosie"}"#);
         assert_eq!(json!([{ "act": "rename", "key": "a", "name": "Rosie" }]), said(&mut page)["acts"]);
         state["names"] = json!({ "a": "Rosie" });

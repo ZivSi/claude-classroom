@@ -22,6 +22,8 @@ pub struct Thread {
     pub parent: Option<String>,
     /// Settled, archived or deleted: it is in none of the usual lists.
     pub is_away: bool,
+    /// T3 Code would show an empty page instead of it.
+    pub is_deleted: bool,
 }
 
 fn database_in(t3_home: &Path) -> PathBuf {
@@ -38,6 +40,7 @@ fn thread_in(database: &Database, id: &str) -> Option<Thread> {
     Some(Thread {
         title: text("title").into(),
         parent: lineage["parentThreadId"].as_str().filter(|_| is_agent).map(str::to_owned),
+        is_deleted: !text("deleted_at").is_empty(),
         is_away: !text("archived_at").is_empty() || !text("deleted_at").is_empty() || more["settledOverride"] == "settled",
     })
 }
@@ -177,13 +180,14 @@ mod tests {
     fn knows_parents_and_who_is_away() {
         let (_dir, home) = rig();
         let get = |id: &str| look_up(&home, id);
-        assert_eq!(Some(Thread { title: "Title 2".into(), parent: Some("thread:1".into()), is_away: false }), get("thread:2"));
+        assert_eq!(Some(Thread { title: "Title 2".into(), parent: Some("thread:1".into()), ..Thread::default() }), get("thread:2"));
         assert_eq!((None, false), get("thread:3").map(|t| (t.parent, t.is_away)).unwrap(), "a fork works for itself");
         assert_eq!(None, get("thread:99"));
         assert!(!get("thread:7").unwrap().is_away);
         std::fs::write(home.join("userdata/statev2.sqlite-wal"), include_bytes!("../testdata/threads.sqlite-wal")).unwrap();
         assert!(get("thread:7").unwrap().is_away, "archived");
         assert!(get("thread:8").unwrap().is_away, "settled");
+        assert!(!get("thread:7").unwrap().is_deleted, "it can still be opened");
         assert_eq!(None, look_up(Path::new("/nowhere"), "thread:1"));
     }
 

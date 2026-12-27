@@ -25,7 +25,7 @@ impl Rig {
     fn new() -> Rig {
         let temp = TempDir::new();
         std::fs::create_dir(temp.path("plugin")).unwrap();
-        let room = Arc::new(Room::load(Path::new(&temp.path(""))));
+        let room = Arc::new(Room::load(Path::new(&temp.path("")), Default::default()));
         let settings = Settings::new(0);
         let server = Server::start(room.clone(), &settings).unwrap();
         Rig { port: server.port(), room, server: Some(server), settings, _temp: temp }
@@ -192,7 +192,7 @@ fn silent_connections_keep_nobody_out() {
     // Afterwards the port is free, also with all of them still there.
     drop(rig.server.take());
     let again = Settings { port: rig.port, ..rig.settings.clone() };
-    drop(Server::start(Arc::new(Room::load(Path::new(&rig._temp.path("")))), &again).unwrap());
+    drop(Server::start(Arc::new(Room::load(Path::new(&rig._temp.path("")), Default::default())), &again).unwrap());
 }
 
 #[test]

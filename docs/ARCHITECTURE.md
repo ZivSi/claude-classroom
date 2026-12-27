@@ -14,6 +14,7 @@
 | `app` | `ClaudeClassroom`: the window and its cards (`main_window.rs`, `ui/`), and server, files and notifications (`services/`) |
 | `scene` | The room and everybody in it. It knows nothing about windows |
 | `gfx` | A small software renderer. It has no dependencies |
+| `note` | The note on the screen that says who waits. The app and the plugin's helper have the same one |
 | `web` | The same room as a page inside T3 Code, in WebAssembly. See `docs/plugin/PLAN.md` |
 
 ## The timeline
@@ -21,6 +22,16 @@
 `Timeline` (`core`) looks at all sessions after each change and at least once a minute, and lengthens or starts a span. A gap of over 90
 seconds means that the app was off, and stays empty. It keeps 12 hours in `timeline.json`.
 `shares` adds them up for the picture. The plugin's helper has one of its own, saved every five minutes.
+
+## The note on the screen
+
+`Notes` (`note`) gets everybody at the tables after each change. Whoever waits or was stopped by an error is on the list, and after 1.5 seconds
+on the screen: many permissions are given by a rule at once. Its window has a thread of its own that ends when nobody waits. It is above all others but
+never active, so it takes no keys. At most four stand in it, the longest wait at the bottom, so that nobody moves when one more comes.
+What the person puts away is remembered by session and question (`notes.json`), so the next question comes up again.
+
+The functions of Windows for it are only loaded when they are called (`late!` in `gfx`): `claude-reporter` starts with every hook, and would load
+those libraries each time.
 
 ## Why hooks
 
@@ -311,9 +322,10 @@ as `docs/plugin/PLAN.md` says.
 | `%APPDATA%\ClaudeClassroom\settings.json` | Pairing key, port, theme, notification choices |
 | `%APPDATA%\ClaudeClassroom\sessions.json` | Last known sessions, so waiting ones survive a restart, the order of the tables, and names |
 | `%APPDATA%\ClaudeClassroom\timeline.json` | The bars of the timeline |
+| `%APPDATA%\ClaudeClassroom\notes.json` | Which notes were put away |
 | `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |
 | `~/.claude-classroom/` | Reporter: installed program (`bin/`), `reporter.log`, `address-*`, and the watcher's `sessions/` |
-| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`. `t3/` and `t3-room.json` beside it: its place in T3 Code |
+| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away) and `no-notes` (switched off). `t3/` and `t3-room.json` beside it: its place in T3 Code |
 
 On Linux, the app uses `~/.config/ClaudeClassroom`. A `settings.json` that cannot be read is kept as `settings.json.damaged`.
 

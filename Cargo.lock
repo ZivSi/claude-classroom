@@ -85,6 +85,17 @@ name = "classroom-gfx"
 version = "1.0.0"
 
 [[package]]
+name = "classroom-note"
+version = "1.0.0"
+dependencies = [
+ "classroom-core",
+ "classroom-gfx",
+ "classroom-scene",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "classroom-scene"
 version = "1.0.0"
 dependencies = [
@@ -109,6 +120,7 @@ version = "1.0.0"
 dependencies = [
  "classroom-core",
  "classroom-gfx",
+ "classroom-note",
  "classroom-scene",
  "libc",
  "serde",
@@ -122,6 +134,8 @@ name = "claude-reporter"
 version = "1.0.0"
 dependencies = [
  "classroom-core",
+ "classroom-note",
+ "classroom-scene",
  "libc",
  "memchr",
  "serde",

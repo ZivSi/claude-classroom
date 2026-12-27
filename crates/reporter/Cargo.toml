@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 classroom-core.workspace = true
+classroom-note.workspace = true
+classroom-scene.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Finds words in long transcripts quickly. serde_json brings it along anyway.

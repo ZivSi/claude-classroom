@@ -70,6 +70,8 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .bar { display: flex; gap: 2px; height: 16px }
 /* A short wait stays visible. */
 .bar i { min-width: 4px; border-radius: 5px }
+label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; cursor: pointer }
+label.switch input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
 .choice { display: flex; flex-wrap: wrap; gap: 10px }
 .choice button { padding: 3px 5px; border: 3px solid transparent; font-size: 13px }
 /* The pictures have the colour of the button in them. */

@@ -15,6 +15,7 @@ use crate::ui::window::{open_folder, App, Area, Cursor, Event, HeldButton, Key, 
 use classroom_core::time::{local, now};
 use classroom_core::{AskDesk, Progress, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
 use classroom_gfx::{Brush, Color, Point, Rect, Size, Surface, Weight};
+use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
 use classroom_scene::scene_view::{SceneCursor, SceneEvent, SceneView};
 use classroom_scene::{night, together};
@@ -77,6 +78,8 @@ struct News {
     refusal: Mutex<Option<String>>,
     /// How connecting this computer went.
     connected: Mutex<Option<Result<String, String>>>,
+    /// The person clicked the note of this session, or on "and 2 more".
+    noticed: Mutex<Option<Option<String>>>,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -110,6 +113,8 @@ pub struct MainWindow {
     refusal: Option<(String, Instant)>,
     timeline_hours: i64,
     notifier: Option<Notifier>,
+    /// Says who waits, in a window of its own that stays.
+    notes: Notes,
     selected: Option<String>,
     shown: Option<Shown>,
     /// Who gets a new name, and what was written so far.
@@ -198,13 +203,20 @@ impl MainWindow {
             })
         });
 
+        let notes = Notes::new((!demo).then(AppSettings::notes_file), {
+            let (news, waker) = (news.clone(), waker.clone());
+            Box::new(move |key| {
+                *lock(&news.noticed) = Some(key.map(str::to_owned));
+                waker.wake();
+            })
+        });
         let mut scene = SceneView::new();
         scene.has_evenings = settings.evenings;
         scene.set_characters(FigureTheme::parse(&settings.theme).unwrap_or_default());
         let start = Instant::now();
         let mut this = MainWindow {
             store, desk, prompts, timeline, settings, demo, busy, news, waker, scene, surface: Surface::new(), cards: Cards::new(), size: Size::new(1280.0, 800.0), machine: net::machine_name(),
-            header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())),
+            header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())), notes,
             selected: None, shown: None, naming: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
             late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, dirty: true, drawn: None, second_at: start,
             refresh_at: None, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
@@ -288,6 +300,11 @@ impl MainWindow {
             self.selected = None;
             self.scene.selected_key = None;
         }
+        // Before the saved sessions are there, nobody waits, and it would forget what was put away.
+        if self.demo || self.hub.is_some() {
+            let waiting = if self.settings.notify_needs_you { &look.tables[..] } else { &[] };
+            self.notes.show(waiting, self.scene.characters(), now);
+        }
         self.settle_prompts(&look.tables, now);
         let empty = look.tables.is_empty() && self.resting.is_empty();
         if empty != self.cards.is_open(Layer::Empty) {
@@ -321,13 +338,8 @@ impl MainWindow {
     fn notify(&self, change: &StatusChange) {
         let (s, Some(notifier)) = (&change.session, &self.notifier) else { return };
         let or_account = |text: &str| if text.is_empty() { s.account_name.clone() } else { text.to_owned() };
-        if let Some(error) = s.failure() {
-            if self.settings.notify_needs_you {
-                notifier.show(&format!("{} stopped", s.name()), error);
-            }
-        } else if s.status == SessionStatus::NeedsYou && self.settings.notify_needs_you {
-            notifier.show(&format!("{} needs you", s.name()), &or_account(&s.activity));
-        } else if s.status == SessionStatus::Finished && change.before.is_some() && self.settings.notify_finished {
+        // Whoever waits has a note that stays.
+        if s.status == SessionStatus::Finished && change.before.is_some() && self.settings.notify_finished {
             notifier.show(&format!("{} is finished", s.name()), &or_account(&s.task));
         }
     }
@@ -466,6 +478,7 @@ impl MainWindow {
             Act::NotifyNeedsYou => {
                 self.settings.notify_needs_you = !self.settings.notify_needs_you;
                 self.saved_setting();
+                self.refresh();
             }
             Act::NotifyFinished => {
                 self.settings.notify_finished = !self.settings.notify_finished;
@@ -547,16 +560,24 @@ impl MainWindow {
                 self.start_naming();
             }
             SceneEvent::SessionClicked(session, agent) => {
-                // Whoever is done or was stopped waits here for a new prompt.
-                let is_done = |s: &Session| {
-                    self.resting.iter().any(|r| r.key() == s.key()) || matches!(s.status_at(now()), SessionStatus::Finished | SessionStatus::Failed)
-                };
-                if let Some(link) = session.as_ref().filter(|s| self.settings.open_in_t3 && !is_done(s)).and_then(|s| s.t3_link()) {
-                    links::open_link(&link);
-                }
-                self.select(session.map(|s| s.key().to_owned()), agent);
+                self.clicked(session, agent);
             }
         }
+    }
+
+    /// In the room, or on its note. Returns whether T3 Code shows it now.
+    fn clicked(&mut self, session: Option<Arc<Session>>, agent: Option<String>) -> bool {
+        // Whoever is done or was stopped waits here for a new prompt.
+        let is_done = |s: &Session| self.resting.iter().any(|r| r.key() == s.key()) || matches!(s.status_at(now()), SessionStatus::Finished | SessionStatus::Failed);
+        let link = session.as_ref().filter(|s| self.settings.open_in_t3 && !is_done(s)).and_then(|s| s.t3_link());
+        if let Some(link) = &link {
+            links::open_link(link);
+        }
+        if let Some(session) = &session {
+            self.notes.close(session.key());
+        }
+        self.select(session.map(|s| s.key().to_owned()), agent);
+        link.is_some()
     }
 
     fn leave_room(&mut self) {
@@ -766,6 +787,13 @@ impl App for MainWindow {
         }
         for change in std::mem::take(&mut *lock(&self.news.statuses)) {
             self.notify(&change);
+        }
+        let noticed = lock(&self.news.noticed).take();
+        if let Some(key) = noticed {
+            let session = key.and_then(|key| self.store.look().tables.into_iter().find(|s| s.key() == key));
+            if session.is_none() || !self.clicked(session, None) {
+                window.to_front();
+            }
         }
         let refusal = lock(&self.news.refusal).take();
         if let Some(text) = refusal {

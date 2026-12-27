@@ -88,7 +88,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - In T3 Code, a click on Classroom has to show the room in the full window, without panels, Maximize or Settings. T3 Code itself allows this only
   through the theme (`plugin/t3/README.md`): one click more the first time. The Windows setup asks before it replaces the person's theme.
 - Do not touch the user's Claude Code status line.
-- First version: details on click, and Windows notifications. Not chosen: widget mode.
+- Whoever needs the person gets a note on the screen (`crates/note`), in the app and with T3 Code. It stays until that is answered, clicked or put
+  away: the user did not want the popups of Windows that leave after 5 seconds. Only "is finished" is still one of those.
+- First version: details on click. Not chosen: widget mode.
 - Nothing goes to the internet: no telemetry, no update check, no website, not even as a fallback. The version in T3 Code only talks to
   127.0.0.1, and the app and its reporters only to computers in the same local network (`crates/core/src/near.rs`): the program is airgapped.
   `crates/reporter/tests/airgap.rs` fails if new code opens a connection, names a website or brings a network library.
@@ -108,7 +110,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Hooks are async and finish in any order. The hub orders reports by `sent_at`, the hook's process start time.
 - The user's `settings.json` is theirs. Refuse to write if it is not understood, and remove only our own entries.
 - Never read or send Claude credentials. From `.claude.json`, only `oauthAccount` ids and email are used.
-- Every hook starts the reporter, so its start time and size matter: few dependencies.
+- Every hook starts the reporter, so its start time and size matter: few dependencies, and on Windows no library for windows or drawing in its
+  import list. What needs one loads it late (`late!` in `crates/gfx/src/late.rs`, `core/src/links.rs`).
 - A prompt never goes through a shell or into arguments, only through a pipe, and one that was handed out is never handed out again.
 - Report fields are optional, and null means "unchanged". New fields must follow that, so versions can mix.
 - Events of `SessionStore`, `AskDesk` and `PromptDesk` arrive on server threads. They only wake the window.
@@ -116,5 +119,5 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 
 ## Not verified yet
 
-Written and built on Linux, and tried in Wine. These have never run on a real Windows 11: notifications, the firewall rule of the
+Written and built on Linux, and tried in Wine. These have never run on a real Windows 11: the note on the screen, notifications, the firewall rule of the
 installer, the click that opens T3 Code, and new prompts through T3 Code's `t3.cmd`. Remove this section once the user confirms them.

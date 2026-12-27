@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::sync::Arc;
 
 /// For a session that an error stopped, outside of T3 Code.
+const NO_CHAT: &str = "It was not started in T3 Code, so there is no chat to open. Look for its own window.";
 pub const GO_ON: &str = "Write \"continue\" in its terminal.";
 /// So many files are shown at once.
 const DOCS: usize = 5;
@@ -27,6 +28,8 @@ pub enum Card {
 pub struct Themes {
     pub chosen: &'static str,
     pub all: [&'static str; 6],
+    /// The switch for the note on the screen, on a computer that has notes.
+    pub notes: Option<bool>,
 }
 
 /// The text of a file that somebody has read. The script asks the helper for it.
@@ -99,6 +102,9 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, now: Time) ->
         if !card.has_link {
             card.row("To go on", GO_ON);
         }
+    }
+    if !card.has_link {
+        card.row("Chat", NO_CHAT);
     }
     card.row("Task", &s.task);
     card.read(s, &s.docs.iter().collect::<Vec<_>>(), "", if more { usize::MAX } else { DOCS });

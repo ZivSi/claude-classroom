@@ -74,6 +74,9 @@ impl Window {
         0
     }
 
+    /// There are no notes here that could ask for it.
+    pub fn to_front(&self) {}
+
     pub fn is_covered(&self) -> bool {
         false
     }

@@ -24,7 +24,7 @@ const ADDRESSES: [&str; 7] = ["127.0.0.1", "localhost", "{", ": ", "www.w3.org/2
 
 /// Everything we build on. None of them opens a connection by itself.
 const PACKAGES: &[&str] = &[
-    "aead", "aes", "aes-gcm", "bitflags", "block-buffer", "cfg-if", "cipher", "classroom-core", "classroom-gfx", "classroom-scene",
+    "aead", "aes", "aes-gcm", "bitflags", "block-buffer", "cfg-if", "cipher", "classroom-core", "classroom-gfx", "classroom-note", "classroom-scene",
     "classroom-web", "claude-classroom", "claude-reporter", "cmov", "cpubits", "cpufeatures", "crypto-common", "ctr", "ctutils", "errno",
     "gethostname", "getrandom", "ghash", "hybrid-array", "inout", "itoa", "libc", "linux-raw-sys", "memchr", "polyval", "proc-macro2",
     "quote", "r-efi", "rustix", "serde", "serde_core", "serde_derive", "serde_json", "syn", "typenum", "unicode-ident", "universal-hash",

@@ -144,8 +144,15 @@ hurries back to work only looks up for three seconds.
 ## Themes
 
 Click **Settings** to choose who sits at the tables: robots, smirks (tiny people who all
-raise one eyebrow), goofs (silly little helpers), ninjas, Pips or Claude figures. The change is immediate, and a session keeps its character for ever, also after a restart. The switches for notifications
-are there too.
+raise one eyebrow), goofs (silly little helpers), ninjas, Pips or Claude figures. The change is immediate, and a session keeps its character for ever, also after a restart. The switches for
+notifications are there too.
+
+## When a Claude needs you
+
+On Windows, a note comes up at the bottom right of the screen: who needs you, what for, and since when. It stays there, in front of everything,
+until you have answered. Click it to go there: the chat opens in T3 Code, or the app comes to the front. The × puts it away, until that Claude
+asks something else. It also comes when an error or a usage limit has stopped a Claude. It never takes the keyboard from you, and waits while you
+play a game or give a presentation. You can switch it off in **Settings**.
 
 ## What the statuses mean
 

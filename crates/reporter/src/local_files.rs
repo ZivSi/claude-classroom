@@ -169,6 +169,11 @@ pub fn t3_place() -> Option<(String, String)> {
     t3_place_in(&t3_home(), &variable("T3CODE_THREAD_ID")?)
 }
 
+/// The same for another thread.
+pub fn t3_place_of(thread: &str) -> Option<(String, String)> {
+    t3_place_in(&t3_home(), thread)
+}
+
 pub fn t3_home() -> PathBuf {
     variable("T3CODE_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".t3"))
 }

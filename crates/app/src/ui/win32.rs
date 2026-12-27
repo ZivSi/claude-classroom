@@ -135,6 +135,17 @@ impl Window {
         self.handle as isize
     }
 
+    /// In front of all others. Windows only allows it right after the person has clicked something of ours.
+    pub fn to_front(&self) {
+        // SAFETY: plain calls with our own window.
+        unsafe {
+            if IsIconic(self.handle) != 0 {
+                ShowWindow(self.handle, SW_RESTORE);
+            }
+            SetForegroundWindow(self.handle);
+        }
+    }
+
     pub fn is_covered(&self) -> bool {
         crate::window_cover::is_covered(self.handle())
     }

@@ -46,6 +46,11 @@ impl AppSettings {
         Self::folder().join("timeline.json")
     }
 
+    /// Which notes the person has put away.
+    pub fn notes_file() -> PathBuf {
+        Self::folder().join("notes.json")
+    }
+
     pub fn sessions_path() -> PathBuf {
         Self::folder().join("sessions.json")
     }

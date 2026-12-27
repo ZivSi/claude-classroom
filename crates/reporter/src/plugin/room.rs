@@ -2,15 +2,17 @@
 
 use super::settings::{folder, Settings};
 use crate::files::write_file;
-use crate::{log, plugin_t3, process};
+use crate::{local_files, log, plugin_t3, process, t3_threads};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::links::{self, Opened};
 use classroom_core::{duration, local_doc, text, time, Session, SessionReport, SessionStatus, SessionStore, Share, SystemClock, Time, Timeline, HOUR, SECOND};
+use classroom_note::Notes;
+use classroom_scene::figure::FigureTheme;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -55,6 +57,9 @@ pub struct Room {
     bell: Arc<Bell>,
     told: Mutex<Told>,
     theme: Mutex<String>,
+    /// Says on the screen who waits, if the person wants that.
+    notes: Notes,
+    wants_notes: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
     /// What the page says about a problem, and whether it stays there.
@@ -72,6 +77,8 @@ pub struct Room {
     covers: Arc<Mutex<(String, Vec<String>)>>,
 }
 
+/// This file is there if the person wants no notes.
+const NO_NOTES: &str = "no-notes";
 /// The sessions at the last start, if the file with those of now is damaged. Names are given for good.
 pub const COPY: &str = "sessions.json.before";
 /// Sessions change by themselves as time passes, for example ghosts leave.
@@ -98,10 +105,12 @@ const GONE: &str = "This session is no longer here.";
 const NOT_FROM_T3: &str = "This session was not started in T3 Code. Look for it in its own window.";
 const TOO_FAST: &str = "That was too fast. Click again.";
 const BEHIND: &str = "This chat is behind this page. Make the page smaller with the two arrows at the top right.";
+const DELETED: &str = "This chat was deleted in T3 Code.";
 const NOT_OPENED: &str = "T3 Code could not be opened. Close it, start it again and click once more.";
 
 impl Room {
-    pub fn load(state_dir: &Path) -> Room {
+    /// `me`: the room itself, for the clicks on its notes.
+    pub fn load(state_dir: &Path, me: Weak<Room>) -> Room {
         let folder = folder(state_dir);
         let bell: Arc<Bell> = Arc::default();
         let store = SessionStore::new(Arc::new(SystemClock));
@@ -125,8 +134,14 @@ impl Room {
             ring.rung.notify_all();
         }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
+        let notes = Notes::new(Some(folder.join("notes.json")), Box::new(move |key| {
+            let (room, key) = (me.clone(), key.map(str::to_owned));
+            let work = move || if let Some(room) = room.upgrade() { room.noticed(key.as_deref()) };
+            let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(work);
+        }));
+        let wants_notes = AtomicBool::new(!folder.join(NO_NOTES).exists());
         Room {
-            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), trouble: Mutex::default(), unsaved: AtomicBool::new(false),
+            notes, wants_notes, store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), trouble: Mutex::default(), unsaved: AtomicBool::new(false),
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait,
         }
     }
@@ -139,6 +154,33 @@ impl Room {
         if self.store.apply(report) && !report.beat {
             self.unsaved.store(true, Ordering::Relaxed);
             self.ring(|state| state.heard = true);
+            self.show_notes();
+        }
+    }
+
+    /// Call this whenever somebody may have begun or stopped to wait.
+    pub fn show_notes(&self) {
+        if Notes::WORK {
+            let theme = FigureTheme::parse(&lock(&self.theme)).unwrap_or_default();
+            let tables = if self.wants_notes.load(Ordering::Relaxed) { self.store.look().tables } else { Vec::new() };
+            self.notes.show(&tables, theme, time::now());
+        }
+    }
+
+    /// The person clicked a note, or "and 2 more" for None. Takes seconds.
+    fn noticed(&self, key: Option<&str>) {
+        let home = || plugin_t3::home_link(self.state_dir()).is_some_and(|link| (self.open)(&link) == Opened::App);
+        match key.map(|key| (key, self.open(key))) {
+            Some((key, None)) => {
+                // Our page can stand in front of that chat. T3 Code needs a moment to show it.
+                std::thread::sleep(Duration::from_secs(2));
+                self.uncover(key, Covers::Remembered);
+            }
+            // Its own window is somewhere else, but the room says who it is.
+            Some((key, Some(NOT_OPENED | TOO_FAST))) => self.notes.reopen(key),
+            Some((key, _)) if !home() => self.notes.reopen(key),
+            None => drop(home()),
+            _ => {}
         }
     }
 
@@ -163,7 +205,14 @@ impl Room {
                 drop(theme);
                 self.ring(|state| state.news += 1);
             }
+            RoomAct::Notes { on } => {
+                let file = self.folder.join(NO_NOTES);
+                let _ = if on { std::fs::remove_file(file) } else { write_file(&file, "", true) };
+                self.wants_notes.store(on, Ordering::Relaxed);
+                self.ring(|state| state.news += 1);
+            }
         }
+        self.show_notes();
         // What a person did is never done again by itself.
         self.unsaved.store(true, Ordering::Relaxed);
         let _ = self.save(false); // Tried again soon.
@@ -185,6 +234,12 @@ impl Room {
     fn open(&self, key: &str) -> Option<&'static str> {
         let Some(session) = self.find(key) else { return Some(GONE) };
         let Some(link) = session.t3_link() else { return Some(NOT_FROM_T3) };
+        // T3 Code would show an empty page, as if everything in it was lost.
+        let thread = session.t3_thread.as_deref().filter(|_| session.machine == process::machine_name());
+        if thread.and_then(|thread| t3_threads::look_up(&local_files::t3_home(), thread)).is_some_and(|thread| thread.is_deleted) {
+            return Some(DELETED);
+        }
+        self.notes.close(key);
         {
             let mut opened = lock(&self.opened);
             if let Some((last, _)) = opened.as_ref().filter(|(_, at)| at.elapsed() < OPEN_EVERY) {
@@ -283,6 +338,7 @@ impl Room {
         if told.number == 0 || told.news != news || told.made.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
             let theme = lock(&self.theme).clone();
             let mut state = RoomState::new(&self.store.look(), self.store.table_order(), theme);
+            state.notes = Notes::WORK.then(|| self.wants_notes.load(Ordering::Relaxed));
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             told.text = serde_json::to_string(&state).unwrap_or_default().into();
             let looks = looks(&mut state, time::now());
@@ -429,7 +485,7 @@ mod tests {
         let temp = TempDir::new();
         let dir = PathBuf::from(temp.path(""));
         std::fs::create_dir(folder(&dir)).unwrap();
-        let room = Room::load(&dir);
+        let room = Room::load(&dir, Weak::new());
         room.apply(&report("a", SessionStatus::Finished));
         room.apply(&report("b", SessionStatus::Working));
         room.act(RoomAct::Rename { key: "b".into(), name: "Rosie\n".into() });
@@ -437,8 +493,13 @@ mod tests {
         room.act(RoomAct::Theme { name: "Pips".into() });
         room.act(RoomAct::Dismiss { key: "a".into() });
         drop(room);
-        let room = Room::load(&dir);
+        let room = Room::load(&dir, Weak::new());
         let now = state(&room);
+        assert_eq!(None, now.notes, "only Windows has them");
+        room.act(RoomAct::Notes { on: false });
+        assert!(!Room::load(&dir, Weak::new()).wants_notes.load(Ordering::Relaxed));
+        room.act(RoomAct::Notes { on: true });
+        assert!(Room::load(&dir, Weak::new()).wants_notes.load(Ordering::Relaxed));
         assert_eq!((1, 1, "Pips"), (now.tables.len(), now.sofa.len(), &*now.theme));
         assert_eq!(Some("Rosie"), now.names.get("b").map(|n| n.trim()));
         room.act(serde_json::from_str(r#"{"act":"clearSofa"}"#).unwrap());
@@ -446,7 +507,7 @@ mod tests {
         room.act(RoomAct::Remove { key: "b".into() });
         assert!(state(&room).tables.is_empty());
         std::fs::write(folder(&dir).join("sessions.json"), "{ half").unwrap();
-        let again = state(&Room::load(&dir));
+        let again = state(&Room::load(&dir, Weak::new()));
         assert_eq!((2, Some("Rosie")), (again.tables.len() + again.sofa.len(), again.names.get("b").map(|n| n.trim())), "as they were at the last start");
         assert!(folder(&dir).join("sessions.json.damaged").exists());
     }
@@ -456,7 +517,7 @@ mod tests {
         let temp = TempDir::new();
         let dir = PathBuf::from(temp.path(""));
         std::fs::create_dir(folder(&dir)).unwrap();
-        let room = Room::load(&dir);
+        let room = Room::load(&dir, Weak::new());
         room.apply(&report("a", SessionStatus::Working));
         room.note_time(false).unwrap();
         assert_eq!("[]", room.work(4));
@@ -465,7 +526,7 @@ mod tests {
         assert!(!folder(&dir).join("timeline.json").exists(), "not all the time");
         room.note_time(true).unwrap();
         room.save(true).unwrap();
-        let work: serde_json::Value = serde_json::from_str(&Room::load(&dir).work(i64::MAX)).unwrap();
+        let work: serde_json::Value = serde_json::from_str(&Room::load(&dir, Weak::new()).work(i64::MAX)).unwrap();
         assert_eq!(("a", "1 s", "", true), (work[0]["key"].as_str().unwrap(), work[0]["workedFor"].as_str().unwrap(), work[0]["waitedFor"].as_str().unwrap(), work[0]["here"] == true));
     }
 
@@ -473,7 +534,7 @@ mod tests {
     fn opens_only_threads_of_known_sessions_and_not_all_the_time() {
         static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let temp = TempDir::new();
-        let room = Room { open: |link| { lock(&OPENED).push(link.into()); Opened::App }, ..Room::load(Path::new(&temp.path(""))) };
+        let room = Room { open: |link| { lock(&OPENED).push(link.into()); Opened::App }, ..Room::load(Path::new(&temp.path("")), Weak::new()) };
         room.apply(&report("plain", SessionStatus::Working));
         room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("a/../b".into()), ..report("t3", SessionStatus::Working) });
         room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("b".into()), ..report("t3b", SessionStatus::Working) });
@@ -491,7 +552,7 @@ mod tests {
     #[test]
     fn the_entry_in_t3_code_says_who_waits_or_has_finished() {
         let temp = TempDir::new();
-        let room = Room::load(Path::new(&temp.path("")));
+        let room = Room::load(Path::new(&temp.path("")), Weak::new());
         let now = |id: &str, status| room.apply(&SessionReport { sent_at: time::now(), session_id: id.into(), status: Some(status), ..Default::default() });
         assert_eq!("Classroom", room.title());
         now("a", SessionStatus::Working);
@@ -515,7 +576,7 @@ mod tests {
     fn says_what_went_wrong_with_a_link() {
         let temp = TempDir::new();
         let load = |open| {
-            let room = Room { open, ..Room::load(Path::new(&temp.path(""))) };
+            let room = Room { open, ..Room::load(Path::new(&temp.path("")), Weak::new()) };
             let place = SessionReport { t3_environment: Some("env".into()), t3_thread: Some("classroom-1".into()), ..Default::default() };
             room.apply(&SessionReport { sent_at: time::now(), session_id: "a".into(), status: Some(SessionStatus::Working), ..place });
             room.act(RoomAct::Open { key: "a".into() })
@@ -541,7 +602,7 @@ mod tests {
     #[test]
     fn a_heartbeat_reaches_those_who_come_later_and_nobody_else() {
         let temp = TempDir::new();
-        let room = Room::load(Path::new(&temp.path("")));
+        let room = Room::load(Path::new(&temp.path("")), Weak::new());
         let start = report("a", SessionStatus::Working);
         room.apply(&start);
         let beat = || SessionReport { beat: true, happened_at: Some(start.sent_at), ..report("a", SessionStatus::Working) };
@@ -559,7 +620,7 @@ mod tests {
         let temp = TempDir::new();
         let path = temp.path("a b.md");
         std::fs::write(&path, "# Hello").unwrap();
-        let room = Room::load(Path::new(&temp.path("")));
+        let room = Room::load(Path::new(&temp.path("")), Weak::new());
         let docs = vec![ReadDoc { path: path.clone(), at: time::now(), agent: String::new(), agent_name: String::new() }];
         room.apply(&SessionReport { machine: process::machine_name(), docs: Some(docs.clone()), ..report("here", SessionStatus::Working) });
         room.apply(&SessionReport { machine: "elsewhere".into(), docs: Some(docs), ..report("there", SessionStatus::Working) });
@@ -572,7 +633,7 @@ mod tests {
     #[test]
     fn a_page_that_comes_while_the_last_one_leaves_misses_nothing() {
         let temp = TempDir::new();
-        let room = Room::load(Path::new(&temp.path("")));
+        let room = Room::load(Path::new(&temp.path("")), Weak::new());
         std::thread::scope(|scope| {
             for _ in 0..3 {
                 scope.spawn(|| {
@@ -596,7 +657,7 @@ mod tests {
     #[test]
     fn numbers_change_only_with_the_text() {
         let temp = TempDir::new();
-        let room = Room::load(Path::new(&temp.path("")));
+        let room = Room::load(Path::new(&temp.path("")), Weak::new());
         let first = room.latest().0;
         room.nudge();
         assert_eq!(first, room.latest().0);

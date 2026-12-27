@@ -45,9 +45,9 @@ struct TextMetric {
     more: [i32; 13],
 }
 
-#[link(name = "gdi32")]
-extern "system" {
+crate::late! { "gdi32.dll":
     fn CreateCompatibleDC(dc: Handle) -> Handle;
+    fn DeleteDC(dc: Handle) -> i32;
     fn CreateFontIndirectW(font: *const LogFont) -> Handle;
     fn SelectObject(dc: Handle, object: Handle) -> Handle;
     fn DeleteObject(object: Handle) -> i32;
@@ -63,9 +63,7 @@ extern "system" {
     fn AbortPath(dc: Handle) -> i32;
     fn GetPath(dc: Handle, points: *mut Xy, kinds: *mut u8, count: i32) -> i32;
 }
-#[link(name = "usp10")]
-extern "system" {
-    #[allow(clippy::too_many_arguments)]
+crate::late! { "usp10.dll":
     fn ScriptStringAnalyse(
         dc: Handle, text: *const c_void, count: i32, glyphs: i32, charset: i32, flags: u32, width: i32, control: *const c_void, state: *const c_void,
         dx: *const i32, tabs: *const c_void, class: *const u8, result: *mut Handle,
@@ -76,7 +74,7 @@ extern "system" {
     fn ScriptStringFree(string: *mut Handle) -> i32;
 }
 
-/// A place to draw text with its four fonts. It stays until the end of the program.
+/// A place to draw text with its four fonts. It stays as long as its thread.
 struct Fonts {
     dc: Handle,
     fonts: [Handle; 4],
@@ -175,6 +173,18 @@ impl Fonts {
         }
         shape.0.shrink_to_fit();
         shape.0
+    }
+}
+
+impl Drop for Fonts {
+    fn drop(&mut self) {
+        // SAFETY: made in `new`, and nobody else has them. The place goes first, because it holds one of the fonts.
+        unsafe {
+            DeleteDC(self.dc);
+            for font in self.fonts {
+                DeleteObject(font);
+            }
+        }
     }
 }
 
