@@ -2,6 +2,7 @@
 
 mod details;
 mod middle;
+mod monitor;
 
 use crate::services::app_settings::AppSettings;
 use crate::services::hub_server::HubServer;
@@ -13,7 +14,7 @@ use crate::ui::field;
 use crate::ui::node::*;
 use crate::ui::window::{open_folder, App, Area, Cursor, Event, HeldButton, Key, MouseButton, Waker, Window};
 use classroom_core::time::{local, now};
-use classroom_core::{AskDesk, Progress, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
+use classroom_core::{AskDesk, Progress, Productive, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
 use classroom_gfx::{Brush, Color, Point, Rect, Size, Surface, Weight};
 use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
@@ -57,6 +58,12 @@ pub enum Act {
     Theme(FigureTheme),
     GhostMinutes(usize),
     Evenings,
+    Monitoring,
+    Productive,
+    /// The sentence of a step.
+    Why((String, usize)),
+    /// The steps that are folded.
+    Earlier,
     NotifyNeedsYou,
     NotifyFinished,
     SaveName,
@@ -87,6 +94,12 @@ struct HeaderText {
     problem: String,
     moved: bool,
     narrow: bool,
+    /// Without the words of the switches.
+    small: bool,
+    /// Even the name of the app is too long.
+    tiny: bool,
+    monitoring: bool,
+    productive: bool,
     dark: bool,
 }
 
@@ -125,6 +138,11 @@ pub struct MainWindow {
     doc: Option<String>,
     ghosts: bool,
     more: bool,
+    /// Which steps are open on the card, and when their times are renewed.
+    opened: monitor::Opened,
+    steps_at: Option<Instant>,
+    /// While "Productive mode" is on.
+    productive: Option<Productive>,
     /// What the person has written but not sent, by session.
     drafts: HashMap<String, field::Shared>,
     /// Sessions with a prompt on its way, and whether they have worked since.
@@ -216,7 +234,8 @@ impl MainWindow {
         let mut this = MainWindow {
             store, desk, prompts, timeline, settings, demo, busy, news, waker, scene, surface: Surface::new(), cards: Cards::new(), size: Size::new(1280.0, 800.0), machine: net::machine_name(),
             header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())), notes,
-            selected: None, shown: None, naming: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
+            selected: None, shown: None, naming: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, opened: Default::default(), steps_at: None, productive: None,
+            drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
             late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, dirty: true, drawn: None, second_at: start,
             refresh_at: None, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
             saver: Saver::new(), save_at: start + Duration::from_secs(3), wake_at: start + Duration::from_secs(60), closed: false,
@@ -299,6 +318,7 @@ impl MainWindow {
             self.selected = None;
             self.scene.selected_key = None;
         }
+        self.find_next(&look.tables, now);
         // Before the saved sessions are there, nobody waits, and it would forget what was put away.
         if self.demo || self.hub.is_some() {
             let waiting = if self.settings.notify_needs_you { &look.tables[..] } else { &[] };
@@ -321,6 +341,7 @@ impl MainWindow {
         self.summary = parts.collect::<Vec<_>>().join("  ·  ");
         self.update_header();
         if self.lists_finished {
+            self.scene.coach = None;
             self.show_finished();
         } else {
             let mut session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();
@@ -328,8 +349,11 @@ impl MainWindow {
             if let (Some(id), Some(s), None) = (&self.agent, &session, &self.doc) {
                 if !s.crew(now).any(|a| a.id == *id) {
                     (self.agent, self.selected, self.scene.selected_key, session) = (None, None, None, None);
+                    // The productive mode goes on to the next one.
+                    self.refresh_at = self.productive.as_ref().map(|_| Instant::now());
                 }
             }
+            self.scene.coach = self.coach(session.as_deref(), now);
             self.show_details(session);
         }
     }
@@ -349,7 +373,10 @@ impl MainWindow {
             Some(id) if self.helpers.iter().any(|s| s.key() == id) => (Some(id), None),
             agent => (key, agent),
         };
-        (self.agent, self.doc, self.more, self.naming) = (agent, None, false, None);
+        if key.is_none() {
+            self.leave();
+        }
+        (self.agent, self.doc, self.more, self.naming, self.opened) = (agent, None, false, None, Default::default());
         // Whoever comes back to it may write again.
         if let Some(key) = key.as_ref().filter(|k| self.prompts.progress(k) == Some(Progress::Started)) {
             self.prompts.forget(key);
@@ -364,7 +391,9 @@ impl MainWindow {
     fn update_header(&mut self) {
         // A narrow window needs the space for the summary.
         let new = HeaderText {
-            summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(), narrow: self.size.w < 860.0, dark: night::is_dark(),
+            summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(),
+            narrow: self.size.w < 860.0, small: self.size.w < 1180.0, tiny: self.size.w < 700.0,
+            monitoring: self.settings.monitoring, productive: self.productive.is_some(), dark: night::is_dark(),
         };
         if new == self.header && self.cards.is_open(Layer::Header) {
             return;
@@ -372,19 +401,27 @@ impl MainWindow {
         let on_floor = |day, at_night| if new.dark { Color::hex(at_night) } else { day };
         let mut buttons = Vec::new();
         if new.moved {
-            buttons.push(button("Whole room", Act::WholeRoom).tip("Or double-click on the floor"));
+            buttons.push(button(if new.narrow { "Room" } else { "Whole room" }, Act::WholeRoom).tip("The whole room. Or double-click on the floor"));
         }
         buttons.push(button("Timeline", Act::ShowTimeline));
+        buttons.extend(Self::monitor_buttons(new.monitoring, new.productive, new.small));
         buttons.push(button("Settings", Act::ShowSettings));
         buttons.push(button("Connect", Act::ShowConnect));
+        let (name, height) = (if new.tiny { "Classroom" } else { "Claude Classroom" }, if new.narrow { 17.0 } else { 24.0 });
+        let title = text(name, height, on_floor(INK, "#FFFFFF"), Weight::Bold);
         let texts = vec![
-            text("Claude Classroom", 24.0, on_floor(INK, "#FFFFFF"), Weight::Bold),
             text(&new.summary, 14.0, on_floor(MUTED, "#F6DCE8"), Weight::Regular),
             text(&new.problem, 13.0, on_floor(PROBLEM, "#FFB9AE"), Weight::SemiBold),
         ];
         let dark_changed = new.dark != self.header.dark;
         self.header = new;
-        let header = dock(row(if self.header.narrow { 8.0 } else { 14.0 }, buttons).upright(Side::Left), column(2.0, texts).upright(Side::Left));
+        let buttons = |gap| row(gap, buttons).upright(Side::Left);
+        let header = if self.header.narrow {
+            column(4.0, [dock(buttons(6.0), title)].into_iter().chain(texts).collect())
+        } else {
+            let gap = if self.header.small { 8.0 } else if self.header.monitoring { 10.0 } else { 14.0 };
+            dock(buttons(gap), column(2.0, [title].into_iter().chain(texts).collect()).upright(Side::Left))
+        };
         self.cards.set(Layer::Header, Some(header), false);
         if dark_changed && self.cards.is_open(Layer::Empty) {
             self.show_empty_room();
@@ -470,6 +507,16 @@ impl MainWindow {
                 self.update_header();
                 self.saved_setting();
             }
+            Act::Monitoring => self.turn_monitoring(),
+            Act::Productive => self.turn_productive(),
+            Act::Why(why) => {
+                self.opened.turn(why);
+                self.refresh();
+            }
+            Act::Earlier => {
+                self.opened.turn_earlier();
+                self.refresh();
+            }
             Act::NotifyNeedsYou => {
                 self.settings.notify_needs_you = !self.settings.notify_needs_you;
                 self.saved_setting();
@@ -542,6 +589,7 @@ impl MainWindow {
                 }
             }
             SceneEvent::SofaClicked => {
+                self.leave();
                 (self.selected, self.scene.selected_key, self.shown) = (None, None, None);
                 self.lists_finished = true;
                 self.listed.clear();
@@ -755,6 +803,7 @@ impl App for MainWindow {
                             self.cards.set(layer, None, false);
                         }
                     } else {
+                        self.end_productive();
                         self.select(None, None);
                     }
                 }
@@ -829,6 +878,8 @@ impl App for MainWindow {
 
         let mut next = [self.refresh_at, self.hub_at, self.demo_at, self.hub.is_some().then_some(self.save_at), Some(self.second_at)].into_iter().flatten().min();
         if !self.minimized {
+            let at = self.follow_steps(start);
+            next = [next, at].into_iter().flatten().min();
             let at = self.draw_when_due(window);
             next = [next, at].into_iter().flatten().min();
         }

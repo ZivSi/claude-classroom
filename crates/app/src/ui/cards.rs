@@ -198,6 +198,14 @@ impl Cards {
         }
     }
 
+    /// Shows the new times of the steps on a card, and leaves all the rest as it is.
+    pub fn renew_steps(&mut self, layer: Layer, new: &Node) {
+        if self.trees[layer as usize].as_mut().is_some_and(|tree| tree.renew_steps(new)) {
+            self.place(layer);
+            self.dirty = true;
+        }
+    }
+
     /// Changes a line of text in a card that is a column.
     pub fn set_line(&mut self, layer: Layer, line: usize, text: &str) {
         let Some(Kind::Frame { child: Some(child), .. }) = self.trees[layer as usize].as_mut().map(|t| &mut t.kind) else { return };
@@ -909,9 +917,13 @@ fn scroll_outer(tree: &mut Node, to: f64, scale: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::node::{button, column};
+    use super::super::node::{button, column, scroll, text as label, Edges};
     use super::*;
     use classroom_gfx::Surface;
+
+    fn words(text: &str) -> Node {
+        label(text, 13.0, Color::BLACK, Weight::Regular)
+    }
 
     #[test]
     fn an_answer_counts_only_where_it_was_seen() {
@@ -936,6 +948,32 @@ mod tests {
         draw(&mut cards);
         cards.set(Layer::Details, card(&["b"]), false);
         assert!(cards.seen_for("b", true).is_none(), "a card that opens again starts anew");
+    }
+
+    #[test]
+    fn the_time_of_a_step_goes_on_in_its_place() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(400.0, 300.0), 1.0);
+        let steps = |time: &str| {
+            let one = |time: &str| Node::new(Kind::Step { child: Box::new(words(time)), state: None, is_first: false, is_last: false });
+            column(0.0, (0..40).map(|i| one(if i == 39 { time } else { "1 min" })).collect())
+        };
+        let content = scroll(column(5.0, vec![words("Task"), steps("1 s")]));
+        let card = Node::new(Kind::Frame {
+            child: Some(Box::new(content)), fill: Color::WHITE, border: None, radius: 0.0, padding: Edges::default(), shadow: false,
+        });
+        cards.set(Layer::Details, Some(card), false);
+        let middle = cards.tree(Layer::Details).unwrap().bounds.center();
+        assert!(cards.wheel(middle, -5.0));
+        let offset = |cards: &Cards| cards.tree(Layer::Details).and_then(outer_scroll);
+        assert_eq!(offset(&cards), Some(250.0));
+        cards.dirty = false;
+        cards.renew_steps(Layer::Details, &steps("1 s"));
+        assert!(!cards.dirty, "nothing to draw");
+        cards.renew_steps(Layer::Details, &steps("2 s"));
+        assert!(cards.dirty && offset(&cards) == Some(250.0));
+        cards.renew_steps(Layer::Timeline, &steps("3 s"));
+        cards.renew_steps(Layer::Details, &words("No steps yet."));
     }
 
     #[test]

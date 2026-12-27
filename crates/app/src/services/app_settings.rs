@@ -25,6 +25,8 @@ pub struct AppSettings {
     pub evenings: bool,
     pub notify_needs_you: bool,
     pub notify_finished: bool,
+    /// The card of a character shows how it goes, step by step.
+    pub monitoring: bool,
 
     #[serde(skip)]
     problem: String,
@@ -70,6 +72,7 @@ impl AppSettings {
             evenings: true,
             notify_needs_you: true,
             notify_finished: true,
+            monitoring: false,
             problem: String::new(),
             may_not_save: false,
             folder,
@@ -136,6 +139,7 @@ impl AppSettings {
         self.evenings = get(&values, "Evenings", true);
         self.notify_needs_you = get(&values, "NotifyNeedsYou", true);
         self.notify_finished = get(&values, "NotifyFinished", true);
+        self.monitoring = get(&values, "Monitoring", false);
     }
 
     pub fn save(&self) {

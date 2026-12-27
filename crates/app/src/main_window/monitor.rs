@@ -1,0 +1,237 @@
+//! "Advanced monitoring": the steps of a session on its card, and "Productive mode", which always goes to whoever needs the person most.
+
+use super::{Act, MainWindow};
+use crate::ui::cards::Layer;
+use crate::ui::node::*;
+use classroom_core::time::now;
+use classroom_core::{duration, PlanStep, Productive, Session, SessionStatus, StepState, Time, SECOND};
+use classroom_gfx::{Color, Weight};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// More steps than this are folded.
+const MOST: usize = 12;
+const NOBODY: &str = "Nobody needs you. Good time for a coffee.";
+
+/// A step whose sentence is open: its words, and how many steps with the same words come before it.
+pub(super) type Why = (String, usize);
+
+/// Which steps of the card are opened.
+#[derive(Clone, PartialEq, Default)]
+pub(super) struct Opened {
+    whys: Vec<Why>,
+    earlier: bool,
+}
+
+impl Opened {
+    pub(super) fn turn(&mut self, why: Why) {
+        match self.whys.iter().position(|w| *w == why) {
+            Some(at) => drop(self.whys.remove(at)),
+            None => self.whys.push(why),
+        }
+    }
+
+    pub(super) fn turn_earlier(&mut self) {
+        self.earlier = !self.earlier;
+    }
+}
+
+impl MainWindow {
+    /// The two switches of the header. In a small window they have no words.
+    pub(super) fn monitor_buttons(monitoring: bool, productive: bool, small: bool) -> Vec<Node> {
+        let one = |icon, name: &'static str, on: bool, switch: bool, act| {
+            let ink = if on { Color::WHITE } else { INK };
+            let mut parts = vec![Node::new(Kind::Icon(icon, ink)).upright(Side::Center)];
+            if !small {
+                parts.push(text(name, 13.0, ink, Weight::SemiBold));
+            }
+            if switch {
+                parts.push(Node::new(Kind::Switch(on)).upright(Side::Center));
+            }
+            // As high as the buttons beside it.
+            let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
+            let button = button_with(content, if on { PRIMARY } else { PLAIN }, Edges::both(if small { 10.0 } else { 12.0 }, 7.0), act);
+            if small { button.tip(name) } else { button }
+        };
+        let mut all = vec![one(Icon::Chip, "Advanced monitoring", monitoring, true, Act::Monitoring)];
+        if monitoring {
+            all.push(one(Icon::Halo, "Productive mode", productive, false, Act::Productive));
+        }
+        all
+    }
+
+    pub(super) fn turn_monitoring(&mut self) {
+        self.settings.monitoring = !self.settings.monitoring;
+        self.settings.save();
+        if !self.settings.monitoring {
+            self.end_productive();
+        }
+        self.refresh();
+    }
+
+    /// The time of a step goes on by itself on the card. Returns when to come back, or None if no time goes on.
+    pub(super) fn follow_steps(&mut self, start: Instant) -> Option<Instant> {
+        let shown = self.shown.as_ref().filter(|s| s.has_steps())?;
+        let now = now();
+        // While it waits for the person, the time stands still.
+        let is_at_work = shown.session.status_at(now) == SessionStatus::Working;
+        if !is_at_work || !shown.session.steps(now).iter().any(|s| s.state == StepState::Now && s.took.is_some()) {
+            return None;
+        }
+        if self.steps_at.is_none_or(|at| at <= start) {
+            let new = show_steps(&shown.session, &self.opened, now);
+            self.cards.renew_steps(Layer::Details, &new);
+            self.steps_at = Some(start + Duration::from_secs(1));
+        }
+        self.steps_at
+    }
+
+    // Productive mode
+
+    pub(super) fn turn_productive(&mut self) {
+        if self.productive.is_some() {
+            self.end_productive();
+        } else {
+            self.productive = Some(Productive::default());
+        }
+        self.refresh();
+    }
+
+    pub(super) fn end_productive(&mut self) {
+        (self.productive, self.scene.coach) = (None, None);
+    }
+
+    /// The person turned away from whoever is on the card.
+    pub(super) fn leave(&mut self) {
+        if let (Some(mode), Some(shown)) = (&mut self.productive, &self.shown) {
+            mode.left(&shown.session);
+        }
+    }
+
+    /// Goes to whoever needs the person most, but never away from somebody. Not while the mouse is held down.
+    pub(super) fn find_next(&mut self, tables: &[Arc<Session>], now: Time) {
+        let is_free = self.selected.is_none() && !self.lists_finished && !self.holds_room && !self.cards.pressing;
+        let Some(mode) = self.productive.as_mut().filter(|_| is_free) else { return };
+        if let Some(key) = mode.next(tables, now) {
+            (self.agent, self.doc, self.more, self.naming, self.opened) = (None, None, false, None, Opened::default());
+            self.scene.selected_key = Some(key.clone());
+            self.selected = Some(key);
+        }
+    }
+
+    /// What the small Claude says while the mode is on.
+    pub(super) fn coach(&self, session: Option<&Session>, now: Time) -> Option<String> {
+        self.productive.as_ref()?;
+        match session {
+            Some(session) => Some(session.advice(now)),
+            None if self.lists_finished => None,
+            None => Some(NOBODY.to_owned()),
+        }
+    }
+}
+
+/// The way of a session from top to bottom.
+pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node {
+    let steps = session.steps(now);
+    let line = |words: &str| text(words, 12.0, MUTED, Weight::Regular);
+    if steps.is_empty() {
+        return line("No steps yet.");
+    }
+    let about = if session.has_plan() { "Claude's own list" } else { "Claude has not written a list. This is what it did." };
+    let fold = foldable(&steps);
+    let mut list = Vec::new();
+    if fold > 0 {
+        let label = format!("{fold} earlier step{}", if fold == 1 { "" } else { "s" });
+        let label = if opened.earlier { format!("Hide {label}") } else { label };
+        let label = text(&label, 12.0, MUTED, Weight::SemiBold);
+        let content = button_with(label, PLAIN, Edges::both(9.0, 4.0), Act::Earlier).margin(Edges::new(0.0, 1.0, 0.0, 9.0));
+        list.push(step_node(content, None));
+    }
+    for (i, step) in steps.iter().enumerate().skip(if opened.earlier { 0 } else { fold }) {
+        let before = steps.iter().take(i).filter(|s| s.words == step.words).count();
+        let why = (step.words.clone(), before);
+        list.push(show_step(step, opened.whys.contains(&why), why));
+    }
+    let last = list.len() - 1;
+    for (i, node) in list.iter_mut().enumerate() {
+        if let Kind::Step { is_first, is_last, .. } = &mut node.kind {
+            (*is_first, *is_last) = (i == 0, i == last);
+        }
+    }
+    column(8.0, vec![line(about), column(0.0, list)])
+}
+
+/// How many steps at the beginning are hidden behind one line. Only those that are done.
+fn foldable(steps: &[PlanStep]) -> usize {
+    steps.iter().take_while(|s| s.state == StepState::Done).count().min(steps.len().saturating_sub(MOST))
+}
+
+fn step_node(child: Node, state: Option<StepState>) -> Node {
+    Node::new(Kind::Step { child: Box::new(child), state, is_first: false, is_last: false })
+}
+
+fn show_step(step: &PlanStep, is_open: bool, why: Why) -> Node {
+    let ink = if step.state == StepState::Guess { MUTED } else { INK };
+    let look = if is_open { PRIMARY } else { PLAIN };
+    let mut ask = button_with(centered("?", 12.0, if is_open { Color::WHITE } else { INK }, Weight::Bold), look, Edges::default(), Act::Why(why));
+    (ask.width, ask.height, ask.margin) = (Some(20.0), Some(20.0), Edges::both(0.0, 4.0));
+    let time = text(&step.took.map(time).unwrap_or_default(), 12.0, MUTED, Weight::Regular);
+    let mut parts = vec![dock(row(8.0, vec![time, ask]), text(&step.words, 14.0, ink, Weight::Bold))];
+    if is_open {
+        let sentences = [step.why.clone(), how_long(step)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        parts.push(text(&sentences, 13.0, INK, Weight::Regular).margin(Edges::new(0.0, 0.0, 28.0, 0.0)));
+    }
+    step_node(column(1.0, parts).margin(Edges::new(0.0, 0.0, 0.0, 6.0)), Some(step.state))
+}
+
+fn time(ms: i64) -> String {
+    if ms < SECOND { "under 1 s".to_owned() } else { duration(ms) }
+}
+
+fn how_long(step: &PlanStep) -> String {
+    match (step.state, step.took) {
+        (StepState::Done, Some(ms)) => format!("Took {}.", time(ms)),
+        (StepState::Now, Some(ms)) => format!("{} so far.", time(ms)),
+        (StepState::Next | StepState::Guess, _) => "Not started yet.".to_owned(),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use classroom_core::MINUTE;
+
+    fn step(state: StepState, took: Option<i64>) -> PlanStep {
+        PlanStep { words: "Run the tests".into(), why: "To see it.".into(), state, took }
+    }
+
+    #[test]
+    fn says_how_long_a_step_takes() {
+        assert_eq!(how_long(&step(StepState::Done, Some(2 * MINUTE))), "Took 2 min.");
+        assert_eq!(how_long(&step(StepState::Done, Some(5))), "Took under 1 s.");
+        assert_eq!(how_long(&step(StepState::Now, Some(65 * MINUTE))), "1 h 5 min so far.");
+        assert_eq!(how_long(&step(StepState::Next, None)), "Not started yet.");
+        assert_eq!(how_long(&step(StepState::Done, None)), "", "nobody saw it");
+    }
+
+    #[test]
+    fn folds_only_what_is_done() {
+        let steps = |done: usize, next: usize| -> Vec<_> {
+            (0..done).map(|_| step(StepState::Done, None)).chain((0..next).map(|_| step(StepState::Next, None))).collect()
+        };
+        assert_eq!(foldable(&steps(6, 6)), 0);
+        assert_eq!(foldable(&steps(15, 2)), 5);
+        assert_eq!(foldable(&steps(2, 20)), 2);
+        assert_eq!(foldable(&steps(0, 20)), 0);
+    }
+
+    #[test]
+    fn another_click_closes_the_sentence() {
+        let mut opened = Opened::default();
+        for why in [("a", 0), ("a", 1), ("a", 0)] {
+            opened.turn((why.0.to_owned(), why.1));
+        }
+        assert_eq!(opened.whys, [("a".to_owned(), 1)]);
+    }
+}

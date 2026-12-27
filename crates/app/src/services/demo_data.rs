@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use classroom_core::{
-    time, Ask, AskDesk, Outcome, PromptDesk, Ready, SavedSessions, SavedTimeline, Session, SessionReport, SessionStatus, SessionStore, Span, SpanKind, Time, Timeline, TokenTotals, Trouble, DAY, HOUR, MINUTE, SECOND,
+    time, Ask, AskDesk, Clock, FakeClock, Outcome, PromptDesk, Ready, SavedSessions, SavedTimeline, Session, SessionReport, SessionStatus,
+    SessionStore, Span, SpanKind, StepState, Time, Timeline, Todo, TodoStep, TokenTotals, Trouble, DAY, HOUR, MINUTE, SECOND,
 };
 
 const ACTIONS: [&str; 10] = ["cd · find", "read Program.cs", "", "git status", "edit Board.cs", "dotnet test", "", "grep", "ls", "search web"];
@@ -52,7 +53,9 @@ pub fn step(store: &SessionStore, step: usize, busy: bool) {
     let working = store.snapshot().into_iter().filter(|s| s.status == SessionStatus::Working && s.ended_at.is_none());
     for (i, s) in working.enumerate() {
         let action = ACTIONS.get(step.wrapping_add(i * 3) % ACTIONS.len()).copied().unwrap_or_default();
-        store.apply(&SessionReport { sent_at: time::now(), machine: s.machine.clone(), session_id: s.session_id.clone(), action: some(action), ..Default::default() });
+        // With a status, like from a real hook, it becomes a step on its card.
+        let status = Some(SessionStatus::Working);
+        store.apply(&SessionReport { sent_at: time::now(), machine: s.machine.clone(), session_id: s.session_id.clone(), status, action: some(action), ..Default::default() });
     }
 }
 
@@ -164,6 +167,35 @@ fn yesterday(now: Time, count: usize) -> SavedSessions {
     SavedSessions { saved_at: now, completed: completed.collect(), ..Default::default() }
 }
 
+/// One that has written down its steps and begun some minutes ago. A store with a clock of its own lets it live through them.
+fn with_plan(id: &str, task: &str, now: Time) -> Option<Session> {
+    let steps = [
+        ("Read the import", "It first has to know how photos get in, to see where duplicates come from.", 45),
+        ("Compare photos", "To find pictures that are the same although their names differ.", 190),
+        ("Copy originals", "So that nothing is lost if a picture was no duplicate after all.", 72),
+        ("Delete duplicates", "You asked for it, and 14 pictures are there twice.", 20),
+        ("Skip known photos", "So that the next import does not bring the duplicates back.", 0),
+        ("Run the tests", "To see whether the import still works.", 0),
+    ];
+    let clock = Arc::new(FakeClock::new(now - steps.iter().map(|s| s.2).sum::<i64>() * SECOND));
+    let store = SessionStore::new(clock.clone());
+    let report = || {
+        let sent_at = Clock::now(&*clock);
+        SessionReport { sent_at, session_id: id.into(), status: Some(SessionStatus::Working), ..Default::default() }
+    };
+    store.apply(&SessionReport { task: some(task), tip: some("A folder with a few test photos. Then I can try it out without yours."), ..report() });
+    for (at, (.., seconds)) in steps.iter().enumerate().filter(|s| s.1.2 > 0) {
+        let state = |i| if i < at { StepState::Done } else if i == at { StepState::Now } else { StepState::Next };
+        let step = |i, words: &str, why: &str| TodoStep { words: words.into(), why: why.into(), state: Some(state(i)), ..Default::default() };
+        let list = steps.iter().enumerate().map(|(i, (words, why, _))| step(i, words, why));
+        store.apply(&SessionReport { todo: Some(Todo { all: true, steps: list.collect() }), ..report() });
+        clock.add(seconds * SECOND);
+    }
+    let session = store.snapshot().pop()?;
+    // In the room it comes now, in the order of the others.
+    Some(Session::clone(&session)).map(|s| Session { first_seen: time::now(), ..s })
+}
+
 pub fn fill(store: &SessionStore, busy: bool) {
     use SessionStatus::{Finished, Idle, NeedsYou, Working};
     let now = time::now();
@@ -191,6 +223,12 @@ pub fn fill(store: &SessionStore, busy: bool) {
             (true, _) => "rm",
             (false, _) => "",
         };
+        let planned = (i == 1).then(|| with_plan("demo-1", task, now)).flatten();
+        // A new prompt would begin a new list.
+        let task = if planned.is_some() { None } else { some(task) };
+        if let Some(session) = planned {
+            store.load_saved(SavedSessions { saved_at: now, sessions: vec![session], ..Default::default() });
+        }
         store.apply(&SessionReport {
             sent_at: now,
             machine: machine.into(),
@@ -199,7 +237,7 @@ pub fn fill(store: &SessionStore, busy: bool) {
             account_name: some(account),
             status: Some(status),
             folder: Some(format!(r"C:\code\{project}")),
-            task: some(task),
+            task,
             activity: some(activity),
             action: some(action),
             model: some("example-model"),

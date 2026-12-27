@@ -1,5 +1,6 @@
 //! The card at the side: one session, one of its agents, a file that was read, or all finished tasks.
 
+use super::monitor::{show_steps, Opened};
 use super::{card, title_row, Act, MainWindow, PROBLEM};
 use crate::services::{links, local_doc};
 use crate::timeline_view::clock;
@@ -25,8 +26,17 @@ pub(super) struct Shown {
     doc: Option<String>,
     asks: String,
     more: bool,
+    /// With advanced monitoring: which steps are open.
+    steps: Option<Opened>,
     naming: bool,
     writing: Writing,
+}
+
+impl Shown {
+    /// Whether the card shows the steps of its session.
+    pub(super) fn has_steps(&self) -> bool {
+        self.steps.is_some() && self.agent.is_none() && self.doc.is_none()
+    }
 }
 
 const NOT_ALLOWED: &str = "Its computer does not take prompts from here yet. Turn this on with the check box in Connect.";
@@ -133,7 +143,7 @@ impl MainWindow {
         let content = Shown {
             status: session.status_at(now), minute: now.div_euclid(MINUTE), agent: self.agent.clone(), doc: self.doc.clone(),
             asks: asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(" "), session: session.clone(),
-            more: self.more, naming: self.naming.is_some(), writing: writing.clone(),
+            more: self.more, steps: self.settings.monitoring.then(|| self.opened.clone()), naming: self.naming.is_some(), writing: writing.clone(),
         };
         let open = self.cards.is_open(Layer::Details);
         if self.cards.pressing || (open && self.late.is_none() && self.shown.as_ref() == Some(&content)) {
@@ -175,8 +185,9 @@ impl MainWindow {
         for ask in &asks {
             panel.push(self.ask_box(&session, ask));
         }
-        if let Some(insight) = session.insight(now) {
-            panel.push(show_insight(&insight, &session.tip));
+        if self.settings.monitoring {
+            let insight = session.insight(now).map(|insight| show_insight(&insight, &session.tip));
+            panel.extend(insight.into_iter().chain([show_steps(&session, &self.opened, now)]));
         }
         self.late = None;
         if failed {

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use classroom_core::{envelope, time, Ask, AskDesk, Clock, SessionReport, SessionStatus, SessionStore, SystemClock, Timeline, HOUR, MINUTE, Outcome, Progress, Prompt, PromptDesk, Ready};
+use classroom_core::{envelope, time, Ask, AskDesk, Clock, SessionReport, SessionStatus, SessionStore, StepState, SystemClock, Timeline, HOUR, MINUTE, SECOND, Outcome, Progress, Prompt, PromptDesk, Ready};
 
 use super::app_settings::AppSettings;
 use super::hub_server::HubServer;
@@ -46,9 +46,9 @@ impl Drop for Folder {
 #[test]
 fn settings_of_the_first_version_are_kept() {
     let folder = Folder::new();
-    let text = format!("{{\r\n  \"Key\": \"{KEY}\",\r\n  \"Port\": 48000,\r\n  \"Theme\": \"Ninjas\",\r\n  \"GhostMinutes\": 0,\r\n  \"Evenings\": false,\r\n  \"NotifyNeedsYou\": false,\r\n  \"NotifyFinished\": true\r\n}}");
+    let text = format!("{{\r\n  \"Key\": \"{KEY}\",\r\n  \"Port\": 48000,\r\n  \"Theme\": \"Ninjas\",\r\n  \"GhostMinutes\": 0,\r\n  \"Evenings\": false,\r\n  \"NotifyNeedsYou\": false,\r\n  \"NotifyFinished\": true,\r\n  \"Monitoring\": true\r\n}}");
     let s = folder.load(&text);
-    assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_needs_you, s.notify_finished), (KEY, 48000, "Ninjas", 0, false, false, true));
+    assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_needs_you, s.notify_finished, s.monitoring), (KEY, 48000, "Ninjas", 0, false, false, true, true));
     assert_eq!(s.problem(), "");
     assert_eq!(folder.text("settings.json"), text, "reading changes nothing");
     s.save();
@@ -60,7 +60,7 @@ fn settings_of_the_first_version_are_kept() {
 fn one_wrong_value_does_not_cost_the_pairing_key() {
     let folder = Folder::new();
     let same = [
-        format!(r#"{{"Key":"{KEY}","Port":"x","Theme":5,"GhostMinutes":1.5,"Evenings":null,"NotifyFinished":"yes","OpenInT3":true}}"#),
+        format!(r#"{{"Key":"{KEY}","Port":"x","Theme":5,"GhostMinutes":1.5,"Evenings":null,"NotifyFinished":"yes","Monitoring":3,"OpenInT3":true}}"#),
         format!(r#"{{"Port":99999999999999,"More":{{"a":[1,"}}]",{{}}]}},"Key":"{KEY}","Theme":"\ud800"}}"#),
         format!(r#"{{"Port":1e999,"GhostMinutes":tru,"Key":"{KEY}",}}"#),
         format!("\u{feff}// mine\n{{ /* }} */ \"Key\" /**/ : \"{KEY}\" // , \n , \"Port\": 0 }} // end"),
@@ -68,7 +68,7 @@ fn one_wrong_value_does_not_cost_the_pairing_key() {
     ];
     for text in same {
         let s = folder.load(&text);
-        assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_finished, s.problem()), (KEY, 47800, "", 10, true, true, ""), "{text}");
+        assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_finished, s.monitoring, s.problem()), (KEY, 47800, "", 10, true, true, false, ""), "{text}");
     }
     let wide: Vec<u8> = "\u{feff}".encode_utf16().chain(format!(r#"{{"Key":"{KEY}"}}"#).encode_utf16()).flat_map(u16::to_le_bytes).collect();
     assert_eq!(folder.load(wide).key, KEY);
@@ -162,6 +162,10 @@ fn the_demo_fills_the_room() {
         let shares = timeline.shares(time::now() - 12 * HOUR);
         assert_eq!(shares.len(), look.tables.len());
         assert!(shares.iter().all(|s| s.worked > MINUTE));
+        let planned = look.tables.iter().find(|s| s.has_plan()).unwrap();
+        let states: Vec<_> = planned.steps(time::now()).iter().map(|s| (s.state, s.took.is_some_and(|ms| ms >= 20 * SECOND))).collect();
+        assert_eq!(states[2..5], [(StepState::Done, true), (StepState::Now, true), (StepState::Next, false)]);
+        assert!(!planned.tip.is_empty() && !planned.task.is_empty());
         for step in 0..200 {
             demo_data::step(&store, step, busy);
         }

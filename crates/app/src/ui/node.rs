@@ -5,7 +5,7 @@ use super::field;
 use crate::main_window::Act;
 use crate::timeline_view::TimelineView;
 use classroom_gfx::{Align, Canvas, Color, Matrix, PathBuilder, Pen, Point, Rect, Size, Text, Weight};
-use classroom_core::Mood;
+use classroom_core::{Mood, StepState};
 use classroom_scene::figure_preview::FigurePreview;
 use classroom_scene::label;
 use std::rc::Rc;
@@ -118,7 +118,19 @@ pub enum Kind {
     Mood(Mood),
     /// The latest steps, as marks.
     Steps(Vec<bool>),
+    /// One step on the line that connects it to the one before and the one after. Without a state, it stands for several.
+    Step { child: Box<Node>, state: Option<StepState>, is_first: bool, is_last: bool },
+    Icon(Icon, Color),
+    /// On or off. It is a part of a button.
+    Switch(bool),
     Timeline(TimelineView),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Icon {
+    /// A brain in a chip.
+    Chip,
+    Halo,
 }
 
 pub struct Node {
@@ -151,6 +163,9 @@ pub struct State {
 }
 
 pub const BAR: f64 = 16.0;
+/// From the left of a step to its content, and from its top to the middle of its mark.
+const STEP_LEFT: f64 = 30.0;
+const STEP_MIDDLE: f64 = 14.0;
 /// Around the text of a field.
 const FIELD: Edges = Edges::both(11.0, 9.0);
 
@@ -210,7 +225,7 @@ impl Node {
         match &mut self.kind {
             Kind::Stack { children, .. } | Kind::Column { children, .. } | Kind::Wrap { children, .. } => children.iter_mut().collect(),
             Kind::Dock { right, fill } => vec![right, fill],
-            Kind::Button { child, .. } | Kind::Check { child, .. } | Kind::Scroll { child, .. } => vec![child],
+            Kind::Button { child, .. } | Kind::Check { child, .. } | Kind::Scroll { child, .. } | Kind::Step { child, .. } => vec![child],
             Kind::Frame { child, .. } => child.iter_mut().map(|c| &mut **c).collect(),
             _ => Vec::new(),
         }
@@ -220,7 +235,7 @@ impl Node {
         match &self.kind {
             Kind::Stack { children, .. } | Kind::Column { children, .. } | Kind::Wrap { children, .. } => children.iter().collect(),
             Kind::Dock { right, fill } => vec![right, fill],
-            Kind::Button { child, .. } | Kind::Check { child, .. } | Kind::Scroll { child, .. } => vec![child],
+            Kind::Button { child, .. } | Kind::Check { child, .. } | Kind::Scroll { child, .. } | Kind::Step { child, .. } => vec![child],
             Kind::Frame { child, .. } => child.iter().map(|c| &**c).collect(),
             _ => Vec::new(),
         }
@@ -282,6 +297,32 @@ impl Node {
         }
         (words.text, words.laid) = (text.into(), None);
         true
+    }
+
+    /// Takes over the texts of these steps, which are built alike. Returns whether that changes something.
+    pub fn renew_steps(&mut self, new: &Node) -> bool {
+        let mut steps = Vec::new();
+        new.list_steps(&mut steps);
+        self.take_steps(&mut steps.into_iter())
+    }
+
+    fn list_steps<'a>(&'a self, list: &mut Vec<&'a Node>) {
+        match self.kind {
+            Kind::Step { .. } => list.push(self),
+            _ => self.children().into_iter().for_each(|c| c.list_steps(list)),
+        }
+    }
+
+    fn take_steps<'a>(&mut self, new: &mut impl Iterator<Item = &'a Node>) -> bool {
+        match self.kind {
+            Kind::Step { .. } => new.next().is_some_and(|n| self.take_texts(n)),
+            _ => self.children_mut().into_iter().fold(false, |changed, c| c.take_steps(new) | changed),
+        }
+    }
+
+    fn take_texts(&mut self, new: &Node) -> bool {
+        let changed = matches!(&new.kind, Kind::Words(words) if self.set_text(&words.text));
+        self.children_mut().into_iter().zip(new.children()).fold(changed, |changed, (mine, new)| mine.take_texts(new) | changed)
     }
 
     /// What the Tab key goes through.
@@ -386,6 +427,12 @@ impl Node {
             }
             Kind::Mood(_) => Size::new(20.0, 20.0),
             Kind::Steps(steps) => Size::new(steps.len() as f64 * label::STEP, 8.0),
+            Kind::Step { child, .. } => {
+                let size = child.measure(Size::new((space.w - STEP_LEFT).max(0.0), space.h), s);
+                Size::new(size.w + STEP_LEFT, size.h)
+            }
+            Kind::Icon(..) => Size::new(20.0, 20.0),
+            Kind::Switch(_) => Size::new(28.0, 16.0),
             Kind::Preview(_) => Size::new(FigurePreview::WIDTH, FigurePreview::HEIGHT),
             Kind::Timeline(view) => Size::new(space.w, view.height()),
         }
@@ -457,6 +504,7 @@ impl Node {
                 child.arrange(b.deflate_sides(padding.left + edge, padding.top + edge, padding.right + edge, padding.bottom + edge), s);
             }
             Kind::Check { child, .. } => child.arrange(Rect::new(b.x + 28.0, b.y, (b.w - 28.0).max(0.0), b.h), s),
+            Kind::Step { child, .. } => child.arrange(Rect::new(b.x + STEP_LEFT, b.y, (b.w - STEP_LEFT).max(0.0), b.h), s),
             Kind::Frame { child: Some(child), border, padding, .. } => {
                 let edge = border.map_or(0.0, |b| b.0);
                 child.arrange(b.deflate_sides(padding.left + edge, padding.top + edge, padding.right + edge, padding.bottom + edge), s);
@@ -692,6 +740,16 @@ impl Node {
             }
             Kind::Mood(mood) => label::draw_mood(c, Point::new(b.x + 10.0, b.y + 10.0), *mood),
             Kind::Steps(steps) => label::draw_steps(c, Point::new(b.x + 4.0, b.y + 4.0), steps),
+            Kind::Step { child, state: step, is_first, is_last } => {
+                draw_mark(c, b, *step, *is_first, *is_last);
+                child.draw(c, state);
+            }
+            Kind::Icon(icon, color) => c.with_transform(Matrix::translate(b.x, b.y), |c| draw_icon(c, *icon, *color)),
+            Kind::Switch(on) => {
+                let (fill, knob, x) = if *on { (Color::WHITE, ACCENT, b.right() - 8.0) } else { (Color::hex("#C9A3B5"), Color::WHITE, b.x + 8.0) };
+                c.rect(fill, None, b, 8.0, 8.0);
+                c.ellipse(knob, None, Point::new(x, b.y + 8.0), 5.5, 5.5);
+            }
             Kind::Preview(figure) => c.with_transform(Matrix::translate(b.x, b.y), |c| figure.draw(c)),
             Kind::Timeline(view) => c.with_transform(Matrix::translate(b.x, b.y), |c| view.draw(c)),
             _ => {
@@ -720,6 +778,71 @@ impl Node {
         };
         arrow(bar.track.y + 10.0, -3.5);
         arrow(bar.track.bottom() - 10.0, 3.5);
+    }
+}
+
+/// The mark of a step in its area, and its piece of the line, which goes on in the areas above and below.
+fn draw_mark(c: &mut Canvas, b: Rect, state: Option<StepState>, is_first: bool, is_last: bool) {
+    const LINE: Color = Color::hex("#E8C6D5");
+    let at = Point::new(b.x + 10.0, b.y + STEP_MIDDLE);
+    let green = label::mood(Mood::Good).0;
+    let is_past = matches!(state, None | Some(StepState::Done));
+    let mut line = |from: f64, to: f64, color| c.line(Pen::new(color, 2.0), Point::new(at.x, from), Point::new(at.x, to));
+    if !is_first {
+        line(b.y, at.y - 9.0, if is_past || state == Some(StepState::Now) { green } else { LINE });
+    }
+    if !is_last {
+        line(at.y + 9.0, b.bottom(), if is_past { green } else { LINE });
+    }
+    match state {
+        Some(StepState::Done) => label::draw_mood(c, at, Mood::Good),
+        Some(StepState::Now) => {
+            let blue = label::mood(Mood::Calm).0;
+            c.ellipse(Color::TRANSPARENT, Some(Pen::new(blue, 2.0)), at, 9.0, 9.0);
+            c.ellipse(blue, None, at, 5.0, 5.0);
+        }
+        Some(StepState::Next) => c.ellipse(Color::TRANSPARENT, Some(Pen::hex("#A8718E", 2.0)), at, 8.0, 8.0),
+        Some(StepState::Guess) => {
+            let mut dashes = PathBuilder::new();
+            for i in 0..8 {
+                let on_ring = |part: f64| at + Point::new(part.cos(), part.sin()) * 8.0;
+                let from = f64::from(i) * std::f64::consts::FRAC_PI_4;
+                dashes.begin(on_ring(from), false).line_to(on_ring(from + 0.22)).line_to(on_ring(from + 0.44)).end(false);
+            }
+            c.geometry(Color::TRANSPARENT, Some(Pen::hex("#BD8FA6", 1.6)), &dashes.build());
+        }
+        None => {
+            for y in [-5.0, 0.0, 5.0] {
+                c.ellipse(green, None, Point::new(at.x, at.y + y), 1.6, 1.6);
+            }
+        }
+    }
+}
+
+/// In a square of 20.
+fn draw_icon(c: &mut Canvas, icon: Icon, color: Color) {
+    let p = Point::new;
+    match icon {
+        Icon::Chip => {
+            let pen = Pen::new(color, 1.4);
+            for at in [6.0, 10.0, 14.0] {
+                for (from, to) in [(0.0, 2.2), (17.8, 20.0)] {
+                    c.line(pen, p(at, from), p(at, to));
+                    c.line(pen, p(from, at), p(to, at));
+                }
+            }
+            c.rect(Color::TRANSPARENT, Some(pen), Rect::new(2.5, 2.5, 15.0, 15.0), 3.0, 3.0);
+            // The two halves of a brain
+            for side in [-1.0, 1.0] {
+                for (x, y, r) in [(2.3, -3.1, 1.7), (3.6, -0.2, 1.8), (2.4, 2.9, 1.8), (1.8, 0.0, 1.2)] {
+                    c.ellipse(color, None, p(10.0 + side * x, 10.0 + y), r, r);
+                }
+            }
+        }
+        Icon::Halo => {
+            c.ellipse(Color::TRANSPARENT, Some(Pen::hex("#E9A400", 2.0)), p(10.0, 4.0), 6.5, 2.6);
+            c.ellipse(color, None, p(10.0, 13.6), 5.0, 5.0);
+        }
     }
 }
 
@@ -772,7 +895,7 @@ pub fn check(label: &str, on: bool, act: Act) -> Node {
 }
 
 pub const PLAIN: Look = Look { fill: Color::hex("#FFE9EE"), over: Color::hex("#FFDCE5"), pressed: Color::hex("#FFCEDB"), border: None };
-const PRIMARY: Look = Look { fill: ACCENT, over: Color::hex("#A81C4D"), pressed: Color::hex("#8E1640"), border: None };
+pub const PRIMARY: Look = Look { fill: ACCENT, over: Color::hex("#A81C4D"), pressed: Color::hex("#8E1640"), border: None };
 
 pub fn button(label: &str, act: Act) -> Node {
     button_with(text(label, 13.0, INK, Weight::SemiBold), PLAIN, Edges::both(14.0, 7.0), act)
