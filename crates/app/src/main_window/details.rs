@@ -76,6 +76,10 @@ fn writing(session: &Session, done: bool, can_send: bool, progress: Option<Progr
 /// What a stopped session is told when the person only presses a button.
 const GO_ON: &str = "Continue";
 
+/// The way to the chat, also when it needs the person.
+const ORANGE: Look = Look { fill: Color::hex("#BF4A06"), over: Color::hex("#A23E04"), pressed: Color::hex("#863303"), border: None };
+const RED: Look = Look { fill: Color::hex("#C81E1E"), over: Color::hex("#A81818"), pressed: Color::hex("#8C1313"), border: None };
+
 /// How it goes: a sign, a few words, one short line, and the latest steps. Always as high, so that nothing jumps.
 fn show_insight(insight: &Insight, tip: &str) -> Node {
     let (ink, back) = label::mood(insight.mood);
@@ -169,7 +173,16 @@ impl MainWindow {
         }
 
         let (status, color) = label::describe(if rests { SessionStatus::Finished } else { session.status_at(now) });
-        let mut panel = vec![title_row(session.name(), Act::Select(None))];
+        let mut panel = match session.t3_link() {
+            // The way to its chat comes first, and in red if it needs the person.
+            Some(_) => {
+                let look = if session.status_at(now) == SessionStatus::NeedsYou { RED } else { ORANGE };
+                let words = text("Open in T3 Code", 13.0, Color::WHITE, Weight::SemiBold);
+                let open = button_with(words, look, Edges::both(14.0, 7.0), Act::OpenInT3(session.key().to_owned()));
+                vec![dock(button("Close", Act::Select(None)), open), text(session.name(), 20.0, INK, Weight::Bold)]
+            }
+            None => vec![title_row(session.name(), Act::Select(None))],
+        };
         if let Some((_, editor)) = &self.naming {
             let mut buttons = vec![primary_button("Save name", Act::SaveName)];
             if !session.nickname.is_empty() {
@@ -179,9 +192,6 @@ impl MainWindow {
         }
         let activity = if failed || session.activity.is_empty() { String::new() } else { format!("  ·  {}", session.activity) };
         panel.push(text(&format!("{status}{activity}"), 14.0, color, Weight::SemiBold));
-        if session.t3_link().is_some() {
-            panel.push(button("Open in T3 Code", Act::OpenInT3(session.key().to_owned())));
-        }
         for ask in &asks {
             panel.push(self.ask_box(&session, ask));
         }
@@ -205,14 +215,13 @@ impl MainWindow {
             self.add_more(&mut panel, &session, now);
         }
         let to_sofa = !rests && session.waits_to_be_seen() && session.status_at(now) != SessionStatus::Working;
-        panel.push(row(10.0, vec![
-            button(if self.more { "Less" } else { "More" }, Act::More),
-            match rests {
-                _ if to_sofa => button("Send to sofa", Act::ToSofa(session.key().to_owned())),
-                true => button("Remove from sofa", Act::Remove(session.key().to_owned())),
-                false => button("Remove from table", Act::Remove(session.key().to_owned())),
-            },
-        ]));
+        let mut buttons = vec![button(if self.more { "Less" } else { "More" }, Act::More)];
+        if to_sofa {
+            buttons.push(button("Send to sofa", Act::ToSofa(session.key().to_owned())));
+        } else if rests {
+            buttons.push(button("Remove from sofa", Act::Remove(session.key().to_owned())));
+        }
+        panel.push(row(10.0, buttons));
         self.fill_details(column(14.0, panel), same);
     }
 

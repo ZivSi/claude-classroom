@@ -189,6 +189,11 @@ impl Trail {
         self.open.iter().filter(counts).max_by_key(|o| (o.trouble.needs_person(), o.times))
     }
 
+    /// The kind of trouble it has now, or empty.
+    pub(crate) fn worst_kind(&self) -> &str {
+        self.worst(|o| o.times >= o.trouble.patience()).map_or("", |o| &o.trouble.kind)
+    }
+
     /// Whether each of the latest steps went well, the newest last.
     fn latest(&self) -> Vec<bool> {
         (0..self.steps.min(8)).rev().map(|i| self.recent >> i & 1 == 0).collect()

@@ -243,6 +243,7 @@ impl MainWindow {
         this.use_ghost_minutes();
         this.resize(window);
         this.scene.update_light();
+        this.match_productive();
         this.refresh();
         this
     }
@@ -400,13 +401,14 @@ impl MainWindow {
         }
         let on_floor = |day, at_night| if new.dark { Color::hex(at_night) } else { day };
         let mut buttons = Vec::new();
-        if new.moved {
-            buttons.push(button(if new.narrow { "Room" } else { "Whole room" }, Act::WholeRoom).tip("The whole room. Or double-click on the floor"));
-        }
         buttons.push(button("Timeline", Act::ShowTimeline));
         buttons.extend(Self::monitor_buttons(new.monitoring, new.productive, new.small));
         buttons.push(button("Settings", Act::ShowSettings));
         buttons.push(button("Connect", Act::ShowConnect));
+        // Always there and faint while it has nothing to do, so that the others never move.
+        let ink = if new.moved { INK } else { Color::hex("#C9A3B5") };
+        let words = text(if new.narrow { "Room" } else { "Whole room" }, 13.0, ink, Weight::SemiBold);
+        buttons.push(button_with(words, PLAIN, Edges::both(14.0, 7.0), Act::WholeRoom).tip("Show the whole room. Or double-click on the floor"));
         let (name, height) = (if new.tiny { "Classroom" } else { "Claude Classroom" }, if new.narrow { 17.0 } else { 24.0 });
         let title = text(name, height, on_floor(INK, "#FFFFFF"), Weight::Bold);
         let texts = vec![
@@ -803,7 +805,9 @@ impl App for MainWindow {
                             self.cards.set(layer, None, false);
                         }
                     } else {
-                        self.end_productive();
+                        if self.productive.is_some() {
+                            self.want_productive(false);
+                        }
                         self.select(None, None);
                     }
                 }

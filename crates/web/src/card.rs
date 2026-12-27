@@ -66,6 +66,8 @@ pub struct Details {
     more: Option<bool>,
     /// The button that takes it away, and whether it goes to the sofa. Empty: there is none.
     leave: &'static str,
+    /// It needs the person, so the way to its chat is red.
+    urgent: bool,
     to_sofa: bool,
     /// For an agent: the name of its session.
     leader: String,
@@ -153,7 +155,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, monitoring: b
     let activity = if failed || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
-        has_link: s.t3_link().is_some(), more: Some(more), ..Details::default()
+        has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), ..Details::default()
     };
     if monitoring {
         (card.insight, card.way) = (how(s, now), Some(way(s, now)));
@@ -173,7 +175,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, monitoring: b
         card.add_more(s, now);
     }
     card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
-    card.leave = if card.to_sofa { "Send to sofa" } else if rests { "Remove from sofa" } else { "Remove from table" };
+    card.leave = if card.to_sofa { "Send to sofa" } else if rests { "Remove from sofa" } else { "" };
     Card::Session(Box::new(card))
 }
 

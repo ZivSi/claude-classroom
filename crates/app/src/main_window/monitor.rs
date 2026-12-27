@@ -62,9 +62,7 @@ impl MainWindow {
     pub(super) fn turn_monitoring(&mut self) {
         self.settings.monitoring = !self.settings.monitoring;
         self.settings.save();
-        if !self.settings.monitoring {
-            self.end_productive();
-        }
+        self.match_productive();
         self.refresh();
     }
 
@@ -88,19 +86,29 @@ impl MainWindow {
     // Productive mode
 
     pub(super) fn turn_productive(&mut self) {
-        if self.productive.is_some() {
-            self.end_productive();
-        } else {
+        self.want_productive(self.productive.is_none());
+        self.refresh();
+    }
+
+    /// Remembers whether the person wants it.
+    pub(super) fn want_productive(&mut self, on: bool) {
+        if on != self.settings.productive {
+            self.settings.productive = on;
+            self.settings.save();
+        }
+        self.match_productive();
+    }
+
+    /// It rests while advanced monitoring is off, and comes back with it.
+    pub(super) fn match_productive(&mut self) {
+        if !(self.settings.monitoring && self.settings.productive) {
+            (self.productive, self.scene.coach) = (None, None);
+        } else if self.productive.is_none() {
             self.productive = Some(Productive::default());
             // It goes to whoever needs the person most, whoever is on the card now.
             self.selected = None;
             self.scene.selected_key = None;
         }
-        self.refresh();
-    }
-
-    pub(super) fn end_productive(&mut self) {
-        (self.productive, self.scene.coach) = (None, None);
     }
 
     /// The person turned away from whoever is on the card.

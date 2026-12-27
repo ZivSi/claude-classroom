@@ -104,6 +104,9 @@ pub struct Page {
     monitoring: bool,
     /// Goes from one who needs the person to the next. None: the person goes where they want.
     productive: Option<Productive>,
+    /// Whether the person wants it, also while advanced monitoring is off, and what the helper said last.
+    wants_productive: bool,
+    told_productive: bool,
     /// A mouse button is down in the room.
     is_pressed: bool,
 }
@@ -114,7 +117,7 @@ impl Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false,
-            productive: None, is_pressed: false,
+            productive: None, wants_productive: false, told_productive: false, is_pressed: false,
         }
     }
 
@@ -135,9 +138,10 @@ impl Page {
         self.scene.table_order = state.order;
         self.notes = state.notes;
         self.monitoring = state.monitoring;
-        if !self.monitoring {
-            self.productive = None;
+        if state.productive != self.told_productive {
+            (self.told_productive, self.wants_productive) = (state.productive, state.productive);
         }
+        self.turn_productive();
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
             self.scene.set_characters(theme);
@@ -231,6 +235,19 @@ impl Page {
         self.be_productive(now);
         self.update_header(now);
         self.update_card(now);
+    }
+
+    fn turn_productive(&mut self) {
+        let is_on = self.monitoring && self.wants_productive;
+        if is_on && self.productive.is_none() {
+            // It goes to whoever needs the person most, whoever is on the card now.
+            if matches!(self.shown, Shown::Session(..)) {
+                self.show(Shown::Nothing);
+            }
+            self.productive = Some(Productive::default());
+        } else if !is_on {
+            self.productive = None;
+        }
     }
 
     /// In productive mode: goes to whoever needs the person most, unless the person looks at somebody or something, and has the small Claude
@@ -434,12 +451,11 @@ impl Page {
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
             Command::Monitoring { on } => self.news.acts.push(RoomAct::Monitoring { on }),
             Command::Productive { on } => {
-                self.productive = None;
-                if on && self.monitoring {
-                    // It goes to whoever needs the person most, whoever is on the card now.
-                    self.show(Shown::Nothing);
-                    self.productive = Some(Productive::default());
+                if on != self.wants_productive {
+                    self.wants_productive = on;
+                    self.news.acts.push(RoomAct::Productive { on });
                 }
+                self.turn_productive();
                 self.refresh();
             }
             Command::WholeRoom => {
@@ -643,10 +659,14 @@ mod tests {
         let chosen = |page: &Page| page.scene.selected_key.clone().unwrap_or_default();
         let mut page = Page::new();
         assert!(page.set_state(state(false, waiting.clone()).as_bytes()));
-        page.command(br#"{"do":"productive","on":true}"#);
-        assert!(page.productive.is_none() && page.shown == Shown::Nothing, "only with advanced monitoring");
         assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
+        assert!(page.productive.is_none() && page.shown == Shown::Nothing);
         page.command(br#"{"do":"productive","on":true}"#);
+        assert_eq!(json!([{ "act": "productive", "on": true }]), said(&mut page)["acts"]);
+        // Without advanced monitoring it rests, and it comes back with it.
+        assert!(page.set_state(state(false, waiting.clone()).as_bytes()));
+        assert!(page.productive.is_none() && page.scene.coach.is_none() && said(&mut page)["header"]["productive"] == false);
+        assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
         let first = chosen(&page);
         assert!(["a", "b"].contains(&&*first) && page.scene.coach.as_ref().is_some_and(|c| !c.is_empty()));
         assert_eq!(json!(true), said(&mut page)["header"]["productive"]);

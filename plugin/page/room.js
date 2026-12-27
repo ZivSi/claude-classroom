@@ -265,7 +265,7 @@ let header = { empty: true }, isKnown = false, hint = '', problem = '';
 function showHeader(news) {
   if (news) [header, isKnown] = [news, true];
   document.body.classList.toggle('dark', !!header.dark);
-  $('whole').hidden = !header.moved;
+  $('whole').disabled = !header.moved;
   $('productive').hidden = !header.monitoring;
   for (const mode of ['monitoring', 'productive']) $(mode).setAttribute('aria-pressed', !!header[mode]);
   $('summary').textContent = header.summary || '';
@@ -350,7 +350,13 @@ function title(words) {
 }
 
 function sessionCard(c) {
-  const all = [title(c.name)], key = c.key;
+  const key = c.key, all = [title(c.name)];
+  // The way to its chat comes first.
+  if (c.hasLink) {
+    const open = control('Open in T3 Code', { do: 'open', key }, c.urgent ? 'open urgent' : 'open'), line = make('div', 'line title');
+    line.append(open, control('Close', { do: 'close' }));
+    all.splice(0, 1, line, make('h3', '', c.name));
+  }
   if (c.naming) {
     const form = make('form'), input = make('input'), line = make('div', 'line');
     input.value = c.name;
@@ -370,7 +376,6 @@ function sessionCard(c) {
   status.style.color = c.color;
   all.push(status);
   if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
-  if (c.hasLink) all.push(control('Open in T3 Code', { do: 'open', key }));
   if (c.insight) all.push(howBox(c.insight));
   if (c.way) all.push(wayBox(key, c.way));
   for (const [name, value] of c.rows) {

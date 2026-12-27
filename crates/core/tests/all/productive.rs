@@ -55,9 +55,29 @@ fn advice() {
     session(&t, "a", Working, Some("Nothing, I'm good"));
     assert_eq!("It says that it needs nothing. Let it work.", of("a"));
     session(&t, "a", Working, None);
-    assert_eq!("It goes well. Let it work.", of("a"));
+    let fine = of("a");
+    t.clock.add(SECOND);
+    assert_eq!(fine, of("a"), "it does not change its mind");
     session(&t, "a", NeedsYou, None);
-    assert_eq!("Allow or deny what it asks for. It can't go on before that.", of("a"));
+    assert!(of("a").starts_with("It wants to use \"read a.rs\"."), "{}", of("a"));
+    let ask = |action: &str| {
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { session_id: "a".into(), action: some(action), call: some(action), ..t.report(Some(NeedsYou), 0) });
+        of("a")
+    };
+    assert!(ask("rm").starts_with("It wants to use \"rm\"."), "{}", of("a"));
+    assert!(ask("plan").starts_with("Read its plan."));
     session(&t, "a", Finished, None);
-    assert_eq!("It is done. Check the result, then give it the next task or dismiss it.", of("a"));
+    assert!(of("a").starts_with("It is done."));
+    // Changes without a test, and with one
+    let work = |action: &str| t.store.apply(&SessionReport { session_id: "a".into(), action: some(action), action_done: true, ..t.report(Some(Working), 0) });
+    session(&t, "a", Working, None);
+    work("edit a.rs");
+    t.store.apply(&SessionReport { session_id: "a".into(), ..t.report(Some(Finished), 1) });
+    assert!(of("a").contains("ran no tests"), "{}", of("a"));
+    session(&t, "a", Working, None);
+    work("edit a.rs");
+    work("cargo test");
+    t.store.apply(&SessionReport { session_id: "a".into(), ..t.report(Some(Finished), 1) });
+    assert!(of("a").contains("save them in git"), "{}", of("a"));
 }

@@ -78,37 +78,112 @@ impl Session {
         }
     }
 
-    fn asks_about(&self, what: &str) -> bool {
-        self.questions.last().and_then(|q| q.action.as_deref()).is_some_and(|action| action.starts_with(what))
+    /// One of these, always the same one for the same situation of this session.
+    fn one_of(&self, all: &[&str]) -> String {
+        let mark = self.how_it_is().bytes().chain(self.key().bytes()).fold(7u32, |sum, b| sum.wrapping_mul(31).wrapping_add(b.into()));
+        all.get(mark as usize % all.len().max(1)).copied().unwrap_or_default().to_owned()
     }
 
-    /// One or two short sentences: what the person can do now to get this session on.
+    /// One or two short sentences: what the person can do now to get this session on. Only from what is known about it.
     pub fn advice(&self, now: Time) -> String {
-        let wish = |before: &str| self.wish().map(|wish| format!("{before} {wish}"));
         let is_full = self.fullness().is_some_and(|full| full >= 0.85);
-        let insight = self.insight(now);
-        let stuck = insight.as_ref().filter(|i| i.mood == Mood::Stuck);
         match self.status_at(now) {
-            SessionStatus::NeedsYou if self.waits_for_reply() => "Answer its question. It waits for you.".into(),
-            SessionStatus::NeedsYou if self.asks_about("plan") => "Read its plan and say yes, or what to change. It starts after that.".into(),
-            SessionStatus::NeedsYou if self.asks_about("question") => "Answer its question. It waits for you.".into(),
-            SessionStatus::NeedsYou => "Allow or deny what it asks for. It can't go on before that.".into(),
-            _ if self.failure().is_some() => "It stopped with an error. Resume it, and it goes on where it was.".into(),
-            SessionStatus::Quiet => "It has been silent for long. Open its chat and see whether it hangs.".into(),
-            SessionStatus::Finished => match (wish("It is done, but it asks for something:"), stuck) {
-                (Some(words), _) => words,
-                (None, Some(i)) => format!("It stopped with a problem. {} Tell it how to go on.", i.hint),
-                (None, None) if is_full => "It is done. Start a new chat for the next task, because its memory is almost full.".into(),
-                (None, None) => "It is done. Check the result, then give it the next task or dismiss it.".into(),
-            },
-            SessionStatus::Working => match (wish("Give it what it asks for:"), stuck) {
-                (Some(words), _) => words,
-                (None, Some(i)) => format!("{}. {}", i.head, i.hint),
-                (None, None) if is_full => "Its memory is almost full. Repeat what matters most in your next message.".into(),
-                (None, None) if self.is_fine() => "It says that it needs nothing. Let it work.".into(),
-                (None, None) => "It goes well. Let it work.".into(),
-            },
+            SessionStatus::NeedsYou => self.advice_for_question(),
+            _ if self.failure().is_some() => {
+                let why = self.failure().unwrap_or_default().to_lowercase();
+                let has = |words: &[&str]| words.iter().any(|word| why.contains(word));
+                if has(&["limit"]) {
+                    "Its limit is used up. Resume it when the limit starts anew, and take another one until then.".into()
+                } else if has(&["overloaded", "529", "500", "connection", "timed out", "timeout"]) {
+                    "The connection to Claude broke, not its work. Just resume it.".into()
+                } else if has(&["login", "auth", "api key", "401"]) {
+                    "It is signed out. Sign in on its computer, then resume it.".into()
+                } else {
+                    "It stopped with an error. Resume it, and it goes on where it was.".into()
+                }
+            }
+            SessionStatus::Quiet => "It has been silent for long. Open its chat and see whether a command hangs there.".into(),
+            SessionStatus::Finished => self.advice_at_end(now, is_full),
+            SessionStatus::Working => self.advice_at_work(now, is_full),
             _ => "It rests. Give it a new task when you have one.".into(),
+        }
+    }
+
+    fn advice_for_question(&self) -> String {
+        let action = self.questions.last().and_then(|q| q.action.as_deref()).unwrap_or_default().trim_end_matches('?');
+        match action {
+            _ if self.waits_for_reply() => self.one_of(&[
+                "It ended with a question. One short answer is enough to get it going.",
+                "It wants to know something before it goes on. Write back what you prefer.",
+                "Answer its question. If you don't mind either way, say \"you decide\".",
+            ]),
+            "question" => self.one_of(&[
+                "It lets you choose. Pick one, and it goes on at once.",
+                "Answer its question, so it can move on. You can also write an answer of your own.",
+                "It needs a decision from you. If you are not sure, take its first choice.",
+            ]),
+            "plan" => "Read its plan. Say yes, or what to change, because changes are cheap before it starts.".into(),
+            "" => "It waits for your yes or no. Open its chat and answer.".into(),
+            tool => format!("It wants to use \"{tool}\". Allow it if that looks right. If not, deny it and say what to do instead."),
+        }
+    }
+
+    fn advice_at_work(&self, now: Time, is_full: bool) -> String {
+        if let Some(wish) = self.wish() {
+            return format!("Give it what it asks for: {wish}");
+        }
+        let insight = self.insight(now);
+        if let Some(i) = insight.as_ref().filter(|i| i.mood == Mood::Stuck) {
+            let more = match self.trail.worst_kind() {
+                "tests" => "Tell it which test matters, or what the right result is.",
+                "build" => "Paste the error that you see yourself, or tell it what worked last time.",
+                "" if i.head.starts_with("Keeps") => "Tell it to stop, and to explain the problem before the next change.",
+                "" => "Ask it what it tries to do. A hint of yours may save it many steps.",
+                _ => &i.hint,
+            };
+            return format!("{}. {more}", i.head);
+        }
+        if is_full {
+            return "Its memory is almost full. Repeat what matters most in your next message.".into();
+        }
+        match insight.as_ref().map_or("", |i| &i.head) {
+            "Repeats the same step" => return "It does the same step again and again. Ask it what it waits for.".into(),
+            "One step takes long" => return "One step takes long. Look whether it really has to run now, or can run in the background.".into(),
+            "Reading up first" => return "It still reads a lot. Tell it which files matter, and it gets there sooner.".into(),
+            _ => {}
+        }
+        let (done, all) = self.plan.progress();
+        if all > done && done > 0 {
+            return format!("{done} of its {all} steps are done. Let it work, or write the next task meanwhile.");
+        }
+        if self.is_fine() {
+            return "It says that it needs nothing. Let it work.".into();
+        }
+        self.one_of(&["It goes well. Let it work.", "All is well here. Write the next task meanwhile.", "Nothing to do for you here. It is on its way."])
+    }
+
+    fn advice_at_end(&self, now: Time, is_full: bool) -> String {
+        if let Some(wish) = self.wish() {
+            return format!("It is done, but it asks for something: {wish}");
+        }
+        if let Some(i) = self.insight(now).filter(|i| i.mood == Mood::Stuck) {
+            return format!("It stopped with a problem. {} Tell it how to go on.", i.hint);
+        }
+        let (done, all) = self.plan.progress();
+        if all > done {
+            let rest = all - done;
+            return format!("{rest} step{} of its list {} not done yet. Tell it to go on.", if rest == 1 { "" } else { "s" }, if rest == 1 { "is" } else { "are" });
+        }
+        if is_full {
+            return "It is done. Start a new chat for the next task, because its memory is almost full.".into();
+        }
+        match self.plan.is_tested() {
+            Some(false) => "It changed files, but ran no tests after that. Ask it to test its work.".into(),
+            Some(true) => "It changed files and tested them. Look at the changes, then save them in git.".into(),
+            None => self.one_of(&[
+                "It is done. Read its answer, then give it the next task or dismiss it.",
+                "It is done. If the answer helps, give it the next step. If not, say what is missing.",
+            ]),
         }
     }
 }

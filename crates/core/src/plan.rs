@@ -157,6 +157,18 @@ impl Plan {
         *self == Plan::default()
     }
 
+    /// How many steps of the list of Claude are done, and how many there are.
+    pub(crate) fn progress(&self) -> (usize, usize) {
+        let listed = || self.todo.iter().filter(|s| !s.words.is_empty());
+        (listed().filter(|s| s.state == State::Done).count(), listed().count())
+    }
+
+    /// Whether it tested or built after its latest change. None: it changed nothing.
+    pub(crate) fn is_tested(&self) -> Option<bool> {
+        let changed = self.work.iter().rposition(|s| s.id == "change")?;
+        Some(self.work.iter().skip(changed).any(|s| s.id == "test" || s.id == "build"))
+    }
+
     /// `at`: when the report happened, by the clock of this app. Returns whether that was news.
     pub(crate) fn follow(&mut self, report: &SessionReport, at: Time) -> bool {
         if report.agent.as_ref().is_some_and(|agent| !agent.is_empty()) {
@@ -294,9 +306,8 @@ impl Session {
         let mut all: Vec<PlanStep> = self.plan.work.iter().filter_map(step).collect();
         let has = |name: &str| self.plan.work.iter().any(|s| s.id == name);
         if is_at_work && has("change") {
-            let is_tested = self.plan.work.iter().rev().take_while(|s| s.id != "change").any(|s| s.id == "test" || s.id == "build");
             let guess = |words: &str, why: &str| PlanStep { words: words.into(), why: format!("A guess, because Claude has not written a list. {why}"), state: State::Guess, took: None };
-            if !is_tested {
+            if self.plan.is_tested() == Some(false) {
                 all.push(guess("Test it", "After a change it usually tests."));
             }
             all.push(guess("Tell you", "At the end it says what it has done."));

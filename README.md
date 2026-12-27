@@ -216,7 +216,7 @@ computers only the name is shown, because the app never fetches files. Files tha
 - Only Claude Code sessions that run on a computer with the reporter are shown. Sessions in the claude.ai
   cloud are not, and neither are normal Claude chats.
 - After you approve something in the terminal, "Needs you" stays until that tool has finished: Claude Code does not report
-  the approval itself. **Remove from table** on its card clears the character at once.
+  the approval itself.
 - When Claude runs several tools at once and one waits for permission, another one finishing can briefly show Working.
 - Reports are encrypted with your pairing key. The app needs no cloud service. It never
   talks to the internet: other addresses than those of your own network are refused, in both directions.
