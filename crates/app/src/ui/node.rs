@@ -785,7 +785,8 @@ fn draw_mark(c: &mut Canvas, b: Rect, state: Option<StepState>, is_first: bool, 
     const LINE: Color = Color::hex("#E8C6D5");
     let at = Point::new(b.x + 10.0, b.y + STEP_MIDDLE);
     let green = label::mood(Mood::Good).0;
-    let is_past = matches!(state, None | Some(StepState::Done));
+    // The steps that are folded above are done, and only their line is the first. Those below are still to come.
+    let is_past = state == Some(StepState::Done) || (state.is_none() && is_first);
     let mut line = |from: f64, to: f64, color| c.line(Pen::new(color, 2.0), Point::new(at.x, from), Point::new(at.x, to));
     if !is_first {
         line(b.y, at.y - 9.0, if is_past || state == Some(StepState::Now) { green } else { LINE });
@@ -812,7 +813,7 @@ fn draw_mark(c: &mut Canvas, b: Rect, state: Option<StepState>, is_first: bool, 
         }
         None => {
             for y in [-5.0, 0.0, 5.0] {
-                c.ellipse(green, None, Point::new(at.x, at.y + y), 1.6, 1.6);
+                c.ellipse(if is_past { green } else { Color::hex("#B98AA2") }, None, Point::new(at.x, at.y + y), 1.6, 1.6);
             }
         }
     }
