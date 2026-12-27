@@ -137,7 +137,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning.
 - `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 110 tokens, and
   about 80 more with the steps. Only while "Advanced monitoring" is on in the app or in
-  T3 Code: the app answers a report with 202 instead of 204 while it is off, and the reporter remembers that in the file `no-tips`. It may
+  T3 Code: the app answers a report with 202 instead of 204 while it is off, and the reporter remembers that for each app in a file `no-tips-*`. It may
   answer "nothing, I'm good", or not at all. `sort_out` takes these lines out of its message. We never make one up. Not for scripts
   (`claude -p`, also those that a session in T3 Code starts: `works_for_another`), not with `--no-text`. The marks only count in capitals, and
   never in a quote (`>`) or a block of code: that is somebody else's text.

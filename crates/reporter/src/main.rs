@@ -198,8 +198,8 @@ impl std::fmt::Display for Undelivered {
     }
 }
 
-/// This file is there while the app does not want tips.
-pub const NO_TIPS: &str = "no-tips";
+/// Such a file is there while an app does not want tips. One for each app, as config folders can belong to different ones.
+pub const NO_TIPS: &str = "no-tips-";
 
 #[derive(Clone)]
 struct Program {
@@ -496,8 +496,7 @@ impl Program {
         }
         let config = Running::find(&Options::read(args)?)?.config;
         // Nobody would see it while advanced monitoring is off in the app and in T3 Code.
-        let app_wants_it = !config.hub.is_empty() && !self.state_dir.join(NO_TIPS).exists();
-        if config.include_text && (app_wants_it || plugin::is_monitoring(&self.state_dir)) {
+        if config.include_text && (self.wants_tips(&config) || config.plugin && plugin::is_monitoring(&self.state_dir)) {
             let words = hook_translator::ASK_FOR_TIP.to_owned() + if is_script || is_in_t3 { hook_translator::ASK_FOR_STEPS } else { "" };
             let words = Json::string(&words).compact();
             print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{words}}}}}"#));
@@ -624,9 +623,18 @@ impl Program {
         Ok(HubLink::new(&config.hub, &host, port, &self.state_dir))
     }
 
-    /// Whether the app wants tips, for the next prompt. Before it has said so, it does.
-    fn keep_tips(&self, wants_them: bool) {
-        let note = self.state_dir.join(NO_TIPS);
+    fn no_tips_file(&self, config: &ReporterConfig) -> PathBuf {
+        self.state_dir.join(format!("{NO_TIPS}{}", fingerprint::of(&config.hub, 4)))
+    }
+
+    /// Whether the app of this config folder wants tips. Before it has said anything, it does.
+    fn wants_tips(&self, config: &ReporterConfig) -> bool {
+        !config.hub.is_empty() && !self.no_tips_file(config).exists()
+    }
+
+    /// For the next prompt.
+    fn keep_tips(&self, config: &ReporterConfig, wants_them: bool) {
+        let note = self.no_tips_file(config);
         if note.exists() == wants_them {
             let _ = if wants_them { std::fs::remove_file(note) } else { std::fs::write(note, "") };
         }
@@ -643,7 +651,7 @@ impl Program {
         let refused = |why: &str| Err(Undelivered::Refused(why.into()));
         match link.post(REPORT_PATH_TIPS, &packet, timeout) {
             Ok((status @ (202 | 204), _)) => {
-                self.keep_tips(status == 204);
+                self.keep_tips(config, status == 204);
                 Ok(())
             }
             Ok((409, _)) => refused("the clocks differ by more than 10 minutes. Turn on automatic time on both computers."),
@@ -803,6 +811,31 @@ mod tests {
         assert!(!program.deliver(&config, &report, false), "it was off just now");
         mark.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600)).unwrap();
         assert!(program.deliver(&config, &report, false));
+    }
+
+    /// For example two accounts, each with the app of another computer, and the plugin beside them.
+    #[test]
+    fn each_app_says_for_itself_whether_it_wants_tips() {
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        let off = config(serve(Duration::ZERO, b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n").0);
+        let on = config(serve(Duration::ZERO, b"HTTP/1.1 204 No Content\r\n\r\n").0);
+        let report = SessionReport { session_id: "s".into(), ..Default::default() };
+        assert!(program.wants_tips(&off) && program.wants_tips(&on), "nobody has said anything yet");
+        for config in [&on, &off, &on] {
+            assert!(program.send(config, &report, Duration::from_secs(3)).is_ok());
+        }
+        assert_eq!((false, true), (program.wants_tips(&off), program.wants_tips(&on)));
+    }
+
+    #[test]
+    fn late_words_do_not_wait_for_an_app_that_is_off() {
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        let config = config(serve(Duration::ZERO, b"HTTP/1.1 204 No Content\r\n\r\n").0);
+        std::fs::write(program.state_dir.join(format!("offline-{}", fingerprint::of(&config.hub, 4))), "").unwrap();
+        let words = SessionReport { session_id: "s".into(), said: Some("I look at it.".into()), ..Default::default() };
+        assert!(!program.deliver(&config, &words, false));
     }
 
     #[test]
