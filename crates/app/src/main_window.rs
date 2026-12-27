@@ -62,7 +62,6 @@ pub enum Act {
     NextStep,
     /// The sentence of a step.
     Why((String, usize)),
-    /// The steps that are folded.
     /// The steps above or below those in view.
     Fold { is_later: bool },
     NotifyNeedsYou,
@@ -382,8 +381,8 @@ impl MainWindow {
             self.leave();
         }
         (self.agent, self.doc, self.more, self.naming, self.opened) = (agent, None, false, None, Default::default());
-        // Whoever comes back to it may write again.
-        if let Some(key) = key.as_ref().filter(|k| self.prompts.progress(k) == Some(Progress::Started)) {
+        // Whoever comes back to it may write again. A click on the one in view is no way back.
+        if let Some(key) = key.as_ref().filter(|k| self.selected.as_ref() != Some(k) && self.prompts.progress(k) == Some(Progress::Started)) {
             self.prompts.forget(key);
         }
         self.productive.iter_mut().for_each(Productive::stay);
@@ -699,6 +698,11 @@ impl MainWindow {
             self.follow_caret(window);
             self.drawn = Some(now);
             self.frame_at = self.scene.next_frame().map(|wait| now + wait.max(SHORTEST_FRAME));
+            // The view only starts to glide with a picture, and then "Whole room" has something to do.
+            if self.scene.is_moved() != self.header.moved {
+                self.update_header();
+                self.frame_at = Some(now + SHORTEST_FRAME);
+            }
         }
         [self.frame_at, self.cards.next()].into_iter().flatten().min()
     }
