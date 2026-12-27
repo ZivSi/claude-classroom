@@ -42,6 +42,39 @@ pub struct TodoStep {
     pub gone: bool,
 }
 
+impl Todo {
+    /// The list with these news in it, for whoever keeps it. `is_late`: they are older than what is known, so they only fill gaps.
+    pub fn add(&mut self, news: &Todo, is_late: bool) {
+        if news.all {
+            if !is_late || self.steps.is_empty() {
+                *self = news.clone();
+            }
+            return;
+        }
+        for step in &news.steps {
+            match self.steps.iter_mut().find(|s| s.id == step.id) {
+                Some(known) => {
+                    for (old, new) in [(&mut known.words, &step.words), (&mut known.why, &step.why)] {
+                        if !new.is_empty() && (!is_late || old.is_empty()) {
+                            new.clone_into(old);
+                        }
+                    }
+                    known.state = if is_late { known.state.or(step.state) } else { step.state.or(known.state) };
+                    known.gone |= step.gone;
+                }
+                None => self.steps.push(step.clone()),
+            }
+        }
+        let too_many = self.steps.len().saturating_sub(MOST);
+        self.steps.drain(..too_many);
+    }
+
+    /// A new prompt: what is done goes, the rest stays on the list of Claude.
+    pub fn next_task(&mut self) {
+        self.steps.retain(|s| s.state != Some(State::Done) && !s.gone);
+    }
+}
+
 /// What is remembered of one step.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -54,6 +87,9 @@ struct Step {
     from: Option<Time>,
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     until: Option<Time>,
+    /// Reporter clock: when its state was told. Reports can overtake each other.
+    #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
+    told_at: Option<Time>,
 }
 
 /// The steps since the latest prompt.
@@ -65,6 +101,12 @@ pub struct Plan {
     /// Kinds of work, for a session without a list. `id`: the name of the kind.
     #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
     work: Vec<Step>,
+    /// Reporter clock: of the latest list that was told as a whole.
+    #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
+    listed_at: Option<Time>,
+    /// Reporter clock: the end of the turn. What happens later belongs to a new one.
+    #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
+    over_at: Option<Time>,
 }
 
 /// One step for the screen.
@@ -94,7 +136,7 @@ const KINDS: [Kind; 9] = [
     Kind { name: "save", signs: &["git commit", "git push", "git add", "gh pr"], words: "Save the work", why: "To keep the changes in git." },
     Kind { name: "git", signs: &["git"], words: "Check git", why: "To see what has changed in the project." },
     Kind { name: "agents", signs: &["agent"], words: "Use helpers", why: "To share the work with other agents." },
-    Kind { name: "web", signs: &["web", "fetch", "curl", "search web"], words: "Look online", why: "To look something up." },
+    Kind { name: "web", signs: &["read web page", "search web", "curl"], words: "Look online", why: "To look something up." },
     Kind { name: "look", signs: &["read", "grep", "glob", "find", "ls", "cat", "rg", "search", "head", "tail", "tree", "sed"], words: "Read the project",
         why: "To understand the project before it goes on." },
     Kind { name: "run", signs: &[], words: "Run commands", why: "To do a part of the task with a program." },
@@ -102,8 +144,11 @@ const KINDS: [Kind; 9] = [
 
 fn kind_of(action: &str) -> Option<&'static Kind> {
     let is_sign = |part: &str, sign: &str| part == sign || part.strip_prefix(sign).is_some_and(|rest| rest.starts_with(' ')) || sign.len() > 3 && part.split([' ', ':']).any(|word| word == sign);
-    let parts = || crate::trouble::parts(action).filter(|part| !crate::trouble::MINOR.contains(part));
-    parts().next()?;
+    let parts = || crate::trouble::parts(action).filter(|part| *part != "test" && !crate::trouble::MINOR.contains(part));
+    // Keeping the list is no work, and "test" alone only looks whether a file is there.
+    if parts().next()? == "todowrite" || action.starts_with("task") {
+        return None;
+    }
     KINDS.iter().find(|kind| parts().any(|part| kind.signs.iter().any(|sign| is_sign(part, sign)))).or(KINDS.last())
 }
 
@@ -114,40 +159,61 @@ impl Plan {
 
     /// `at`: when the report happened, by the clock of this app. Returns whether that was news.
     pub(crate) fn follow(&mut self, report: &SessionReport, at: Time) -> bool {
-        let is_own = report.agent.as_ref().is_none_or(String::is_empty);
-        if !is_own || report.beat || report.happened_at.is_some() {
+        if report.agent.as_ref().is_some_and(|agent| !agent.is_empty()) {
             return false;
         }
+        if report.beat || report.happened_at.is_some() {
+            // It only repeats what this app may have missed.
+            let missed = report.todo.as_ref().filter(|todo| self.todo.is_empty() && !todo.steps.is_empty());
+            missed.inspect(|todo| self.list(todo, report.sent_at, at));
+            return missed.is_some();
+        }
         if report.task.is_some() {
-            // What is not done yet stays on the list of Claude, also after a new prompt.
-            self.todo.retain(|s| s.state != State::Done);
-            self.work.clear();
+            self.next_task();
             return true;
         }
-        if matches!(report.status, Some(SessionStatus::Finished | SessionStatus::Idle)) && !report.if_working {
+        let is_over = matches!(report.status, Some(SessionStatus::Finished | SessionStatus::Idle)) && !report.if_working;
+        if is_over || report.ended || report.reply || report.error.is_some() {
+            self.over_at = Some(report.sent_at);
             self.end(at);
             return true;
         }
         if let Some(todo) = &report.todo {
-            self.list(todo, at);
+            self.list(todo, report.sent_at, at);
             return true;
         }
-        let Some(kind) = report.action.as_deref().filter(|_| report.status == Some(SessionStatus::Working)).and_then(kind_of) else { return false };
-        match self.work.last_mut() {
-            Some(last) if last.id == kind.name => {
-                let is_news = last.state != State::Now || report.action_done;
-                (last.state, last.until) = (State::Now, Some(at).filter(|_| report.action_done).or(last.until));
-                is_news
-            }
-            _ => {
-                self.end(at);
-                self.work.push(Step { id: kind.name.into(), state: State::Now, from: Some(at), ..Step::default() });
-                if self.work.len() > MOST {
-                    self.work.remove(0);
-                }
-                true
-            }
+        if report.status != Some(SessionStatus::Working) {
+            return false;
         }
+        if self.over_at.is_some_and(|over| report.sent_at > over) {
+            self.next_task();
+        }
+        let Some(kind) = report.action.as_deref().and_then(kind_of) else { return false };
+        // Several can run at once, so the end of one can be that of the kind before.
+        let count = if report.action_done { 2 } else { 1 };
+        if let Some((back, known)) = self.work.iter_mut().rev().take(count).enumerate().find(|(_, s)| s.id == kind.name) {
+            let was = known.clone();
+            if report.action_done {
+                known.until = Some(at);
+            }
+            if back == 0 {
+                known.state = State::Now;
+            }
+            return *known != was;
+        }
+        self.end(at);
+        self.work.push(Step { id: kind.name.into(), state: State::Now, from: Some(at), ..Step::default() });
+        if self.work.len() > MOST {
+            self.work.remove(0);
+        }
+        true
+    }
+
+    /// What is not done yet stays on the list of Claude, also after a new prompt.
+    fn next_task(&mut self) {
+        self.todo.retain(|s| s.state != State::Done);
+        self.work.clear();
+        self.over_at = None;
     }
 
     /// Nothing of the guessed kind goes on any more. The list of Claude only changes when Claude says so.
@@ -157,34 +223,42 @@ impl Plan {
         }
     }
 
-    fn list(&mut self, news: &Todo, at: Time) {
+    /// `told_at`: by the clock of the reporter.
+    fn list(&mut self, news: &Todo, told_at: Time, at: Time) {
+        if news.all && self.listed_at.is_some_and(|last| told_at < last) {
+            return;
+        }
         let old = if news.all { std::mem::take(&mut self.todo) } else { Vec::new() };
-        for (i, step) in news.steps.iter().take(MOST).enumerate() {
+        if news.all {
+            self.listed_at = Some(told_at);
+        }
+        for step in news.steps.iter().take(MOST) {
             let id = if step.id.is_empty() { format!("#{}", clean(&step.words, 80)) } else { clean(&step.id, 20) };
-            let known = if news.all { None } else { self.todo.iter().position(|s| s.id == id) };
             if step.gone {
                 self.todo.retain(|s| s.id != id);
                 continue;
             }
-            if known.is_none() && step.words.is_empty() {
-                continue; // Its beginning was missed, so there is nothing to show.
-            }
-            let at_place = match known {
-                Some(place) => place,
-                None => {
-                    // The same step of the list before keeps its times.
-                    let before = old.iter().find(|s| s.id == id).or(old.get(i).filter(|_| old.len() == news.steps.len())).cloned().unwrap_or_default();
-                    self.todo.push(Step { id, ..before });
-                    self.todo.len() - 1
-                }
-            };
-            let Some(mine) = self.todo.get_mut(at_place) else { continue };
+            let known = if news.all { None } else { self.todo.iter().position(|s| s.id == id) };
+            let place = known.unwrap_or_else(|| {
+                // The same step of the list before keeps its times.
+                let step = old.iter().find(|s| s.id == id).cloned().unwrap_or(Step { id: id.clone(), ..Step::default() });
+                // By number, because the first can be told last.
+                let number = |id: &str| id.parse::<u32>().ok();
+                let is_later = |s: &Step| number(&s.id).zip(number(&id)).is_some_and(|(other, mine)| other > mine);
+                let place = self.todo.iter().position(is_later).unwrap_or(self.todo.len());
+                self.todo.insert(place, step);
+                place
+            });
+            let Some(mine) = self.todo.get_mut(place) else { continue };
             for (known, new, most) in [(&mut mine.words, &step.words, 120), (&mut mine.why, &step.why, 200)] {
                 if !new.is_empty() {
                     *known = clean(new, most);
                 }
             }
-            if let Some(state) = step.state.filter(|s| *s != mine.state) {
+            let is_late = mine.told_at.is_some_and(|last| told_at < last);
+            let Some(state) = step.state.filter(|_| !is_late) else { continue };
+            mine.told_at = Some(told_at);
+            if state != mine.state {
                 match state {
                     State::Now => (mine.from, mine.until) = (Some(at), None),
                     State::Done => mine.until = Some(at),
@@ -202,16 +276,18 @@ impl Plan {
 impl Session {
     /// Whether the steps are those that Claude has written down itself.
     pub fn has_plan(&self) -> bool {
-        !self.plan.todo.is_empty()
+        self.plan.todo.iter().any(|s| !s.words.is_empty())
     }
 
     /// Its steps, from the first to the last.
     pub fn steps(&self, now: Time) -> Vec<PlanStep> {
         let is_at_work = self.status_at(now) == SessionStatus::Working;
-        let took = |s: &Step| s.from.map(|from| if s.state == State::Now { now } else { s.until.unwrap_or(now) } - from).filter(|ms| *ms >= 0);
+        // Time stands still while the session does nothing.
+        let until = if is_at_work { now } else { self.last_seen.min(now) };
+        let took = |s: &Step| s.from.map(|from| if s.state == State::Now { until } else { s.until.unwrap_or(until) } - from).filter(|ms| *ms >= 0);
         if self.has_plan() {
             let why = |s: &Step| if s.why.is_empty() { format!("Claude has put this on its list: {}", ended(&s.words)) } else { first_sentence(&s.why) };
-            return self.plan.todo.iter().map(|s| PlanStep { words: mission::in_words(&s.words, 3), why: why(s), state: s.state, took: took(s) }).collect();
+            return self.plan.todo.iter().filter(|s| !s.words.is_empty()).map(|s| PlanStep { words: mission::in_words(&s.words, 3), why: why(s), state: s.state, took: took(s) }).collect();
         }
         let kind = |name: &str| KINDS.iter().find(|k| k.name == name);
         let step = |s: &Step| kind(&s.id).map(|k| PlanStep { words: k.words.into(), why: k.why.into(), state: s.state, took: took(s) });

@@ -1,0 +1,115 @@
+//! The steps of a session.
+
+use crate::*;
+use SessionStatus::*;
+use StepState::*;
+
+fn news(t: &Test, all: bool, steps: &[(&str, &str, &str, Option<StepState>)]) {
+    t.clock.add(SECOND);
+    let steps = steps.iter().map(|(id, words, why, state)| TodoStep { id: (*id).into(), words: (*words).into(), why: (*why).into(), state: *state, gone: false }).collect();
+    t.store.apply(&SessionReport { action: some("todo"), action_done: true, todo: Some(Todo { all, steps }), ..t.report(Some(Working), 0) });
+}
+
+fn work(t: &Test, action: &str, done: bool) {
+    t.store.apply(&SessionReport { action: some(action), action_done: done, ..t.report(Some(Working), 0) });
+}
+
+fn prompt(t: &Test) {
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { task: some("Fix it"), ..t.report(Some(Working), 0) });
+}
+
+fn steps(t: &Test) -> Vec<(String, StepState, Option<i64>)> {
+    t.only().steps(t.now()).into_iter().map(|s| (s.words, s.state, s.took)).collect()
+}
+
+#[test]
+fn the_list_of_claude_one_step_at_a_time() {
+    let t = test();
+    prompt(&t);
+    news(&t, false, &[("1", "Find the login code in auth.ts", "We must know where it is. Then more.", Some(Next))]);
+    news(&t, false, &[("2", "Run the tests", "", Some(Next))]);
+    news(&t, false, &[("1", "", "", Some(Now))]);
+    t.clock.add(9 * SECOND);
+    assert_eq!(vec![("Find login code".into(), Now, Some(9 * SECOND)), ("Run tests".into(), Next, None)], steps(&t));
+    let all = t.only().steps(t.now());
+    assert_eq!(["We must know where it is.", "Claude has put this on its list: Run the tests."], [&*all[0].why, &*all[1].why]);
+    news(&t, false, &[("1", "", "", Some(Done))]);
+    news(&t, false, &[("7", "", "", Some(Done))]);
+    t.clock.add(MINUTE);
+    assert_eq!(vec![("Find login code".into(), Done, Some(10 * SECOND)), ("Run tests".into(), Next, None)], steps(&t));
+    let other = t.another();
+    other.load(&t.store.save());
+    assert_eq!(t.only().steps(t.now()), other.snapshot()[0].steps(t.now()));
+    prompt(&t);
+    assert_eq!(1, steps(&t).len(), "what is not done stays on the list");
+}
+
+#[test]
+fn the_whole_list_at_once() {
+    let t = test();
+    prompt(&t);
+    news(&t, true, &[("", "Do a", "", Some(Now)), ("", "Do b", "", Some(Next))]);
+    t.clock.add(5 * SECOND);
+    news(&t, true, &[("", "Do a", "", Some(Done)), ("", "Do b", "", Some(Now)), ("", "Do c", "", Some(Next))]);
+    assert_eq!([Some(6 * SECOND), Some(0), None], [0, 1, 2].map(|i| steps(&t)[i].2));
+    news(&t, true, &[]);
+    assert!(!t.only().has_plan());
+}
+
+#[test]
+fn without_a_list_it_is_what_it_did() {
+    let t = test();
+    prompt(&t);
+    work(&t, "read a.rs", true);
+    t.clock.add(4 * SECOND);
+    work(&t, "grep", true);
+    work(&t, "edit a.rs", true);
+    let words: Vec<_> = steps(&t).into_iter().map(|s| (s.0, s.1)).collect();
+    assert_eq!(vec![("Read the project".into(), Done), ("Change files".into(), Now), ("Test it".into(), Guess), ("Tell you".into(), Guess)], words);
+    work(&t, "cd · cargo test · tail", true);
+    assert_eq!(["Run the tests", "Tell you"], [&*steps(&t)[2].0, &*steps(&t)[3].0]);
+    t.apply(Some(Finished), 0);
+    assert!(steps(&t).iter().all(|s| s.1 == Done), "nothing is guessed after the end");
+}
+
+#[test]
+fn reports_that_overtake_each_other() {
+    let t = test();
+    prompt(&t);
+    let tell = |ms: i64, all: bool, id: &str, words: &str, state: StepState| {
+        let step = TodoStep { id: id.into(), words: words.into(), state: Some(state), ..TodoStep::default() };
+        t.store.apply(&SessionReport { action: some("todo"), action_done: true, todo: Some(Todo { all, steps: vec![step] }), ..t.report(Some(Working), ms) });
+    };
+    tell(30, false, "2", "Second", Next);
+    tell(40, false, "1", "", Now);
+    assert_eq!(1, steps(&t).len(), "nothing to show of the first yet");
+    tell(20, false, "1", "First", Next);
+    let all: Vec<_> = steps(&t).into_iter().map(|s| (s.0, s.1)).collect();
+    assert_eq!(vec![("First".into(), Now), ("Second".into(), Next)], all);
+    tell(60, true, "", "Fresh list", Now);
+    tell(50, true, "", "Stale list", Now);
+    assert_eq!("Fresh list", steps(&t)[0].0);
+    // The clock of a step stands still while nothing is done.
+    t.apply(Some(Finished), 70);
+    t.clock.add(HOUR);
+    assert!(steps(&t)[0].2.unwrap() < MINUTE);
+}
+
+#[test]
+fn a_beat_brings_a_list_that_was_missed() {
+    let t = test();
+    prompt(&t);
+    let step = |words: &str| TodoStep { id: "1".into(), words: words.into(), state: Some(Next), ..TodoStep::default() };
+    let beat = |words: &str| SessionReport { todo: Some(Todo { all: false, steps: vec![step(words)] }), status: Some(Working), ..t.beat() };
+    t.store.apply(&beat("Missed step"));
+    t.store.apply(&beat("Other words"));
+    assert_eq!("Missed step", steps(&t)[0].0, "it only fills the gap");
+    let mut kept = Todo::default();
+    kept.add(&Todo { all: false, steps: vec![step("A")] }, false);
+    kept.add(&Todo { all: false, steps: vec![TodoStep { state: Some(Done), ..step("") }] }, false);
+    kept.add(&Todo { all: false, steps: vec![step("Late")] }, true);
+    assert_eq!(("A", Some(Done)), (&*kept.steps[0].words, kept.steps[0].state));
+    kept.next_task();
+    assert!(kept.steps.is_empty());
+}

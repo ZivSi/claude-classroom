@@ -70,7 +70,6 @@ fn main() {
     let background: Option<Background> = match command {
         "hook" => Some(Program::hook),
         "ask" => Some(Program::ask),
-        "tip" => Some(Program::tip),
         "watch" => Some(Program::watch),
         "plugin" => match options.first().map(String::as_str) {
             Some("run") => Some(Program::watch),
@@ -257,6 +256,14 @@ impl Program {
             return Ok(());
         }
         copy_to_stable_place(&self.state_dir).map_err(|e| e.to_string())?;
+        // This version can have other hooks.
+        let mut folders = vec![local_files::default_config_dir()];
+        folders.extend(variable("CLAUDE_CONFIG_DIR").filter(|dir| !paths_equal(dir, &folders[0])));
+        for dir in folders {
+            if let Some(config) = ReporterConfig::load(&dir).ok().filter(|_| Path::new(&dir).join("settings.json").is_file() && hook_installer::is_installed(&dir)) {
+                hook_installer::install(&dir, &copy.to_string_lossy(), config.allow_answers).map_err(|e| e.to_string())?;
+            }
+        }
         plugin::nudge(self); // If it rests, it would notice only after a while.
         Watcher::new(&self.state_dir).replace().map_err(|e| e.to_string())
     }
@@ -377,6 +384,9 @@ impl Program {
     }
 
     fn hook(&self, args: &[String]) -> Res<()> {
+        if let Some((_, args)) = args.split_last().filter(|(last, _)| *last == hook_translator::TIP_OPTION) {
+            return self.tip(args);
+        }
         // The start time, not the current time: several hooks can run at once and finish in any order.
         let sent_at = process::own_start().unwrap_or_else(time::now);
         // Closing the terminal also signals this process, but the goodbye still has to get out.
@@ -442,8 +452,11 @@ impl Program {
 
     /// Asks Claude, together with a prompt, what it needs from the person. Prints nothing for a script, whose output is for a program.
     fn tip(&self, args: &[String]) -> Res<()> {
+        // Claude Code waits until all of it is read.
+        let input = read_input()?;
+        let is_own_news = parse_input(&input)?.text("prompt").is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
         let is_script = variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk"));
-        if is_script && variable(restart::FROM_APP).is_none() && local_files::t3_place().is_none() {
+        if is_own_news || is_script && variable(restart::FROM_APP).is_none() && local_files::t3_place().is_none() {
             return Ok(());
         }
         if Running::find(&Options::read(args)?)?.config.include_text {
