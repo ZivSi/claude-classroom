@@ -306,8 +306,9 @@ impl Page {
         let look = &self.look;
         let count = |status| look.tables.iter().filter(|s| s.status_at(now) == status).count();
         let today = local(now).day_number;
-        let rested = look.sofa.iter().filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
-        let finished = count(SessionStatus::Finished) + rested;
+        // Somebody who finished yesterday can still sit at the table.
+        let sitting = look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Finished);
+        let finished = sitting.chain(&look.sofa).filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
         let empty = look.tables.is_empty() && look.sofa.is_empty();
@@ -600,8 +601,17 @@ mod tests {
     }
 
     #[test]
+    fn who_finished_yesterday_did_not_finish_today() {
+        for (ago, said_so) in [(0, "1 finished today"), (24 * 60 * MINUTE, "")] {
+            let at = iso(now() - ago);
+            let state = json!({ "tables": [{ "sessionId": "a", "folder": "/code/blog", "status": "Finished", "completedAt": at, "firstSeen": at, "lastSeen": at, "lastSentAt": at }] });
+            assert_eq!(said_so, said(&mut page(&state))["header"]["summary"]);
+        }
+    }
+
+    #[test]
     fn a_finished_one_is_named_and_sent_to_the_sofa() {
-        let at = iso(now() - MINUTE);
+        let at = iso(now());
         let state = json!({ "tables": [{ "sessionId": "a", "folder": "/code/blog", "status": 3, "completedAt": at, "firstSeen": at, "lastSeen": at, "lastSentAt": at }] });
         let mut state = state;
         state["tables"][0]["status"] = serde_json::to_value(SessionStatus::Finished).unwrap();

@@ -337,7 +337,9 @@ impl MainWindow {
         }
         let count = |status| look.tables.iter().filter(|s| s.status_at(now) == status).count();
         let today = local(now).day_number;
-        let finished = count(SessionStatus::Finished) + self.resting.iter().filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
+        // Somebody who finished yesterday can still sit at the table.
+        let sitting = look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Finished);
+        let finished = sitting.chain(&self.resting).filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let parts = self.demo.then(|| "Demo data".to_owned()).into_iter().chain(counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")));
         self.summary = parts.collect::<Vec<_>>().join("  ·  ");
