@@ -19,6 +19,8 @@ pub enum Card {
     Finished { all: Vec<Task> },
     Doc(Doc),
     Themes(Themes),
+    /// The script asks the helper for what is in it.
+    Timeline { hours: i64 },
 }
 
 #[derive(Clone, PartialEq, Serialize)]

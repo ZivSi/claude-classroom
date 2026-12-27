@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use classroom_core::{envelope, time, Ask, AskDesk, Clock, SessionReport, SessionStatus, SessionStore, SpanKind, SystemClock, Timeline, HOUR, MINUTE, Outcome, Progress, Prompt, PromptDesk, Ready};
+use classroom_core::{envelope, time, Ask, AskDesk, Clock, SessionReport, SessionStatus, SessionStore, SystemClock, Timeline, HOUR, MINUTE, Outcome, Progress, Prompt, PromptDesk, Ready};
 
 use super::app_settings::AppSettings;
 use super::hub_server::HubServer;
@@ -159,9 +159,9 @@ fn the_demo_fills_the_room() {
         assert_eq!((look.tables.len(), look.sofa.len()), if busy { (12, 3) } else { (11, 5) });
         let mut timeline = Timeline::new();
         demo_data::fill_timeline(&mut timeline, &store);
-        let rows = timeline.rows(time::now() - 12 * HOUR);
-        assert_eq!(rows.len(), look.tables.len());
-        assert!(rows.iter().all(|r| r.total(SpanKind::Working, 0) > MINUTE));
+        let shares = timeline.shares(time::now() - 12 * HOUR);
+        assert_eq!(shares.len(), look.tables.len());
+        assert!(shares.iter().all(|s| s.worked > MINUTE));
         for step in 0..200 {
             demo_data::step(&store, step, busy);
         }

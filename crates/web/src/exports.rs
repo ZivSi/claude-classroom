@@ -150,3 +150,14 @@ extern "C" fn preview(theme: usize, width: u32, height: u32, scale: f64) -> *con
     })
     .unwrap_or(std::ptr::null())
 }
+
+/// The face of the session whose key the script wrote, 44 by 44 units.
+#[no_mangle]
+extern "C" fn face(length: usize, width: u32, scale: f64) -> *const u32 {
+    let pixels = with_input(length, |page, key| page.face(key, width, scale));
+    with(|s| {
+        s.preview = pixels;
+        Some(s.preview.as_ptr())
+    })
+    .unwrap_or(std::ptr::null())
+}

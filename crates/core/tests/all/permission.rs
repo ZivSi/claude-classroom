@@ -178,35 +178,47 @@ fn the_timeline_remembers_what_happened() {
     timeline.note(&t.store.snapshot(), t.now());
     t.clock.add(60 * SECOND);
     timeline.note(&t.store.snapshot(), t.now());
-    let rows = timeline.rows(start);
-    let row = &rows[0];
-    assert_eq!([SpanKind::Working, SpanKind::Waiting], *row.spans.iter().map(|s| s.kind).collect::<Vec<_>>());
-    assert_eq!(60 * SECOND, row.total(SpanKind::Waiting, start));
-    assert_eq!(row.spans[0].to, row.spans[1].from);
+    let times = |timeline: &Timeline, since| timeline.shares(since).iter().map(|s| (s.worked, s.waited)).collect::<Vec<_>>();
+    assert_eq!([(301 * SECOND, 60 * SECOND)], *times(&timeline, start));
+    assert_eq!([(102 * SECOND, 60 * SECOND)], *times(&timeline, start + 200 * SECOND), "only what was since then");
     // The app was off for an hour. Nobody knows about that time.
     let mut next = Timeline::new();
     t.clock.add(HOUR);
     next.load(&timeline.save(), t.now());
     next.note(&t.store.snapshot(), t.now());
-    assert_eq!(3, next.rows(start)[0].spans.len());
-    assert_eq!(60 * SECOND, next.rows(start)[0].total(SpanKind::Waiting, start));
+    assert_eq!([(301 * SECOND, 60 * SECOND)], *times(&next, start));
     next.load("{\"spans\":[null,{}],\"names\":{\"x\":null}}", t.now());
     next.load("nonsense", t.now());
-    assert_eq!(1, next.rows(start).len());
+    assert_eq!(1, next.shares(start).len());
     t.clock.add(Timeline::KEEP);
     next.note([], t.now());
-    assert!(next.rows(start).is_empty());
+    assert!(next.shares(start).is_empty() && next.is_empty());
 }
 
 #[test]
 fn the_timeline_does_not_grow_without_limit() {
     let mut timeline = Timeline::new();
     let mut now = NOON;
-    let mut s = [Arc::new(Session { session_id: "s".into(), ..Default::default() })];
+    let mut s = [Arc::new(Session { session_id: "s".into(), last_seen: NOON + 2 * HOUR, ..Default::default() })];
     for i in 0..50_000 {
         now += 100;
         Arc::make_mut(&mut s[0]).status = if i % 2 == 0 { Working } else { NeedsYou };
         timeline.note(&s, now);
     }
-    assert!((10_000..=20_000).contains(&timeline.rows(0)[0].spans.len()));
+    let share = &timeline.shares(0)[0];
+    assert!((1_000_000..=2_000_000).contains(&(share.worked + share.waited)), "the last 10,000 to 20,000 spans");
+}
+
+#[test]
+fn who_worked_longest_comes_first() {
+    let mut timeline = Timeline::new();
+    let one = |id: &str, status| Arc::new(Session { session_id: id.into(), status, last_seen: NOON, ..Default::default() });
+    let all = [one("idle", Finished), one("short", Working), one("long", Working), one("stuck", NeedsYou)];
+    for minute in 0..=10 {
+        let here = if minute <= 4 { &all[..] } else { &all[2..] };
+        timeline.note(here, NOON + minute * MINUTE);
+    }
+    let shares = timeline.shares(NOON);
+    assert_eq!([("long", 10, 0), ("short", 4, 0), ("stuck", 0, 10)], *shares.iter().map(|s| (&*s.key, s.worked / MINUTE, s.waited / MINUTE)).collect::<Vec<_>>());
+    assert_eq!(["59 s", "1 min", "2 h", "1 h 5 min"], [59_999, 61_000, 2 * HOUR, HOUR + 5 * MINUTE].map(classroom_core::duration));
 }

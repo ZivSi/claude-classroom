@@ -79,7 +79,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - It gets dark in the evening, with lamps. By day the pink look stays exactly as it was.
 - Permission questions can be answered in the app, but only for a computer that was installed with `--allow-answers`. Always show
   the whole command, and never make this the default.
-- A timeline shows one bar per session. Not chosen: branch stacks, replaying the day, sounds, search.
+- The timeline, in the app and in T3 Code, shows only the faces of the characters, how long each worked, and one bar split into worked and
+  waited. The user found bars along the hours of the day hard to read. Not chosen: branch stacks, replaying the day, sounds, search.
 - Computers find the app by host name, never only by address: the address can change.
 - In T3 Code, the Classroom entry is a soft, subtle blue with a yellow edge and a robot, set apart from the others by a thin line. The user
   wants no pink there, and a bold colour was too much. When a Claude waits or was stopped, it turns warm yellow and beats like a heart. When

@@ -4,7 +4,7 @@ use crate::card::{self, Card, Themes};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
 use classroom_core::{Look, Session, SessionStatus, Time, SECOND};
-use classroom_gfx::{Brush, Color, PixelRect, Point, Rect, Size, Surface};
+use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::figure::FigureTheme;
 use classroom_scene::figure_preview::FigurePreview;
@@ -35,6 +35,8 @@ pub enum Command {
     CloseDoc,
     ClearSofa,
     ShowThemes,
+    /// Without hours: opens or closes it.
+    ShowTimeline { hours: Option<i64> },
     Theme { name: String },
     WholeRoom,
 }
@@ -68,6 +70,8 @@ enum Shown {
     Session(String, Option<String>),
     Finished,
     Themes,
+    /// The last hours, so many.
+    Timeline(i64),
 }
 
 pub struct Page {
@@ -195,7 +199,7 @@ impl Page {
             Shown::Session(key, Some(id)) if self.doc.is_none() => self.find(key).is_some_and(|s| s.crew(now).any(|a| a.id == *id)),
             Shown::Session(key, _) => self.find(key).is_some(),
             Shown::Finished => !self.look.sofa.is_empty(),
-            Shown::Nothing | Shown::Themes => true,
+            Shown::Nothing | Shown::Themes | Shown::Timeline(_) => true,
         };
         if !is_here {
             self.show(Shown::Nothing);
@@ -231,6 +235,7 @@ impl Page {
         let card = match &self.shown {
             Shown::Nothing => None,
             Shown::Finished => Some(card::finished(&self.look.sofa)),
+            Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
             Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name) })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
                 if let Some(path) = &self.doc {
@@ -368,12 +373,22 @@ impl Page {
                 self.select(Shown::Nothing);
             }
             Command::ShowThemes => self.select(if self.shown == Shown::Themes { Shown::Nothing } else { Shown::Themes }),
+            Command::ShowTimeline { hours } => self.select(match hours {
+                None if matches!(self.shown, Shown::Timeline(_)) => Shown::Nothing,
+                hours => Shown::Timeline(hours.unwrap_or(4)),
+            }),
             Command::Theme { name } => self.news.acts.push(RoomAct::Theme { name }),
             Command::WholeRoom => {
                 self.scene.show_all();
                 self.update_moved();
             }
         }
+    }
+
+    /// The face that a session has in this room, on white.
+    pub fn face(&self, key: &[u8], width: u32, scale: f64) -> Vec<u32> {
+        let key = String::from_utf8_lossy(key);
+        picture(width, width, scale, Color::WHITE, |c| FigurePreview::of(self.scene.characters(), &key).draw_face(c))
     }
 
     pub fn take(&mut self) -> String {
@@ -395,15 +410,21 @@ fn offer(session: &Session) -> Offer {
 }
 
 pub fn preview(theme: usize, width: u32, height: u32, scale: f64) -> Vec<u32> {
+    picture(width, height, scale, Color::hex("#FFE9EE"), |c| {
+        if let Some(theme) = FigureTheme::ALL.get(theme) {
+            FigurePreview::new(*theme).draw(c);
+        }
+    })
+}
+
+fn picture(width: u32, height: u32, scale: f64, ground: Color, draw: impl FnOnce(&mut Canvas)) -> Vec<u32> {
     let (width, height) = (width.min(1000), height.min(1000));
     let mut pixels = vec![0; width as usize * height as usize];
-    if let Some(theme) = FigureTheme::ALL.get(theme) {
-        let mut surface = Surface::new();
-        let c = surface.begin(width, height, scale);
-        c.fill_rect(Color::hex("#FFE9EE"), Rect::new(0.0, 0.0, FigurePreview::WIDTH + 1.0, FigurePreview::HEIGHT + 1.0));
-        FigurePreview::new(*theme).draw(c);
-        surface.finish(&mut pixels, false);
-    }
+    let mut surface = Surface::new();
+    let c = surface.begin(width, height, scale);
+    c.fill_rect(ground, Rect::new(0.0, 0.0, FigurePreview::WIDTH + 1.0, FigurePreview::HEIGHT + 1.0));
+    draw(c);
+    surface.finish(&mut pixels, false);
     pixels
 }
 
@@ -492,6 +513,20 @@ mod tests {
         let news = said(&mut page);
         assert_eq!((json!(true), Value::Null), (news["header"]["empty"].clone(), news["card"].clone()));
         assert!(page.shown == Shown::Nothing);
+    }
+
+    #[test]
+    fn the_timeline_opens_and_closes() {
+        let mut page = Page::new();
+        assert!(page.set_state(b"{}"));
+        page.command(br#"{"do":"showTimeline"}"#);
+        assert_eq!(json!({ "kind": "timeline", "hours": 4 }), said(&mut page)["card"]);
+        page.command(br#"{"do":"showTimeline","hours":12}"#);
+        assert_eq!(json!({ "kind": "timeline", "hours": 12 }), said(&mut page)["card"]);
+        page.command(br#"{"do":"showTimeline"}"#);
+        assert!(page.shown == Shown::Nothing);
+        let face = |key: &[u8]| page.face(key, 44, 1.0);
+        assert!(face(b"a").iter().any(|p| *p != face(b"a")[0]) && face(b"\xff").len() == 44 * 44);
     }
 
     #[test]

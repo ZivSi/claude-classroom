@@ -46,10 +46,10 @@ let isBack = false; // Somebody sees it again
 let trouble = 0;
 
 /** Calls the program with a text. */
-function tell(name, message) {
+function tell(name, message, ...more) {
   const data = written.encode(message);
   bytes(room.space(data.length), data.length).set(data);
-  return room[name](data.length);
+  return room[name](data.length, ...more);
 }
 
 /** Nothing that goes wrong in the program may leave a dead page: it starts again, at first soon and then less often. */
@@ -257,6 +257,7 @@ function control(words, message, name) {
   return b;
 }
 $('whole').onclick = () => command({ do: 'wholeRoom' });
+$('timeline').onclick = () => command({ do: 'showTimeline' });
 $('themes').onclick = () => command({ do: 'showThemes' });
 
 let header = { empty: true }, isKnown = false, hint = '', problem = '';
@@ -302,10 +303,11 @@ function showCard(news) {
     card = news;
     return load(news);
   }
+  clearTimeout(counting);
   const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
   card = news;
   cardBox.hidden = !news;
-  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard }[news.kind](news) : []));
+  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
   const input = cardBox.querySelector('input');
   if (input) {
     if (old) input.value = old.value;
@@ -449,6 +451,58 @@ function themesCard(c) {
     choice.append(b);
   });
   return [title('Settings'), choice];
+}
+
+/** Who worked how long. The longest bar has all the room, and the others are as long beside it as their time is. */
+let counting = 0;
+function timelineCard(c) {
+  const ranges = make('div', 'line'), key = make('div', 'key'), all = make('div', 'workers');
+  for (const hours of [1, 4, 12]) ranges.append(control(hours === 1 ? '1 hour' : hours + ' hours', { do: 'showTimeline', hours }, hours === c.hours ? 'main' : ''));
+  for (const [name, words] of [['worked', 'Worked'], ['waited', 'Waited for you']]) {
+    const part = make('span');
+    part.append(make('i', name), words);
+    key.append(part);
+  }
+  count(c, all, '');
+  return [title('Timeline'), ranges, key, all];
+}
+async function count(c, all, before) {
+  let words = before;
+  if (!asleep) {
+    try {
+      const answer = await fetch('work?hours=' + c.hours, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      if (answer.ok) words = await answer.text();
+    } catch { /* The next time. */ }
+  }
+  if (card !== c) return;
+  // Not under a finger that is just pressing.
+  if (words !== before && !isPressing) {
+    const rows = JSON.parse(words), longest = Math.max(...rows.map(r => r.worked + r.waited));
+    all.replaceChildren(...(rows.length ? rows.map(r => worker(r, longest)) : [make('p', '', 'Nobody has worked in this time.')]));
+    before = words;
+    cover();
+  }
+  clearTimeout(counting);
+  counting = setTimeout(count, 5000, c, all, before);
+}
+function worker(r, longest) {
+  const b = control(undefined, { do: 'select', key: r.key }, 'worker'), picture = make('canvas'), bar = make('span', 'bar'), said = make('span');
+  const scale = devicePixelRatio || 1, width = picture.width = picture.height = Math.round(44 * scale);
+  const pixels = new Uint8ClampedArray(bytes(tell('face', r.key, width, scale), width * width * 4));
+  picture.getContext('2d').putImageData(new ImageData(pixels, width, width), 0, 0);
+  for (const name of ['worked', 'waited']) {
+    if (r[name] < 1000) continue;
+    const part = make('i', name);
+    part.style.width = r[name] / longest * 100 + '%';
+    bar.append(part);
+  }
+  said.append(make('b', '', r.workedFor));
+  if (r.waitedFor) said.append(make('small', '', 'waited ' + r.waitedFor));
+  b.append(picture, bar, said);
+  b.title = `${r.name}: worked ${r.workedFor}, waited ${r.waitedFor || '0 s'} for you`;
+  b.setAttribute('aria-label', b.title);
+  b.disabled = !r.here; // It has left the room, and has no card any more.
+  return b;
 }
 
 // The helper.

@@ -131,7 +131,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         if is_busy {
             busy_at = Instant::now();
         }
-        if let Err(e) = room.save(false) {
+        if let Err(e) = room.note_time(false).and(room.save(false)) {
             log_once(format!("plugin: the sessions could not be saved: {e}"));
         }
         let rests = busy_at.elapsed() >= or_in_tests(REST_AFTER, "CLASSROOM_REST_AFTER");
@@ -144,7 +144,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         }
     }
     drop(server);
-    if let Err(e) = room.save(true) {
+    if let Err(e) = room.note_time(true).and(room.save(true)) {
         log_once(format!("plugin: the sessions could not be saved: {e}"));
     }
     drop((alone, only));

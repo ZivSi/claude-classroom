@@ -21,7 +21,7 @@ fn use_everything(t: &Test, timeline: &mut Timeline) {
         let _ = (s.status_at(now), s.project().len(), s.fullness(), s.crew_at(now).len(), s.action_at(now).len(), s.t3_link(), mission::in_two_words(s));
     }
     timeline.note(&look.tables, now);
-    timeline.rows(now - HOUR);
+    timeline.shares(now - HOUR);
 }
 
 const PIECES: [&str; 26] = [

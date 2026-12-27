@@ -21,19 +21,23 @@ pub struct Span {
     pub to: Time,
 }
 
-/// A session in the timeline. It outlives the session itself.
+/// How long a session worked and waited for the person, in milliseconds. It outlives the session itself.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TimelineRow {
+pub struct Share {
     pub key: Arc<str>,
-    pub project: Arc<str>,
-    pub account: Arc<str>,
-    pub spans: Vec<Span>,
+    pub name: Arc<str>,
+    pub worked: i64,
+    pub waited: i64,
 }
 
-impl TimelineRow {
-    /// In milliseconds.
-    pub fn total(&self, kind: SpanKind, since: Time) -> i64 {
-        self.spans.iter().filter(|s| s.kind == kind && s.to > since).map(|s| s.to - s.from.max(since)).sum()
+/// For people: "45 s", "12 min", "1 h 5 min".
+pub fn duration(ms: i64) -> String {
+    let minutes = ms / MINUTE;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => format!("{} s", ms / SECOND),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
     }
 }
 
@@ -143,26 +147,31 @@ impl Timeline {
         self.spans = spans;
     }
 
-    /// One row for each session that was open since then, by account and then by when it came.
-    pub fn rows(&self, since: Time) -> Vec<TimelineRow> {
-        let mut rows: Vec<TimelineRow> = Vec::new();
+    /// Everybody who worked or waited since then. Who worked longest comes first.
+    pub fn shares(&self, since: Time) -> Vec<Share> {
+        let mut all: Vec<Share> = Vec::new();
         let mut places: HashMap<&str, usize> = HashMap::new();
-        for span in self.spans.iter().filter(|s| s.to > since) {
+        for span in self.spans.iter().filter(|s| s.to > since && s.kind != SpanKind::Open) {
             let Some(name) = self.names.get(&span.key) else { continue };
-            let place = *places.entry(&span.key).or_insert(rows.len());
-            match rows.get_mut(place) {
-                Some(row) => row.spans.push(span.clone()),
-                None => rows.push(TimelineRow {
-                    key: span.key.clone(),
-                    project: name.project.clone(),
-                    account: name.account.clone(),
-                    spans: vec![span.clone()],
-                }),
+            let place = *places.entry(&span.key).or_insert(all.len());
+            if place == all.len() {
+                all.push(Share { key: span.key.clone(), name: name.project.clone(), worked: 0, waited: 0 });
+            }
+            let time = span.to - span.from.max(since);
+            match (all.get_mut(place), span.kind) {
+                (Some(share), SpanKind::Waiting) => share.waited += time,
+                (Some(share), _) => share.worked += time,
+                (None, _) => {}
             }
         }
-        let start = |row: &TimelineRow| row.spans.first().map(|s| s.from);
-        rows.sort_by(|a, b| (&a.account, start(a), &a.key).cmp(&(&b.account, start(b), &b.key)));
-        rows
+        // Less than a second is nothing to show.
+        all.retain(|s| s.worked.max(s.waited) >= SECOND);
+        all.sort_by(|a, b| (b.worked, b.waited, &a.key).cmp(&(a.worked, a.waited, &b.key)));
+        all
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
     }
 
     pub fn save(&self) -> String {

@@ -20,6 +20,7 @@
 
 `Timeline` (`core`) looks at all sessions after each change and at least once a minute, and lengthens or starts a span. A gap of over 90
 seconds means that the app was off, and stays empty. It keeps 12 hours in `timeline.json`.
+`shares` adds them up for the picture. The plugin's helper has one of its own, saved every five minutes.
 
 ## Why hooks
 

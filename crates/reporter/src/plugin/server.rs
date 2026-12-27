@@ -199,6 +199,11 @@ impl Shared {
                 send(stream, 200, "Content-Type: application/json\r\n", self.room.latest().1.as_bytes());
                 Ok(())
             }
+            (true, "/work") => {
+                let hours = from_query(&request.query, "hours").parse().map_err(|_| 400_u16)?;
+                send(stream, 200, "Content-Type: application/json\r\n", self.room.work(hours).as_bytes());
+                Ok(())
+            }
             (true, "/doc") => {
                 let number = from_query(&request.query, "n").parse().map_err(|_| 400_u16)?;
                 let doc = self.room.doc(&decoded(&from_query(&request.query, "key")), number).ok_or(404_u16)?;

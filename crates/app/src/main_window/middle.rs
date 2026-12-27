@@ -12,7 +12,7 @@ use classroom_scene::figure::FigureTheme;
 use classroom_scene::figure_preview::FigurePreview;
 use classroom_scene::night;
 
-const TIMELINE_HELP: &str = "Point at a bar to see its times, or click a row for details.";
+const TIMELINE_HELP: &str = "Point at a face to see its name, or click it for details.";
 
 impl MainWindow {
     /// Only one of them is open.
@@ -31,7 +31,7 @@ impl MainWindow {
             let label = if hours == 1 { "1 hour".to_owned() } else { format!("{hours} hours") };
             ranges.push(if hours == self.timeline_hours { primary_button(&label, Act::Hours(hours)) } else { button(&label, Act::Hours(hours)) });
         }
-        for (color, name) in [(timeline_view::WORKING, "worked"), (timeline_view::WAITING, "waited for you"), (timeline_view::OPEN, "open")] {
+        for (color, name) in [(timeline_view::WORKED, "worked"), (timeline_view::WAITED, "waited for you")] {
             let mut sample = Node::new(Kind::Frame { child: None, fill: color, border: None, radius: 4.0, padding: Edges::default(), shadow: false });
             (sample.width, sample.height) = (Some(14.0), Some(14.0));
             ranges.push(sample.margin(Edges::new(10.0, 0.0, 0.0, 0.0)).upright(Side::Center));
@@ -44,19 +44,18 @@ impl MainWindow {
             ],
             flexible: 2,
         });
-        let mut card = card(content, 900.0).with_max_width(900.0);
+        let mut card = card(content, 620.0).with_max_width(620.0);
         card.width = None;
         self.cards.set(Layer::Timeline, Some(card), false);
         self.fill_timeline();
     }
 
     pub(super) fn fill_timeline(&mut self) {
-        let now = now();
-        let from = now - self.timeline_hours * HOUR;
-        let rows = self.timeline.rows(from);
+        let shares = self.timeline.shares(now() - self.timeline_hours * HOUR);
+        let theme = self.scene.characters();
         let mut said = None;
         if let Some(view) = self.cards.timeline() {
-            view.show(rows, from, now);
+            view.show(shares, theme);
             said = view.describe();
         }
         self.cards.place(Layer::Timeline);

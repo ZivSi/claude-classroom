@@ -38,4 +38,4 @@ pub use session_report::{SessionReport, SessionStatus, TokenTotals};
 pub use session_store::{MAX_RESTING, Goodbye, Look, Nickname, SavedSessions, SessionStore, StatusChange};
 pub use sub_agent::SubAgent;
 pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
-pub use timeline::{SavedTimeline, Span, SpanKind, Timeline, TimelineRow};
+pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};

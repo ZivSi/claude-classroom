@@ -71,6 +71,6 @@ fn saved_sessions() {
 fn saved_timeline() {
     let mut timeline = Timeline::new();
     timeline.load(TIMELINE, NOON + MINUTE);
-    assert_eq!(2, timeline.rows(NOON).len());
+    assert_eq!(1, timeline.shares(NOON).len(), "the other one did nothing");
     assert_eq!(json(TIMELINE), json(&timeline.save()));
 }

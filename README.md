@@ -101,12 +101,13 @@ say **No** if you chose a theme of your own: T3 Code would not remember it. Then
 once. On Mac and Linux, `claude-reporter plugin look on` is the **Yes**, and `off` takes it back. `claude-reporter plugin uninstall`, or the list of installed apps in Windows, removes
 it again. T3 Code has to be open for that.
 
-It has no timeline, and questions and new prompts are answered in T3 Code itself. The app and this can run side by side.
+Questions and new prompts are answered in T3 Code itself. The app and this can run side by side.
 
 ## Timeline
 
-Click **Timeline** for one bar per session: when it worked (blue), when it waited for you (orange) and when it was open with
-nothing to do. It covers up to 12 hours, and only time in which the app was running.
+Click **Timeline** to see who worked how long: the face of each character with its time, and one bar that is split into the time it
+worked (blue) and the time it waited for you (orange). Who worked longest is at the top. It covers the last 1, 4 or 12 hours, and only
+time in which the app, or T3 Code's classroom, was running.
 
 ## Energy cans, evenings and dust
 

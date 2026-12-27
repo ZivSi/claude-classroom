@@ -5,7 +5,7 @@ use crate::files::write_file;
 use crate::{log, plugin_t3, process};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::links::{self, Opened};
-use classroom_core::{local_doc, text, time, Session, SessionReport, SessionStatus, SessionStore, SystemClock, Time};
+use classroom_core::{duration, local_doc, text, time, Session, SessionReport, SessionStatus, SessionStore, Share, SystemClock, Time, Timeline, HOUR, SECOND};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -55,6 +55,8 @@ pub struct Room {
     bell: Arc<Bell>,
     told: Mutex<Told>,
     theme: Mutex<String>,
+    /// Who worked and who waited, and when that was saved last.
+    timeline: Mutex<(Timeline, Instant)>,
     /// What the page says about a problem, and whether it stays there.
     trouble: Mutex<(String, bool)>,
     /// Something happened that is not in the file yet.
@@ -76,6 +78,8 @@ pub const COPY: &str = "sessions.json.before";
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 /// Heartbeats alone are not worth more than this.
 const SAVE_EVERY: Duration = Duration::from_secs(60);
+/// Whoever ends the helper by force loses no more than this of the timeline.
+const SAVE_TIMELINE_EVERY: Duration = Duration::from_secs(5 * 60);
 const MAX_VIEWERS: usize = 16;
 const MAX_THEME: usize = 40;
 /// Whatever the page does, it cannot open one window after the other.
@@ -111,6 +115,10 @@ impl Room {
             }
             store.load(&String::from_utf8_lossy(&bytes));
         }
+        let mut timeline = Timeline::new();
+        if let Ok(bytes) = std::fs::read(folder.join("timeline.json")) {
+            timeline.load(&String::from_utf8_lossy(&bytes), time::now());
+        }
         let ring = bell.clone();
         store.on_changed(Box::new(move || {
             lock(&ring.state).news += 1;
@@ -118,7 +126,7 @@ impl Room {
         }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
         Room {
-            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), trouble: Mutex::default(), unsaved: AtomicBool::new(false),
+            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), trouble: Mutex::default(), unsaved: AtomicBool::new(false),
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait,
         }
     }
@@ -226,6 +234,26 @@ impl Room {
 
     fn state_dir(&self) -> &Path {
         self.folder.parent().unwrap_or(&self.folder)
+    }
+
+    /// Remembers who works and who waits now. Call this often: it is not known what happens in between.
+    pub fn note_time(&self, is_last: bool) -> io::Result<()> {
+        let look = self.store.look();
+        let (timeline, saved) = &mut *lock(&self.timeline);
+        timeline.note(look.tables.iter().chain(look.sofa.iter().filter(|s| s.ended_at.is_none())), time::now());
+        if timeline.is_empty() || !is_last && saved.elapsed() < SAVE_TIMELINE_EVERY {
+            return Ok(());
+        }
+        *saved = Instant::now();
+        write_file(&self.folder.join("timeline.json"), &timeline.save(), false)
+    }
+
+    /// Who worked how long in the last hours, for the page. `here`: it is still in the room.
+    pub fn work(&self, hours: i64) -> String {
+        let shares = lock(&self.timeline).0.shares(time::now() - hours.clamp(1, 12) * HOUR);
+        let words = |time: i64| if time < SECOND { String::new() } else { duration(time) };
+        let row = |s: &Share| serde_json::json!({ "key": &*s.key, "name": &*s.name, "worked": s.worked, "waited": s.waited, "workedFor": duration(s.worked), "waitedFor": words(s.waited), "here": self.find(&s.key).is_some() });
+        serde_json::Value::Array(shares.iter().map(row).collect()).to_string()
     }
 
     /// Writes the sessions to the disk if there is news. `all`: also if it is only that somebody is still there.
@@ -421,6 +449,24 @@ mod tests {
         let again = state(&Room::load(&dir));
         assert_eq!((2, Some("Rosie")), (again.tables.len() + again.sofa.len(), again.names.get("b").map(|n| n.trim())), "as they were at the last start");
         assert!(folder(&dir).join("sessions.json.damaged").exists());
+    }
+
+    #[test]
+    fn the_timeline_stays_after_a_restart() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let room = Room::load(&dir);
+        room.apply(&report("a", SessionStatus::Working));
+        room.note_time(false).unwrap();
+        assert_eq!("[]", room.work(4));
+        std::thread::sleep(Duration::from_millis(1100));
+        room.note_time(false).unwrap();
+        assert!(!folder(&dir).join("timeline.json").exists(), "not all the time");
+        room.note_time(true).unwrap();
+        room.save(true).unwrap();
+        let work: serde_json::Value = serde_json::from_str(&Room::load(&dir).work(i64::MAX)).unwrap();
+        assert_eq!(("a", "1 s", "", true), (work[0]["key"].as_str().unwrap(), work[0]["workedFor"].as_str().unwrap(), work[0]["waitedFor"].as_str().unwrap(), work[0]["here"] == true));
     }
 
     #[test]
