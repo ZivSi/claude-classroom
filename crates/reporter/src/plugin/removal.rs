@@ -57,11 +57,13 @@ pub fn remove_program(state_dir: &Path) {
     for computer in names_in(&sessions) {
         let computer = sessions.join(computer);
         let is_note = |name: &str| name.strip_suffix(".json").is_some_and(|id| is_hex(id, 24));
+        // Also what Claude Code said when a session was started again.
+        let is_log = |name: &str| name == "last-start.log" || name.strip_suffix(".log").is_some_and(|id| is_hex(id, 24));
         for more in ["threads", "known"] {
-            clear(&computer.join(more), is_note);
+            clear(&computer.join(more), |name| is_note(name) || is_log(name));
         }
         let is_turn = |name: &str| name.strip_prefix("turn-").and_then(|n| n.strip_suffix(".lock")).is_some_and(|n| is_hex(n, 1));
-        clear(&computer, |name| is_note(name) || is_turn(name) || matches!(name, "watcher.lock" | "last-start.log"));
+        clear(&computer, |name| is_note(name) || is_turn(name) || matches!(name, "watcher.lock"));
     }
     let _ = std::fs::remove_dir(&sessions);
     clear(state_dir, |name| matches!(name, "install.lock" | "reporter.log") || name.strip_prefix("offline-").is_some_and(|id| is_hex(id, 8)));
@@ -121,9 +123,10 @@ mod tests {
             format!("sessions/pc/{id}.json.77.classroom-tmp"),
             format!("sessions/pc/threads/{id}.json"),
             format!("sessions/pc/known/{id}.json"),
+            format!("sessions/pc/known/{id}.log"),
         ];
         let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
-        let more = ["sessions/pc/turn-A.lock", "sessions/pc/watcher.lock", "sessions/pc/last-start.log", "install.lock", "reporter.log",
+        let more = ["sessions/pc/turn-A.lock", "sessions/pc/watcher.lock", "sessions/pc/known/last-start.log", "install.lock", "reporter.log",
             "offline-0A1B2C3D", "plugin/settings.json", "plugin/theme", "plugin/timeline.json", "plugin/notes.json", "plugin/no-notes",
             "plugin/monitoring", "plugin/productive", "plugin/sessions.json.damaged", "plugin/sessions.json.before"];
         fill(&dir, &ours);

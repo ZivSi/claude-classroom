@@ -6,7 +6,7 @@ use crate::hub_link::Problem;
 use crate::process::{self, ProcessId};
 use crate::reporter_config::ReporterConfig;
 use crate::{fingerprint, local_files};
-use classroom_core::{envelope, time, Outcome, Prompt, PromptDesk, Ready, SessionStore};
+use classroom_core::{envelope, time, Outcome, Prompt, PromptDesk, Ready, SessionStore, Time};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -128,7 +128,11 @@ pub fn remember(watched: &Path, known: &Known) -> io::Result<()> {
     }
     let folder = folder_in(watched);
     std::fs::create_dir_all(&folder)?;
-    write_file_quickly(&folder.join(fingerprint::of(&known.session_id, 12) + ".json"), &serde_json::to_string(known)?, true)
+    write_file_quickly(&file_of(&folder, &known.session_id), &serde_json::to_string(known)?, true)
+}
+
+fn file_of(folder: &Path, session_id: &str) -> PathBuf {
+    folder.join(fingerprint::of(session_id, 12) + ".json")
 }
 
 fn folder_in(watched: &Path) -> PathBuf {
@@ -190,19 +194,41 @@ fn all(folder: &Path) -> Vec<(Known, ReporterConfig)> {
     found.iter().filter_map(|(_, path)| read(path)).collect()
 }
 
+/// Who asks. The app takes nothing from a reader that is not newer than its last message, so one with a clock that was set back is new.
+struct Me {
+    reader: String,
+    last: Time,
+}
+
+impl Me {
+    fn new() -> Me {
+        Me { reader: envelope::hex(&envelope::random_bytes::<16>()), last: time::MIN }
+    }
+
+    /// For the next message, at this time.
+    fn next(&mut self, now: Time) -> (String, Time) {
+        if now <= self.last {
+            *self = Me::new();
+        }
+        self.last = now;
+        (self.reader.clone(), now)
+    }
+}
+
 /// Asks one app until none of its sessions may be started any more.
 fn ask_app(folder: &Path, app: &(String, String), post: &Post, log: &Log) {
     let Ok(key) = envelope::parse_key(&app.1) else { return };
-    let reader = envelope::hex(&envelope::random_bytes::<16>());
+    let mut me = Me::new();
     let mut done = None;
     let mut pause = 1;
     loop {
         let mine: Vec<(Known, ReporterConfig)> = all(folder).into_iter().filter(|(_, c)| (&c.hub, &c.key) == (&app.0, &app.1)).collect();
         let Some((_, config)) = mine.first() else { return };
+        let (reader, sent_at) = me.next(time::now());
         let ready = Ready {
             id: envelope::hex(&envelope::random_bytes::<16>()),
-            reader: reader.clone(),
-            sent_at: time::now(),
+            reader,
+            sent_at,
             sessions: mine.iter().map(|(known, _)| known.session_id.clone()).collect(),
             done: done.clone(),
         };
@@ -260,7 +286,7 @@ fn send_to_t3(known: &Known, thread: &str, text: &str, folder: &Path) -> Result<
     let program = find("t3", &[home.join("bin")]).ok_or("T3 Code's command \"t3\" was not found on that computer. Update T3 Code and open it once.")?;
     let mut command = quiet(&program);
     command.args(["thread", "send", thread, "-"]).env("T3CODE_HOME", &home).current_dir(&home);
-    let (mut child, errors) = run(command, text, folder)?;
+    let (mut child, errors) = run(command, text, folder, &known.session_id)?;
     // It ends as soon as T3 Code has the prompt.
     let Some(end) = wait_for_end(&mut child, &errors, Duration::from_secs(45)) else {
         end_all(&mut child);
@@ -292,9 +318,8 @@ fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
         None => command.env_remove("CLAUDE_CONFIG_DIR"),
     };
     known.keep_servers(&mut command)?;
-    let (mut child, errors) = run(command, text, folder)?;
-    // What goes wrong goes wrong at the start. Afterwards, its hooks tell the rest.
-    if let Some(end) = wait_for_end(&mut child, &errors, Duration::from_secs(5)) {
+    let (mut child, errors) = run(command, text, folder, &known.session_id)?;
+    if let Some(end) = wait_for_start(&mut child, &errors, known, folder) {
         return end.map_err(|why| format!("Claude Code: {why}"));
     }
     // Somebody has to take note of its end.
@@ -373,8 +398,9 @@ const OF_A_SESSION: [&str; 13] = [
 
 /// The prompt goes in through a pipe: never through a shell, and nobody sees it in the list of processes.
 /// Errors go into a file, because this process can end before the other one.
-fn run(mut command: Command, text: &str, folder: &Path) -> Result<(Child, PathBuf), String> {
-    let errors = folder.join("last-start.log");
+fn run(mut command: Command, text: &str, folder: &Path, session: &str) -> Result<(Child, PathBuf), String> {
+    // One for each session: the one before can still run and write. It goes with all else that is old in this folder.
+    let errors = file_of(folder, session).with_extension("log");
     let explain = |e: io::Error| format!("It could not be started: {e}");
     let file = File::create(&errors).map_err(explain)?;
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(file).spawn().map_err(explain)?;
@@ -382,6 +408,20 @@ fn run(mut command: Command, text: &str, folder: &Path) -> Result<(Child, PathBu
         let _ = input.write_all(text.as_bytes()); // If it ended already, its own message says more.
     }
     Ok((child, errors))
+}
+
+/// What goes wrong goes wrong at the start. Afterwards, its hooks tell the rest. On a slow computer the start takes longer, and
+/// is over once one of them has remembered the new process. Not too long: nobody asks the app in the meantime.
+fn wait_for_start(child: &mut Child, errors: &Path, known: &Known, folder: &Path) -> Option<Result<(), String>> {
+    let read = || serde_json::from_slice::<Known>(&std::fs::read(file_of(folder, &known.session_id)).ok()?).ok();
+    let mut end = wait_for_end(child, errors, Duration::from_secs(5));
+    for _ in 0..7 {
+        if end.is_some() || read().is_some_and(|now| now.process() != known.process()) {
+            break;
+        }
+        end = wait_for_end(child, errors, Duration::from_secs(1));
+    }
+    end
 }
 
 /// How it ended: well, or with the last thing that it said. None if it still runs after that time.
@@ -568,6 +608,50 @@ mod tests {
             assert!(Instant::now() < end);
             sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Starts this script like Claude Code for a session, which was known with this process before.
+    fn started(rig: &Rig, script: &str, session: &str, known_as: i32) -> (Child, PathBuf, Known) {
+        let known = Known { session_id: session.into(), process_id: known_as, ..Known::default() };
+        remember(&rig.watched(), &known).unwrap();
+        let path = rig.temp.path(&format!("bin-{session}"));
+        program(Path::new(&path), script);
+        let (child, errors) = run(quiet(Path::new(&path)), "go", &folder_in(&rig.watched()), session).unwrap();
+        (child, errors, known)
+    }
+
+    #[test]
+    fn a_slow_start_that_fails_is_told() {
+        let rig = rig(true);
+        let folder = folder_in(&rig.watched());
+        let (mut child, errors, known) = started(&rig, "sleep 6; echo 'No conversation found' >&2; exit 1", "slow", 1);
+        assert_eq!(Some(Err("No conversation found".into())), wait_for_start(&mut child, &errors, &known, &folder));
+        // Once its own hooks have told of it, it runs.
+        let (mut child, errors, known) = started(&rig, "sleep 30", "runs", 1);
+        remember(&rig.watched(), &Known { process_id: 2, ..known.clone() }).unwrap();
+        let start = Instant::now();
+        assert_eq!(None, wait_for_start(&mut child, &errors, &known, &folder));
+        assert!(start.elapsed() < Duration::from_secs(7));
+        end_all(&mut child);
+    }
+
+    #[test]
+    fn each_session_has_problems_of_its_own() {
+        let rig = rig(true);
+        let (mut one, _, _) = started(&rig, "sleep 1; echo 'of the first' >&2; exit 1", "one", 0);
+        let (mut two, errors, _) = started(&rig, "sleep 2; exit 1", "two", 0);
+        assert_eq!(Some(Err("it did not say why it stopped.".into())), wait_for_end(&mut two, &errors, Duration::from_secs(10)));
+        let _ = one.wait();
+    }
+
+    #[test]
+    fn a_clock_that_was_set_back_does_not_silence_it() {
+        let mut me = Me::new();
+        let (first, at) = me.next(1000);
+        assert_eq!((first.clone(), 2000), me.next(2000));
+        let (second, back) = me.next(500);
+        assert!(first != second && back == 500 && at == 1000);
+        assert_eq!((second, 600), me.next(600));
     }
 
     #[test]

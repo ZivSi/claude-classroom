@@ -70,6 +70,8 @@ struct Entry {
     since: Time,
     /// The computer has it. It is never handed out twice, because it would run twice.
     taken: Option<Time>,
+    /// The program that has it.
+    reader: String,
     progress: Progress,
 }
 
@@ -126,7 +128,12 @@ impl PromptDesk {
     /// Whether the computer of this session takes prompts for it right now.
     pub fn can_send(&self, session_id: &str) -> bool {
         let now = self.clock.now();
-        self.state().readers.values().any(|r| now - r.heard < Self::LOST_AFTER && r.sessions.iter().any(|s| s == session_id))
+        let State { entries, readers } = &*self.state();
+        // It does not ask while it starts a session. That can take longer than others may be silent.
+        let is_busy = |reader: &str| {
+            entries.iter().any(|e| e.reader == reader && e.progress == Progress::Sending && e.taken.is_some_and(|at| now - at <= Self::PATIENCE))
+        };
+        readers.iter().any(|(id, r)| r.sessions.iter().any(|s| s == session_id) && (now - r.heard < Self::LOST_AFTER || is_busy(id)))
     }
 
     /// False if there is nothing to send, it is too long, its computer cannot be reached, or the last one is still on the way.
@@ -140,7 +147,7 @@ impl PromptDesk {
         {
             let mut state = self.state();
             state.entries.retain(|e| e.prompt.session_id != session_id);
-            state.entries.push(Entry { prompt, since: self.clock.now(), taken: None, progress: Progress::Sending });
+            state.entries.push(Entry { prompt, since: self.clock.now(), taken: None, reader: String::new(), progress: Progress::Sending });
         }
         self.news.notify_all();
         self.tell();
@@ -206,7 +213,7 @@ impl PromptDesk {
             let now = self.clock.now();
             let next = entries.iter_mut().find(|e| e.taken.is_none() && now - e.since <= Self::PATIENCE && reader.sessions.contains(&e.prompt.session_id));
             if let Some(entry) = next {
-                entry.taken = Some(now);
+                (entry.taken, entry.reader) = (Some(now), ready.reader);
                 return Some(Prompt { to: ready.id, ..entry.prompt.clone() });
             }
             drop(self.news.wait_timeout(state, Duration::from_secs(1)));
