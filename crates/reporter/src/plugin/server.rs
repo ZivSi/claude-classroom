@@ -262,15 +262,18 @@ impl Shared {
             return Ok(());
         }
         let mut sent = 0;
-        let mut noted = (String::new(), false);
+        // Also that there is no trouble: a page that comes back can still show what the helper before this one said.
+        let mut noted = None;
         let mut spoke = Instant::now();
         while !self.room.is_stopping() && !has_hung_up(stream) {
             let (number, text) = self.room.latest();
-            let trouble = self.room.trouble();
+            let trouble = Some(self.room.trouble());
             let result = if trouble != noted {
+                let (text, stays) = trouble.clone().unwrap_or_default();
+                // An empty hint would also take away what the page itself says right now.
+                let kind = if stays || noted.is_none() && text.is_empty() { "trouble" } else { "hint" };
                 noted = trouble;
-                let text = noted.0.replace(['\r', '\n'], " ");
-                write_all(stream, format!("event: {}\ndata: {text}\n\n", if noted.1 { "trouble" } else { "hint" }).as_bytes())
+                write_all(stream, format!("event: {kind}\ndata: {}\n\n", text.replace(['\r', '\n'], " ")).as_bytes())
             } else if number != sent {
                 sent = number;
                 write_all(stream, b"data: ").and_then(|()| write_all(stream, text.as_bytes())).and_then(|()| write_all(stream, b"\n\n"))
