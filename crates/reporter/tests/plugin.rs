@@ -4,7 +4,8 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::Command;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -18,7 +19,25 @@ impl Home {
     fn new(name: &str) -> Home {
         let home = std::env::temp_dir().join(format!("classroom-plugin-{name}-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".claude")).unwrap();
-        Home(home, "600")
+        let home = Home(home, "600");
+        home.clean_up_after_a_kill();
+        home
+    }
+
+    /// Whoever ends the tests by force, as a time limit does, would leave the helper behind. This waits in a group of its own.
+    fn clean_up_after_a_kill(&self) {
+        let script = r#"while kill -0 "$1" 2>/dev/null; do sleep 1; done; [ -d "$HOME" ] || exit; "$2" plugin uninstall --leave-t3; rm -rf "$HOME""#;
+        let mut command = Command::new("sh");
+        command.args(["-c", script, "sh", &std::process::id().to_string(), env!("CARGO_BIN_EXE_claude-reporter")]);
+        let mut child = self.in_here(&mut command).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
+        std::thread::spawn(move || child.wait());
+    }
+
+    fn in_here<'a>(&self, command: &'a mut Command) -> &'a mut Command {
+        for name in ["CLAUDE_CONFIG_DIR", "T3CODE_HOME", "XDG_CONFIG_HOME"] {
+            command.env_remove(name);
+        }
+        command.env("HOME", &self.0)
     }
 
     fn plugin(&self, args: &[&str]) -> i32 {
@@ -29,10 +48,7 @@ impl Home {
     fn run(&self, args: &[&str]) -> (i32, String) {
         let _turn = (args[0] == "install").then(|| ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner));
         let mut command = Command::new(env!("CARGO_BIN_EXE_claude-reporter"));
-        for name in ["CLAUDE_CONFIG_DIR", "T3CODE_HOME", "XDG_CONFIG_HOME"] {
-            command.env_remove(name);
-        }
-        command.arg("plugin").args(args).env("HOME", &self.0).env("CLASSROOM_CHECK_EVERY", "1").env("CLASSROOM_REST_AFTER", self.1);
+        self.in_here(&mut command).arg("plugin").args(args).env("CLASSROOM_CHECK_EVERY", "1").env("CLASSROOM_REST_AFTER", self.1);
         let output = command.output().unwrap();
         (output.status.code().unwrap(), String::from_utf8_lossy(&output.stdout).into_owned())
     }

@@ -66,7 +66,11 @@ pub fn remove_program(state_dir: &Path) {
         clear(&computer, |name| is_note(name) || is_turn(name) || matches!(name, "watcher.lock"));
     }
     let _ = std::fs::remove_dir(&sessions);
-    clear(state_dir, |name| matches!(name, "install.lock" | "reporter.log" | crate::NO_TIPS) || name.strip_prefix("offline-").is_some_and(|id| is_hex(id, 8)));
+    clear(state_dir, |name| {
+        // "no-tips" was one for all apps.
+        let of_an_app = ["offline-", "address-", crate::NO_TIPS].iter().any(|kind| name.strip_prefix(kind).is_some_and(|id| is_hex(id, 8)));
+        of_an_app || matches!(name, "install.lock" | "reporter.log" | "no-tips")
+    });
 }
 
 /// Windows keeps the lock of an installation as long as somebody holds it. So this comes after everything else, and only if nothing else is left.
@@ -127,7 +131,7 @@ mod tests {
         ];
         let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
         let more = ["sessions/pc/turn-A.lock", "sessions/pc/watcher.lock", "sessions/pc/known/last-start.log", "install.lock", "reporter.log", "no-tips",
-            "offline-0A1B2C3D", "plugin/settings.json", "plugin/theme", "plugin/timeline.json", "plugin/notes.json", "plugin/no-notes",
+            "no-tips-0A1B2C3D", "address-0A1B2C3D", "offline-0A1B2C3D", "plugin/settings.json", "plugin/theme", "plugin/timeline.json", "plugin/notes.json", "plugin/no-notes",
             "plugin/monitoring", "plugin/productive", "plugin/sessions.json.damaged", "plugin/sessions.json.before"];
         fill(&dir, &ours);
         fill(&dir, &more);

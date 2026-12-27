@@ -1,9 +1,12 @@
 //! What `claude-reporter hook --tip` gives Claude together with a prompt, as Claude Code runs it: once, and only when somebody can see the answer.
 #![cfg(target_os = "linux")] // The notes about sessions name processes as Linux does.
 
-use std::io::Write;
+use classroom_core::{envelope, SessionStatus, SessionStore, SystemClock};
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 struct Home(PathBuf);
 
@@ -40,13 +43,16 @@ impl Home {
 
     /// What Claude would get.
     fn tip(&self, session: &str, prompt: &str, variables: &[(&str, &str)]) -> String {
+        self.hook(&["--tip"], serde_json::json!({"session_id": session, "hook_event_name": "UserPromptSubmit", "prompt": prompt}), variables)
+    }
+
+    fn hook(&self, more: &[&str], input: serde_json::Value, variables: &[(&str, &str)]) -> String {
         let mut command = Command::new(env!("CARGO_BIN_EXE_claude-reporter"));
         for name in ["CLAUDE_CONFIG_DIR", "T3CODE_HOME", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CLASSROOM_PROMPT"] {
             command.env_remove(name);
         }
-        command.args(["hook", "--config-dir"]).arg(self.0.join(".claude")).arg("--tip").env("HOME", &self.0).envs(variables.iter().copied());
+        command.args(["hook", "--config-dir"]).arg(self.0.join(".claude")).args(more).env("HOME", &self.0).envs(variables.iter().copied());
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let input = serde_json::json!({"session_id": session, "hook_event_name": "UserPromptSubmit", "prompt": prompt});
         child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success());
@@ -74,11 +80,27 @@ fn claude_is_only_asked_while_the_switch_is_on() {
 fn claude_is_not_asked_while_the_switch_is_off_in_the_app() {
     let home = Home::new("app");
     home.monitor(false);
-    home.write(".claude/claude-classroom.json", &format!(r#"{{"hub":"http://127.0.0.1:9","key":"{}"}}"#, "ab".repeat(32)));
+    let app = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = app.local_addr().unwrap().port();
+    let answers = ["HTTP/1.1 202 Accepted\r\n\r\n", "HTTP/1.1 204 No Content\r\n\r\n", "HTTP/1.1 202 Accepted\r\n\r\n"];
+    let app = std::thread::spawn(move || {
+        for answer in answers {
+            let (mut stream, _) = app.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    let connect = |plugin: bool| home.write(".claude/claude-classroom.json", &format!(r#"{{"hub":"http://127.0.0.1:{port}","key":"{}","plugin":{plugin}}}"#, "ab".repeat(32)));
+    connect(false);
     assert_ne!("", home.tip("a", "Fix it", &[]), "the app has not said anything yet");
-    home.write(".claude-classroom/no-tips", "");
-    assert_eq!("", home.tip("a", "Fix it", &[]));
+    for is_asked in [false, true, false] {
+        assert_eq!("", home.hook(&[], serde_json::json!({"session_id": "a", "hook_event_name": "SessionStart"}), &[]));
+        assert_eq!(is_asked, !home.tip("a", "Fix it", &[]).is_empty());
+    }
+    app.join().unwrap();
     home.monitor(true);
+    assert_eq!("", home.tip("a", "Fix it", &[]), "T3 Code never hears of this account");
+    connect(true);
     assert_ne!("", home.tip("a", "Fix it", &[]), "T3 Code shows it");
 }
 
@@ -104,4 +126,47 @@ fn a_script_of_a_session_in_t3_code_is_left_alone() {
     assert_ne!("", home.tip("next", "Go on", &IN_T3), "T3 Code has begun a new session in this thread");
     note("Working", 0);
     assert_ne!("", home.tip("next", "Go on", &IN_T3), "the one before was killed");
+}
+
+/// Claude Code writes the words in front of a step a moment after the hooks have started, and asks at the same time whether it may do it.
+#[test]
+fn the_words_before_a_question_are_there_while_it_waits() {
+    let home = Home::new("words");
+    let app = TcpListener::bind("127.0.0.1:0").unwrap();
+    let key = "ab".repeat(32);
+    home.write(".claude/claude-classroom.json", &format!(r#"{{"hub":"http://127.0.0.1:{}","key":"{key}"}}"#, app.local_addr().unwrap().port()));
+    let store = std::sync::Arc::new(SessionStore::new(std::sync::Arc::new(SystemClock)));
+    let room = store.clone();
+    std::thread::spawn(move || {
+        let key = envelope::parse_key(&key).unwrap();
+        for mut stream in app.incoming().flatten() {
+            let (mut got, mut part) = (Vec::new(), [0; 4096]);
+            let report = loop {
+                let count = stream.read(&mut part).unwrap();
+                got.extend_from_slice(&part[..count]);
+                let start = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| at + 4);
+                if let Some(report) = start.and_then(|at| envelope::open_report(&got[at..], &key).ok()) {
+                    break report;
+                }
+            };
+            room.apply(&report);
+            let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
+        }
+    });
+    let transcript = home.0.join("t.jsonl");
+    home.write("t.jsonl", "{\"type\":\"user\",\"message\":{\"content\":\"Fix it\"}}\n");
+    let hook = |event: &str| {
+        let input = serde_json::json!({"session_id": "a", "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": "rm x"}, "transcript_path": transcript});
+        home.hook(&[], input, &[])
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| hook("PreToolUse"));
+        std::thread::sleep(Duration::from_millis(80));
+        s.spawn(|| hook("PermissionRequest"));
+        std::thread::sleep(Duration::from_millis(200));
+        let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+        writeln!(file, r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"The old file has to go."}}]}}}}"#).unwrap();
+    });
+    let session = store.look().tables[0].clone();
+    assert_eq!((SessionStatus::NeedsYou, "The old file has to go."), (session.status, &*session.said));
 }
