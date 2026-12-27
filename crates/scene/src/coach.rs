@@ -113,7 +113,7 @@ impl Coach {
         self.areas = [stand, if self.words.trim().is_empty() { Rect::default() } else { bubble }];
     }
 
-    /// The room fades out below the strip, as it does below the title, so that nobody's name stands behind the words. Before `draw`.
+    /// The room fades out at the end of the strip, as it does below the title, so that nobody's name stands behind the words. Before `draw`.
     pub fn draw_ground(&self, c: &mut Canvas, space: Rect, width: f64) {
         const FADE_OUT: f64 = 26.0;
         let bottom = space.y + Coach::strip(space);
@@ -122,9 +122,9 @@ impl Coach {
         }
         let color = night::floor();
         c.with_opacity(smooth(self.level) * 0.96, |c| {
-            c.fill_rect(color, Rect::new(0.0, 0.0, width, bottom));
+            c.fill_rect(color, Rect::new(0.0, 0.0, width, bottom - FADE_OUT));
             let down = Brush::linear(&[(0.0, color), (1.0, color.with_alpha(0))], Point::new(0.0, 0.0), Point::new(0.0, 1.0));
-            c.rect(down, None, Rect::new(0.0, bottom, width, FADE_OUT), 0.0, 0.0);
+            c.rect(down, None, Rect::new(0.0, bottom - FADE_OUT, width, FADE_OUT), 0.0, 0.0);
         });
     }
 

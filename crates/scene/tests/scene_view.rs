@@ -772,8 +772,34 @@ fn the_small_claude_hides_nobody_in_the_whole_room() {
             wait(&mut screen, 4000);
             let what = format!("{name} {width}x{height} {insets:?}");
             assert!(hides_nobody(&mut screen, &what) || height <= 340, "{what}: it is not there");
+            // Also from the other sides.
+            for turn in [60.0, 110.0, 170.0] {
+                let from = Point::new(width as f64 / 2.0, height as f64 - 60.0);
+                drag(&mut screen, from, Point::new(turn, 0.0), true);
+                screen.view.pointer_released(from, true);
+                screen.view.pointer_left();
+                wait(&mut screen, 2500);
+                hides_nobody(&mut screen, &format!("{what} turned by {turn}"));
+            }
         }
     }
+}
+
+/// The names at the top of the room are as clear as without it.
+#[test]
+fn the_ground_of_the_small_claude_ends_where_the_room_begins() {
+    let people = demo();
+    let show = |coach: Option<&str>| {
+        let mut screen = open(&people);
+        screen.view.set_has_coach(true);
+        screen.view.coach = coach.map(Into::into);
+        wait(&mut screen, 3000);
+        screen
+    };
+    let without = show(None).pixels;
+    let with = show(Some("Somebody needs you."));
+    assert_eq!(0, changes(&with, &without, [0, 96 + 78, 1280, 800]));
+    assert!(changes(&with, &without, [0, 96, 1280, 96 + 78]) > 1000);
 }
 
 /// Whoever is selected, whatever it says, whatever is open and wherever the room is: it stands in the same place.
