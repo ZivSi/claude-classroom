@@ -425,11 +425,17 @@ impl MainWindow {
         let name = if new.nameless { "" } else if new.tiny { "Classroom" } else { "Claude Classroom" };
         let height = if new.narrow { 17.0 } else { 24.0 };
         let title = text(name, height, on_floor(INK, INK, "#FFFFFF"), Weight::Bold);
+        let mut problem = None;
         let mut texts = vec![text(&new.summary, 14.0, on_floor(MUTED, INK, "#F6DCE8"), Weight::Regular)];
         if !new.problem.is_empty() {
             // The room is behind it, so it brings its own ground.
             let words = text(&new.problem, 13.0, on_floor(PROBLEM, Color::hex("#8C1712"), "#FFB9AE"), Weight::SemiBold);
-            texts.push(frame(words, new.floor, None, 8.0, Edges::both(8.0, 2.0)).margin(Edges::new(-8.0, 0.0, 0.0, 0.0)).side(Side::Left));
+            let words = frame(words, new.floor, None, 8.0, Edges::both(8.0, 2.0));
+            if new.monitoring {
+                problem = Some(words);
+            } else {
+                texts.push(words.margin(Edges::new(-8.0, 0.0, 0.0, 0.0)).side(Side::Left));
+            }
         }
         let dark_changed = new.dark != self.header.dark;
         self.header = new;
@@ -441,6 +447,9 @@ impl MainWindow {
             dock(buttons(gap), column(2.0, [title].into_iter().chain(texts).collect()).upright(Side::Left))
         };
         self.cards.set(Layer::Header, Some(header), true);
+        if problem.is_some() || self.cards.is_open(Layer::Problem) {
+            self.cards.set(Layer::Problem, problem, true);
+        }
         if dark_changed && self.cards.is_open(Layer::Empty) {
             self.show_empty_room();
         }

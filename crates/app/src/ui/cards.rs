@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layer {
     Header,
+    /// Something is wrong, and the place below the header belongs to the small Claude.
+    Problem,
     Empty,
     Details,
     Timeline,
@@ -19,7 +21,7 @@ pub enum Layer {
     Settings,
 }
 
-const LAYERS: [Layer; 6] = [Layer::Header, Layer::Empty, Layer::Details, Layer::Timeline, Layer::Connect, Layer::Settings];
+const LAYERS: [Layer; 7] = [Layer::Header, Layer::Problem, Layer::Empty, Layer::Details, Layer::Timeline, Layer::Connect, Layer::Settings];
 
 /// The height of an entry in a list or menu.
 const ROW: f64 = 28.0;
@@ -59,7 +61,7 @@ pub enum Done {
 }
 
 pub struct Cards {
-    trees: [Option<Node>; 6],
+    trees: [Option<Node>; 7],
     size: Size,
     scale: f64,
     pointer: Option<Point>,
@@ -182,6 +184,11 @@ impl Cards {
                 let space = Size::new((size.w - 56.0).max(0.0), size.h);
                 let height = tree.measure(space, s).h;
                 tree.arrange(Rect::new(28.0, 20.0, space.w, height), s);
+            }
+            // At the bottom left, beside the card.
+            Layer::Problem => {
+                let wants = tree.measure(Size::new((size.w - 456.0).clamp(0.0, 480.0), size.h), s);
+                tree.arrange(Rect::new(20.0, (size.h - wants.h - 14.0).max(0.0), wants.w, wants.h), s);
             }
             Layer::Empty => {
                 let wants = tree.measure(size, s);
