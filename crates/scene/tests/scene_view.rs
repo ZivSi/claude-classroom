@@ -547,3 +547,94 @@ fn the_view_belongs_to_the_person_who_moves_it() {
     choose(&mut screen, None);
     assert!(screen.view.is_moved());
 }
+
+/// How many pixels of a part of the window are different: left, top, right, bottom.
+fn changes(screen: &Screen, before: &[u32], area: [usize; 4]) -> usize {
+    let [left, top, right, bottom] = area;
+    let width = screen.width as usize;
+    (top..bottom).flat_map(|y| (left..right).map(move |x| y * width + x)).filter(|i| before[*i] != screen.pixels[*i]).count()
+}
+
+#[test]
+fn whoever_deserves_attention_glows_and_the_small_claude_says_why() {
+    let people = demo();
+    let mut screen = open(&people);
+    screen.frame(0);
+    let usual = screen.pixels.clone();
+    assert!(!screen.view.needs_draw());
+    // Without a selection, only the small Claude comes.
+    screen.view.coach = Some("Answer its question.".into());
+    assert!(screen.view.needs_draw());
+    for _ in 0..20 {
+        screen.frame(0);
+    }
+    assert!(usual == screen.pixels, "it fades in, and no time has passed");
+    wait(&mut screen, 1000);
+    assert!(!screen.view.needs_draw());
+    assert!(changes(&screen, &usual, [24, 700, 200, 780]) > 5000);
+    // A click on it is for nobody, and it hides whoever is behind it.
+    let (claude, bubble) = (Point::new(50.0, 745.0), Point::new(120.0, 745.0));
+    for at in [claude, bubble] {
+        screen.later(500);
+        assert!(click(&mut screen, at).is_none());
+        screen.view.pointer_moved(at);
+        assert_eq!(SceneCursor::Default, screen.view.cursor());
+    }
+    screen.view.pointer_left();
+    for s in people.tables.iter().chain(&people.sofa) {
+        screen.view.coach = None;
+        choose(&mut screen, Some(s.key()));
+        let before = screen.pixels.clone();
+        screen.view.coach = Some("Answer its question.".into());
+        screen.frame(0);
+        // Beside the body, where only the light is. Nobody else is so close.
+        wait(&mut screen, 1000);
+        assert!(changes(&screen, &before, [440, 236, 840, 636]) > 20_000, "{} has no light", s.key());
+        let wait = screen.view.next_frame().map_or(0, |t| t.as_millis());
+        assert!((33..=50).contains(&wait), "{wait}");
+    }
+    // Both leave.
+    screen.view.coach = None;
+    assert!(screen.view.needs_draw());
+    choose(&mut screen, None);
+    assert!(!screen.view.needs_draw());
+    assert!(changes(&screen, &usual, [24, 700, 200, 780]) < 1500);
+    screen.later(500);
+    assert!(click(&mut screen, claude).is_some());
+}
+
+#[test]
+fn the_small_claude_stays_in_its_part_of_the_window() {
+    let nobody = People { tables: Vec::new(), sofa: Vec::new(), kept: Vec::new() };
+    let long = "Tell it which folder it may clean up. ".repeat(20);
+    let wide = "W".repeat(3000);
+    let windows = [
+        (380, 700, [12, 96, 12, 24]),
+        (420, 700, [12, 96, 12, 300]),
+        (1280, 800, [24, 96, 408, 24]),
+        (700, 300, [24, 96, 408, 24]),
+    ];
+    for (width, height, insets) in windows {
+        for words in ["Hi", &long, &wide, "", " \n\u{0} ", "\u{6f22}\u{1f600}\n\nb"] {
+            let mut screen = Screen::new(&nobody, width, height, 1.0);
+            let [left, top, right, bottom] = insets.map(|i| i as f64);
+            screen.view.set_insets(left, top, right, bottom);
+            screen.frame(0);
+            let before = screen.pixels.clone();
+            assert!(screen.view.next_frame().is_none());
+            screen.view.coach = Some(words.into());
+            for _ in 0..20 {
+                screen.frame(50);
+                assert!(screen.view.next_frame().is_some_and(|t| t.as_millis() >= 50));
+            }
+            let all = changes(&screen, &before, [0, 0, width as usize, height as usize]);
+            // The shadow of its bubble may reach a little further.
+            let own = [insets[0], insets[1], width as usize - insets[2], height as usize - insets[3] + 3];
+            assert!(all > 900, "{width} {words:?}");
+            assert_eq!(all, changes(&screen, &before, own), "{width} {words:?}");
+            screen.view.coach = None;
+            wait(&mut screen, 1000);
+            assert!(before == screen.pixels && screen.view.next_frame().is_none());
+        }
+    }
+}

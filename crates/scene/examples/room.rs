@@ -1,11 +1,13 @@
 //! Draws the room with the people of `--demo` into a PNG file:
-//! `cargo run --example room -- out.png [width height scale] [people=30] [rest=14] [night=1] [turn=0.6] [zoom=2,640,400] [hover=640,400] [time=3000] [walk]`
+//! `cargo run --example room -- out.png [width height scale] [people=30] [rest=14] [night=1] [turn=0.6] [zoom=2,640,400] [hover=640,400] [time=3000]
+//! [walk] [theme=Claude] [insets=24,96,24,24] [select=demo-3] [coach="What to do"]`
 //! `walk`: someone goes to the sofa, and after 60% of the time someone else comes back.
 
 mod common;
 
 use classroom_core::SessionStatus;
 use classroom_gfx::Point;
+use classroom_scene::figure::FigureTheme;
 use classroom_scene::night;
 use common::{People, Screen};
 use std::sync::Arc;
@@ -37,6 +39,15 @@ fn main() -> std::io::Result<()> {
     if let Some([steps, x, y]) = option("zoom").as_deref() {
         screen.view.wheel(Point::new(*x, *y), *steps);
     }
+    let word = |name: &str| args.iter().find_map(|a| a.strip_prefix(name)?.strip_prefix('=')).map(str::to_owned);
+    if let Some(theme) = word("theme").and_then(|t| FigureTheme::parse(&t)) {
+        screen.view.set_characters(theme);
+        screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
+    }
+    if let Some([left, top, right, bottom]) = option("insets").as_deref() {
+        screen.view.set_insets(*left, *top, *right, *bottom);
+    }
+    (screen.view.selected_key, screen.view.coach) = (word("select"), word("coach"));
     let frames = option("time").and_then(|n| n.first().copied()).unwrap_or(3000.0) as usize / 50;
     let mut people = people;
     if args.iter().any(|a| a == "walk") {

@@ -5,7 +5,9 @@ mod mouse;
 mod walking;
 
 use crate::account_table::AccountTable;
+use crate::angel::{self, Angels};
 use crate::cast::Cast;
+use crate::coach::Coach;
 use crate::failure::{Card, Offer};
 use crate::figure::FigureTheme;
 use crate::floor_plan::{self, Layout, Which};
@@ -99,6 +101,8 @@ struct Focus {
 
 pub struct SceneView {
     pub selected_key: Option<String>,
+    /// What the person can do for whoever is selected. While it is there, a small Claude says it, and whoever is selected has a halo.
+    pub coach: Option<String>,
     /// Account ids in the order of their tables. Takes effect with the next `set_sessions`.
     pub table_order: Vec<String>,
     /// For the countdown on ghosts, in milliseconds. None: they stay.
@@ -133,6 +137,9 @@ pub struct SceneView {
     pan: Point,
     anchor: Option<Anchor>,
     focus: Focus,
+    angels: Angels,
+    adviser: Coach,
+    drawn_at: i64,
     /// Where everything stands. Worked out anew when something changes.
     plan: Vec<(Which, P3)>,
     /// The window size for which the arrangement was chosen, or none if something changed since.
@@ -183,6 +190,7 @@ impl SceneView {
     pub fn new() -> SceneView {
         SceneView {
             selected_key: None,
+            coach: None,
             table_order: Vec::new(),
             ghosts_stay_for: None,
             has_evenings: true,
@@ -207,6 +215,9 @@ impl SceneView {
             pan: Point::default(),
             anchor: None,
             focus: Focus::default(),
+            angels: Angels::default(),
+            adviser: Coach::default(),
+            drawn_at: 0,
             plan: Vec::new(),
             chosen_for: None,
             layout: Layout::default(),
@@ -438,6 +449,7 @@ impl SceneView {
         let window = Rect::from_size(self.size);
         c.fill_rect(night::DAY, window);
         let (time, now) = (self.seconds(), self.now());
+        self.update_coach();
         self.update_frame();
         self.keep_place();
         self.follow_selected();
@@ -463,6 +475,9 @@ impl SceneView {
             c.fill_rect(night::floor().with_alpha(((1.0 - fade) * 255.0).round() as u8), window);
         }
         Picture::end();
+        if self.adviser.is_here() {
+            self.adviser.draw(c, self.space());
+        }
         self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(Lounge::is_moving) {
             33
         } else if self.tables.iter().any(|t| t.is_lively(now, time)) {
@@ -472,6 +487,22 @@ impl SceneView {
         } else {
             200 // They only breathe.
         };
+        if !self.angels.is_empty() || self.adviser.is_lively() {
+            self.interval = self.interval.min(50);
+        } else if self.adviser.is_here() {
+            self.interval = self.interval.min(100); // It blinks.
+        }
+    }
+
+    /// The light and the small Claude come, change or leave.
+    fn update_coach(&mut self) {
+        let now = self.ticks();
+        // After a long time without pictures, they still fade.
+        let seconds = 0.05f64.min((now - self.drawn_at) as f64 / 1000.0).max(0.0);
+        self.drawn_at = now;
+        let chosen = self.selected_key.as_deref().filter(|_| self.coach.is_some());
+        self.angels.update(chosen, seconds);
+        self.adviser.update(self.coach.as_deref(), seconds, now as f64 / 1000.0);
     }
 
     fn draw_room(&self, c: &mut Canvas, window: Rect, places: &[(Which, Matrix)], time: f64, now: Time) {
@@ -494,10 +525,11 @@ impl SceneView {
             self.draw_parts(c, &shown, view, time);
         }
         if night::level() > 0.0 {
-            night::draw_dark(c, window);
+            angel::draw_dark(c, window);
             for (_, place, matrix, scene) in &shown {
                 c.with_transform(*matrix, |c| place.draw_light(c, scene));
             }
+            angel::draw_light(c, time);
         }
         for (_, place, matrix, _) in &shown {
             c.with_transform(*matrix, |c| place.draw_plate(c, camera, now));
@@ -891,12 +923,12 @@ impl SceneView {
 
     /// How long after the last picture the next one should follow. None: nothing moves in an empty room.
     pub fn next_frame(&self) -> Option<Duration> {
-        (!self.is_empty()).then(|| Duration::from_millis(if self.glides { GLIDE } else { self.interval }))
+        (!self.is_empty() || self.adviser.is_here()).then(|| Duration::from_millis(if self.glides { GLIDE } else { self.interval }))
     }
 
     /// Whether something changed since the last picture, so that it should not wait for `next_frame`.
     pub fn needs_draw(&self) -> bool {
-        self.is_stale
+        self.is_stale || !self.adviser.says(self.coach.as_deref())
     }
 
     /// When the window is minimised, nobody needs images of anything.

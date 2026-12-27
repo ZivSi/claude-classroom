@@ -8,7 +8,7 @@ use crate::place::{Place, Scene};
 use crate::table_shape::{TableShape, Wing, DEPTH, PITCH};
 use crate::table_state::TableState;
 use crate::together::{self, Moment};
-use crate::{alert_bubble, bubble, drinks, dust, failure, ghost, label, night, paint, shared_screen};
+use crate::{alert_bubble, angel, bubble, drinks, dust, failure, ghost, label, night, paint, shared_screen};
 use classroom_core::{Session, SessionStatus, Time};
 use classroom_gfx::{Canvas, Color, Matrix, Picture, Point, Rect, Size, Text, Weight};
 use std::cell::{Cell, OnceCell};
@@ -78,6 +78,11 @@ impl Seat {
         self.session.status_at(now) == SessionStatus::Failed
     }
 
+    /// How much higher its bubble is, because of a halo.
+    fn lift(&self) -> f64 {
+        angel::level(&self.session) * angel::LIFT
+    }
+
     fn asks(&self) -> bool {
         self.session.status == SessionStatus::NeedsYou
     }
@@ -90,7 +95,7 @@ impl Seat {
         } else {
             0.0
         };
-        label_center(camera, self.position, self.turn.angle(), bubble)
+        label_center(camera, self.position, self.turn.angle(), bubble + self.lift() / bubble::SPACE)
     }
 
     /// The area in which a click means its figure.
@@ -418,10 +423,12 @@ impl AccountTable {
                     if let Some(seat) = seat.filter(|s| self.is_here(s)) {
                         let status = seat.session.status_at(now);
                         if status == SessionStatus::Gone {
-                            ghost::draw(c, own, &seat.figure, time);
+                            angel::draw(c, &seat.session, time, -12.0, false, |c| ghost::draw(c, own, &seat.figure, time));
                         } else {
                             let shift = camera.project(moment.map_or(P3::default(), |m| m.offset_of(seat.number)));
-                            c.with_transform(self.swallow(seat) * Matrix::translate(shift.x, shift.y), |c| seat.figure.draw_at_table(c, own, status, time));
+                            c.with_transform(self.swallow(seat) * Matrix::translate(shift.x, shift.y), |c| {
+                                angel::draw(c, &seat.session, time, 0.0, true, |c| seat.figure.draw_at_table(c, own, status, time))
+                            });
                         }
                     }
                     if !behind {
@@ -465,7 +472,7 @@ impl AccountTable {
     /// Just above the head. From behind, a shared screen stands there, so the bubble goes above that.
     fn bubble_tip(&self, camera: Camera, seat: &Seat) -> Point {
         let behind = (-camera.turned(seat.turn.angle()).facing(AHEAD) / 0.6).clamp(0.0, 1.0);
-        camera.project(seat.position) + Point::new(-6.0, -167.0 - 52.0 * behind * self.crew(seat).map_or(0.0, |c| c.presence))
+        camera.project(seat.position) + Point::new(-6.0, -167.0 - seat.lift() - 52.0 * behind * self.crew(seat).map_or(0.0, |c| c.presence))
     }
 
     /// Where the label of someone is on screen right now.
@@ -732,7 +739,8 @@ impl Place for AccountTable {
     fn mission_tip(&self, camera: Camera, key: &str, now: Time) -> Option<Point> {
         let seat = self.seats.iter().find(|s| s.session.key() == key)?;
         let label = label::area(self.shown_label(camera, seat, now));
-        let head = camera.project(seat.position) + Point::new(-6.0, -167.0 - if seat.has_bubble(now) || seat.has_sign(now) { bubble::SPACE - 6.0 } else { 0.0 });
+        let above = if seat.has_bubble(now) || seat.has_sign(now) { bubble::SPACE - 6.0 } else { 0.0 };
+        let head = camera.project(seat.position) + Point::new(-6.0, -167.0 - seat.lift() - above);
         // Above its label if that is over the head, too.
         Some(if label.y < head.y { Point::new(label.center().x, label.y - 3.0) } else { head })
     }

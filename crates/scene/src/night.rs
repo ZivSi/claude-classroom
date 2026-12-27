@@ -50,9 +50,14 @@ pub fn at(hours: f64) -> f64 {
     (dark * 100.0).round_ties_even() / 100.0
 }
 
+/// What lies over everything. `part`: how much of it, from 0 to 1.
+pub(crate) fn dark(part: f64) -> Color {
+    DARK.with_alpha((255.0 * DARKNESS * level() * part) as u8)
+}
+
 pub fn draw_dark(c: &mut Canvas, area: Rect) {
     if level() > 0.0 {
-        c.fill_rect(DARK.with_alpha((255.0 * DARKNESS * level()) as u8), area);
+        c.fill_rect(dark(1.0), area);
     }
 }
 
