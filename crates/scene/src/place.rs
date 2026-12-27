@@ -40,6 +40,8 @@ pub trait Place {
     fn draw_light(&self, c: &mut Canvas, scene: &Scene);
     /// The name of the place. Comes before the labels, because it must not hide who needs the person.
     fn draw_plate(&self, c: &mut Canvas, camera: Camera, now: Time);
+    /// About where that name is.
+    fn plate_area(&self, camera: Camera) -> Rect;
     /// Everything that must stay in sight: whoever is here, with their label, bubble and computer.
     fn taken(&self, camera: Camera, now: Time, out: &mut Vec<Rect>);
     /// The session under a point, in this place's own screen coordinates.

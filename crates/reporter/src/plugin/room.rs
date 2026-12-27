@@ -280,7 +280,7 @@ impl Room {
 
     /// Only what the person wrote on the page, into the chat that belongs to the session. The answer is for the person.
     fn say(&self, key: &str, words: &str, id: &str) -> Option<&'static str> {
-        let words: String = words.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| *c == '\n' || !c.is_control()).take(MAX_SAID).collect();
+        let words: String = words.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| *c == '\n' || !c.is_control() && !text::is_unseen(*c)).take(MAX_SAID).collect();
         let Some(session) = self.find(key) else { return Some(GONE) };
         let Some(thread) = session.t3_thread.as_deref().filter(|_| session.t3_link().is_some() && session.machine == process::machine_name()) else {
             return Some(NOT_FROM_T3);
@@ -576,7 +576,7 @@ mod tests {
         room.apply(&SessionReport { machine: process::machine_name(), ..report("b", SessionStatus::Working) });
         room.apply(&SessionReport { session_id: "c".into(), machine: "other".into(), ..mine });
         let say = |key: &str, text: &str| room.act(RoomAct::Say { key: key.into(), text: text.into(), id: "7".into() });
-        assert_eq!([None, None, Some(NOT_SENT)], [say("a", " Use 4242\n\u{1b}<b>\tx "), say("a", " \n"), say("a", "Else")]);
+        assert_eq!([None, None, Some(NOT_SENT)], [say("a", " Use\u{200B} 4242\u{202E}\n\u{1b}<b>\tx\u{E0072}\u{E006D} "), say("a", " \n"), say("a", "Else")]);
         assert_eq!(Some(NOT_SURE), say("a", "Slow"));
         assert_eq!([Some(NOT_FROM_T3), Some(NOT_FROM_T3), Some(GONE)], [say("b", "x"), say("c", "x"), say("d", "x")]);
     }

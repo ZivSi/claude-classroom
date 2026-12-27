@@ -98,7 +98,7 @@ impl Editor {
 
     /// A typed letter, or pasted text. Returns whether that changed something.
     pub fn insert(&mut self, new: &str) -> bool {
-        let new: String = new.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ").chars().filter(|c| !c.is_control() || *c == '\n').collect();
+        let new: String = new.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ").chars().filter(|c| !c.is_control() && !text::is_unseen(*c) || *c == '\n').collect();
         let range = self.chosen();
         let room = (self.max + text::len(self.selected())).saturating_sub(text::len(&self.text));
         let new = text::head(&new, room);
@@ -380,6 +380,7 @@ mod tests {
         assert!(!e.insert("\u{8}\u{1b}"), "no control characters");
         e.insert("a\r\nb\tc");
         assert_eq!(e.text(), "a\nb    c");
+        assert!(!e.insert("\u{E0072}\u{E006D}\u{202E}"), "nobody would see that this is sent");
     }
 
     #[test]

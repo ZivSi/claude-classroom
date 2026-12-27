@@ -36,6 +36,8 @@ pub enum SceneEvent {
     OfferClicked(Arc<Session>),
     /// Someone was clicked with the right button, and if it was on one of the subagents, which one.
     RenameClicked(Arc<Session>, Option<String>),
+    /// The small Claude, while it leads to the next one.
+    CoachClicked,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,6 +107,8 @@ pub struct SceneView {
     pub selected_key: Option<String>,
     /// What the person can do for whoever is selected. While it is there, a small Claude says it, and whoever is selected has a halo.
     pub coach: Option<String>,
+    /// The one in view has what it needs, so a click on the small Claude leads to the next one. Otherwise it is only there to be read.
+    pub coach_leads: bool,
     /// Account ids in the order of their tables. Takes effect with the next `set_sessions`.
     pub table_order: Vec<String>,
     /// For the countdown on ghosts, in milliseconds. None: they stay.
@@ -195,6 +199,7 @@ impl SceneView {
         SceneView {
             selected_key: None,
             coach: None,
+            coach_leads: false,
             table_order: Vec::new(),
             ghosts_stay_for: None,
             has_evenings: true,
@@ -519,11 +524,12 @@ impl SceneView {
     /// Finds a place for the small Claude where it is in front of nobody.
     fn place_adviser(&mut self) {
         let (space, time) = (self.space(), self.seconds());
-        let mut taken = Vec::new();
+        let (mut taken, mut names) = (Vec::new(), Vec::new());
         for (which, matrix) in self.arrange() {
             let first = taken.len();
             if let Some(place) = self.place(which) {
                 place.taken(self.camera, self.now(), &mut taken);
+                names.push(place.plate_area(self.camera).transform(matrix));
             }
             taken[first..].iter_mut().for_each(|r| *r = r.transform(matrix));
         }
@@ -537,7 +543,7 @@ impl SceneView {
             }
         }
         let still = !self.glides && !self.dragging;
-        if self.adviser.place(space, &taken, still, self.passed) || self.focus.key.is_none() || self.focus.is_free {
+        if self.adviser.place(space, &taken, &names, still, self.passed) || self.focus.key.is_none() || self.focus.is_free {
             return;
         }
         // There is nowhere else to go, so whoever is close makes room, but only once.

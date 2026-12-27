@@ -602,6 +602,19 @@ fn whoever_deserves_attention_glows_and_the_small_claude_says_why() {
         screen.view.pointer_moved(at);
         assert_eq!(SceneCursor::Default, screen.view.cursor());
     }
+    // Once the one in view has what it needs, it leads to the next one: one for each click, and not with the right button.
+    screen.view.coach_leads = true;
+    for at in [claude, bubble] {
+        screen.later(500);
+        screen.view.pointer_moved(at);
+        assert_eq!(SceneCursor::Hand, screen.view.cursor());
+        assert!(matches!(click(&mut screen, at), Some(SceneEvent::CoachClicked)));
+        assert!(click(&mut screen, at).is_none(), "a double-click is one step");
+        screen.later(500);
+        screen.view.pointer_pressed(at, true, false);
+        assert!(screen.view.pointer_released(at, true).is_none());
+    }
+    screen.view.coach_leads = false;
     screen.view.pointer_left();
     for s in people.tables.iter().chain(&people.sofa) {
         screen.view.coach = None;
@@ -715,6 +728,23 @@ fn the_small_claude_hides_nobody() {
     }
     let [silent, speaks] = count;
     assert!(speaks > silent * 10, "{silent} {speaks}");
+}
+
+#[test]
+fn the_small_claude_does_not_cover_the_name_of_a_table_while_there_is_another_place() {
+    let mut screen = open(&demo());
+    wait(&mut screen, 2000);
+    let sofa = Point::new(890.0, 110.0);
+    assert!(matches!(click(&mut screen, sofa), Some(SceneEvent::SofaClicked)), "the name of the sofa");
+    // It comes while somebody at the bottom of the window is close, and then the person sees the whole room again.
+    screen.view.coach = Some("Somebody needs you. Click me or \"Next step\".".into());
+    for key in ["demo-1", "demo-2", "demo-3", "demo-4", "demo-5"] {
+        choose(&mut screen, Some(key));
+        wait(&mut screen, 3000);
+        choose(&mut screen, None);
+        wait(&mut screen, 6000);
+        assert!(screen.view.coach_areas().iter().all(|a| !a.inflate(4.0).contains(sofa)), "{key}");
+    }
 }
 
 #[test]

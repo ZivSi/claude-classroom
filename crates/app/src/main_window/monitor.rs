@@ -178,6 +178,7 @@ impl MainWindow {
     /// What the small Claude says while advanced monitoring is on.
     pub(super) fn coach(&mut self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
         let invites = self.how_next() == NextStep::Go;
+        self.scene.coach_leads = invites;
         let mode = self.productive.as_mut()?;
         match session {
             Some(_) if invites => Some(Productive::GO_ON.to_owned()),

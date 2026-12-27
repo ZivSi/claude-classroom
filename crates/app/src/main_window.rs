@@ -602,6 +602,7 @@ impl MainWindow {
                     self.refresh();
                 }
             }
+            SceneEvent::CoachClicked => self.next_step(),
             SceneEvent::SofaClicked => {
                 self.leave();
                 (self.selected, self.scene.selected_key, self.shown) = (None, None, None);
