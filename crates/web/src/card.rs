@@ -73,6 +73,16 @@ pub struct Details {
     leader: String,
 }
 
+impl Card {
+    /// Whether the person has answered the tip on it.
+    pub fn answered(mut self, answered: bool) -> Card {
+        if let Some(how) = match &mut self { Card::Session(card) => card.insight.as_mut(), _ => None } {
+            how.answered = answered;
+        }
+        self
+    }
+}
+
 /// How it goes: a sign for the mood, a few words, one short line, and whether each of the latest steps went well.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct How {
@@ -84,6 +94,8 @@ pub struct How {
     tip: String,
     /// The tip can be answered here.
     answer: bool,
+    /// It was answered here.
+    answered: bool,
     color: String,
     back: String,
 }
@@ -133,7 +145,8 @@ fn how(s: &Session, now: Time) -> Option<How> {
     s.insight(now).map(|i| {
         let (color, back) = label::mood(i.mood);
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
-        How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(), answer: s.takes_answer(now), color: hex(color), back: hex(back) }
+        How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(),
+            answer: s.takes_answer(now), answered: false, color: hex(color), back: hex(back) }
     })
 }
 
