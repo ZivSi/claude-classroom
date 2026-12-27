@@ -259,7 +259,7 @@ function control(words, message, name) {
 $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('themes').onclick = () => command({ do: 'showThemes' });
 
-let header = { empty: true }, isKnown = false, hint = '', trouble = '';
+let header = { empty: true }, isKnown = false, hint = '', problem = '';
 function showHeader(news) {
   if (news) [header, isKnown] = [news, true];
   document.body.classList.toggle('dark', !!header.dark);
@@ -267,7 +267,7 @@ function showHeader(news) {
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
-  $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || trouble;
+  $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || problem;
   $('empty').hidden = !header.empty || !(silent || connected && isKnown);
   $('empty').children[0].textContent = silent ? 'Not connected' : 'The classroom is empty';
   $('empty').children[1].textContent = silent ? 'The room comes back by itself.' : 'Start Claude Code, and it takes a seat here.';
@@ -556,12 +556,12 @@ function connect() {
   source.addEventListener('beat', hear);
   source.addEventListener('trouble', e => {
     hear();
-    trouble = e.data;
+    problem = e.data;
     showHeader();
   });
   source.addEventListener('hint', e => {
     hear();
-    trouble = '';
+    problem = '';
     say(e.data);
   });
   // After an update, the helper has another page than this one.

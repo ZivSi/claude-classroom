@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 out=${1:-dist/page}
 target=${CARGO_TARGET_DIR:-target}
 cargo build --locked -j "${JOBS:-2}" --profile web --target wasm32-unknown-unknown -p classroom-web
+# One mistake in it, and the page stays empty. No test in Rust sees that.
+if command -v node >/dev/null; then node --check plugin/page/room.js; else echo "Without node, nobody checks room.js" >&2; fi
 mkdir -p "$out"
 rm -f "$out"/*.gz
 cp plugin/page/* "$out/"
