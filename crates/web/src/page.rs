@@ -534,7 +534,7 @@ fn offer(session: &Session) -> Offer {
     if session.t3_link().is_some() {
         Offer { hint: String::new(), button: "Open in T3 Code" }
     } else {
-        Offer { hint: card::GO_ON.into(), button: "" }
+        Offer { hint: card::go_on(session), button: "" }
     }
 }
 

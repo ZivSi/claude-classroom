@@ -146,7 +146,7 @@ impl MainWindow {
             Writing::Open(problem) => (problem.unwrap_or_default(), "Resume"),
             Writing::Sending => ("Starting it again…".into(), ""),
             Writing::Started => ("Started. It goes on in a moment.".into(), ""),
-            Writing::InTerminal => ("Still open in its terminal. Write \"continue\" there.".into(), ""),
+            Writing::InTerminal => (format!("Still open in its terminal. Write \"{}\" there.", session.word_to_go_on()), ""),
             Writing::Off(problem) if session.t3_link().is_some() => (problem.unwrap_or_default(), "Open in T3 Code"),
             Writing::Off(_) => (NOT_ALLOWED.into(), ""),
             Writing::No | Writing::Answer(_) | Writing::Answering | Writing::Answered => (String::new(), ""),

@@ -173,7 +173,7 @@ play a game or give a presentation. You can switch it off in **Settings**.
 
 A stopped character has lightning in its eyes, and a red warning sign spins above it. Point at it to read the error. The card
 also has a **Resume** button that tells the session to continue. This needs "Let me answer questions and send prompts from this app" for that
-computer in **Connect**, like every prompt from the app. A session that is still open in a terminal goes on there: write "continue".
+computer in **Connect**, like every prompt from the app. A session that is still open in a terminal goes on there: write "continue", or "/compact" if its chat is full.
 After a restart of the app, stopped sessions are still there; after a day they leave.
 
 A character that needs you sits in a big orange bubble that beats like a heart until you respond.

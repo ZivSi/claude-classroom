@@ -7,11 +7,14 @@ use classroom_scene::label;
 use serde::Serialize;
 use std::sync::Arc;
 
-/// For a session that an error stopped, outside of T3 Code.
 const NO_CHAT: &str = "It was not started in T3 Code, so there is no chat to open. Look for its own window.";
-pub const GO_ON: &str = "Write \"continue\" in its terminal.";
 /// So many files are shown at once.
 const DOCS: usize = 5;
+
+/// For a session that an error stopped, outside of T3 Code.
+pub fn go_on(session: &Session) -> String {
+    format!("Write \"{}\" in its terminal.", session.word_to_go_on())
+}
 
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -182,7 +185,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, monitoring: b
     if failed {
         card.row("Error", s.failure().unwrap_or_default());
         if !card.has_link {
-            card.row("To go on", GO_ON);
+            card.row("To go on", &go_on(s));
         }
     }
     if !card.has_link {
