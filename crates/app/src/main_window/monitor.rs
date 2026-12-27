@@ -69,7 +69,7 @@ impl MainWindow {
             let (ink, look) = match next {
                 NextStep::Go => (Color::WHITE, INVITING),
                 NextStep::Later => (Color::hex("#5F5662"), GRAY),
-                NextStep::Nobody => (Color::hex("#857B87"), Look { over: GRAY.fill, pressed: GRAY.fill, ..GRAY }),
+                NextStep::Nobody => (Color::hex("#766C78"), Look { over: GRAY.fill, pressed: GRAY.fill, ..GRAY }),
             };
             all.push(button_with(text(words, 13.0, ink, Weight::SemiBold), look, wide, Act::NextStep).tip("To the next Claude who needs you"));
         }
