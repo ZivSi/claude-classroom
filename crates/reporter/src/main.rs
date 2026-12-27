@@ -463,8 +463,11 @@ impl Program {
         if (blocking || report.status == Some(SessionStatus::Working)) && is_off() {
             return false;
         }
+        let start = Instant::now();
         let Err(problem) = self.send(config, report, Duration::from_millis(if blocking { 1200 } else { 4000 })) else { return true };
-        if matches!(problem, Undelivered::NoAnswer) {
+        // Some systems say after seconds that there is no way to a computer that is off.
+        let took_long = start.elapsed() > Duration::from_secs(1);
+        if matches!(problem, Undelivered::NoAnswer) || took_long && matches!(problem, Undelivered::NoConnection(_)) {
             let _ = std::fs::write(&offline, "");
         }
         log(&self.state_dir, &problem.to_string());
@@ -732,6 +735,37 @@ mod tests {
         let program = Program { state_dir: temp.path("").into() };
         assert_eq!(Ok(None), program.ask_app(&config(port), ask(), || true, Duration::from_millis(1500)));
         assert!((1..=3).contains(&count.load(Ordering::Relaxed)), "{count:?}");
+    }
+
+    /// Answers each connection with the same words after some time.
+    fn serve(after: Duration, words: &'static [u8]) -> (u16, Arc<AtomicUsize>) {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (port, count) = (server.local_addr().unwrap().port(), Arc::new(AtomicUsize::new(0)));
+        let counter = count.clone();
+        std::thread::spawn(move || {
+            for mut stream in server.incoming().flatten() {
+                counter.fetch_add(1, Ordering::Relaxed);
+                let _ = stream.read(&mut [0; 4096]);
+                std::thread::sleep(after);
+                let _ = stream.write_all(words);
+            }
+        });
+        (port, count)
+    }
+
+    #[test]
+    fn hooks_do_not_pile_up_when_a_failure_takes_long() {
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        let report = SessionReport { session_id: "s".into(), status: Some(SessionStatus::Working), ..Default::default() };
+        // Some systems say that there is no way to a computer that is off, but only after seconds.
+        for (after, expected) in [(1300, 1), (0, 3)] {
+            let (port, count) = serve(Duration::from_millis(after), b"");
+            for _ in 0..3 {
+                assert!(!program.deliver(&config(port), &report, false));
+            }
+            assert_eq!(expected, count.load(Ordering::Relaxed), "after {after} ms");
+        }
     }
 
     #[test]
