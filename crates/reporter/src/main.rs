@@ -566,6 +566,7 @@ impl Program {
                 Ok((200, answer)) => return Ok(envelope::open_answer(&answer, &key).filter(|a| a.id == ask.id).map(|a| a.allow)),
                 // Not yet. The app takes its time before it says so. Whoever is quicker is not the app, or it would never rest.
                 Ok((204, _)) => std::thread::sleep(Duration::from_secs(1).saturating_sub(round.elapsed())),
+                Ok((503, _)) => std::thread::sleep(Duration::from_secs(1)), // It has too much to do right now.
                 Ok(_) => return Ok(None), // Answered elsewhere, or an app that does not know this.
                 // Without the app, only the other hooks know whether the terminal was quicker. They can take a while to note the question.
                 Err(_) if ask.sent_at - ask.asked_at > 30 * time::SECOND && !watcher.is_waiting(&ask.session_id, &ask.agent, &ask.call) => return Ok(None),
@@ -801,6 +802,15 @@ mod tests {
         assert!(!program.deliver(&config, &report, false), "it was off just now");
         mark.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600)).unwrap();
         assert!(program.deliver(&config, &report, false));
+    }
+
+    #[test]
+    fn asking_goes_on_when_the_app_is_busy() {
+        let (port, count) = serve(Duration::ZERO, b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        assert_eq!(Ok(None), program.ask_app(&config(port), ask(), || true, Duration::from_millis(1500)));
+        assert_eq!(2, count.load(Ordering::Relaxed));
     }
 
     #[test]
