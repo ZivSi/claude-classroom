@@ -79,9 +79,21 @@ main p { font-size: 15px; color: var(--muted) }
 #card .title { width: 100%; display: flex; gap: 10px; align-items: flex-start }
 #card .title > button:last-child { margin-left: auto }
 .title h3 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.25; padding-top: 4px }
+/* What belongs to the name is closer to it than anything else. */
+.head { width: 100%; display: grid; gap: 3px }
+#card .head > h3 { padding: 0; font-size: 20px; line-height: 1.25 }
+.naming { padding: 6px 0 }
+/* The parts below: boxes stand out by themselves, and a line sets the others apart. */
+.part { width: 100%; border-top: 1px solid #F3DCE5; padding-top: 14px }
+:is(.how, .said, .way) + .part:not(.foot) { border: 0; padding: 0 }
+#card h4 { font-size: 13px; line-height: 17px; font-weight: 700; color: var(--muted) }
+.part h4 { margin-bottom: 3px }
+.none { font-size: 13px; color: var(--muted) }
+dl { display: grid; grid-template-columns: 94px 1fr; gap: 6px 10px; font-size: 13px }
+dt { color: var(--muted) }
+dd { min-width: 0; overflow-wrap: anywhere }
 #card h3, #card p, #card pre, #card b, #card small { overflow-wrap: anywhere }
 small { display: block; font-size: 12px; color: var(--muted) }
-small.top { font-weight: 600 }
 .status { font-weight: 600; white-space: pre-wrap }
 .text { white-space: pre-wrap; user-select: text }
 .line { display: flex; flex-wrap: wrap; gap: 10px }
@@ -91,11 +103,11 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .task { width: 100%; text-align: left; font-weight: 400; padding: 8px 12px }
 .task b, .docs b { display: block; font-weight: 600 }
 .tasks { width: 100%; display: grid; gap: 8px }
-.docs { width: 100%; display: grid; gap: 4px }
-.said { width: 100%; padding: 11px 14px 12px; border-radius: 10px; border-left: 4px solid #2457D6; background: #EAF0FF }
+.docs { display: grid; gap: 5px }
+.said { width: 100%; padding: 10.5px 12.5px; border-radius: 10px; border: 1.5px solid #2457D6; background: #EAF0FF }
 .said b { display: block; margin-bottom: 3px; font-size: 15px; font-weight: 700; color: #1B45B0 }
 #card .said p { font-size: 15px; line-height: 21px; font-weight: 500; color: var(--ink) }
-.how { width: 100%; display: grid; grid-template-columns: 20px 1fr; gap: 0 9px; padding: 11px 12px; border-radius: 10px }
+.how { width: 100%; display: grid; grid-template-columns: 20px 1fr; gap: 0 9px; padding: 12px 14px; border-radius: 10px }
 .how > div { display: grid; gap: 3px; min-width: 0 }
 .how > div b { font-size: 15px; line-height: 20px; font-weight: 600 }
 .how > div p { font-size: 13px; line-height: 18px; min-height: 18px }
@@ -117,9 +129,9 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .reply .wrong { color: #B3261E }
 .tip b { display: block; font-size: 12px; font-weight: 600; color: var(--muted) }
 /* The steps hang on one line. Each has the piece of it from its own sign to the next one. */
-.way, .way ol { width: 100% }
-.way ol { list-style: none; padding: 8px 0 0 }
-.step { position: relative; display: grid; grid-template-columns: 20px 1fr auto 24px; gap: 0 9px; align-items: center; padding-bottom: 12px }
+.way { width: 100%; padding: 11px 13px; border-radius: 10px; border: 1px solid #F0D3DF }
+.way ol { list-style: none; padding: 9px 0 0 }
+.step { position: relative; display: grid; grid-template-columns: 20px 1fr auto 24px; gap: 0 9px; align-items: start; padding-bottom: 12px }
 .step:last-child { padding-bottom: 0 }
 .step:not(:last-child)::before { content: ""; position: absolute; left: 9px; top: 12px; bottom: -12px; width: 2px; background: #D9C3CE }
 .step.done:not(:last-child)::before, .fold.earlier::before { background: #15803D }
@@ -127,7 +139,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .fold.later:has([aria-expanded=false]) { padding-bottom: 0 }
 .fold.later:has([aria-expanded=false])::before { display: none }
 .step.guess:not(:last-child)::before { background: repeating-linear-gradient(#C9A3B5 0 4px, #0000 4px 8px) }
-.node { position: relative; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: #FFF;
+.node { position: relative; margin-top: 2px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: #FFF;
   border: 2px solid #B98AA2 }
 .done .node { border-color: #15803D; background: #15803D }
 .done .node::before { content: ""; width: 9px; height: 5px;
@@ -135,7 +147,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .now .node { border-color: #2457D6 }
 .now .node::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #2457D6 }
 .guess .node { border-style: dashed }
-.fold .node { width: 10px; height: 10px; margin: 0 5px; border: 0; background: #15803D }
+.fold .node { width: 10px; height: 10px; margin: 7px 5px; border: 0; background: #15803D }
 .fold.later .node { background: #B98AA2 }
 .fold button { grid-column: 2 / -1; justify-self: start; padding: 3px 10px }
 .runs .node::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid #2457D6;
@@ -157,16 +169,15 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 @media (prefers-reduced-motion: reduce) { #next.inviting, #next.inviting::after { animation: none } #next.inviting::after { opacity: 0 } }
 @keyframes pulse { from { opacity: .7 } 80%, to { opacity: 0; transform: scale(1.7) } }
 @media (prefers-reduced-motion: reduce) { .runs .node::after { animation: none; opacity: .3; transform: scale(1.3) } }
-.step b { font-weight: 600 }
+.step b { margin-top: 2.5px; font-weight: 600 }
 .next b, .guess b, .time { color: var(--muted) }
-.time { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.time { margin-top: 3px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap }
 .ask { width: 24px; height: 24px; padding: 0; border-radius: 50%; line-height: 24px }
 .ask[aria-expanded=true] { color: #FFF; background: var(--accent) }
 .why { grid-column: 2 / -1; font-size: 13px; line-height: 18px; padding-top: 3px; user-select: text }
 .doc { text-align: left; font-weight: 400; padding: 6px 10px }
-.docs small.top { margin-bottom: 3px }
 .read { width: 100%; font-size: 13px; user-select: text }
-.read h4 { font-size: 16px; line-height: 1.35; margin: 4px 0; overflow-wrap: anywhere }
+#card .read h4 { font-size: 16px; line-height: 1.35; margin: 4px 0; color: var(--ink); overflow-wrap: anywhere }
 .key { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 13px }
 .key i { display: inline-block; width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; vertical-align: -1px }
 .worked { background: #5B84EE }

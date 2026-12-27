@@ -393,13 +393,16 @@ function title(words) {
 }
 
 function sessionCard(c) {
-  const key = c.key, all = [title(c.name)];
+  const key = c.key, all = [], head = make('div', 'head');
   // The way to its chat comes first.
-  if (c.hasLink) {
+  if (!c.hasLink) head.append(title(c.name));
+  else {
     const open = control('Open in T3 Code', { do: 'open', key }, c.urgent ? 'open urgent' : 'open'), line = make('div', 'line title');
     line.append(open, control('Close', { do: 'close' }));
-    all.splice(0, 1, line, make('h3', '', c.name));
+    all.push(line);
+    head.append(make('h3', '', c.name));
   }
+  all.push(head);
   if (c.naming) {
     const form = make('form', 'naming'), input = make('input'), line = make('div', 'line');
     input.value = c.name;
@@ -413,12 +416,12 @@ function sessionCard(c) {
     line.append(make('button', 'main', 'Save name'));
     if (c.named) line.append(control('Use its own name', { do: 'rename', key, name: '' }));
     form.append(input, line);
-    all.push(form);
+    head.append(form);
   }
   const status = make('p', 'status', c.status);
   status.style.color = c.color;
-  all.push(status);
-  if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
+  head.append(status);
+  if (c.leader) head.append(make('p', '', 'Agent of ' + c.leader));
   if (c.insight) all.push(howBox(key, c.insight));
   if (c.said) {
     const said = make('div', 'said');
@@ -427,13 +430,13 @@ function sessionCard(c) {
   }
   if (c.way) all.push(wayBox(key, c.way));
   for (const [name, value] of c.rows) {
-    const row = make('div');
-    row.append(make('small', 'top', name), make('p', 'text', value));
+    const row = make('div', 'part');
+    row.append(make('h4', '', name), make('p', 'text', value));
     all.push(row);
   }
   if (c.docs.length) {
-    const docs = make('div', 'docs');
-    docs.append(make('small', 'top', c.docsTitle));
+    const docs = make('div', 'part docs');
+    docs.append(make('h4', '', c.docsTitle));
     for (const { path, name, about } of c.docs) {
       const doc = path ? control(undefined, { do: 'doc', path }, 'doc') : make('div');
       if (path) doc.append(make('b', '', name));
@@ -442,7 +445,12 @@ function sessionCard(c) {
     }
     all.push(docs);
   }
-  const line = make('div', 'line');
+  if (c.facts.length) {
+    const facts = make('dl', 'part');
+    for (const [name, value] of c.facts) facts.append(make('dt', '', name), make('dd', 'text', value));
+    all.push(facts);
+  }
+  const line = make('div', 'part line foot');
   if (c.more !== null) {
     const more = control(c.more ? 'Less' : 'More', { do: 'more' });
     more.dataset.name = 'more';
@@ -554,10 +562,10 @@ const SIGNS = { done: 'Done', now: 'Now', next: 'Next', guess: 'A guess' };
 let asked = { key: '', steps: new Set(), folds: new Set() }; // What the person has opened on this card
 function wayBox(key, way) {
   if (asked.key !== key) asked = { key, steps: new Set(), folds: new Set() };
+  if (!way.steps.length) return make('p', 'part none', 'No steps yet.');
   const box = make('div', 'way'), list = make('ol'), lines = [], running = [], times = {};
-  const about = way.own ? "Claude's plan" : 'Claude has not written a list. This is what it did.';
-  box.append(make('small', 'top', way.steps.length ? about : 'No steps yet.'));
-  if (!way.steps.length) return box;
+  box.append(make('h4', '', way.own ? "Claude's plan" : 'What Claude did'));
+  if (!way.own) box.append(make('small', '', 'It has not written a list.'));
   way.steps.forEach(step => {
     // The same words can come again.
     const nth = times[step.words] = (times[step.words] || 0) + 1;
