@@ -116,12 +116,20 @@ impl<'de> Deserialize<'de> for Fields<'de> {
 /// The question and the report about it come from two processes, in any order.
 const GRACE: i64 = 8 * SECOND;
 const MAX: usize = 100;
+/// The same command, started twice at once: both wait.
+const TOGETHER: i64 = 800;
 
 struct Entry {
     ask: Arc<Ask>,
     since: Time,
     last_asked: Time,
     allow: Option<bool>,
+}
+
+impl Entry {
+    fn is_about(&self, ask: &Ask) -> bool {
+        (&self.ask.session_id, &self.ask.agent, &self.ask.call) == (&ask.session_id, &ask.agent, &ask.call)
+    }
 }
 
 /// The questions that wait for an answer in the app. Thread-safe.
@@ -178,6 +186,9 @@ impl AskDesk {
             entries.retain(|e| now - e.last_asked <= Self::LOST_AFTER * 2);
             is_new = !entries.iter().any(|e| e.ask.id == ask.id);
             if is_new {
+                // Claude tries the same once more after a refusal at the computer, which nobody told the one that asked before. An
+                // answer to that one would get lost.
+                entries.retain(|e| !(e.is_about(&ask) && ask.asked_at.saturating_sub(e.ask.asked_at) > TOGETHER));
                 if entries.len() >= MAX {
                     return (None, false);
                 }
@@ -237,16 +248,20 @@ impl AskDesk {
 
     /// Returns false if nobody waits for it any more.
     pub fn answer(&self, id: &str, allow: bool) -> bool {
-        let ask = {
+        let (ask, has_twin) = {
             let mut entries = self.entries();
             let now = self.clock.now();
-            let entry = find(&mut entries, id).filter(|e| e.allow.is_none() && now - e.last_asked <= Self::LOST_AFTER);
-            let Some(entry) = entry else { return false };
+            let waits = |e: &Entry| e.allow.is_none() && now - e.last_asked <= Self::LOST_AFTER;
+            let Some(entry) = find(&mut entries, id).filter(|e| waits(e)) else { return false };
             entry.allow = Some(allow);
-            entry.ask.clone()
+            let ask = entry.ask.clone();
+            let has_twin = entries.iter().any(|e| waits(e) && e.is_about(&ask));
+            (ask, has_twin)
         };
         self.news.notify_all();
-        self.store.answered(&ask.session_id, &ask.agent, &ask.call);
+        if !has_twin {
+            self.store.answered(&ask.session_id, &ask.agent, &ask.call);
+        }
         self.tell();
         true
     }
