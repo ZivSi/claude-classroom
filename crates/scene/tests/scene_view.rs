@@ -592,7 +592,7 @@ fn whoever_deserves_attention_glows_and_the_small_claude_says_why() {
         wait(&mut screen, 1000);
         assert!(changes(&screen, &before, [440, 236, 840, 636]) > 20_000, "{} has no light", s.key());
         let wait = screen.view.next_frame().map_or(0, |t| t.as_millis());
-        assert!((33..=50).contains(&wait), "{wait}");
+        assert!((33..=100).contains(&wait), "{wait}");
     }
     // Both leave.
     screen.view.coach = None;

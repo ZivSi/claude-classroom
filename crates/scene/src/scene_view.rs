@@ -498,10 +498,10 @@ impl SceneView {
         } else {
             200 // They only breathe.
         };
-        if !self.angels.is_empty() || self.adviser.is_lively() {
+        if self.adviser.is_lively() || self.angels.is_changing() {
             self.interval = self.interval.min(50);
-        } else if self.adviser.is_here() {
-            self.interval = self.interval.min(100); // It blinks.
+        } else if !self.angels.is_empty() || self.adviser.is_here() {
+            self.interval = self.interval.min(100); // The light moves slowly, and the small Claude blinks.
         }
     }
 

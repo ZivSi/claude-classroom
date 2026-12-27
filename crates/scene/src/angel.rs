@@ -64,6 +64,11 @@ impl Angels {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Whether a light comes or goes.
+    pub fn is_changing(&self) -> bool {
+        self.0.iter().any(|(_, level)| *level < 1.0) || self.0.len() > 1
+    }
 }
 
 /// How much of its light is there, from 0 to 1. The light of an agent is around the session that leads it.
