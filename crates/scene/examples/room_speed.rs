@@ -73,6 +73,20 @@ fn main() {
             for _ in 0..40 {
                 screen.frame(50);
             }
+            screen.view.selected_key = Some("crowd-4".into());
+            for _ in 0..80 {
+                screen.frame(50);
+            }
+            measure("select", &mut screen, 50, |_, _| {});
+            screen.view.coach = Some("Answer its question about the plan. Then it can go on by itself.".into());
+            for _ in 0..20 {
+                screen.frame(50);
+            }
+            measure("coach", &mut screen, 50, |_, _| {});
+            (screen.view.selected_key, screen.view.coach) = (None, None);
+            for _ in 0..80 {
+                screen.frame(50);
+            }
             screen.view.pointer_pressed(middle, true, false);
             measure("turn", &mut screen, 16, |s, i| s.view.pointer_moved(middle + Point::new(10.0 + i as f64 * 7.0, 0.0)));
             println!();

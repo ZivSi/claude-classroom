@@ -142,6 +142,11 @@ impl Figure {
         Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false) }
     }
 
+    /// The one that gives advice (`coach.rs`). It has a look of its own, so that its images are not those of somebody in the room.
+    pub(crate) fn coach() -> Figure {
+        Figure { phase: 0.0, look: Rc::new(critters::build([0, 1, 2, 0, 0])), reach: Cell::new(None), has_mouse: Cell::new(false) }
+    }
+
     fn look(theme: FigureTheme, picks: Picks) -> Rc<Look> {
         LOOKS.with(|looks| {
             if let Some(known) = looks.borrow().get(&(theme, picks)).and_then(Weak::upgrade) {
