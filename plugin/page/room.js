@@ -420,6 +420,11 @@ function sessionCard(c) {
   if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
   if (c.insight) all.push(howBox(key, c.insight));
   if (c.way) all.push(wayBox(key, c.way));
+  if (c.said) {
+    const said = make('div', 'said');
+    said.append(make('b', '', 'Claude wrote'), make('p', 'text', c.said));
+    all.push(said);
+  }
   for (const [name, value] of c.rows) {
     const row = make('div');
     row.append(make('small', 'top', name), make('p', 'text', value));
@@ -549,7 +554,7 @@ let asked = { key: '', steps: new Set(), folds: new Set() }; // What the person 
 function wayBox(key, way) {
   if (asked.key !== key) asked = { key, steps: new Set(), folds: new Set() };
   const box = make('div', 'way'), list = make('ol'), lines = [], running = [], times = {};
-  const about = way.own ? "Claude's own list" : 'Claude has not written a list. This is what it did.';
+  const about = way.own ? "Claude's plan" : 'Claude has not written a list. This is what it did.';
   box.append(make('small', 'top', way.steps.length ? about : 'No steps yet.'));
   if (!way.steps.length) return box;
   way.steps.forEach(step => {

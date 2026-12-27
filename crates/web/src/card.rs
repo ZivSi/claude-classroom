@@ -61,6 +61,8 @@ pub struct Details {
     /// Only with advanced monitoring, like its steps.
     insight: Option<How>,
     way: Option<Way>,
+    /// What Claude wrote last. It stands out.
+    said: String,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
     docs: Vec<File>,
@@ -182,6 +184,9 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, monitoring: b
     if monitoring {
         (card.insight, card.way) = (how(s, now), Some(way(s, now)));
     }
+    if !s.waits_for_reply() {
+        card.said.clone_from(&s.said);
+    }
     if failed {
         card.row("Error", s.failure().unwrap_or_default());
         if !card.has_link {
@@ -257,9 +262,6 @@ impl Details {
         if !crew.is_empty() {
             let names: Vec<&str> = crew.iter().map(|a| if a.name.is_empty() { "agent" } else { &a.name }).collect();
             self.row(&format!("{} agent{}", crew.len(), if crew.len() == 1 { "" } else { "s" }), &names.join("\n"));
-        }
-        if !s.waits_for_reply() {
-            self.row("Claude wrote", &s.said);
         }
         self.row("Computer", &s.machine);
         self.row("Working dir", s.working_dir());

@@ -196,7 +196,7 @@ pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node 
     if steps.is_empty() {
         return line("No steps yet.");
     }
-    let about = if session.has_plan() { "Claude's own list" } else { "Claude has not written a list. This is what it did." };
+    let about = if session.has_plan() { "Claude's plan" } else { "Claude has not written a list. This is what it did." };
     let view = in_view(&steps);
     let runs = session.status_at(now) == SessionStatus::Working;
     let mut list = Vec::new();

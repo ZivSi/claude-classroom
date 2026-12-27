@@ -92,6 +92,9 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .task b, .docs b { display: block; font-weight: 600 }
 .tasks { width: 100%; display: grid; gap: 8px }
 .docs { width: 100%; display: grid; gap: 4px }
+.said { width: 100%; padding: 11px 14px 12px; border-radius: 10px; border-left: 4px solid #2457D6; background: #EAF0FF }
+.said b { display: block; margin-bottom: 3px; font-size: 15px; font-weight: 700; color: #1B45B0 }
+#card .said p { font-size: 15px; line-height: 21px; font-weight: 500; color: var(--ink) }
 .how { width: 100%; display: grid; grid-template-columns: 20px 1fr; gap: 0 9px; padding: 11px 12px; border-radius: 10px }
 .how > div { display: grid; gap: 3px; min-width: 0 }
 .how > div b { font-size: 15px; line-height: 20px; font-weight: 600 }
