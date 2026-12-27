@@ -122,11 +122,17 @@ impl Watcher {
     /// Whether another session works in this thread of T3 Code right now. Then this one is most likely a script that it has
     /// started. What such a script gets from its parent looks exactly like a session of T3 Code.
     pub fn works_for_another(&self, session_id: &str, thread: &str) -> bool {
+        self.works_for_another_as(process::claude_process(), session_id, thread)
+    }
+
+    fn works_for_another_as(&self, claude: ProcessId, session_id: &str, thread: &str) -> bool {
         let files = std::fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|f| f.path());
         files.filter(|path| path.extension().is_some_and(|e| e == "json")).filter_map(|path| read(&path)).any(|other| {
             let state = &other.state;
             let is_other = state.session_id != session_id && state.t3_thread.as_deref() == Some(thread) && !state.ended;
-            is_other && state.status == Some(SessionStatus::Working) && process::is_alive(other.process())
+            // Who came later is a script of this one.
+            let was_first = claude.0 == 0 || other.process_started <= claude.1;
+            is_other && was_first && state.status == Some(SessionStatus::Working) && process::is_alive(other.process())
         })
     }
 
@@ -586,6 +592,19 @@ mod tests {
         assert!(!desk.note(tool(at + 6000, "PostToolUse", "y", "two")));
         assert!(desk.note(hook(at + 7000, r#""hook_event_name":"SessionStart""#)));
         assert_eq!((false, Some(SessionStatus::Idle)), (desk.state().state.ended, desk.state().state.status));
+    }
+
+    #[test]
+    fn a_script_works_for_the_session_that_started_it_and_not_the_other_way_round() {
+        let desk = Desk::new();
+        let mut script = hook(time::now(), r#""hook_event_name":"UserPromptSubmit""#);
+        script.t3_thread = Some("t".into());
+        desk.note(script);
+        let (me, start) = (std::process::id() as i32, process::started_for_test(std::process::id() as i32));
+        let works = |start: i64| desk.1.works_for_another_as((me, start), "other", "t");
+        assert!(works(start + 1), "this one was started by the one that is there");
+        assert!(!works(start - 1), "its script goes on while the person writes again");
+        assert!(desk.1.works_for_another_as((0, 0), "other", "t"), "nobody knows");
     }
 
     #[test]
