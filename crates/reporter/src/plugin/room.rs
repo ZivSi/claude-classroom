@@ -60,6 +60,8 @@ pub struct Room {
     /// Says on the screen who waits, if the person wants that.
     notes: Notes,
     wants_notes: AtomicBool,
+    /// Advanced monitoring is on.
+    monitoring: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
     /// What the page says about a problem, and whether it stays there.
@@ -79,6 +81,8 @@ pub struct Room {
 
 /// This file is there if the person wants no notes.
 const NO_NOTES: &str = "no-notes";
+/// This file is there while advanced monitoring is on.
+const MONITORING: &str = "monitoring";
 /// The sessions at the last start, if the file with those of now is damaged. Names are given for good.
 pub const COPY: &str = "sessions.json.before";
 /// Sessions change by themselves as time passes, for example ghosts leave.
@@ -140,8 +144,11 @@ impl Room {
             let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(work);
         }));
         let wants_notes = AtomicBool::new(!folder.join(NO_NOTES).exists());
+        let monitoring = AtomicBool::new(folder.join(MONITORING).exists());
         Room {
-            notes, wants_notes, store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), trouble: Mutex::default(), unsaved: AtomicBool::new(false),
+            notes, wants_notes, monitoring,
+            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
+            trouble: Mutex::default(), unsaved: AtomicBool::new(false),
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait,
         }
     }
@@ -209,6 +216,12 @@ impl Room {
                 let file = self.folder.join(NO_NOTES);
                 let _ = if on { std::fs::remove_file(file) } else { write_file(&file, "", true) };
                 self.wants_notes.store(on, Ordering::Relaxed);
+                self.ring(|state| state.news += 1);
+            }
+            RoomAct::Monitoring { on } => {
+                let file = self.folder.join(MONITORING);
+                let _ = if on { write_file(&file, "", true) } else { std::fs::remove_file(file) };
+                self.monitoring.store(on, Ordering::Relaxed);
                 self.ring(|state| state.news += 1);
             }
         }
@@ -339,6 +352,7 @@ impl Room {
             let theme = lock(&self.theme).clone();
             let mut state = RoomState::new(&self.store.look(), self.store.table_order(), theme);
             state.notes = Notes::WORK.then(|| self.wants_notes.load(Ordering::Relaxed));
+            state.monitoring = self.monitoring.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             told.text = serde_json::to_string(&state).unwrap_or_default().into();
             let looks = looks(&mut state, time::now());
@@ -500,6 +514,11 @@ mod tests {
         assert!(!Room::load(&dir, Weak::new()).wants_notes.load(Ordering::Relaxed));
         room.act(RoomAct::Notes { on: true });
         assert!(Room::load(&dir, Weak::new()).wants_notes.load(Ordering::Relaxed));
+        assert!(!now.monitoring);
+        for on in [true, false] {
+            room.act(RoomAct::Monitoring { on });
+            assert_eq!((on, on), (state(&room).monitoring, state(&Room::load(&dir, Weak::new())).monitoring));
+        }
         assert_eq!((1, 1, "Pips"), (now.tables.len(), now.sofa.len(), &*now.theme));
         assert_eq!(Some("Rosie"), now.names.get("b").map(|n| n.trim()));
         room.act(serde_json::from_str(r#"{"act":"clearSofa"}"#).unwrap());

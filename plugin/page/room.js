@@ -259,12 +259,15 @@ function control(words, message, name) {
 $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('timeline').onclick = () => command({ do: 'showTimeline' });
 $('themes').onclick = () => command({ do: 'showThemes' });
+for (const mode of ['monitoring', 'productive']) $(mode).onclick = () => command({ do: mode, on: !header[mode] });
 
 let header = { empty: true }, isKnown = false, hint = '', problem = '';
 function showHeader(news) {
   if (news) [header, isKnown] = [news, true];
   document.body.classList.toggle('dark', !!header.dark);
   $('whole').hidden = !header.moved;
+  $('productive').hidden = !header.monitoring;
+  for (const mode of ['monitoring', 'productive']) $(mode).setAttribute('aria-pressed', !!header[mode]);
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
@@ -287,9 +290,16 @@ addEventListener('pointerup', () => {
     showCard(next);
   });
 });
-addEventListener('keydown', e => { if (e.key === 'Escape' && card) command({ do: 'close' }); });
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  // The mode ends first, and the card stays.
+  if (header.productive) command({ do: 'productive', on: false });
+  else if (card) command({ do: 'close' });
+});
 
 const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' ' + (c.path || '');
+/** Finds the same button again on a card that was made anew. */
+const nameOf = button => button.dataset.name || button.textContent;
 function showCard(news) {
   if (isPressing) {
     waiting = news;
@@ -307,6 +317,7 @@ function showCard(news) {
   }
   clearTimeout(counting);
   const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
+  const active = document.activeElement, focused = same && !old && cardBox.contains(active) ? nameOf(active) : '';
   card = news;
   cardBox.hidden = !news;
   cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
@@ -317,6 +328,7 @@ function showCard(news) {
     if (old) input.setSelectionRange(old.selectionStart, old.selectionEnd);
     else input.select();
   }
+  if (focused) [...cardBox.querySelectorAll('button')].find(b => nameOf(b) === focused)?.focus({ preventScroll: true });
   cardBox.scrollTop = top;
   cover();
 }
@@ -359,9 +371,8 @@ function sessionCard(c) {
   all.push(status);
   if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
   if (c.hasLink) all.push(control('Open in T3 Code', { do: 'open', key }));
-  if (c.insight) {
-    all.push(howBox(c.insight));
-  }
+  if (c.insight) all.push(howBox(c.insight));
+  if (c.way) all.push(wayBox(key, c.way));
   for (const [name, value] of c.rows) {
     const row = make('div');
     row.append(make('small', 'top', name), make('p', 'text', value));
@@ -405,6 +416,93 @@ function howBox(how) {
     box.append(tip);
   }
   return box;
+}
+
+/** So many steps are shown at once. The oldest ones that are done fold into one line. */
+const STEPS = 12;
+const SIGNS = { done: 'Done', now: 'Now', next: 'Next', guess: 'A guess' };
+let asked = { key: '', steps: new Set(), all: false }; // What the person has opened on this card
+function wayBox(key, way) {
+  if (asked.key !== key) asked = { key, steps: new Set(), all: false };
+  const box = make('div', 'way'), list = make('ol'), older = [], running = [], times = {};
+  const about = way.own ? "Claude's own list" : 'Claude has not written a list. This is what it did.';
+  box.append(make('small', 'top', way.steps.length ? about : 'No steps yet.'));
+  if (!way.steps.length) return box;
+  const open = way.steps.findIndex(s => s.state !== 'done');
+  const folded = Math.min(open < 0 ? way.steps.length : open, Math.max(0, way.steps.length - STEPS));
+  way.steps.forEach((step, i) => {
+    // The same words can come again.
+    const nth = times[step.words] = (times[step.words] || 0) + 1;
+    const line = stepLine(step, step.words + ' ' + nth, way.runs, running);
+    if (i < folded) older.push(line);
+    list.append(line);
+  });
+  if (folded) {
+    const line = make('li', 'step fold'), all = make('button', '', `${folded} earlier step${folded === 1 ? '' : 's'}`);
+    const show = () => {
+      all.setAttribute('aria-expanded', asked.all);
+      for (const one of older) one.hidden = !asked.all;
+    };
+    all.type = 'button';
+    all.onclick = () => { asked.all = !asked.all; show(); cover(); };
+    show();
+    line.append(make('i', 'node'), all);
+    list.prepend(line);
+  }
+  box.append(list);
+  if (running.length) tick(running);
+  return box;
+}
+
+/** One step: a sign on the line to its neighbours, its words, its time, and why behind the question mark. */
+function stepLine(step, name, runs, running) {
+  const line = make('li', 'step ' + step.state), sign = make('i', 'node'), time = make('span', 'time');
+  const ask = make('button', 'ask', '?'), why = make('p', 'why');
+  const isNow = step.state === 'now';
+  sign.setAttribute('role', 'img');
+  sign.setAttribute('aria-label', isNow && !runs ? 'Stopped here' : SIGNS[step.state]);
+  if (isNow && runs) {
+    line.classList.add('runs');
+    // News make the card anew, and the pulse goes on where it was.
+    sign.style.setProperty('--begun', -(Date.now() % 2000) + 'ms');
+  }
+  const show = () => {
+    const took = step.since === null ? step.took : Math.max(0, Date.now() - step.since), words = took === null ? '' : spent(took);
+    let long = 'Not started yet.';
+    if (step.state === 'done') long = words ? `Took ${words}.` : 'Nobody saw how long it took.';
+    else if (isNow) long = !words ? '' : runs ? `${words} so far.` : `${words} until it stopped.`;
+    time.textContent = step.state === 'guess' ? 'maybe' : words;
+    why.textContent = `${step.why} ${long}`;
+  };
+  show();
+  if (step.since !== null) running.push(show);
+  [ask.type, ask.dataset.name, ask.title] = ['button', 'why ' + name, 'Why?'];
+  ask.setAttribute('aria-label', 'Why: ' + step.words);
+  const open = () => {
+    why.hidden = !asked.steps.has(name);
+    ask.setAttribute('aria-expanded', !why.hidden);
+  };
+  ask.onclick = () => {
+    if (!asked.steps.delete(name)) asked.steps.add(name);
+    open();
+    cover();
+  };
+  open();
+  line.append(sign, make('b', '', step.words), time, ask, why);
+  return line;
+}
+function tick(running) {
+  counting = setTimeout(() => {
+    if (!asleep) for (const show of running) show();
+    tick(running);
+  }, 1000);
+}
+/** "12 s", "3 min", "1 h 5 min". */
+function spent(ms) {
+  const seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60);
+  if (minutes < 1) return seconds + ' s';
+  if (hours < 1) return minutes + ' min';
+  return `${hours} h` + (minutes % 60 ? ` ${minutes % 60} min` : '');
 }
 
 function docCard(c) {
