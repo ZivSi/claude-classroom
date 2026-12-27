@@ -1,10 +1,12 @@
 //! What `claude-reporter hook --tip` gives Claude together with a prompt, as Claude Code runs it: once, and only when somebody can see the answer.
 #![cfg(target_os = "linux")] // The notes about sessions name processes as Linux does.
 
+use classroom_core::{envelope, SessionStatus, SessionStore, SystemClock};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 struct Home(PathBuf);
 
@@ -124,4 +126,47 @@ fn a_script_of_a_session_in_t3_code_is_left_alone() {
     assert_ne!("", home.tip("next", "Go on", &IN_T3), "T3 Code has begun a new session in this thread");
     note("Working", 0);
     assert_ne!("", home.tip("next", "Go on", &IN_T3), "the one before was killed");
+}
+
+/// Claude Code writes the words in front of a step a moment after the hooks have started, and asks at the same time whether it may do it.
+#[test]
+fn the_words_before_a_question_are_there_while_it_waits() {
+    let home = Home::new("words");
+    let app = TcpListener::bind("127.0.0.1:0").unwrap();
+    let key = "ab".repeat(32);
+    home.write(".claude/claude-classroom.json", &format!(r#"{{"hub":"http://127.0.0.1:{}","key":"{key}"}}"#, app.local_addr().unwrap().port()));
+    let store = std::sync::Arc::new(SessionStore::new(std::sync::Arc::new(SystemClock)));
+    let room = store.clone();
+    std::thread::spawn(move || {
+        let key = envelope::parse_key(&key).unwrap();
+        for mut stream in app.incoming().flatten() {
+            let (mut got, mut part) = (Vec::new(), [0; 4096]);
+            let report = loop {
+                let count = stream.read(&mut part).unwrap();
+                got.extend_from_slice(&part[..count]);
+                let start = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| at + 4);
+                if let Some(report) = start.and_then(|at| envelope::open_report(&got[at..], &key).ok()) {
+                    break report;
+                }
+            };
+            room.apply(&report);
+            let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
+        }
+    });
+    let transcript = home.0.join("t.jsonl");
+    home.write("t.jsonl", "{\"type\":\"user\",\"message\":{\"content\":\"Fix it\"}}\n");
+    let hook = |event: &str| {
+        let input = serde_json::json!({"session_id": "a", "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": "rm x"}, "transcript_path": transcript});
+        home.hook(&[], input, &[])
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| hook("PreToolUse"));
+        std::thread::sleep(Duration::from_millis(80));
+        s.spawn(|| hook("PermissionRequest"));
+        std::thread::sleep(Duration::from_millis(200));
+        let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+        writeln!(file, r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"The old file has to go."}}]}}}}"#).unwrap();
+    });
+    let session = store.look().tables[0].clone();
+    assert_eq!((SessionStatus::NeedsYou, "The old file has to go."), (session.status, &*session.said));
 }

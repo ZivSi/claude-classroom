@@ -443,10 +443,12 @@ impl Program {
             watcher.ensure_running().map_err(|e| e.to_string())?;
         }
         let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some();
-        if event == "PreToolUse" && config.include_text && is_own_step {
-            // Claude Code writes the words in front of a step a moment later, and the step itself can take long.
+        if matches!(&*event, "PreToolUse" | "PermissionRequest") && config.include_text && is_own_step {
+            // Claude Code writes the words in front of a step a moment later, and the step itself can take long, or wait for the person.
+            // Only the later one of these two still counts then.
             std::thread::sleep(Duration::from_millis(600));
-            let mut late = SessionReport { sent_at: sent_at + 1, machine: report.machine.clone(), session_id: report.session_id.clone(), ..Default::default() };
+            let (machine, session_id) = (report.machine.clone(), report.session_id.clone());
+            let mut late = SessionReport { sent_at: sent_at + 1, rank: report.rank, machine, session_id, ..Default::default() };
             add_words(&mut late, &hook.text("transcript_path").unwrap_or_default());
             if (&late.said, &late.tip, &late.todo) != (&report.said, &report.tip, &report.todo) && late.said.is_some() {
                 let is_told = !config.plugin || plugin::tell(self, &late);
