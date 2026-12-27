@@ -143,7 +143,9 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   who works gets it at once. Only for a session with a thread on this computer, and at most 2000 characters. The steps stay, because the work goes on.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
   Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again after 0.6 seconds.
-- `productive.rs`: "Productive mode". `Productive::next` is the session that needs the person most, and `Session::advice` what they can do.
+- `productive.rs`: "Productive mode". `Productive::next` is the session that needs the person most, and `Session::advice` what they can do. It goes
+  there once at the start (`go`) and after each "Next step" (`step`), never by itself. `invites` lights that button up: the one in view needs
+  nothing more, or its tip was just answered, and somebody else waits. Whether the mode is on is remembered in the file `productive`.
   In the picture, `angel.rs` draws the glow, and `coach.rs` the small Claude with the advice.
 
 To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.
@@ -355,7 +357,7 @@ as `docs/plugin/PLAN.md` says.
 | `%APPDATA%\ClaudeClassroom\notes.json` | Which notes were put away |
 | `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |
 | `~/.claude-classroom/` | Reporter: installed program (`bin/`), `reporter.log`, `address-*`, and the watcher's `sessions/` |
-| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes` (switched off) and `monitoring` (switched on). `t3/` and `t3-room.json` beside it: its place in T3 Code |
+| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes` (switched off), and `monitoring` and `productive` (switched on). `t3/` and `t3-room.json` beside it: its place in T3 Code |
 
 On Linux, the app uses `~/.config/ClaudeClassroom`. A `settings.json` that cannot be read is kept as `settings.json.damaged`.
 
