@@ -432,16 +432,20 @@ impl Program {
         let is_told = !config.plugin || plugin::tell(self, &report);
         let delivered = (config.hub.is_empty() || self.deliver(&config, &report, blocking)) && is_told;
         let watcher = Watcher::new(&self.state_dir);
+        let mut kept = Ok(());
         if config.allow_prompts && is_turn {
-            restart::remember(watcher.folder(), &Known::of_hook(&report.session_id, &installed_in, report.folder.as_deref().unwrap_or_default())).map_err(|e| e.to_string())?;
+            kept = restart::remember(watcher.folder(), &Known::of_hook(&report.session_id, &installed_in, report.folder.as_deref().unwrap_or_default()));
         }
         if let (Some(thread), true) = (&report.t3_thread, is_turn || report.hidden == Some(true)) {
             let known = Followed { session_id: report.session_id.clone(), installed_in: installed_in.clone(), t3_home: local_files::t3_home(), thread: thread.clone(), is_away: report.hidden == Some(true) };
-            t3_threads::follow(watcher.folder(), known).map_err(|e| e.to_string())?;
+            kept = kept.and(t3_threads::follow(watcher.folder(), known));
         }
-        if watcher.note(&report, &installed_in, delivered, blocking).map_err(|e| e.to_string())? {
+        let noted = watcher.note(&report, &installed_in, delivered, blocking);
+        // Also if nothing can be written, for example because the disk is full: the page needs the helper all the same.
+        if !matches!(noted, Ok(false)) {
             watcher.ensure_running().map_err(|e| e.to_string())?;
         }
+        kept.and(noted).map_err(|e| e.to_string())?;
         let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some();
         if matches!(&*event, "PreToolUse" | "PermissionRequest") && config.include_text && is_own_step {
             // Claude Code writes the words in front of a step a moment later, and the step itself can take long, or wait for the person.

@@ -201,3 +201,38 @@ fn a_plain_watcher_becomes_the_helper_when_there_is_none_any_more() {
     }
     let _ = watcher.wait();
 }
+
+/// For example because the disk is full.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hook_starts_the_helper_although_it_can_write_nothing() {
+    let home = Home::new("full");
+    home.plugin(&["install", "--no-autostart"]);
+    let port = home.settings()["port"].as_u64().unwrap() as u16;
+    let sessions = std::fs::read_dir(home.0.join(".claude-classroom/sessions")).unwrap().next().unwrap().unwrap().path();
+    // A folder stands where the file of the session belongs.
+    std::fs::create_dir(sessions.join("E8BC163C82EEE18733288C7D.json")).unwrap();
+    // The helper is killed.
+    let bin = home.0.join(".claude-classroom/bin/claude-reporter");
+    for process in std::fs::read_dir("/proc").unwrap().flatten() {
+        let line = std::fs::read(process.path().join("cmdline")).unwrap_or_default();
+        if line.starts_with(bin.to_str().unwrap().as_bytes()) {
+            let id = process.file_name().into_string().unwrap();
+            Command::new("sh").args(["-c", &format!("kill -9 {id}")]).status().unwrap();
+        }
+    }
+    let start = Instant::now();
+    while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    // Hooks only trust a process with such a name.
+    let claude = home.0.join("claude");
+    std::fs::copy("/bin/sh", &claude).unwrap();
+    let hook = r#"printf '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"Hi"}' | "$0" hook; :"#;
+    assert!(home.in_here(Command::new(&claude).args(["-c", hook]).arg(&bin)).status().unwrap().success());
+    let start = Instant::now();
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(start.elapsed() < Duration::from_secs(5), "nobody shows the page");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
