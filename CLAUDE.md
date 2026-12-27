@@ -65,10 +65,10 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
 - On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button.
-- With the switch on there is also "Productive mode": it goes to the one who needs the person most, who glows like an angel. "Next step", the
-  button beside it, goes to the next one. It never jumps by itself. That button is
-  calm at first, and invites (yellow, beating) once the one in view has what it needs and somebody else waits. A small Claude says what to do for the one in view (`productive.rs`). It never hides a character,
-  a label, a bubble or a laptop (`coach.rs`).
+- There is only this one switch. With it on, the program goes to the one who needs the person most, who glows like an angel. "Next step", the
+  button beside the switch, goes to the next one. It never jumps by itself. That button is calm at first. Once the one in view has what it
+  needs, or nobody is in view, and somebody else waits, it is bright green and beats, so that nobody misses it. A small Claude says what to do
+  for the one in view (`productive.rs`). It never hides a character, a label, a bubble or a laptop (`coach.rs`).
 - Everyone works on a tiny computer.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any

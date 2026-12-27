@@ -59,7 +59,6 @@ pub enum Act {
     GhostMinutes(usize),
     Evenings,
     Monitoring,
-    Productive,
     NextStep,
     /// The sentence of a step.
     Why((String, usize)),
@@ -101,7 +100,6 @@ struct HeaderText {
     tiny: bool,
     nameless: bool,
     monitoring: bool,
-    productive: bool,
     invites: bool,
     dark: bool,
 }
@@ -144,7 +142,7 @@ pub struct MainWindow {
     /// Which steps are open on the card, and when their times are renewed.
     opened: monitor::Opened,
     steps_at: Option<Instant>,
-    /// While "Productive mode" is on.
+    /// While advanced monitoring is on.
     productive: Option<Productive>,
     /// What the person has written but not sent, by session.
     drafts: HashMap<String, field::Shared>,
@@ -353,7 +351,7 @@ impl MainWindow {
             if let (Some(id), Some(s), None) = (&self.agent, &session, &self.doc) {
                 if !s.crew(now).any(|a| a.id == *id) {
                     self.agent = None;
-                    // Whoever is productive stays with the session.
+                    // The person stays with the session.
                     if self.productive.is_none() {
                         (self.selected, self.scene.selected_key, session) = (None, None, None);
                     }
@@ -401,7 +399,7 @@ impl MainWindow {
         let new = HeaderText {
             summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(),
             narrow: self.size.w < 860.0, small: self.size.w < 1180.0, tiny: self.size.w < 690.0 + words, nameless: self.size.w < 600.0 + words,
-            monitoring: self.settings.monitoring, productive: self.productive.is_some(), invites: self.invites(), dark: night::is_dark(),
+            monitoring: self.settings.monitoring, invites: self.invites(), dark: night::is_dark(),
         };
         if new == self.header && self.cards.is_open(Layer::Header) {
             return;
@@ -409,7 +407,7 @@ impl MainWindow {
         let on_floor = |day, at_night| if new.dark { Color::hex(at_night) } else { day };
         let mut buttons = Vec::new();
         buttons.push(button("Timeline", Act::ShowTimeline));
-        buttons.extend(Self::monitor_buttons(new.monitoring, new.productive, new.invites, new.small));
+        buttons.extend(Self::monitor_buttons(new.monitoring, new.invites, new.small));
         buttons.push(button("Settings", Act::ShowSettings));
         buttons.push(button("Connect", Act::ShowConnect));
         // Always there and faint while it has nothing to do, so that the others never move.
@@ -449,7 +447,7 @@ impl MainWindow {
             Act::ShowConnect => self.show_connect(),
             Act::CloseCard => {
                 self.cards.set(layer, None, false);
-                self.refresh(); // The productive mode has waited for that.
+                self.refresh(); // The way to the next one has waited for that.
             }
             Act::Select(key) => self.select(key, None),
             Act::Answer(id, allow) => self.answer(&id, allow),
@@ -521,7 +519,6 @@ impl MainWindow {
                 self.saved_setting();
             }
             Act::Monitoring => self.turn_monitoring(),
-            Act::Productive => self.turn_productive(),
             Act::NextStep => self.next_step(),
             Act::Why(why) => {
                 self.opened.turn(why);
@@ -815,9 +812,6 @@ impl App for MainWindow {
                         self.close_middle();
                         self.refresh();
                     } else {
-                        if self.productive.is_some() {
-                            self.want_productive(false);
-                        }
                         self.select(None, None);
                     }
                 }

@@ -1,4 +1,4 @@
-//! "Advanced monitoring": the steps of a session on its card, and "Productive mode", which always goes to whoever needs the person most.
+//! "Advanced monitoring": the steps of a session on its card, and "Next step", which goes to whoever needs the person most.
 
 use super::{Act, MainWindow};
 use crate::ui::cards::Layer;
@@ -13,10 +13,9 @@ use std::time::{Duration, Instant};
 const MOST: usize = 12;
 /// The same colours as on the page in T3 Code.
 const BLUE: Look = Look { fill: Color::hex("#2457D6"), over: Color::hex("#1D48B4"), pressed: Color::hex("#183C98"), border: None };
-const YELLOW: Look = Look { fill: Color::hex("#FFD766"), over: Color::hex("#FFCB3D"), pressed: Color::hex("#F5BB1C"), border: None };
 
 /// "Next step", once the one in view has what it needs.
-const INVITING: Look = Look { border: Some((2.0, Color::hex("#F5A800"))), ..YELLOW };
+const INVITING: Look = Look { fill: Color::hex("#15803D"), over: Color::hex("#116A32"), pressed: Color::hex("#0D5427"), border: Some((2.0, Color::hex("#86EFAC"))) };
 
 /// A step whose sentence is open: its words, and how many steps with the same words come before it.
 pub(super) type Why = (String, usize);
@@ -42,9 +41,9 @@ impl Opened {
 }
 
 impl MainWindow {
-    /// The two switches of the header. In a small window they have fewer words. "Productive mode" comes and goes at the left of the other one:
+    /// The switch in the header, with fewer words in a small window. "Next step" comes and goes at its left:
     /// what is right of it stays in place, so the second click of a double-click hits the same switch.
-    pub(super) fn monitor_buttons(monitoring: bool, productive: bool, invites: bool, small: bool) -> Vec<Node> {
+    pub(super) fn monitor_buttons(monitoring: bool, invites: bool, small: bool) -> Vec<Node> {
         // As high as the buttons beside them.
         let wide = Edges::both(12.0, 7.0);
         let ink = if monitoring { Color::WHITE } else { INK };
@@ -56,13 +55,15 @@ impl MainWindow {
         let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
         let switch = button_with(content, if monitoring { BLUE } else { PLAIN }, wide, Act::Monitoring);
         let mut all = Vec::new();
-        if productive {
-            let words = text(if small { "Next" } else { "Next step" }, 13.0, INK, Weight::SemiBold);
-            all.push(button_with(words, if invites { INVITING } else { PLAIN }, wide, Act::NextStep).tip("To the next Claude who needs you"));
-        }
         if monitoring {
-            let words = text(if small { "Productive" } else { "Productive mode" }, 13.0, INK, Weight::SemiBold);
-            all.push(button_with(words, if productive { YELLOW } else { PLAIN }, wide, Act::Productive).tip("Productive mode"));
+            let words = match (small, invites) {
+                (true, false) => "Next",
+                (true, true) => "Next →",
+                (false, false) => "Next step",
+                (false, true) => "Next step →",
+            };
+            let words = text(words, 13.0, if invites { Color::WHITE } else { INK }, Weight::SemiBold);
+            all.push(button_with(words, if invites { INVITING } else { PLAIN }, wide, Act::NextStep).tip("To the next Claude who needs you"));
         }
         all.push(if small { switch.tip("Advanced monitoring") } else { switch });
         all
@@ -92,18 +93,7 @@ impl MainWindow {
         self.steps_at
     }
 
-    // Productive mode
-
-    pub(super) fn turn_productive(&mut self) {
-        self.want_productive(self.productive.is_none());
-        if self.productive.is_some() {
-            // The person asked to be taken there, so nothing else stays open.
-            self.close_middle();
-            self.lists_finished = false;
-            self.go_free();
-        }
-        self.refresh();
-    }
+    // Next step
 
     /// From whoever is on the card to the next one who needs the person.
     pub(super) fn next_step(&mut self) {
@@ -119,32 +109,27 @@ impl MainWindow {
         self.refresh();
     }
 
-    /// Whether the one on the card has what it needs, and somebody else waits.
+    /// Whether it is time for the next step.
     pub(super) fn invites(&self) -> bool {
-        let (Some(mode), Some(key)) = (&self.productive, &self.selected) else { return false };
+        let Some(mode) = &self.productive else { return false };
+        let look = self.store.look();
+        let Some(key) = &self.selected else { return mode.invites(None, false, &look.tables, now()) };
         let is_answered = self.sent.contains_key(key) && !matches!(self.prompts.progress(key), Some(Progress::Failed(_)));
-        let tables = self.store.look().tables;
-        tables.iter().find(|s| s.key() == key).is_some_and(|s| mode.invites(s, is_answered, &tables, now()))
+        let shown = look.tables.iter().chain(&look.sofa).chain(&look.helpers).find(|s| s.key() == key);
+        shown.is_some_and(|s| mode.invites(Some(s), is_answered, &look.tables, now()))
     }
 
-    /// Remembers whether the person wants it.
-    pub(super) fn want_productive(&mut self, on: bool) {
-        if on != self.settings.productive {
-            self.settings.productive = on;
-            self.settings.save();
-        }
-        self.match_productive();
-    }
-
-    /// It rests while advanced monitoring is off, and comes back with it.
+    /// Advanced monitoring takes the person to whoever needs them most.
     pub(super) fn match_productive(&mut self) {
-        if !(self.settings.monitoring && self.settings.productive) {
+        if !self.settings.monitoring {
             (self.productive, self.scene.coach) = (None, None);
         } else if self.productive.is_none() {
-            self.productive = Some(Productive::default());
+            let mut mode = Productive::default();
+            let is_wanted = mode.next(&self.store.look().tables, now()).is_some();
+            self.productive = Some(mode);
             // It goes to whoever needs the person most, whoever is on the card now. Not while the person reads or writes there.
             let has_draft = self.selected.as_ref().and_then(|key| self.drafts.get(key)).is_some_and(|draft| !draft.borrow().text().is_empty());
-            if self.doc.is_none() && self.naming.is_none() && !has_draft {
+            if is_wanted && self.doc.is_none() && self.naming.is_none() && !has_draft {
                 self.go_free();
             }
         }
@@ -173,10 +158,12 @@ impl MainWindow {
         }
     }
 
-    /// What the small Claude says while the mode is on.
+    /// What the small Claude says while advanced monitoring is on.
     pub(super) fn coach(&mut self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
+        let invites = self.invites();
         let mode = self.productive.as_mut()?;
         match session {
+            Some(_) if invites => Some(Productive::GO_ON.to_owned()),
             Some(session) => Some(session.advice(now)),
             None if self.lists_finished => None,
             None => Some(mode.nobody(tables, now).to_owned()),

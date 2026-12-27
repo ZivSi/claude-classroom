@@ -48,11 +48,12 @@ fn settings_of_the_first_version_are_kept() {
     let folder = Folder::new();
     let text = format!("{{\r\n  \"Key\": \"{KEY}\",\r\n  \"Port\": 48000,\r\n  \"Theme\": \"Ninjas\",\r\n  \"GhostMinutes\": 0,\r\n  \"Evenings\": false,\r\n  \"NotifyNeedsYou\": false,\r\n  \"NotifyFinished\": true,\r\n  \"Monitoring\": true,\r\n  \"Productive\": true\r\n}}");
     let s = folder.load(&text);
-    assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_needs_you, s.notify_finished, s.monitoring && s.productive), (KEY, 48000, "Ninjas", 0, false, false, true, true));
+    assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_needs_you, s.notify_finished, s.monitoring), (KEY, 48000, "Ninjas", 0, false, false, true, true));
     assert_eq!(s.problem(), "");
     assert_eq!(folder.text("settings.json"), text, "reading changes nothing");
     s.save();
-    assert_eq!(folder.text("settings.json"), text.replace("\r\n", "\n"));
+    // "Productive" was a switch of its own once.
+    assert_eq!(folder.text("settings.json"), text.replace("\r\n", "\n").replace(",\n  \"Productive\": true", ""));
     assert!(!folder.0.join("settings.json.tmp").exists());
 }
 

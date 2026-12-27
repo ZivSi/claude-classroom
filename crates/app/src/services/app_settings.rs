@@ -27,8 +27,6 @@ pub struct AppSettings {
     pub notify_finished: bool,
     /// The card of a character shows how it goes, step by step.
     pub monitoring: bool,
-    /// Productive mode is wanted, whenever advanced monitoring is on.
-    pub productive: bool,
 
     #[serde(skip)]
     problem: String,
@@ -75,7 +73,6 @@ impl AppSettings {
             notify_needs_you: true,
             notify_finished: true,
             monitoring: false,
-            productive: false,
             problem: String::new(),
             may_not_save: false,
             folder,
@@ -143,7 +140,6 @@ impl AppSettings {
         self.notify_needs_you = get(&values, "NotifyNeedsYou", true);
         self.notify_finished = get(&values, "NotifyFinished", true);
         self.monitoring = get(&values, "Monitoring", false);
-        self.productive = get(&values, "Productive", false);
     }
 
     pub fn save(&self) {

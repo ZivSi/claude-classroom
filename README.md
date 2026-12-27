@@ -113,7 +113,7 @@ time in which the app, or T3 Code's classroom, was running.
 Switch on **Advanced monitoring**, and the card of a character also says how it goes, and lists its steps: done, going on, and still to come.
 A click on **?** says why a step is on the list, and how long it took. If Claude keeps no list of its own, you see what it did.
 
-With it comes **Productive mode**: it goes to the character that needs you most, and **Next step** beside it takes you to the next one. **Escape** ends it.
+It also takes you to the character that needs you most. **Next step** beside it takes you to the next one, and turns green when it is time for that.
 
 ## An energy can, evenings and dust
 

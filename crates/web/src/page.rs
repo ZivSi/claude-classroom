@@ -42,7 +42,6 @@ pub enum Command {
     Theme { name: String },
     Notes { on: bool },
     Monitoring { on: bool },
-    Productive { on: bool },
     /// To the next one who needs the person.
     NextStep,
     /// The answer to the tip of the session in view has arrived in its chat.
@@ -70,7 +69,6 @@ struct Header {
     dark: bool,
     empty: bool,
     monitoring: bool,
-    productive: bool,
     /// The one in view has what it needed, so "Next step" stands out.
     invites: bool,
 }
@@ -112,12 +110,10 @@ pub struct Page {
     monitoring: bool,
     /// Goes from one who needs the person to the next. None: the person goes where they want.
     productive: Option<Productive>,
-    /// Whether the person wants it, also while advanced monitoring is off.
-    wants_productive: bool,
     /// Whose tip was answered here, and which.
     answered: (String, String),
-    /// Both switches as the helper told them last, and when the person pressed one of them here.
-    told: (bool, bool),
+    /// The switch as the helper told it last, and when the person pressed it here.
+    told: bool,
     switched: Time,
     /// A mouse button is down in the room.
     is_pressed: bool,
@@ -129,7 +125,7 @@ impl Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false,
-            productive: None, wants_productive: false, answered: Default::default(), told: (false, false), switched: time::MIN, is_pressed: false,
+            productive: None, answered: Default::default(), told: false, switched: time::MIN, is_pressed: false,
         }
     }
 
@@ -149,7 +145,7 @@ impl Page {
         self.look = state.look();
         self.scene.table_order = state.order;
         self.notes = state.notes;
-        self.told = (state.monitoring, state.productive);
+        self.told = state.monitoring;
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
             self.scene.set_characters(theme);
@@ -188,7 +184,7 @@ impl Page {
             return REFRESH as f64;
         }
         let now = now();
-        if !(0..REFRESH).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != (self.monitoring, self.wants_productive) {
+        if !(0..REFRESH).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != self.monitoring {
             self.refresh();
         }
         let size = self.size();
@@ -222,9 +218,9 @@ impl Page {
         let now = now();
         self.refreshed = now;
         if !self.waits_for_echo(now) {
-            (self.monitoring, self.wants_productive) = self.told;
+            self.monitoring = self.told;
         }
-        self.turn_productive();
+        self.turn_productive(now);
         self.scene.update_light();
         self.scene.set_sessions(&self.look.tables, &self.look.sofa, &self.look.kept);
         let stopped = self.look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Failed);
@@ -238,7 +234,7 @@ impl Page {
             Shown::Nothing | Shown::Themes | Shown::Timeline(_) => true,
         };
         if !is_here {
-            // Whoever is productive stays with the session when only its agent is done.
+            // The person stays with the session when only its agent is done.
             let leader = match &self.shown {
                 Shown::Session(key, Some(_)) if self.productive.is_some() && self.find(key).is_some() => Some(key.clone()),
                 _ => None,
@@ -254,20 +250,22 @@ impl Page {
         (0..ECHO).contains(&now.saturating_sub(self.switched))
     }
 
-    fn turn_productive(&mut self) {
-        let is_on = self.monitoring && self.wants_productive;
-        if is_on && self.productive.is_none() {
+    /// With advanced monitoring comes the way from one to the next.
+    fn turn_productive(&mut self, now: Time) {
+        if !self.monitoring {
+            self.productive = None;
+        } else if self.productive.is_none() {
             // It goes to whoever needs the person most, whoever is on the card now. Not while the person reads or writes there.
-            if matches!(self.shown, Shown::Session(..)) && self.doc.is_none() && !self.naming {
+            let mut mode = Productive::default();
+            let is_wanted = mode.next(&self.look.tables, now).is_some();
+            if is_wanted && matches!(self.shown, Shown::Session(..)) && self.doc.is_none() && !self.naming {
                 self.show(Shown::Nothing);
             }
-            self.productive = Some(Productive::default());
-        } else if !is_on {
-            self.productive = None;
+            self.productive = Some(mode);
         }
     }
 
-    /// In productive mode: goes to whoever needs the person most, at the start and with each "Next step", and has the small Claude say what
+    /// With advanced monitoring: goes to whoever needs the person most, at the start and with each "Next step", and has the small Claude say what
     /// would help.
     fn be_productive(&mut self, now: Time) {
         if self.shown == Shown::Nothing && !self.is_pressed {
@@ -275,15 +273,27 @@ impl Page {
                 self.show(Shown::Session(key, None));
             }
         }
+        let invites = self.invites(now);
         let Some(mode) = &mut self.productive else {
             self.scene.coach = None;
             return;
         };
         self.scene.coach = match &self.shown {
+            Shown::Session(..) if invites => Some(Productive::GO_ON.to_owned()),
             Shown::Session(key, _) => self.find(key).map(|s| s.advice(now)),
             Shown::Nothing => Some(mode.nobody(&self.look.tables, now).to_owned()),
             _ => None,
         };
+    }
+
+    /// Whether it is time for the next step.
+    fn invites(&self, now: Time) -> bool {
+        let Some(mode) = &self.productive else { return false };
+        let is_answered = |s: &Session| !s.tip.is_empty() && self.answered.0 == s.key() && self.answered.1 == s.tip;
+        match &self.shown {
+            Shown::Session(key, _) => self.find(key).is_some_and(|s| mode.invites(Some(s), is_answered(s), &self.look.tables, now)),
+            _ => mode.invites(None, false, &self.look.tables, now),
+        }
     }
 
     fn update_header(&mut self, now: Time) {
@@ -295,16 +305,10 @@ impl Page {
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
         let empty = look.tables.is_empty() && look.sofa.is_empty();
-        let invites = match (&self.shown, &self.productive) {
-            (Shown::Session(key, _), Some(mode)) => self.find(key).is_some_and(|s| {
-                let is_answered = !s.tip.is_empty() && self.answered.0 == *key && self.answered.1 == s.tip;
-                mode.invites(s, is_answered, &look.tables, now)
-            }),
-            _ => false,
-        };
+        let invites = self.invites(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), empty,
-            monitoring: self.monitoring, productive: self.productive.is_some(), invites,
+            monitoring: self.monitoring, invites,
         };
         if header != self.header {
             self.header.clone_from(&header);
@@ -476,18 +480,11 @@ impl Page {
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
             Command::Monitoring { on } => {
                 (self.monitoring, self.switched) = (on, now());
-                self.news.acts.push(RoomAct::Monitoring { on });
-                self.refresh();
-            }
-            Command::Productive { on } => {
-                if on != self.wants_productive {
-                    (self.wants_productive, self.switched) = (on, now());
-                    self.news.acts.push(RoomAct::Productive { on });
-                }
-                if on && self.productive.is_none() {
-                    // The person asked to be taken there, so nothing else stays open.
+                // It takes the person to whoever needs them most, also from the timeline.
+                if on && !matches!(self.shown, Shown::Session(..)) {
                     self.show(Shown::Nothing);
                 }
+                self.news.acts.push(RoomAct::Monitoring { on });
                 self.refresh();
             }
             Command::Answered { key } => {
@@ -695,27 +692,22 @@ mod tests {
     }
 
     #[test]
-    fn productive_mode_goes_from_one_who_needs_the_person_to_the_next() {
+    fn next_step_goes_from_one_who_needs_the_person_to_the_next() {
         let at = iso(now());
         let one = |id: &str, status: SessionStatus| {
             json!({ "sessionId": id, "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "completedAt": at })
         };
-        let state = |on: bool, tables: Value| json!({ "monitoring": on, "productive": true, "tables": tables }).to_string();
+        let state = |on: bool, tables: Value| json!({ "monitoring": on, "tables": tables }).to_string();
         let waiting = json!([one("a", SessionStatus::NeedsYou), one("b", SessionStatus::NeedsYou), one("c", SessionStatus::Idle)]);
         let chosen = |page: &Page| page.scene.selected_key.clone().unwrap_or_default();
         let mut page = Page::new();
-        assert!(page.set_state(json!({ "monitoring": true, "tables": waiting }).to_string().as_bytes()));
-        assert!(page.productive.is_none() && page.shown == Shown::Nothing);
-        page.command(br#"{"do":"productive","on":true}"#);
-        assert_eq!(json!([{ "act": "productive", "on": true }]), said(&mut page)["acts"]);
-        // Without advanced monitoring it rests, and it comes back with it.
-        page.switched = time::MIN;
         assert!(page.set_state(state(false, waiting.clone()).as_bytes()));
-        assert!(page.productive.is_none() && page.scene.coach.is_none() && said(&mut page)["header"]["productive"] == false);
+        assert!(page.productive.is_none() && page.scene.coach.is_none() && page.shown == Shown::Nothing);
+        page.command(br#"{"do":"monitoring","on":true}"#);
+        assert_eq!(json!([{ "act": "monitoring", "on": true }]), said(&mut page)["acts"]);
         assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
         let first = chosen(&page);
         assert!(["a", "b"].contains(&&*first) && page.scene.coach.as_ref().is_some_and(|c| !c.is_empty()));
-        assert_eq!(json!(true), said(&mut page)["header"]["productive"]);
         // It stays there until the person leaves.
         assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
         assert_eq!(first, chosen(&page));
@@ -744,6 +736,7 @@ mod tests {
         page.lost();
         assert!(page.set_state(state(true, json!([one("c", SessionStatus::Idle)])).as_bytes()));
         assert_eq!((Some("Nobody needs you. Good time for a coffee."), ""), (page.scene.coach.as_deref(), &*chosen(&page)));
+        page.switched = time::MIN;
         assert!(page.set_state(state(false, json!([])).as_bytes()));
         assert!(page.productive.is_none() && page.scene.coach.is_none());
     }
@@ -751,7 +744,7 @@ mod tests {
     #[test]
     fn next_step_invites_once_the_session_has_what_it_needs() {
         let one = |id: &str, tip: &str| json!({ "sessionId": id, "status": "Working", "lastSeen": iso(now()), "tip": tip });
-        let state = |a: Value| json!({ "monitoring": true, "productive": true, "tables": [a, one("b", "Give me the login")] }).to_string();
+        let state = |a: Value| json!({ "monitoring": true, "tables": [a, one("b", "Give me the login")] }).to_string();
         let invites = |page: &mut Page| said(page)["header"]["invites"].clone();
         let mut page = Page::new();
         assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
@@ -766,9 +759,11 @@ mod tests {
         page.command(br#"{"do":"nextStep"}"#);
         assert_eq!((json!(false), Some("b")), (invites(&mut page), page.scene.selected_key.as_deref()));
         // Nobody else needs the person.
-        assert!(page.set_state(json!({ "monitoring": true, "productive": true, "tables": [one("b", "")] }).to_string().as_bytes()));
-        page.command(br#"{"do":"productive","on":false}"#);
-        assert_eq!(json!(false), invites(&mut page));
+        assert!(page.set_state(json!({ "monitoring": true, "tables": [one("b", "")] }).to_string().as_bytes()));
+        page.command(br#"{"do":"close"}"#);
+        assert!(!page.header.invites);
+        assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
+        assert!(page.header.invites, "also when nobody is in view");
     }
 
     /// Some sessions of every kind. `at` decides which are there.
@@ -800,7 +795,7 @@ mod tests {
             };
             let mut page = page(&anybody(roll(2401)));
             // What the helper has, and the card and the switches as the script knows them.
-            let (mut state, mut helper, mut card, mut header) = (anybody(1), (false, false), Value::Null, Value::Null);
+            let (mut state, mut helper, mut card, mut header) = (anybody(1), false, Value::Null, Value::Null);
             for step in 0..1500 {
                 let was = (page.shown.clone(), page.doc.is_some() || page.naming);
                 let key = ["a", "b", "c", "d", "nobody"][roll(5) as usize];
@@ -821,8 +816,7 @@ mod tests {
                     11 => tell(json!({ "do": "showTimeline" })),
                     12 => tell(json!({ "do": "wholeRoom" })),
                     13 | 14 => tell(json!({ "do": "monitoring", "on": is_on })),
-                    15 => tell(json!({ "do": "productive", "on": is_on })),
-                    16 => tell(json!({ "do": "nextStep" })),
+                    15 | 16 => tell(json!({ "do": "nextStep" })),
                     17 => page.wheel(at, roll(9) as f64 - 4.0),
                     18 => page.pressed(at, is_on, roll(4) == 0),
                     19 => page.moved(at),
@@ -833,7 +827,7 @@ mod tests {
                         if roll(3) == 0 {
                             state = anybody(roll(2401));
                         }
-                        (state["monitoring"], state["productive"]) = (json!(helper.0), json!(helper.1));
+                        state["monitoring"] = json!(helper);
                         assert!(page.set_state(state.to_string().as_bytes()));
                     }
                 }
@@ -842,10 +836,8 @@ mod tests {
                 }
                 let news = said(&mut page);
                 for act in news["acts"].as_array().into_iter().flatten() {
-                    match act["act"].as_str() {
-                        Some("monitoring") => helper.0 = act["on"] == true,
-                        Some("productive") => helper.1 = act["on"] == true,
-                        _ => {}
+                    if act["act"] == "monitoring" {
+                        helper = act["on"] == true;
                     }
                 }
                 if let Some(new) = news.get("card") {
@@ -856,8 +848,8 @@ mod tests {
                 }
                 let said = format!("seed {seed}, step {step}, {what}: {card} {header}");
                 assert_eq!(serde_json::to_value(&page.card).unwrap(), card, "{said}");
-                assert_eq!(json!([page.monitoring, page.productive.is_some()]), json!([header["monitoring"], header["productive"]]), "{said}");
-                assert_eq!(page.productive.is_some(), page.monitoring && page.wants_productive, "{said}");
+                assert_eq!(json!(page.monitoring), header["monitoring"], "{said}");
+                assert_eq!(page.productive.is_some(), page.monitoring, "{said}");
                 let shown = match &page.shown {
                     Shown::Session(key, _) => Some(key.clone()),
                     _ => None,
@@ -886,34 +878,34 @@ mod tests {
         let status = serde_json::to_value(SessionStatus::NeedsYou).unwrap();
         let needy = |id: &str| json!({ "sessionId": id, "status": status, "firstSeen": at, "lastSeen": at, "docs": [{ "path": "/a.md", "at": at }] });
         let tables = json!([needy("a"), needy("b")]);
-        let state = |monitoring: bool, productive: bool| json!({ "monitoring": monitoring, "productive": productive, "tables": tables }).to_string();
+        let state = |on: bool| json!({ "monitoring": on, "tables": tables }).to_string();
         let mut page = Page::new();
-        assert!(page.set_state(state(false, false).as_bytes()));
-        for (switch, on) in [("monitoring", true), ("productive", true), ("productive", false), ("productive", true)] {
-            page.command(json!({ "do": switch, "on": on }).to_string().as_bytes());
+        assert!(page.set_state(state(false).as_bytes()));
+        for on in [true, false, true] {
+            page.command(json!({ "do": "monitoring", "on": on }).to_string().as_bytes());
         }
         let first = page.scene.selected_key.clone();
         assert!(first.is_some());
         page.take();
         // The helper tells of each press, one after the other.
-        for (monitoring, productive) in [(false, false), (true, false), (true, true), (true, false), (true, true)] {
-            assert!(page.set_state(state(monitoring, productive).as_bytes()));
+        for on in [false, true, false, true] {
+            assert!(page.set_state(state(on).as_bytes()));
             assert_eq!(Value::Null, said(&mut page));
             assert!(page.productive.is_some() && first == page.scene.selected_key);
         }
         // Later its word counts again: another page has switched it off.
         page.switched = time::MIN;
-        assert!(page.set_state(state(true, false).as_bytes()));
+        assert!(page.set_state(state(false).as_bytes()));
         assert!(page.productive.is_none());
         // Another page switches it on, but here somebody reads.
         page.command(br#"{"do":"select","key":"b"}"#);
         page.command(br#"{"do":"doc","path":"/a.md"}"#);
-        assert!(page.set_state(state(true, true).as_bytes()));
+        assert!(page.set_state(state(true).as_bytes()));
         assert!(page.productive.is_some() && page.doc.is_some() && page.scene.selected_key.as_deref() == Some("b"));
         // Whoever asks for it here is taken there, also from the timeline.
-        page.command(br#"{"do":"productive","on":false}"#);
+        page.command(br#"{"do":"monitoring","on":false}"#);
         page.command(br#"{"do":"showTimeline"}"#);
-        page.command(br#"{"do":"productive","on":true}"#);
+        page.command(br#"{"do":"monitoring","on":true}"#);
         assert!(matches!(page.shown, Shown::Session(..)));
     }
 
@@ -1016,7 +1008,6 @@ mod tests {
         for (tables, sofa) in [(&all[..], &all[..]), (&all[..2], &all[2..]), (&[], &all[..])] {
             page.set_state(json!({ "tables": tables, "sofa": sofa, "kept": ["s1", "s1", "none"], "order": [long], "names": { "s2": long },
                 "theme": long, "monitoring": true }).to_string().as_bytes());
-            page.command(br#"{"do":"productive","on":true}"#);
             for key in ["s0", "s1", "s2", "none"] {
                 page.command(json!({ "do": "select", "key": key }).to_string().as_bytes());
                 page.command(br#"{"do":"more"}"#);

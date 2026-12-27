@@ -30,8 +30,6 @@ pub struct RoomState {
     pub notes: Option<bool>,
     /// The cards say how it goes, and with which steps.
     pub monitoring: bool,
-    /// Productive mode is wanted, whenever advanced monitoring is on.
-    pub productive: bool,
 }
 
 /// What the person did on the page. `key` is that of the session.
@@ -50,7 +48,6 @@ pub enum RoomAct {
     Notes { on: bool },
     /// How it goes and the steps on the cards.
     Monitoring { on: bool },
-    Productive { on: bool },
     /// What the person answers to a tip. The helper gives it to the thread in T3 Code.
     Say { key: String, text: String },
     /// Its thread in T3 Code. The helper opens it.
@@ -73,7 +70,6 @@ impl RoomState {
             theme,
             notes: None,
             monitoring: false,
-            productive: false,
         }
     }
 

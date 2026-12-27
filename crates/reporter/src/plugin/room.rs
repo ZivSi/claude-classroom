@@ -62,7 +62,6 @@ pub struct Room {
     wants_notes: AtomicBool,
     /// Advanced monitoring is on.
     monitoring: AtomicBool,
-    productive: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
     /// What the page says about a problem, and whether it stays there.
@@ -85,8 +84,6 @@ pub struct Room {
 const NO_NOTES: &str = "no-notes";
 /// This file is there while advanced monitoring is on.
 pub const MONITORING: &str = "monitoring";
-/// The same for productive mode, which is remembered also while advanced monitoring is off.
-const PRODUCTIVE: &str = "productive";
 /// The sessions at the last start, if the file with those of now is damaged. Names are given for good.
 pub const COPY: &str = "sessions.json.before";
 /// Sessions change by themselves as time passes, for example ghosts leave.
@@ -152,9 +149,8 @@ impl Room {
         }));
         let wants_notes = AtomicBool::new(!folder.join(NO_NOTES).exists());
         let monitoring = AtomicBool::new(folder.join(MONITORING).exists());
-        let productive = AtomicBool::new(folder.join(PRODUCTIVE).exists());
         Room {
-            notes, wants_notes, monitoring, productive,
+            notes, wants_notes, monitoring,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false),
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say,
@@ -236,7 +232,6 @@ impl Room {
                 self.ring(|state| state.news += 1);
             }
             RoomAct::Monitoring { on } => self.switch(&self.monitoring, MONITORING, on),
-            RoomAct::Productive { on } => self.switch(&self.productive, PRODUCTIVE, on),
         }
         self.show_notes();
         // What a person did is never done again by itself.
@@ -385,7 +380,6 @@ impl Room {
             let mut state = RoomState::new(&self.store.look(), self.store.table_order(), theme);
             state.notes = Notes::WORK.then(|| self.wants_notes.load(Ordering::Relaxed));
             state.monitoring = self.monitoring.load(Ordering::Relaxed);
-            state.productive = self.productive.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             told.text = serde_json::to_string(&state).unwrap_or_default().into();
             let looks = looks(&mut state, time::now());
@@ -551,8 +545,6 @@ mod tests {
         for on in [true, false] {
             room.act(RoomAct::Monitoring { on });
             assert_eq!((on, on), (state(&room).monitoring, state(&Room::load(&dir, Weak::new())).monitoring));
-            room.act(RoomAct::Productive { on });
-            assert_eq!((on, on), (state(&room).productive, state(&Room::load(&dir, Weak::new())).productive));
         }
         assert_eq!((1, 1, "Pips"), (now.tables.len(), now.sofa.len(), &*now.theme));
         assert_eq!(Some("Rosie"), now.names.get("b").map(|n| n.trim()));

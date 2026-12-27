@@ -1,4 +1,4 @@
-//! "Productive mode": which session needs the person most, and what they can do to get it on. Rules only, no model is asked.
+//! With advanced monitoring: which session needs the person most, and what they can do to get it on. Rules only, no model is asked.
 
 use crate::insight::Mood;
 use crate::{Session, SessionStatus, Time, MINUTE};
@@ -35,11 +35,15 @@ impl Productive {
         self.rests = false;
     }
 
-    /// Whether it is time for the next step: the one in view has what it needs, and somebody else waits. `is_answered`: the person has just
-    /// given it something, and it has not read that yet.
-    pub fn invites(&self, shown: &Session, is_answered: bool, tables: &[Arc<Session>], now: Time) -> bool {
-        (is_answered || shown.need(now).is_none()) && self.first(tables, now, shown.key()).is_some()
+    /// Whether it is time for the next step: nobody is in view or that one has what it needs, and somebody else waits.
+    /// `is_answered`: the person has just given it something, and it has not read that yet.
+    pub fn invites(&self, shown: Option<&Session>, is_answered: bool, tables: &[Arc<Session>], now: Time) -> bool {
+        let is_done = is_answered || shown.is_none_or(|s| s.need(now).is_none());
+        is_done && self.first(tables, now, shown.map_or("", |s| s.key())).is_some()
     }
+
+    /// What the small Claude says while the next step invites.
+    pub const GO_ON: &str = "All good here. Press \"Next step\".";
 
     /// The person has chosen for themselves.
     pub fn stay(&mut self) {
