@@ -6,7 +6,7 @@ use crate::files::{lock_file, write_file_quickly};
 use crate::fingerprint;
 use crate::process::{self, ProcessId};
 use crate::reporter_config::ReporterConfig;
-use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, Todo};
+use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeSet;

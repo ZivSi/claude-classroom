@@ -51,13 +51,11 @@ pub struct TodoStep {
 impl Todo {
     /// The list with these news in it, for whoever keeps it. `is_late`: they are older than what is known, so they only fill gaps.
     pub fn add(&mut self, news: &Todo, is_late: bool) {
-        if news.all {
-            if !is_late || self.steps.is_empty() {
-                let old = std::mem::replace(self, Todo { now: None, ..news.clone() });
-                // Told again, they are where they were.
-                for step in self.steps.iter_mut().filter(|s| s.state.is_none()) {
-                    step.state = old.steps.iter().find(|s| s.words == step.words).and_then(|s| s.state);
-                }
+        if news.all && (!is_late || self.steps.is_empty()) {
+            let old = std::mem::replace(self, Todo { now: None, ..news.clone() });
+            // Told again, they are where they were.
+            for step in self.steps.iter_mut().filter(|s| s.state.is_none()) {
+                step.state = old.steps.iter().find(|s| s.words == step.words).and_then(|s| s.state);
             }
         }
         let place = news.now.as_ref().filter(|_| !is_late).and_then(|now| place_of(self.steps.iter().map(|s| &*s.words), now));
@@ -331,7 +329,7 @@ impl Plan {
         }
         if self.told {
             let has_begun = self.todo.iter().any(|s| s.state != State::Next);
-            let place = news.now.as_ref().and_then(|now| place_of(self.todo.iter().map(|s| &*s.words), now)).or(Some(0).filter(|_| !has_begun));
+            let place = news.now.as_ref().and_then(|now| place_of(self.todo.iter().map(|s| &*s.words), now)).or((!has_begun).then_some(0));
             self.begin(place, at);
         }
         self.todo != before

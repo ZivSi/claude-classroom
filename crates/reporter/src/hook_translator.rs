@@ -144,7 +144,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             if include_text && !is_agent {
                 let words = last.unwrap_or_default();
                 (report.tip, report.todo) = (words.tip, words.todo);
-                report.said = Some(words.said).filter(|_| !report.reply).and_then(|said| in_short(&said));
+                report.said = if report.reply { None } else { in_short(&words.said) };
             }
         }
         "StopFailure" => {

@@ -110,7 +110,7 @@ fn a_beat_brings_a_list_that_was_missed() {
     kept.add(&Todo { steps: vec![TodoStep { state: Some(Done), ..step("") }], ..Todo::default() }, false);
     kept.add(&Todo { steps: vec![step("Late")], ..Todo::default() }, true);
     assert_eq!(("A", Some(Done)), (&*kept.steps[0].words, kept.steps[0].state));
-    kept.next_task();
+    kept.next_task(true);
     assert!(kept.steps.is_empty());
 }
 
