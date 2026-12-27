@@ -29,7 +29,8 @@ impl Home {
         let script = r#"while kill -0 "$1" 2>/dev/null; do sleep 1; done; [ -d "$HOME" ] || exit; "$2" plugin uninstall --leave-t3; rm -rf "$HOME""#;
         let mut command = Command::new("sh");
         command.args(["-c", script, "sh", &std::process::id().to_string(), env!("CARGO_BIN_EXE_claude-reporter")]);
-        self.in_here(&mut command).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
+        let mut child = self.in_here(&mut command).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
+        std::thread::spawn(move || child.wait());
     }
 
     fn in_here<'a>(&self, command: &'a mut Command) -> &'a mut Command {
