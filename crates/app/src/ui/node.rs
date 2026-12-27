@@ -130,7 +130,6 @@ pub enum Kind {
 pub enum Icon {
     /// A brain in a chip.
     Chip,
-    Halo,
 }
 
 pub struct Node {
@@ -838,10 +837,6 @@ fn draw_icon(c: &mut Canvas, icon: Icon, color: Color) {
                     c.ellipse(color, None, p(10.0 + side * x, 10.0 + y), r, r);
                 }
             }
-        }
-        Icon::Halo => {
-            c.ellipse(Color::TRANSPARENT, Some(Pen::hex("#E9A400", 2.0)), p(10.0, 4.0), 6.5, 2.6);
-            c.ellipse(color, None, p(10.0, 13.6), 5.0, 5.0);
         }
     }
 }

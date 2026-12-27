@@ -283,7 +283,7 @@ impl Session {
     pub fn steps(&self, now: Time) -> Vec<PlanStep> {
         let is_at_work = self.status_at(now) == SessionStatus::Working;
         // Time stands still while the session does nothing.
-        let until = if is_at_work { now } else { self.last_seen.min(now) };
+        let until = if is_at_work { now } else { self.completed_at.unwrap_or(self.last_seen).min(now) };
         let took = |s: &Step| s.from.map(|from| if s.state == State::Now { until } else { s.until.unwrap_or(until) } - from).filter(|ms| *ms >= 0);
         if self.has_plan() {
             let why = |s: &Step| if s.why.is_empty() { format!("Claude has put this on its list: {}", ended(&s.words)) } else { first_sentence(&s.why) };

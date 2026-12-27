@@ -134,13 +134,12 @@ fn how(s: &Session, now: Time) -> Option<How> {
 }
 
 fn way(s: &Session, now: Time) -> Way {
-    let runs = matches!(s.status_at(now), SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Quiet);
-    // The present step of a session that stopped took no longer than until then.
-    let over = if runs { 0 } else { now.saturating_sub(s.completed_at.unwrap_or(s.last_seen)).max(0) };
+    // The time of its present step goes on only while it works.
+    let runs = s.status_at(now) == SessionStatus::Working;
     let step = |p: PlanStep| {
         let is_now = p.state == StepState::Now;
         let since = p.took.filter(|_| is_now && runs).map(|took| now.saturating_sub(took));
-        let took = p.took.filter(|_| since.is_none()).map(|took| if is_now { took.saturating_sub(over).max(0) } else { took });
+        let took = p.took.filter(|_| since.is_none());
         Step { words: p.words, why: p.why, state: p.state, since, took }
     };
     Way { own: s.has_plan(), runs, steps: s.steps(now).into_iter().map(step).collect() }

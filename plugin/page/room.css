@@ -38,6 +38,8 @@ button.main:active { background: #8E1640 }
 button.switch { display: flex; align-items: center; gap: 6px }
 .switch svg { flex: none; width: 20px; height: 20px; margin: -1px 0; fill: none; stroke: currentColor; stroke-width: 1.7;
   stroke-linecap: round; stroke-linejoin: round }
+.switch svg.chip { width: 24px; height: 24px; margin: -3px 0; stroke-width: 1.5 }
+.chip g { fill: currentColor; stroke: none }
 button.switch::after { content: ""; width: 24px; height: 14px; border-radius: 7px; margin-left: 2px;
   background: radial-gradient(circle at 7px 7px, #FFF 4.5px, #0000 5px) #B98AA2 }
 button.switch[aria-pressed=true]::after { background: radial-gradient(circle at 17px 7px, #FFF 4.5px, #0000 5px) #FFF6 }

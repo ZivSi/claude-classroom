@@ -39,25 +39,22 @@ impl Opened {
 }
 
 impl MainWindow {
-    /// The two switches of the header. In a small window they have no words.
+    /// The two switches of the header. In a small window they have fewer words.
     pub(super) fn monitor_buttons(monitoring: bool, productive: bool, small: bool) -> Vec<Node> {
-        let one = |icon, name: &'static str, on: bool, switch: bool, act| {
-            let ink = if on && switch { Color::WHITE } else { INK };
-            let mut parts = vec![Node::new(Kind::Icon(icon, ink)).upright(Side::Center)];
-            if !small {
-                parts.push(text(name, 13.0, ink, Weight::SemiBold));
-            }
-            if switch {
-                parts.push(Node::new(Kind::Switch(on)).upright(Side::Center));
-            }
-            // As high as the buttons beside it.
-            let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
-            let button = button_with(content, if !on { PLAIN } else if switch { BLUE } else { YELLOW }, Edges::both(if small { 10.0 } else { 12.0 }, 7.0), act);
-            if small { button.tip(name) } else { button }
-        };
-        let mut all = vec![one(Icon::Chip, "Advanced monitoring", monitoring, true, Act::Monitoring)];
+        // As high as the buttons beside them.
+        let wide = Edges::both(12.0, 7.0);
+        let ink = if monitoring { Color::WHITE } else { INK };
+        let mut parts = vec![Node::new(Kind::Icon(Icon::Chip, ink)).upright(Side::Center)];
+        if !small {
+            parts.push(text("Advanced monitoring", 13.0, ink, Weight::SemiBold));
+        }
+        parts.push(Node::new(Kind::Switch(monitoring)).upright(Side::Center));
+        let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
+        let switch = button_with(content, if monitoring { BLUE } else { PLAIN }, wide, Act::Monitoring);
+        let mut all = vec![if small { switch.tip("Advanced monitoring") } else { switch }];
         if monitoring {
-            all.push(one(Icon::Halo, "Productive mode", productive, false, Act::Productive));
+            let words = text(if small { "Productive" } else { "Productive mode" }, 13.0, INK, Weight::SemiBold);
+            all.push(button_with(words, if productive { YELLOW } else { PLAIN }, wide, Act::Productive).tip("Productive mode"));
         }
         all
     }

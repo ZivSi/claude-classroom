@@ -16,8 +16,6 @@ use std::sync::Arc;
 
 /// Durations and the light change without any news.
 const REFRESH: i64 = 10 * SECOND;
-/// Said in productive mode when there is nobody to go to.
-const NOBODY: &str = "Nobody needs you. Good time for a coffee.";
 /// Larger pages do not exist.
 const MAX_SIZE: u32 = 8192;
 
@@ -243,10 +241,13 @@ impl Page {
                 self.show(Shown::Session(key, None));
             }
         }
+        let Some(mode) = &self.productive else {
+            self.scene.coach = None;
+            return;
+        };
         self.scene.coach = match &self.shown {
-            _ if self.productive.is_none() => None,
             Shown::Session(key, _) => self.find(key).map(|s| s.advice(now)),
-            Shown::Nothing => Some(NOBODY.to_owned()),
+            Shown::Nothing => Some(mode.nobody(&self.look.tables, now).to_owned()),
             _ => None,
         };
     }
@@ -433,9 +434,11 @@ impl Page {
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
             Command::Monitoring { on } => self.news.acts.push(RoomAct::Monitoring { on }),
             Command::Productive { on } => {
-                self.productive = (on && self.monitoring).then(Productive::default);
-                if on && !matches!(self.shown, Shown::Session(..)) {
+                self.productive = None;
+                if on && self.monitoring {
+                    // It goes to whoever needs the person most, whoever is on the card now.
                     self.show(Shown::Nothing);
+                    self.productive = Some(Productive::default());
                 }
                 self.refresh();
             }
@@ -602,7 +605,7 @@ mod tests {
                 { "id": "2", "words": "Fix the bug", "why": "It crashes.", "state": "now", "from": began },
                 { "id": "3", "words": "Run all tests", "state": "next" }]);
             json!({ "monitoring": on, "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at,
-                "lastSeen": iso(now()), "completedAt": iso(now() - MINUTE), "plan": { "todo": steps } }] }).to_string()
+                "lastSeen": iso(now()), "completedAt": iso(now() - MINUTE), "trail": { "steps": 3 }, "plan": { "todo": steps } }] }).to_string()
         };
         let mut page = Page::new();
         assert!(page.set_state(state(false, SessionStatus::Working).as_bytes()));
@@ -612,7 +615,7 @@ mod tests {
         assert_eq!((Value::Null, Value::Null), (news["card"]["way"].clone(), news["card"]["insight"].clone()));
         page.command(br#"{"do":"monitoring","on":true}"#);
         assert_eq!(json!([{ "act": "monitoring", "on": true }]), said(&mut page)["acts"]);
-        assert!(page.set_state(state(true, SessionStatus::NeedsYou).as_bytes()));
+        assert!(page.set_state(state(true, SessionStatus::Working).as_bytes()));
         let news = said(&mut page);
         let way = &news["card"]["way"];
         assert_eq!((json!(true), json!(true), json!(true)), (news["header"]["monitoring"].clone(), way["own"].clone(), way["runs"].clone()));
@@ -667,7 +670,7 @@ mod tests {
         assert!(page.shown == Shown::Nothing);
         page.lost();
         assert!(page.set_state(state(true, json!([one("c", SessionStatus::Idle)])).as_bytes()));
-        assert_eq!((Some(NOBODY), ""), (page.scene.coach.as_deref(), &*chosen(&page)));
+        assert_eq!((Some("Nobody needs you. Good time for a coffee."), ""), (page.scene.coach.as_deref(), &*chosen(&page)));
         assert!(page.set_state(state(false, json!([])).as_bytes()));
         assert!(page.productive.is_none() && page.scene.coach.is_none());
     }
