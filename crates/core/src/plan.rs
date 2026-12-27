@@ -233,12 +233,7 @@ impl Plan {
         if report.beat || report.happened_at.is_some() {
             // It only repeats what this app may have missed.
             let missed = report.todo.as_ref().filter(|todo| self.todo.is_empty() && !todo.steps.is_empty());
-            let is_news = missed.is_some_and(|todo| self.list(todo, report.sent_at, at));
-            // The words of a quick turn can come after its end.
-            if is_news && self.over_at.is_some() {
-                self.end_told(at);
-            }
-            return is_news;
+            return missed.is_some_and(|todo| self.list(todo, report.sent_at, at));
         }
         if report.task.is_some() {
             self.next_task(report.sent_at);
@@ -247,10 +242,8 @@ impl Plan {
         let is_over = matches!(report.status, Some(SessionStatus::Finished | SessionStatus::Idle)) && !report.if_working;
         if is_over || report.ended || report.reply || report.error.is_some() {
             self.over(report.sent_at, at);
-            if self.told && report.status == Some(SessionStatus::Idle) {
-                self.todo.retain(|s| s.state == State::Done); // The person stopped it.
-            } else if is_over {
-                self.end_told(at);
+            if is_over {
+                self.end_told(report.status == Some(SessionStatus::Idle), at);
             }
             return true;
         }
@@ -327,19 +320,25 @@ impl Plan {
     }
 
     /// Claude says at the beginning of a step that the one before is done, but nobody says it of the last one.
-    fn end_told(&mut self, at: Time) {
+    /// `is_stopped`: by the person, so the rest will not be done.
+    fn end_told(&mut self, is_stopped: bool, at: Time) {
+        if self.told && is_stopped {
+            self.todo.retain(|s| s.state == State::Done);
+        }
         for step in self.todo.iter_mut().filter(|s| self.told && s.state != State::Done) {
             (step.state, step.until) = (State::Done, Some(at));
         }
     }
 
-    /// The session has finished, and this app did not hear of it at that moment. Returns whether that was news.
-    pub(crate) fn missed_end(&mut self, sent_at: Time, at: Time) -> bool {
-        if self.over_at.is_some() || self.is_empty() {
+    /// The turn is over, and this app did not hear of it at that moment, or of the steps of a quick turn only now. Returns whether
+    /// that was news.
+    pub(crate) fn missed_end(&mut self, is_stopped: bool, sent_at: Time, at: Time) -> bool {
+        let is_open = self.told && self.todo.iter().any(|s| s.state != State::Done);
+        if self.is_empty() || self.over_at.is_some() && !is_open {
             return false;
         }
         self.over(sent_at, at);
-        self.end_told(at);
+        self.end_told(is_stopped, at);
         true
     }
 

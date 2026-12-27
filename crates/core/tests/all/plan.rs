@@ -301,6 +301,30 @@ fn a_list_that_comes_after_the_end_of_a_quick_turn_is_done() {
     assert_eq!((Finished, vec![Done, Done]), (t.status(), steps_of(&t)));
 }
 
+/// The hook looks for them 0.6 seconds after the start of the step, which is over by then.
+#[test]
+fn words_in_front_of_a_quick_last_step_are_not_lost() {
+    // Stopped by the person, only what it did is left, as if it had told no steps.
+    for (end, states) in [(Working, vec![Now, Next]), (Finished, vec![Done, Done]), (Idle, vec![Done])] {
+        let t = test();
+        prompt(&t);
+        t.clock.add(SECOND);
+        let told = ["Read it", "Fix it"].map(|words| TodoStep { words: words.into(), ..TodoStep::default() }).to_vec();
+        let todo = Some(Todo { all: true, told: true, steps: told, now: None });
+        let late = SessionReport { todo, tip: some("Give me a key"), said: some("I look."), ..t.report(None, 1) };
+        work(&t, "read a.rs", false);
+        t.store.apply(&SessionReport { action: some("read a.rs"), action_done: true, ..t.report(Some(Working), 60) });
+        t.apply(Some(end), 500);
+        t.clock.add(600);
+        assert!(t.store.apply(&late));
+        assert_eq!((end, "Give me a key", states), (t.status(), &*t.only().tip, steps_of(&t)));
+        // But not from before a new prompt.
+        prompt(&t);
+        t.store.apply(&late);
+        assert_eq!("", t.only().tip);
+    }
+}
+
 #[test]
 fn a_command_in_the_background_that_is_done_is_no_new_task() {
     let t = test();
