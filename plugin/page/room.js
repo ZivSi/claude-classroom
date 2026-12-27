@@ -289,10 +289,11 @@ let isPressing = false, isComposing = false;
 cardBox.addEventListener('compositionstart', () => { isComposing = true; });
 cardBox.addEventListener('compositionend', () => { isComposing = false; setTimeout(showWaiting); });
 cardBox.addEventListener('pointerdown', () => { isPressing = true; });
+cardBox.addEventListener('keydown', e => { if (e.key === ' ' && e.target.tagName === 'BUTTON') isPressing = true; });
 // The card may be gone since the button went down, and the click is not meant for the next one.
 cardBox.addEventListener('click', e => { if (waiting !== undefined && id(waiting) !== id(card)) e.stopPropagation(); }, true);
-// Dragging chosen text and scrolling with a finger end with a cancel.
-for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => {
+// Dragging chosen text and scrolling with a finger end with a cancel, and nothing says so once another window has the keys.
+for (const end of ['pointerup', 'pointercancel', 'keyup', 'blur']) addEventListener(end, () => {
   isPressing = false;
   // The click comes right after this.
   setTimeout(showWaiting);
@@ -304,7 +305,7 @@ function showWaiting() {
   showCard(next);
 }
 addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || e.isComposing) return;
   if (card) command({ do: 'close' });
 });
 
@@ -313,6 +314,22 @@ const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' '
 const nameOf = button => button.dataset.name || button.textContent;
 function focusAgain(name) {
   if (name) [...cardBox.querySelectorAll('button, input')].find(b => nameOf(b) === name)?.focus({ preventScroll: true });
+}
+/** The words that somebody has chosen, to copy them, are chosen again on a card that was made anew. */
+function cardTexts() {
+  const all = [], walk = document.createTreeWalker(cardBox, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) all.push(walk.currentNode);
+  return all;
+}
+function chosenWords() {
+  const { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed } = getSelection();
+  if (isCollapsed) return null;
+  const all = cardTexts(), ends = [[anchorNode, anchorOffset], [focusNode, focusOffset]].map(([node, at]) => [all.indexOf(node), node.data, at]);
+  return ends.every(([n]) => n >= 0) ? ends : null;
+}
+function chooseAgain(ends) {
+  const all = cardTexts(), [from, to] = ends.map(([n, words]) => all[n]?.data === words ? all[n] : all.find(t => t.data === words));
+  if (from && to) getSelection().setBaseAndExtent(from, ends[0][2], to, ends[1][2]);
 }
 function showCard(news) {
   if (isPressing || isComposing) {
@@ -332,6 +349,7 @@ function showCard(news) {
   clearTimeout(counting);
   const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
   const active = document.activeElement, focused = same && !old && cardBox.contains(active) ? nameOf(active) : '';
+  const chosen = same && news ? chosenWords() : null;
   card = news;
   cardBox.hidden = !news;
   cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
@@ -345,6 +363,7 @@ function showCard(news) {
     else input.select();
   }
   focusAgain(focused);
+  if (chosen) chooseAgain(chosen);
   cardBox.scrollTop = top;
   cover();
 }
