@@ -37,15 +37,20 @@ impl SceneView {
         self.coach.is_some() && self.adviser.contains(point)
     }
 
+    /// Under the header and behind the words of the small Claude, nobody can be seen.
+    fn is_under_header(&self, point: Point) -> bool {
+        point.y < self.strip_end().unwrap_or(74.0)
+    }
+
     fn is_on_sofa(&self, point: Point) -> bool {
         let Some(sofa) = &self.sofa else { return false };
-        !is_under_header(point)
+        !self.is_under_header(point)
             && self.arrange().iter().any(|(which, matrix)| *which == Which::Sofa && matrix.invert().is_some_and(|m| sofa.contains(self.camera, m.apply(point))))
     }
 
     /// Whoever walks under a point, a number in `walks`. In a crowd, those on the way to the sofa come first.
     fn hit_walker(&self, point: Point) -> Option<usize> {
-        if self.walks.is_empty() || is_under_header(point) {
+        if self.walks.is_empty() || self.is_under_header(point) {
             return None;
         }
         let point = self.view().invert()?.apply(point);
@@ -60,7 +65,7 @@ impl SceneView {
     }
 
     fn find_in(&self, point: Point, look: impl Fn(&dyn Place, Point) -> Option<Arc<Session>>) -> Option<Arc<Session>> {
-        if is_under_header(point) {
+        if self.is_under_header(point) {
             return None;
         }
         // The nearest table is last.
@@ -240,9 +245,4 @@ impl SceneView {
     pub fn cursor(&self) -> SceneCursor {
         self.cursor
     }
-}
-
-/// Under the header, nobody can be seen.
-fn is_under_header(point: Point) -> bool {
-    point.y < 74.0
 }

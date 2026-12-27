@@ -495,13 +495,12 @@ impl SceneView {
         if fade < 1.0 {
             c.fill_rect(night::floor().with_alpha(((1.0 - fade) * 255.0).round() as u8), window);
         }
+        let part = self.window_part();
+        self.adviser.place(part);
+        self.adviser.draw_ground(c, part, self.size.w);
+        self.draw_popup(c, &places, time, now);
         Picture::end();
-        if self.adviser.is_here() {
-            let part = self.window_part();
-            self.adviser.place(part);
-            self.adviser.draw_ground(c, part, self.size.w);
-            self.adviser.draw(c);
-        }
+        self.adviser.draw(c);
         self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(Lounge::is_moving) {
             33
         } else if self.tables.iter().any(|t| t.is_lively(now, time)) {
@@ -571,12 +570,21 @@ impl SceneView {
                 }
             }
         }
-        if let (Some(key), false) = (hovered, self.dragging) {
-            match self.failure_card(places) {
-                Some((_, card)) => card.draw(c, card.button.is_some_and(|b| b.contains(self.last_pointer))),
-                None => self.draw_mission(c, places, key, time, now),
-            }
+    }
+
+    /// What the mouse shows above whoever is under it.
+    fn draw_popup(&self, c: &mut Canvas, places: &[(Which, Matrix)], time: f64, now: Time) {
+        let Some(key) = self.hovered.as_deref().filter(|_| !self.dragging) else { return };
+        match self.failure_card(places) {
+            Some((_, card)) => card.draw(c, card.button.is_some_and(|b| b.contains(self.last_pointer))),
+            None => self.draw_mission(c, places, key, time, now),
         }
+    }
+
+    /// Where the strip of the small Claude ends in the window. None: it is not there.
+    fn strip_end(&self) -> Option<f64> {
+        let part = self.window_part();
+        (self.adviser.areas()[0].w > 0.0).then(|| part.y + Coach::strip(part))
     }
 
     /// Who is on the way, and where. The farthest first.
@@ -668,7 +676,8 @@ impl SceneView {
         let session = self.find_session(key).filter(|s| s.status_at(now) == SessionStatus::Failed)?;
         let tip = places.iter().find_map(|(which, matrix)| Some(matrix.apply(self.place(*which)?.mission_tip(self.camera, key, now)?)))?;
         let [_, _, right, _] = self.insets;
-        let room = Rect::new(12.0, 82.0, (self.size.w - right - 12.0).max(0.0), (self.size.h - 94.0).max(0.0));
+        let top = self.strip_end().map_or(82.0, |end| end + 4.0);
+        let room = Rect::new(12.0, top, (self.size.w - right - 12.0).max(0.0), (self.size.h - top - 12.0).max(0.0));
         let offer = self.offers.get(key).cloned().unwrap_or_default();
         Some((session.clone(), Card::new(tip, session.failure()?, &offer, room)))
     }
