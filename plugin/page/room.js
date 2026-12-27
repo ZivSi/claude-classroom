@@ -131,8 +131,8 @@ function ask() {
 function sleep() {
   asleep = canSleep = true;
   source?.close();
-  clearTimeout(silence);
-  silence = 0;
+  [silence, quiet, asking].forEach(clearTimeout);
+  silence = quiet = asking = 0;
 }
 /** The old picture stays until the first news. */
 function wakeUp() {
@@ -259,7 +259,7 @@ function control(words, message, name) {
 $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('themes').onclick = () => command({ do: 'showThemes' });
 
-let header = { empty: true }, isKnown = false, hint = '';
+let header = { empty: true }, isKnown = false, hint = '', trouble = '';
 function showHeader(news) {
   if (news) [header, isKnown] = [news, true];
   document.body.classList.toggle('dark', !!header.dark);
@@ -267,7 +267,7 @@ function showHeader(news) {
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
-  $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint;
+  $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || trouble;
   $('empty').hidden = !header.empty || !(silent || connected && isKnown);
   $('empty').children[0].textContent = silent ? 'Not connected' : 'The classroom is empty';
   $('empty').children[1].textContent = silent ? 'The room comes back by itself.' : 'Start Claude Code, and it takes a seat here.';
@@ -510,26 +510,70 @@ function hideSecret() {
   if (location.search) history.replaceState(null, '', location.pathname);
 }
 
-let source = null, waited = false, silence = 0, version = '';
+/** The helper says something at least every 15 seconds. Some virus scanners hold that back, or lose it. */
+const TOO_LONG = 40000;
+let source = null, waited = false, silence = 0, version = '', quiet = 0, asking = 0;
+/** Somebody is there. */
+function hear() {
+  clearTimeout(asking);
+  asking = 0;
+  listenOn();
+}
+function listenOn() {
+  clearTimeout(quiet);
+  quiet = asleep ? 0 : setTimeout(() => {
+    connect();
+    if (asking) return;
+    lose();
+    askForState();
+  }, TOO_LONG);
+}
+/** Without the stream, until it works again. */
+async function askForState() {
+  if (asleep) return;
+  const mine = asking = setTimeout(askForState, 5000);
+  try {
+    const answer = await fetch('state', { cache: 'no-store' });
+    const text = answer.ok && await answer.text();
+    if (text && mine === asking && !asleep) take(text);
+  } catch { /* The next time. */ }
+}
+function take(text) {
+  state = text;
+  isNew = true;
+  const first = !connected;
+  connected = true;
+  clearTimeout(silence);
+  silence = 0;
+  if (first) showHeader();
+  drawIn(15);
+}
 function connect() {
   if (asleep) return;
   source?.close();
   source = new EventSource('events');
+  listenOn();
+  source.addEventListener('beat', hear);
+  source.addEventListener('trouble', e => {
+    hear();
+    trouble = e.data;
+    showHeader();
+  });
+  source.addEventListener('hint', e => {
+    hear();
+    trouble = '';
+    say(e.data);
+  });
   // After an update, the helper has another page than this one.
   source.addEventListener('page', e => {
+    hear();
     version ||= e.data;
     if (version !== e.data && !card?.naming) location.reload();
   });
   source.onmessage = e => {
+    hear();
     hideSecret();
-    state = e.data;
-    isNew = true;
-    const first = !connected;
-    connected = true;
-    clearTimeout(silence);
-    silence = 0;
-    if (first) showHeader();
-    drawIn(15);
+    take(e.data);
   };
   source.onerror = () => {
     listenForLoss();

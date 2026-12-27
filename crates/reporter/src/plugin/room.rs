@@ -55,6 +55,8 @@ pub struct Room {
     bell: Arc<Bell>,
     told: Mutex<Told>,
     theme: Mutex<String>,
+    /// What the page says about a problem, and whether it stays there.
+    trouble: Mutex<(String, bool)>,
     /// Something happened that is not in the file yet.
     unsaved: AtomicBool,
     /// A hash of what the file holds, and when it was compared last.
@@ -116,7 +118,7 @@ impl Room {
         }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
         Room {
-            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), unsaved: AtomicBool::new(false),
+            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), trouble: Mutex::default(), unsaved: AtomicBool::new(false),
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait,
         }
     }
@@ -263,6 +265,17 @@ impl Room {
             (told.news, told.made) = (news, Some(Instant::now()));
         }
         (told.number, told.text.clone())
+    }
+
+    pub fn trouble(&self) -> (String, bool) {
+        lock(&self.trouble).clone()
+    }
+
+    pub fn set_trouble(&self, trouble: (String, bool)) {
+        let is_new = std::mem::replace(&mut *lock(&self.trouble), trouble.clone()) != trouble;
+        if is_new {
+            self.ring(|state| state.news += 1);
+        }
     }
 
     /// What the entry in T3 Code says: who waits for the person, or else who has finished and was not sent to the sofa yet.

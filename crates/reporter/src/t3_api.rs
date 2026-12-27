@@ -133,6 +133,12 @@ impl T3Api {
     }
 }
 
+/// Whether T3 Code also, or only, runs Claude Code in the Linux of Windows. That one has a home of its own, without our hooks.
+pub fn uses_wsl(home: &Path) -> bool {
+    let read = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(home.join("userdata").join("desktop-settings.json")).ok()?).ok();
+    cfg!(any(windows, test)) && read().is_some_and(|s| s["wslOnly"] == true || s["wslBackendEnabled"] == true || (s["wslBackendEnabled"].is_null() && s["wslMode"] == "wsl"))
+}
+
 fn explain(e: io::Error) -> String {
     format!("T3 Code cannot be reached: {e}")
 }
@@ -165,8 +171,7 @@ fn new_token(home: &Path) -> Result<String, String> {
             Err(_) => break,
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    restart::end_all(&mut child);
     Err("T3 Code's command \"t3\" did not answer.".into())
 }
 
@@ -257,6 +262,18 @@ pub fn home() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_when_claude_runs_in_wsl() {
+        let temp = crate::testing::TempDir::new();
+        let home = std::path::PathBuf::from(temp.path(""));
+        assert!(!uses_wsl(&home));
+        std::fs::create_dir_all(home.join("userdata")).unwrap();
+        for (text, expected) in [("{", false), ("{}", false), (r#"{"wslOnly":true}"#, true), (r#"{"wslBackendEnabled":false,"wslMode":"wsl"}"#, false), (r#"{"wslMode":"wsl"}"#, true)] {
+            std::fs::write(home.join("userdata/desktop-settings.json"), text).unwrap();
+            assert_eq!(expected, uses_wsl(&home), "{text}");
+        }
+    }
 
     #[test]
     fn frames_of_all_sizes_survive() {

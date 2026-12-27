@@ -124,6 +124,11 @@ slept, its characters come back as they were.
 
 To notice this, the reporter keeps one small process running on each computer while Claude Code sessions are open.
 
+## If nobody appears in T3 Code
+
+The page says what is wrong, and so does `claude-reporter plugin status`. New accounts in T3 Code are connected by themselves within a minute.
+Sessions in WSL cannot appear in T3 Code's classroom. The normal app shows them: treat WSL like another computer.
+
 ## The sofa
 
 A character that has finished stays at its table and waves at you now and then, also when its session is closed. Once you have

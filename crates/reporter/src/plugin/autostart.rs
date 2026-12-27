@@ -21,6 +21,14 @@ pub fn is_set() -> bool {
     system::is_set()
 }
 
+/// It is set, but the person switched it off in the Task Manager, or a cleaning program did.
+pub fn is_blocked() -> bool {
+    #[cfg(windows)]
+    return system::is_set() && system::is_blocked();
+    #[cfg(not(windows))]
+    false
+}
+
 #[cfg(unix)]
 fn remove_file(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
@@ -37,7 +45,7 @@ mod system {
     use std::path::{Path, PathBuf};
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
-    use windows_sys::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
+    use windows_sys::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
 
     const PLACE: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const NAME: &str = "ClaudeClassroomPlugin";
@@ -76,6 +84,15 @@ mod system {
     pub fn is_set() -> bool {
         // SAFETY: both texts end with a zero, and nothing is asked for but whether it exists.
         unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(PLACE).as_ptr(), wide(NAME).as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == ERROR_SUCCESS }
+    }
+
+    /// Windows keeps the choice in another place: a few bytes, and an odd first one means off.
+    pub fn is_blocked() -> bool {
+        let (mut bytes, mut size) = ([0u8; 64], 64);
+        let place = wide(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
+        // SAFETY: both texts end with a zero, and the size is the one of the buffer.
+        let result = unsafe { RegGetValueW(HKEY_CURRENT_USER, place.as_ptr(), wide(NAME).as_ptr(), RRF_RT_REG_BINARY, null_mut(), bytes.as_mut_ptr().cast(), &mut size) };
+        result == ERROR_SUCCESS && size > 0 && bytes[0] & 1 == 1
     }
 }
 

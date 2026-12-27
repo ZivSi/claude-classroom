@@ -92,6 +92,11 @@ pub fn is_installed(config_dir: &str) -> bool {
     }
 }
 
+/// Whether the person has switched off all hooks of this folder.
+pub fn is_switched_off(config_dir: &str) -> bool {
+    read(config_dir).is_ok_and(|text| Json::parse(&text).is_ok_and(|settings| settings.get("disableAllHooks") == Some(&Json::Bool(true))))
+}
+
 /// Returns false if there was nothing to remove.
 pub fn uninstall(config_dir: &str) -> io::Result<bool> {
     let text = read(config_dir)?;

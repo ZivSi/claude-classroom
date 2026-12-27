@@ -149,6 +149,8 @@ fn here() -> Result<Place, String> {
 pub struct Keeper {
     seen: Option<SystemTime>,
     failures: u32,
+    /// So often in a row T3 Code did not do what it was asked.
+    strikes: u32,
     /// The name that was settled last, since T3 Code has started, and when: our thread has it, or one of the person, or is deleted.
     named: Option<(String, Instant)>,
     leave_until: Option<Instant>,
@@ -156,12 +158,13 @@ pub struct Keeper {
     names_until: Option<Instant>,
     /// With a key, and since when.
     api: Option<(T3Api, Instant)>,
-    /// Somebody has looked at the page since the last check of its tab.
+    /// The tab has to be checked: somebody has looked at the page since the last time, or it could not be opened yet.
     was_open: bool,
 }
 
 /// T3 Code's key is good for five minutes. Getting one starts a program of T3 Code, so it is used again.
 const KEEP_KEY: Duration = Duration::from_secs(240);
+/// Twice as long after each further failure, up to 10 minutes.
 const LEAVE_ALONE: Duration = Duration::from_secs(20);
 /// T3 Code writes every name into its history. So a few may follow each other at once, and after that only one in this time.
 const NAME_EVERY: Duration = Duration::from_secs(10);
@@ -169,7 +172,8 @@ const NAMES_AT_ONCE: u32 = 4;
 /// While there is news: the person can have taken it away by hand.
 const LOOK_AT_NAME: Duration = Duration::from_secs(600);
 
-/// So often it is tried again after T3 Code has started: when something fails, and when there is no answer yet, which costs less.
+/// So often it is tried again quickly after T3 Code has started: when something fails, and when there is no answer yet, which costs less.
+/// A computer that has just started can be slower than that, so afterwards `keep_tab` goes on, less often.
 const MAX_FAILURES: u32 = 5;
 const MAX_SILENCE: u32 = 15;
 
@@ -212,8 +216,11 @@ impl Keeper {
     fn done(&mut self, result: &Result<bool, String>) -> bool {
         let done = matches!(result, Ok(true));
         self.leave_until = None;
-        if !done {
-            (self.api, self.leave_until) = (None, Some(Instant::now() + LEAVE_ALONE));
+        if done {
+            self.strikes = 0;
+        } else {
+            (self.api, self.leave_until) = (None, Some(Instant::now() + LEAVE_ALONE * (1 << self.strikes.min(5))));
+            self.strikes += 1;
         }
         done
     }
@@ -271,7 +278,7 @@ impl Keeper {
         }
         self.api = None; // The port and the key of the start before.
         let result = place.show(url);
-        // A server that has just started may need a moment. One that keeps failing is left alone until its next start.
+        // A server that has just started may need a moment.
         let patience = match result {
             Ok(Shown::InList | Shown::PutAway) => 0,
             Ok(Shown::Later) => MAX_SILENCE,
@@ -280,7 +287,8 @@ impl Keeper {
         self.failures += 1;
         if self.failures >= patience {
             // What is known about the name, and the key, are from before this start.
-            *self = Keeper { seen: start, names_until: self.names_until, ..Keeper::default() };
+            let was_open = !matches!(result, Ok(Shown::InList | Shown::PutAway));
+            *self = Keeper { seen: start, names_until: self.names_until, was_open, ..Keeper::default() };
         }
         result.map(drop)
     }
@@ -1115,7 +1123,14 @@ mod tests {
                 break;
             }
         }
-        assert!(keeper.seen.is_some(), "but not for ever");
+        assert!(keeper.seen.is_some(), "but not so often for ever");
+        assert!(keeper.was_open);
+        for wait in [20, 40, 80, 160, 320, 640, 640] {
+            keeper.leave_until = None;
+            keeper.keep_tab_at(&place, URL).unwrap();
+            let left = keeper.leave_until.unwrap() - Instant::now();
+            assert!(keeper.was_open && left.as_secs().abs_diff(wait) <= 1, "{left:?}");
+        }
     }
 
     /// Against a real T3 Code: plugin/t3/README.md says how.

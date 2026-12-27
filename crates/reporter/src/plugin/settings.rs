@@ -22,6 +22,9 @@ pub struct Settings {
     /// This installation brought the program that the hooks run, so it takes it away again.
     #[serde(default)]
     pub own_program: bool,
+    /// The person chose the folder, so others are not looked for.
+    #[serde(default)]
+    pub only_these: bool,
 }
 
 pub fn folder(state_dir: &Path) -> PathBuf {
@@ -30,7 +33,7 @@ pub fn folder(state_dir: &Path) -> PathBuf {
 
 impl Settings {
     pub fn new(port: u16) -> Settings {
-        Settings { port, secret: envelope::new_key(), key: envelope::new_key(), folders: Vec::new(), own_program: false }
+        Settings { port, secret: envelope::new_key(), key: envelope::new_key(), folders: Vec::new(), own_program: false, only_these: false }
     }
 
     fn path(state_dir: &Path) -> PathBuf {

@@ -4,7 +4,7 @@
 use super::room::Room;
 use super::server::Server;
 use super::settings::{folder, Settings};
-use super::{autostart, lock_of};
+use super::{add_accounts, autostart, lock_of, trouble};
 use crate::files::lock_file;
 use crate::plugin_t3::Keeper;
 use crate::process;
@@ -29,15 +29,17 @@ const TEND: Duration = Duration::from_secs(2);
 const TEND_WITHOUT_T3: Duration = Duration::from_millis(500);
 /// Somebody who rests still sees that the program was updated or removed.
 const LOOK_WHILE_RESTING: Duration = Duration::from_secs(60);
+/// So often it reads the settings of Claude Code and T3 Code: is everything still connected?
+const CHECK_EVERY: Duration = Duration::from_secs(60);
 /// A hook that looks whether we run holds the lock for a moment.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// An app that is off costs time with each attempt.
 const LEAVE_ALONE: Duration = Duration::from_secs(15);
 
 /// For tests with a real process, which cannot wait for 10 minutes.
-fn rest_after() -> Duration {
-    let given = std::env::var("CLASSROOM_REST_AFTER").ok().filter(|_| cfg!(debug_assertions)).and_then(|s| s.parse().ok());
-    given.map_or(REST_AFTER, Duration::from_secs)
+fn or_in_tests(usual: Duration, name: &str) -> Duration {
+    let given = std::env::var(name).ok().filter(|_| cfg!(debug_assertions)).and_then(|s| s.parse().ok());
+    given.map_or(usual, Duration::from_secs)
 }
 
 /// Runs until there is nothing left to do, or until a new version takes over. False if this one needs a plain watcher: another
@@ -80,6 +82,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     let mut last_beat = 0;
     let mut busy_at = Instant::now();
     let mut is_first = true;
+    let mut checked: Option<Instant> = None;
     let mut goes_on = false;
     while is_current() {
         if server.is_none() {
@@ -92,6 +95,13 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         // The page has to answer before T3 Code shows it.
         if server.is_some() && !keeper {
             keeper = keep_in_t3(program, &room, settings.url());
+        }
+        if checked.is_none_or(|at| at.elapsed() >= or_in_tests(CHECK_EVERY, "CLASSROOM_CHECK_EVERY")) {
+            checked = Some(Instant::now());
+            if let Err(problem) = add_accounts(program) {
+                log_once(format!("plugin: {problem}"));
+            }
+            room.set_trouble(trouble(state_dir));
         }
         // Also at once after the computer has slept, or after the clock was corrected.
         let beat = time::now().abs_diff(last_beat) >= BEAT_EVERY.unsigned_abs();
@@ -124,7 +134,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         if let Err(e) = room.save(false) {
             log_once(format!("plugin: the sessions could not be saved: {e}"));
         }
-        let rests = busy_at.elapsed() >= rest_after();
+        let rests = busy_at.elapsed() >= or_in_tests(REST_AFTER, "CLASSROOM_REST_AFTER");
         if rests && !autostart::is_set() {
             goes_on = true; // The next hook starts it again.
             break;

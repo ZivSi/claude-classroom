@@ -8,7 +8,7 @@ use crate::reporter_config::ReporterConfig;
 use crate::{fingerprint, local_files};
 use classroom_core::{envelope, time, Outcome, Prompt, PromptDesk, Ready, SessionStore};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Write};
@@ -35,6 +35,20 @@ pub struct Known {
     pub t3_home: Option<PathBuf>,
     pub process_id: i32,
     pub process_started: i64,
+    /// Which of `SERVERS` and `SILENCERS` were set for it, with a hash of the value, which can hold a password. None: not known.
+    pub servers: Option<BTreeMap<String, String>>,
+}
+
+/// These decide where Claude Code sends everything. A session that worked with a server of its own must never go on with another one.
+const SERVERS: [&str; 13] = [
+    "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy",
+];
+/// With these it sends less.
+const SILENCERS: [&str; 2] = ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY"];
+
+fn print_of(value: &str) -> String {
+    fingerprint::of(value, 8)
 }
 
 impl Known {
@@ -51,7 +65,40 @@ impl Known {
             t3_thread,
             process_id,
             process_started,
+            servers: Some(SERVERS.iter().chain(&SILENCERS).filter_map(|name| Some(((*name).into(), print_of(&local_files::variable(name)?)))).collect()),
         }
+    }
+
+    /// What Claude Code itself would set, from its own settings: those of the project count more.
+    fn in_settings(&self, name: &str) -> Option<String> {
+        let own = self.claude_dir.clone().unwrap_or_else(local_files::default_config_dir);
+        let project = Path::new(&self.folder).join(".claude");
+        [project.join("settings.local.json"), project.join("settings.json"), Path::new(&own).join("settings.json")].iter().find_map(|file| {
+            let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+            match &settings["env"][name] {
+                serde_json::Value::String(value) => Some(value.clone()),
+                serde_json::Value::Null => None,
+                other => Some(other.to_string()),
+            }
+        })
+    }
+
+    /// Gives the command the same servers as before, or refuses.
+    fn keep_servers(&self, command: &mut Command) -> Result<(), String> {
+        let Some(then) = &self.servers else { return Ok(()) };
+        for name in SERVERS {
+            let set = self.in_settings(name);
+            match then.get(name) {
+                // It can have come from another session, which started this process.
+                None => drop(command.env_remove(name)),
+                Some(print) if set.or_else(|| local_files::variable(name)).is_some_and(|now| print_of(&now) == *print) => {}
+                Some(_) => return Err(format!("It worked with a server of its own ({name}), which is only known in its terminal. Start it again there, so that nothing goes to another one.")),
+            }
+        }
+        for name in SILENCERS.iter().filter(|name| then.contains_key(**name) && local_files::variable(name).is_none()) {
+            command.env(name, "1");
+        }
+        Ok(())
     }
 
     fn process(&self) -> ProcessId {
@@ -216,8 +263,7 @@ fn send_to_t3(known: &Known, thread: &str, text: &str, folder: &Path) -> Result<
     let (mut child, errors) = run(command, text, folder)?;
     // It ends as soon as T3 Code has the prompt.
     let Some(end) = wait_for_end(&mut child, &errors, Duration::from_secs(45)) else {
-        let _ = child.kill();
-        let _ = child.wait();
+        end_all(&mut child);
         return Err("T3 Code did not answer. Look there before you send this again.".into());
     };
     end.map_err(|why| if why.contains("No running T3 Code") { "T3 Code is not open on that computer. Open it there, then send this again.".into() } else { format!("T3 Code: {why}") })
@@ -245,6 +291,7 @@ fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
         Some(dir) => command.env("CLAUDE_CONFIG_DIR", dir),
         None => command.env_remove("CLAUDE_CONFIG_DIR"),
     };
+    known.keep_servers(&mut command)?;
     let (mut child, errors) = run(command, text, folder)?;
     // What goes wrong goes wrong at the start. Afterwards, its hooks tell the rest.
     if let Some(end) = wait_for_end(&mut child, &errors, Duration::from_secs(5)) {
@@ -289,6 +336,22 @@ pub fn quiet(program: &Path) -> Command {
         command.process_group(0);
     }
     command
+}
+
+/// Also what it started itself: "t3" is only a script on Windows, and T3 Code would go on without it.
+pub fn end_all(child: &mut Child) {
+    #[cfg(windows)]
+    if let Some(system) = std::env::var_os("SystemRoot") {
+        let mut command = quiet(&Path::new(&system).join("System32").join("taskkill.exe"));
+        let _ = command.args(["/T", "/F", "/PID", &child.id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    #[cfg(unix)]
+    if let Ok(group) = i32::try_from(child.id()) {
+        // SAFETY: no pointers. `quiet` gave it a group of its own.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// What Claude Code sets for the programs of one session.
@@ -437,6 +500,20 @@ mod tests {
         let known = Known { session_id: "s".into(), process_id: me, process_started: process::started_for_test(me), folder: "/".into(), ..Known::default() };
         std::fs::create_dir_all(rig.watched()).unwrap();
         assert!(start_again(&known, "go", &rig.watched()).unwrap_err().contains("terminal"));
+        // One with a server of its own goes on only where that is known.
+        let own = Known { process_id: 0, servers: Some([("ANTHROPIC_BASE_URL".to_owned(), print_of("http://127.0.0.1:9"))].into()), folder: rig.temp.path(""), ..known.clone() };
+        let mut command = Command::new("x");
+        assert!(own.keep_servers(&mut command).unwrap_err().contains("ANTHROPIC_BASE_URL"));
+        std::fs::create_dir_all(rig.temp.path(".claude")).unwrap();
+        for (value, is_same) in [("http://127.0.0.1:9", true), ("https://other.example", false)] {
+            std::fs::write(rig.temp.path(".claude/settings.json"), format!(r#"{{"env":{{"ANTHROPIC_BASE_URL":"{value}"}}}}"#)).unwrap();
+            assert_eq!(is_same, own.keep_servers(&mut command).is_ok());
+        }
+        // Nothing of another session comes along, and a silent one stays silent.
+        let plain = Known { servers: Some([("DISABLE_TELEMETRY".to_owned(), print_of("1"))].into()), ..own };
+        plain.keep_servers(&mut command).unwrap();
+        let has = |name: &str| command.get_envs().find(|(n, _)| *n == name).map(|(_, value)| value.is_some());
+        assert_eq!((Some(false), Some(true)), (has("ANTHROPIC_BASE_URL"), has("DISABLE_TELEMETRY")));
         let gone = Known { process_id: 0, folder: rig.temp.path("gone"), ..known };
         assert!(start_again(&gone, "go", &rig.watched()).unwrap_err().contains("does not exist"));
     }

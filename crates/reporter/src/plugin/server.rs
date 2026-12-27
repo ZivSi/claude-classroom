@@ -193,6 +193,12 @@ impl Shared {
                 drop(busy); // Open pages have their own limit.
                 self.tell_events(stream)
             }
+            // For a page behind a virus scanner that holds back the stream.
+            (true, "/state") => {
+                self.room.nudge();
+                send(stream, 200, "Content-Type: application/json\r\n", self.room.latest().1.as_bytes());
+                Ok(())
+            }
             (true, "/doc") => {
                 let number = from_query(&request.query, "n").parse().map_err(|_| 400_u16)?;
                 let doc = self.room.doc(&decoded(&from_query(&request.query, "key")), number).ok_or(404_u16)?;
@@ -251,14 +257,20 @@ impl Shared {
             return Ok(());
         }
         let mut sent = 0;
+        let mut noted = (String::new(), false);
         let mut spoke = Instant::now();
         while !self.room.is_stopping() && !has_hung_up(stream) {
             let (number, text) = self.room.latest();
-            let result = if number != sent {
+            let trouble = self.room.trouble();
+            let result = if trouble != noted {
+                noted = trouble;
+                let text = noted.0.replace(['\r', '\n'], " ");
+                write_all(stream, format!("event: {}\ndata: {text}\n\n", if noted.1 { "trouble" } else { "hint" }).as_bytes())
+            } else if number != sent {
                 sent = number;
                 write_all(stream, b"data: ").and_then(|()| write_all(stream, text.as_bytes())).and_then(|()| write_all(stream, b"\n\n"))
             } else if spoke.elapsed() >= SIGN_OF_LIFE {
-                write_all(stream, b":\n\n")
+                write_all(stream, b"event: beat\ndata: 1\n\n")
             } else {
                 viewer.wait();
                 sleep(GATHER);

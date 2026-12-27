@@ -12,7 +12,8 @@ T3 Code has no plugin system (checked in its source, December 2026). So the plug
 ## Between page and helper
 
 - `GET /` and the other files of the page, always compressed with gzip. They are inside of the program (`crates/reporter/build.rs`).
-- `GET /events`: server-sent events. The first, `event: page`, names the version of the page; an open page of another
+- `GET /state`: the same as one `data:` of the events, for a page that hears nothing for 40 seconds because a virus scanner holds the stream back.
+- `GET /events`: server-sent events. `beat` comes every 15 seconds, `trouble` is a line that stays under the title, `hint` one that goes. The first, `event: page`, names the version of the page; an open page of another
   version loads itself again. After that, each `data:` is a whole `RoomState` (`crates/core/src/room_state.rs`), at once and after each change that
   somebody can see. That includes what time alone does: a ghost leaves, heartbeats stop, a working session becomes quiet. The page never decides
   that by itself. Another heartbeat alone is no change.

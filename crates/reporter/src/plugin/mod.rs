@@ -252,7 +252,8 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
         return Err(problem);
     }
     add_folder(&mut settings, dir);
-    let more = if is_usual && local_files::variable("CLAUDE_CONFIG_DIR").is_none() { program.t3_folders(dir) } else { Vec::new() };
+    settings.only_these = !is_usual || local_files::variable("CLAUDE_CONFIG_DIR").is_some();
+    let more = if !settings.only_these { program.t3_folders(dir) } else { Vec::new() };
     for dir in more {
         // One damaged folder must not stop the others.
         match connect(&dir, &file) {
@@ -280,6 +281,12 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
         Ok(next) => print_line(next),
         Err(problem) => eprint_line(&format!("The page is not in T3 Code yet: {problem} Then run this again.")),
     }
+    if autostart && autostart::is_blocked() {
+        print_line(NO_START);
+    }
+    if t3_api::home().is_some_and(|home| t3_api::uses_wsl(&home)) {
+        print_line(IN_WSL);
+    }
     print_line("Claude Code sessions that are already open appear after their next prompt, or when they are started again.");
     // The Windows installer tells these apart. An error has the code 1.
     Ok(match placed {
@@ -287,6 +294,55 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
         Ok(_) if !runs => NOT_RUNNING_YET,
         Ok(_) => 0,
     })
+}
+
+/// Accounts that were added to T3 Code after the installation. Nothing is done while an installation or a removal runs.
+fn add_accounts(program: &Program) -> Res<()> {
+    let state_dir = &program.state_dir;
+    let Some(settings) = Settings::load(state_dir).filter(|s| !s.only_these) else { return Ok(()) };
+    let new = |settings: &Settings| -> Vec<String> { program.t3_folders("").into_iter().filter(|dir| !settings.folders.iter().any(|f| paths_equal(f, dir))).collect() };
+    if new(&settings).is_empty() {
+        return Ok(());
+    }
+    let Ok(Some(_turn)) = lock_file(&state_dir.join("install.lock")) else { return Ok(()) };
+    let Some(mut settings) = Settings::load(state_dir) else { return Ok(()) };
+    let mut problems = Vec::new();
+    for dir in new(&settings) {
+        match connect(&dir, &process::program_in(state_dir)) {
+            Ok(()) => {
+                add_folder(&mut settings, &dir);
+                settings.save(state_dir).map_err(|e| e.to_string())?;
+                log(state_dir, &format!("plugin: {dir} is new in T3 Code, and connected now"));
+            }
+            Err(problem) => problems.push(format!("{dir} could not be connected: {problem}")),
+        }
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join(" ")) }
+}
+
+/// Why nobody appears from this folder, if something is wrong there.
+fn trouble_in(dir: &str) -> Option<String> {
+    if !Path::new(dir).is_dir() {
+        return None; // That account is gone.
+    }
+    if hook_installer::is_switched_off(dir) {
+        return Some(format!("Claude Code's hooks are switched off, so nobody new appears. Remove \"disableAllHooks\" from {}.", Path::new(dir).join("settings.json").display()));
+    }
+    let is_connected = ReporterConfig::load(dir).is_ok_and(|config| config.plugin) && hook_installer::is_installed(dir);
+    (!is_connected).then(|| format!("Claude Code has lost the classroom, so nobody new appears. Run the setup again. ({dir})"))
+}
+
+const NO_START: &str = "Windows does not start the classroom by itself. Switch \"claude-classroom-start\" on in the Task Manager, under Startup apps.";
+const IN_WSL: &str = "Claude Code sessions in WSL cannot appear in T3 Code's classroom. The normal Claude Classroom app shows them.";
+
+/// What the page tells the person, and whether it stays there.
+fn trouble(state_dir: &Path) -> (String, bool) {
+    let settings = Settings::load(state_dir);
+    if let Some(text) = settings.iter().flat_map(|s| &s.folders).find_map(|dir| trouble_in(dir)) {
+        return (text, true);
+    }
+    let text = if autostart::is_blocked() { NO_START } else if t3_api::home().is_some_and(|home| t3_api::uses_wsl(&home)) { IN_WSL } else { "" };
+    (text.into(), false)
 }
 
 fn add_folder(settings: &mut Settings, dir: &str) {
@@ -481,13 +537,19 @@ fn status(program: &Program) -> Res<i32> {
     };
     for dir in &settings.folders {
         let state = match ReporterConfig::load(dir) {
-            Ok(config) if config.plugin && config.hub.is_empty() => "connected",
-            Ok(config) if config.plugin => "connected, as is the app",
-            _ => "not connected any more. Run: claude-reporter plugin install",
+            _ if trouble_in(dir).is_some() => trouble_in(dir).unwrap_or_default(),
+            Ok(config) if config.plugin && config.hub.is_empty() => "connected".into(),
+            Ok(config) if config.plugin => "connected, as is the app".into(),
+            _ => "not connected any more. Run: claude-reporter plugin install".into(),
         };
         print_line(&format!("{dir}: {state}"));
     }
-    print_line(if autostart::is_set() { "Starts with the computer." } else { "Starts with the next session of Claude Code." });
+    if t3_api::home().is_some_and(|home| t3_api::uses_wsl(&home)) {
+        print_line(IN_WSL);
+    }
+    print_line(if autostart::is_blocked() {
+        NO_START
+    } else if autostart::is_set() { "Starts with the computer." } else { "Starts with the next session of Claude Code." });
     // One that has just been started may need a moment.
     let runs = nudge(program);
     print_line(&if runs { format!("Runs on port {}.", settings.port) } else { "Does not run right now.".into() });
