@@ -90,6 +90,9 @@ pub struct SessionReport {
     /// With "needs you": Claude ended its turn with a question, so the answer is a new prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply: bool,
+    /// With "working": Claude goes on by itself, because something in the background is done. That is no new task.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goes_on: bool,
     /// True when `action` has just ended.
     #[serde(default)]
     pub action_done: bool,

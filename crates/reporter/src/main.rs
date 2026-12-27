@@ -450,7 +450,9 @@ impl Program {
             let (machine, session_id) = (report.machine.clone(), report.session_id.clone());
             let mut late = SessionReport { sent_at: sent_at + 1, rank: report.rank, machine, session_id, ..Default::default() };
             add_words(&mut late, &hook.text("transcript_path").unwrap_or_default());
-            if (&late.said, &late.tip, &late.todo) != (&report.said, &report.tip, &report.todo) && late.said.is_some() {
+            // It can also be nothing but a line for us.
+            let has_words = late.said.is_some() || late.tip.is_some() || late.todo.is_some();
+            if (&late.said, &late.tip, &late.todo) != (&report.said, &report.tip, &report.todo) && has_words {
                 let is_told = !config.plugin || plugin::tell(self, &late);
                 let delivered = (config.hub.is_empty() || self.deliver(&config, &late, false)) && is_told;
                 watcher.note(&late, &installed_in, delivered, false).map_err(|e| e.to_string())?;
@@ -492,14 +494,17 @@ impl Program {
         // A script that a session of T3 Code starts has the thread and the entry of that one.
         let session = hook.text("session_id").unwrap_or_default();
         let place = local_files::t3_place();
-        let is_in_t3 = place.is_some_and(|(_, thread)| !is_script || !Watcher::new(&self.state_dir).works_for_another(&session, &thread));
+        let watcher = Watcher::new(&self.state_dir);
+        let is_in_t3 = place.is_some_and(|(_, thread)| !is_script || !watcher.works_for_another(&session, &thread));
         if is_own_news || is_script && !is_from_app && !is_in_t3 {
             return Ok(());
         }
         let config = Running::find(&Options::read(args)?)?.config;
         // Nobody would see it while advanced monitoring is off in the app and in T3 Code.
         if config.include_text && (self.wants_tips(&config) || config.plugin && plugin::is_monitoring(&self.state_dir)) {
-            let words = hook_translator::ASK_FOR_TIP.to_owned() + if is_script || is_in_t3 { hook_translator::ASK_FOR_STEPS } else { "" };
+            // Here Claude Code itself offers a list, also if the person has switched it on.
+            let has_list = || variable("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_some() || watcher.model_of(&session).is_some_and(|model| hook_translator::has_list(&model));
+            let words = hook_translator::ASK_FOR_TIP.to_owned() + if is_script || is_in_t3 || !has_list() { hook_translator::ASK_FOR_STEPS } else { "" };
             let words = Json::string(&words).compact();
             print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{words}}}}}"#));
         }
@@ -648,7 +653,7 @@ impl Program {
         let mut packet = envelope::seal(report, &key);
         // The status matters more than the lists.
         if packet.len() > MAX_BYTES {
-            packet = envelope::seal(&SessionReport { docs: None, questions: None, agents: None, running: None, ..report.clone() }, &key);
+            packet = envelope::seal(&SessionReport { docs: None, todo: None, questions: None, agents: None, running: None, ..report.clone() }, &key);
         }
         let refused = |why: &str| Err(Undelivered::Refused(why.into()));
         match link.post(REPORT_PATH_TIPS, &packet, timeout) {

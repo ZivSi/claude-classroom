@@ -119,6 +119,11 @@ impl Watcher {
         read(&self.path_of(session_id)).is_none_or(|s| !s.state.ended && s.state.questions.iter().flatten().any(|q| q.agent == agent && q.call == call))
     }
 
+    /// The model that a session uses, as far as its hooks have told.
+    pub fn model_of(&self, session_id: &str) -> Option<String> {
+        read(&self.path_of(session_id))?.state.model
+    }
+
     /// Whether another session works in this thread of T3 Code right now. Then this one is most likely a script that it has
     /// started. What such a script gets from its parent looks exactly like a session of T3 Code.
     pub fn works_for_another(&self, session_id: &str, thread: &str) -> bool {
@@ -401,6 +406,7 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         // Both are in the questions.
         error: None,
         reply: false,
+        goes_on: false,
         if_working: false,
         ..report
     };

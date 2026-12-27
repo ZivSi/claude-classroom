@@ -5,7 +5,15 @@ use crate::text::{self, clean};
 use crate::{json, mission, time, Session, SessionReport, SessionStatus, Time};
 use serde::{Deserialize, Serialize};
 
-const MOST: usize = 30;
+const MOST: usize = 100;
+
+/// Shortens a list that is too long. What is done goes first, so the present step always stays.
+pub fn shorten<T>(steps: &mut Vec<T>, state: impl Fn(&T) -> Option<State>) {
+    let find = |is_it: &dyn Fn(Option<State>) -> bool| steps.iter().position(|s| is_it(state(s)));
+    let open = find(&|s| s == Some(State::Now)).or_else(|| find(&|s| s != Some(State::Done))).unwrap_or(steps.len());
+    steps.drain(..open.min(steps.len().saturating_sub(MOST)));
+    steps.truncate(MOST);
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +67,7 @@ impl Todo {
                 let known = old.steps.iter().position(|s| s.words == step.words).map(|at| old.steps.remove(at));
                 step.state = step.state.or(known.and_then(|s| s.state));
             }
+            shorten(&mut self.steps, |s| s.state);
         }
         let place = news.now.as_ref().filter(|_| !is_late).and_then(|now| place_of(self.steps.iter().map(|s| (&*s.words, s.state == Some(State::Done))), now));
         if let Some(place) = place.filter(|at| self.steps.get(*at).is_some_and(|s| s.state != Some(State::Done))) {
@@ -83,8 +92,7 @@ impl Todo {
                 None => self.steps.push(step.clone()),
             }
         }
-        let too_many = self.steps.len().saturating_sub(MOST);
-        self.steps.drain(..too_many);
+        shorten(&mut self.steps, |s| s.state);
     }
 
     /// A new prompt: what is done goes, the rest stays on the list of Claude. What it told stays only while that work `goes_on`.
@@ -193,8 +201,8 @@ const KINDS: [Kind; 9] = [
 fn kind_of(action: &str) -> Option<&'static Kind> {
     let is_sign = |part: &str, sign: &str| part == sign || part.strip_prefix(sign).is_some_and(|rest| rest.starts_with(' ')) || sign.len() > 3 && part.split([' ', ':']).any(|word| word == sign);
     let parts = || crate::trouble::parts(action).filter(|part| *part != "test" && !crate::trouble::MINOR.contains(part));
-    // Keeping the list is no work, and "test" alone only looks whether a file is there.
-    if parts().next()? == "todowrite" || action.starts_with("task") {
+    // Keeping the list or asking the person is no work, and "test" alone only looks whether a file is there.
+    if matches!(parts().next()?, "todowrite" | "question" | "plan" | "enterplanmode" | "toolsearch") || action.starts_with("task") {
         return None;
     }
     KINDS.iter().find(|kind| parts().any(|part| kind.signs.iter().any(|sign| is_sign(part, sign)))).or(KINDS.last())
@@ -225,7 +233,12 @@ impl Plan {
         if report.beat || report.happened_at.is_some() {
             // It only repeats what this app may have missed.
             let missed = report.todo.as_ref().filter(|todo| self.todo.is_empty() && !todo.steps.is_empty());
-            return missed.is_some_and(|todo| self.list(todo, report.sent_at, at));
+            let is_news = missed.is_some_and(|todo| self.list(todo, report.sent_at, at));
+            // The words of a quick turn can come after its end.
+            if is_news && self.over_at.is_some() {
+                self.end_told(at);
+            }
+            return is_news;
         }
         if report.task.is_some() {
             self.next_task(report.sent_at);
@@ -248,6 +261,10 @@ impl Plan {
         }
         if report.status != Some(SessionStatus::Working) {
             return has_list;
+        }
+        if report.goes_on && self.over_at.is_some() {
+            self.go_on(report.sent_at);
+            return true;
         }
         if self.over_at.is_some_and(|over| report.is_after(over)) {
             self.next_task(report.sent_at);
@@ -273,14 +290,28 @@ impl Plan {
         true
     }
 
-    /// What is not done yet stays on the list of Claude, also after a new prompt. What it told goes when all of it is over: a prompt
-    /// in between only helps it along. `sent_at`: by the clock of the reporter.
-    fn next_task(&mut self, sent_at: Time) {
-        // The time in which nobody worked is not part of a step.
+    /// Something in the background is done, and Claude goes on with the same task. What it told ended only because the turn did.
+    fn go_on(&mut self, sent_at: Time) {
+        let end = self.todo.iter().filter_map(|s| s.until).max();
+        for step in self.todo.iter_mut().filter(|s| self.told && s.state == State::Done && s.until == end) {
+            (step.state, step.until) = (if step.from.is_some() { State::Now } else { State::Next }, None);
+        }
+        self.leave_out_pause(sent_at);
+        self.over_at = None;
+    }
+
+    /// The time in which nobody worked is not part of a step.
+    fn leave_out_pause(&mut self, sent_at: Time) {
         let pause = self.over_at.map_or(0, |over| (sent_at - over).max(0));
         for step in self.todo.iter_mut().filter(|s| s.state == State::Now) {
             step.from = step.from.map(|from| from + pause);
         }
+    }
+
+    /// What is not done yet stays on the list of Claude, also after a new prompt. What it told goes when all of it is over: a prompt
+    /// in between only helps it along. `sent_at`: by the clock of the reporter.
+    fn next_task(&mut self, sent_at: Time) {
+        self.leave_out_pause(sent_at);
         let stays = self.told && self.todo.iter().any(|s| s.state != State::Done);
         let told = self.told;
         self.todo.retain(|s| stays || !told && s.state != State::Done);
@@ -334,7 +365,7 @@ impl Plan {
         if news.all {
             self.told = news.told;
         }
-        for step in news.steps.iter().take(MOST) {
+        for step in &news.steps {
             let id = if step.id.is_empty() { format!("#{}", clean(&step.words, 80)) } else { clean(&step.id, 20) };
             if step.gone {
                 self.todo.retain(|s| s.id != id);
@@ -370,9 +401,7 @@ impl Plan {
                 mine.state = state;
             }
         }
-        while self.todo.len() > MOST {
-            self.todo.remove(0);
-        }
+        shorten(&mut self.todo, |s| Some(s.state));
         if self.told {
             let has_begun = self.todo.iter().any(|s| s.state != State::Next);
             let place = news.now.as_ref().and_then(|now| place_of(self.todo.iter().map(|s| (&*s.words, s.state == State::Done)), now)).or((!has_begun).then_some(0));

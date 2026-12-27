@@ -170,6 +170,7 @@ fn hooks_one_after_the_other_lead_to_this_status() {
         ("s11 dialog while a subagent works", vec![t("PreToolUse", "a"), notice("elicitation_dialog"), ta("PostToolUse", "r", "x")], NeedsYou),
         ("s12 dialog answered", vec![notice("elicitation_dialog"), notice("elicitation_response")], Working),
         ("s13 failure, then a subagent", vec![e("StopFailure", r#""error":"rate_limit""#), ta("PostToolUse", "r", "x")], Failed),
+        ("an error ends an agent", vec![PROMPT.into(), agent("SubagentStart", "x"), e("StopFailure", r#""error":"unknown","agent_id":"x""#)], Working),
         ("question as text", vec![PROMPT.into(), ask(), e("Stop", r#""last_assistant_message":"Which one?""#), notice("idle_prompt")], NeedsYou),
         ("question as text, answered", vec![e("Stop", r#""last_assistant_message":"Which one?""#), PROMPT.into()], Working),
         ("question as text, then closed by itself", vec![e("Stop", r#""last_assistant_message":"Which one?""#), e("SessionEnd", r#""reason":"other""#)], NeedsYou),
