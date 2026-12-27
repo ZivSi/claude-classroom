@@ -64,10 +64,10 @@ extern "C" fn resize(width: u32, height: u32, scale: f64) {
     page(|p| p.resize(width, height, scale))
 }
 
-/// How much the card covers, in units: at the right side, or at the bottom of a narrow page.
+/// How much the card covers, in units: at the right side, or at the bottom of a narrow page. `top`: where the header ends, if it is high.
 #[no_mangle]
-extern "C" fn covered(right: f64, bottom: f64) {
-    page(|p| p.set_covered(right, bottom))
+extern "C" fn covered(right: f64, bottom: f64, top: f64) {
+    page(|p| p.set_covered(right, bottom, top))
 }
 
 /// Draws. Returns after how many milliseconds the next picture is due.

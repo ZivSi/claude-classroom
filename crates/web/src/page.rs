@@ -18,6 +18,8 @@ use std::sync::Arc;
 const REFRESH: i64 = 10 * SECOND;
 /// So long the helper may still tell how a switch was before the person pressed it.
 const ECHO: i64 = 3 * SECOND;
+/// The room begins there.
+const TOP: f64 = 96.0;
 /// Larger pages do not exist.
 const MAX_SIZE: u32 = 8192;
 
@@ -178,9 +180,9 @@ impl Page {
         Size::new(self.width as f64 / self.scale, self.height as f64 / self.scale)
     }
 
-    pub fn set_covered(&mut self, right: f64, bottom: f64) {
+    pub fn set_covered(&mut self, right: f64, bottom: f64, top: f64) {
         let edge = |covered: f64| if covered > 24.0 { covered } else { 24.0 };
-        self.scene.set_insets(24.0, 96.0, edge(right), edge(bottom));
+        self.scene.set_insets(24.0, top.max(TOP).min(1000.0), edge(right), edge(bottom));
     }
 
     pub fn draw(&mut self) -> f64 {
@@ -197,8 +199,10 @@ impl Page {
         self.scene.draw(c);
         // Keeps the header readable when the room is moved behind it.
         let floor = night::floor();
+        // The small Claude begins right below.
+        let end = if self.scene.coach_areas()[0].w > 0.0 { TOP } else { 104.0 };
         let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
-        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, 104.0));
+        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, end));
         self.areas = self.surface.finish(&mut self.pixels, self.is_kept);
         self.is_kept = true;
         // The view only starts to glide with a picture, and then "Whole room" has something to do.
@@ -1119,9 +1123,9 @@ mod tests {
             }
             page.wheel(Point::new(f64::NAN, 1e300), f64::INFINITY);
             page.moved(Point::new(f64::NAN, -1e300));
-            page.set_covered(f64::NAN, 1e9);
+            page.set_covered(f64::NAN, 1e9, f64::NAN);
             page.draw();
-            page.set_covered(0.0, 0.0);
+            page.set_covered(0.0, 0.0, 1e9);
         }
     }
 }

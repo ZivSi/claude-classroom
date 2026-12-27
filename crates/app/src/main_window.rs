@@ -678,8 +678,10 @@ impl MainWindow {
         scene.draw(c);
         // Keeps the header readable when the room is moved behind it. In the usual view, nothing is there.
         let floor = night::floor();
+        // The small Claude begins right below.
+        let end = if scene.coach_areas()[0].w > 0.0 { 96.0 } else { 104.0 };
         let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
-        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, 104.0));
+        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, end));
         cards.draw(c);
         window.paint(|pixels, kept| {
             let areas = surface.finish(pixels, kept);

@@ -26,7 +26,7 @@ const LINES: usize = 3;
 const LINES_IF_NARROW: usize = 4;
 const NARROW: f64 = 560.0;
 /// The room below it keeps at least that much. In a window that is too small for both, it stays away.
-const FOR_ROOM: f64 = 130.0;
+const FOR_ROOM: f64 = 100.0;
 const LETTERS: f64 = 14.0;
 const LINE: f64 = 20.0;
 
