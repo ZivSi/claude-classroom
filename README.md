@@ -52,6 +52,7 @@ claude-reporter install --hub ... --key ... --config-dir "C:\Users\me\.claude-wo
 | `--no-prompts` | Turns that off again |
 | `--config-dir <folder>` | Uses another Claude Code config folder |
 
+Run these in the folder of the reporter too, as `.\claude-reporter.exe` on Windows and `./claude-reporter` on Mac and Linux:
 `claude-reporter test` checks the connection. `claude-reporter uninstall` removes everything it added to
 Claude Code's settings. The installed copy is in `.claude-classroom/bin` in your home folder.
 
