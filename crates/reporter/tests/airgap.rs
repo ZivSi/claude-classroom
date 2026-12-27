@@ -19,6 +19,9 @@ const NEVER: [&str; 13] = [
     "WinHttp", "WinInet", "InternetOpen", "URLDownload", "WSASocket", "WSAConnect", "\"curl", "\"wget", "Invoke-WebRequest", "DownloadFile", "RTCPeer", "sendBeacon", "importScripts",
 ];
 
+/// These two know the names of programs that Claude runs, only to compare them. They start nothing.
+const KNOW_NAMES: [&str; 2] = ["core/src/trouble.rs", "core/src/plan.rs"];
+
 /// All addresses that may stand in the program: this computer, the person's own app, and two names of formats, which nobody opens.
 const ADDRESSES: [&str; 7] = ["127.0.0.1", "localhost", "{", ": ", "www.w3.org/2000/svg", "www.apple.com/DTDs/PropertyList-1.0.dtd", "\""];
 
@@ -67,8 +70,10 @@ fn only_known_code_opens_connections() {
         for (door, may) in DOORS {
             assert!(!text.contains(door) || may.contains(&name.as_str()), "{name}: {door}");
         }
+        let knows_names = KNOW_NAMES.contains(&name.as_str());
+        assert!(!knows_names || !text.contains("Command"), "{name}");
         for word in NEVER {
-            assert!(!text.contains(word), "{name}: {word}");
+            assert!(!text.contains(word) || knows_names && matches!(word, "\"curl" | "\"wget"), "{name}: {word}");
         }
     }
 }

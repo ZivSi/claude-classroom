@@ -211,6 +211,9 @@ fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Optio
     Some(if include_text { found } else { Trouble { about: String::new(), ..found } })
 }
 
+/// For `hook`: only print `ASK_FOR_TIP`.
+pub const TIP_OPTION: &str = "--tip";
+
 /// What Claude Code gives Claude together with a prompt. It costs about 110 tokens. Nothing is too little of an answer.
 pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom. If something that only the user can give (a decision, access, a file, \
     a missing fact) would make your current work faster or better, end one of your messages, as soon as you know it, with one line of its own: \
@@ -222,7 +225,7 @@ pub fn without_tip(said: &str) -> (String, Option<String>) {
     let tip_of = |line: &str| {
         let line = line.trim().trim_matches(['*', '`', '_', '>', ' ']);
         let rest = line.get(..4).filter(|start| start.eq_ignore_ascii_case("tip:")).and_then(|_| line.get(4..))?;
-        Some(text::clean(rest.trim_matches(['*', '`', '_', ' ']), 160)).filter(|tip| !tip.is_empty())
+        Some(text::clean(rest.trim_matches(['*', '_', ' ']), 160)).filter(|tip| !tip.is_empty())
     };
     // The last line of all, or it is a tip in some text that Claude wrote about something else.
     let written = said.trim_end();
@@ -452,5 +455,33 @@ mod tests {
         assert_eq!(Some("Done I fixed a.rs."), t(stop).said.as_deref());
         assert_eq!(None, translate_text(stop, false).unwrap().said);
         assert_eq!(None, in_short(" \n\n"));
+    }
+
+    #[test]
+    fn a_tip_is_word_for_word_and_no_part_of_the_answer() {
+        let cut = |said: &str| without_tip(said);
+        assert_eq!(("Done.".into(), Some("Give me access to staging.".into())), cut("Done.\n\n**TIP:** Give me access to staging.\n"));
+        assert_eq!((String::new(), Some("nothing, I'm good".into())), cut("tip: nothing, I'm good"));
+        for none in ["", "TIP:", "TIP: a\nMore text", "tïp: x", "A TIP: x"] {
+            assert_eq!((none.to_owned(), None), cut(none));
+        }
+        let stop = r#"{"session_id":"a","hook_event_name":"Stop","last_assistant_message":"Shall I go on?\nTIP: nothing, I'm good"}"#;
+        let asked = t(stop);
+        assert_eq!((Some(SessionStatus::NeedsYou), true, Some("nothing, I'm good")), (asked.status, asked.reply, asked.tip.as_deref()));
+        assert_eq!(None, translate_text(stop, false).unwrap().tip);
+    }
+
+    #[test]
+    fn the_list_of_claude() {
+        let one = |json: &str| t(json).todo.map(|t| (t.all, t.steps.into_iter().map(|s| (s.id, s.words, s.why, s.state, s.gone)).collect::<Vec<_>>()));
+        let start = r#"{"session_id":"a","hook_event_name":"PostToolUse","tool_name":"#;
+        let made = one(&format!(r#"{start}"TaskCreate","tool_input":{{"subject":"Run it","description":"To see."}},"tool_response":{{"task":{{"id":"1"}}}}}}"#));
+        assert_eq!(Some((false, vec![("1".into(), "Run it".into(), "To see.".into(), Some(StepState::Next), false)])), made);
+        let gone = one(&format!(r#"{start}"TaskUpdate","tool_input":{{"taskId":"1","status":"deleted"}}}}"#));
+        assert_eq!(Some((false, vec![("1".into(), String::new(), String::new(), None, true)])), gone);
+        let all = format!(r#"{start}"TodoWrite","tool_input":{{"todos":[{{"content":"A","status":"in_progress"}}]}}}}"#);
+        assert_eq!(Some((true, vec![(String::new(), "A".into(), String::new(), Some(StepState::Now), false)])), one(&all));
+        assert_eq!(None, translate_text(&all, false).unwrap().todo);
+        assert_eq!(None, one(&format!(r#"{start}"TaskCreate","tool_input":{{}}}}"#)));
     }
 }

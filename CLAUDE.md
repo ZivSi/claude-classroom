@@ -56,8 +56,13 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Small and light: the installer stays far below 10 MB, and memory use as low as possible.
 - Hovering over a character shows its original mission in two words.
 - Clicking a character, or one of its agents, shows the .md files it has read. Clicking a file shows its text.
-- The card of a character says how it goes, such as "Seems to struggle to find the git repository", with what the person can do about it and what
-  Claude itself wrote last. It changes while Claude works. Rules make it (`insight.rs`, `trouble.rs`), never a model: it must not cost tokens.
+- "Advanced monitoring" is a switch beside Timeline and Settings, with a brain chip as its picture. On: the card says how it goes in a few words,
+  then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long.
+  Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`), never a model.
+- The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
+  (`ASK_FOR_TIP`). This is the only thing in the program that costs tokens, so keep it short.
+- With the switch on there is also "Productive mode": it goes to the one who needs the person most, who glows like an angel, and to the next one
+  when the person leaves them. A small Claude says what to do for the one in view (`productive.rs`).
 - Everyone works on a tiny computer.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any

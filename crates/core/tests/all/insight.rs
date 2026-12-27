@@ -16,7 +16,7 @@ fn prompt(t: &Test) {
 }
 
 fn words(t: &Test) -> String {
-    t.only().insight(t.now()).map_or(String::new(), |i| i.words)
+    t.only().insight(t.now()).map_or(String::new(), |i| format!("{} / {}", i.head, i.hint))
 }
 
 fn mood(t: &Test) -> Mood {
@@ -24,18 +24,17 @@ fn mood(t: &Test) -> Mood {
 }
 
 const NO_REPO: &str = "Exit code 128\nfatal: not a git repository (or any of the parent directories): .git";
+const RED: Option<&str> = Some("Exit code 1\n Tests failed: 2");
 
 #[test]
 fn a_session_that_does_not_find_the_repository() {
     let t = test();
     prompt(&t);
-    assert_eq!("Just getting started.", words(&t));
+    assert_eq!("", words(&t), "nothing to tell yet");
     step(&t, "git status", Some(NO_REPO));
-    assert_eq!((Mood::Calm, "Struggled a little to find the git repository, and goes on."), (mood(&t), &*words(&t)));
-    step(&t, "git log", Some(NO_REPO));
-    step(&t, "ls", None);
-    step(&t, "git log", Some(NO_REPO));
-    assert_eq!("Seems to struggle to find the git repository. It went wrong 3 times. Tell it which folder the project is in.", words(&t));
+    assert_eq!("Going well / 1 step so far", words(&t), "once is nothing");
+    step(&t, "cd · sleep · git status", Some(NO_REPO));
+    assert_eq!((Mood::Stuck, "Can't find the git project / Tell it which folder to use."), (mood(&t), &*words(&t)));
     // The same after a restart of the app
     let other = t.another();
     other.load(&t.store.save());
@@ -43,13 +42,11 @@ fn a_session_that_does_not_find_the_repository() {
     step(&t, "cd · ls", None);
     assert_eq!(Mood::Stuck, mood(&t), "looking around proves nothing");
     // It found it.
-    step(&t, "git status · sleep", None);
-    assert_eq!((Mood::Good, "Struggled to find the git repository, but found a way."), (mood(&t), &*words(&t)));
-    for _ in 0..6 {
-        step(&t, "edit main.rs", None);
-    }
+    step(&t, "git diff · sleep", None);
+    assert_eq!((Mood::Good, "Problem solved / After 2 failed tries."), (mood(&t), &*words(&t)));
+    assert_eq!(vec![false, false, true, true], t.only().insight(t.now()).unwrap().steps);
     prompt(&t);
-    assert_eq!("Just getting started.", words(&t), "a new task starts afresh");
+    assert_eq!("", words(&t), "a new task starts afresh");
 }
 
 #[test]
@@ -59,19 +56,44 @@ fn it_ends_well_or_not() {
     step(&t, "read a.rs", None);
     step(&t, "edit a.rs", None);
     step(&t, "write b.rs", None);
-    assert_eq!("Going well: 3 steps, 2 files changed, no problems.", words(&t));
+    assert_eq!("Going well / 2 files changed", words(&t));
     t.apply(Some(Finished), 10);
-    assert_eq!("Done after 3 steps, 2 files changed, no problems.", words(&t));
+    assert_eq!("Done / 2 files changed", words(&t));
     // Late news of the same turn does not start a new one.
     t.store.apply(&SessionReport { action: some("ls"), action_done: true, ..t.report(Some(Working), 5) });
-    assert_eq!("Done after 4 steps, 2 files changed, no problems.", words(&t));
+    assert_eq!("Done / 2 files changed", words(&t));
     prompt(&t);
-    for _ in 0..3 {
-        step(&t, "npm test", Some("Exit code 1\n Tests failed: 2"));
+    step(&t, "npm test", RED);
+    for _ in 0..8 {
+        step(&t, "read a.rs", None);
     }
     t.apply(Some(Finished), 10);
+    assert_eq!((Mood::Stuck, "Stopped with a problem / The tests fail."), (mood(&t), &*words(&t)));
+}
+
+#[test]
+fn tests_that_fail_are_part_of_the_work() {
+    let t = test();
+    prompt(&t);
+    for _ in 0..2 {
+        step(&t, "cargo test", RED);
+        step(&t, "edit a.rs", None);
+    }
+    assert_eq!(Mood::Good, mood(&t));
+    // Only the exit code of "head" counts here.
+    step(&t, "cargo test · head", None);
+    t.apply(Some(Finished), 0);
     assert_eq!(Mood::Stuck, mood(&t));
-    assert!(words(&t).contains("still struggled to get the tests to pass"));
+    prompt(&t);
+    step(&t, "cargo test", RED);
+    step(&t, "cargo test · tail", None);
+    t.apply(Some(Finished), 0);
+    assert_eq!(Mood::Good, mood(&t));
+    prompt(&t);
+    step(&t, "cargo test", RED);
+    step(&t, "npx jest test", None);
+    t.apply(Some(Finished), 0);
+    assert_eq!("Done / 2 steps", words(&t));
 }
 
 #[test]
@@ -81,20 +103,22 @@ fn circles_long_steps_and_waiting() {
     for _ in 0..6 {
         step(&t, "edit Board.cs", None);
     }
-    assert!(words(&t).starts_with("Keeps changing Board.cs: 6 times"));
+    assert_eq!(Mood::Good, mood(&t), "many small edits are fine");
+    step(&t, "dotnet test", RED);
+    assert_eq!("Keeps changing one file / Board.cs, 6 times.", words(&t));
     prompt(&t);
     for _ in 0..4 {
         t.clock.add(SECOND);
         t.store.apply(&SessionReport { action: some("npm run"), action_done: true, call: some("same"), ..t.report(Some(Working), 0) });
     }
-    assert!(words(&t).starts_with("Seems to go in circles: the same step 4 times"));
+    assert_eq!((Mood::Calm, "Repeats the same step / 4 times in a row."), (mood(&t), &*words(&t)));
     prompt(&t);
     t.store.apply(&SessionReport { action: some("cargo build"), ..t.report(Some(Working), 1) });
     t.clock.add(4 * MINUTE);
-    assert_eq!((Mood::Calm, "“cargo build” has been running for 4 min."), (mood(&t), &*words(&t)));
+    assert_eq!((Mood::Calm, "One step takes long / cargo build, 4 min already."), (mood(&t), &*words(&t)));
     t.apply(Some(NeedsYou), 0);
     t.clock.add(5 * MINUTE);
-    assert_eq!("It cannot go on without you. It has been waiting for 5 min.", words(&t));
+    assert_eq!("Waiting for you / For 5 min.", words(&t));
 }
 
 #[test]
@@ -104,7 +128,7 @@ fn agents_and_repeats_do_not_count() {
     let bad = || SessionReport { action: some("git status"), action_done: true, trouble: Trouble::of_failure(NO_REPO), ..t.report(Some(Working), 1) };
     t.store.apply(&SessionReport { agent: some("x"), ..bad() });
     t.store.apply(&SessionReport { beat: true, happened_at: Some(t.now() - SECOND), ..bad() });
-    assert_eq!("Just getting started.", words(&t));
+    assert_eq!("", words(&t));
 }
 
 #[test]
@@ -145,9 +169,18 @@ fn only_looking_around() {
     for _ in 0..9 {
         step(&t, "grep", None);
     }
-    assert!(words(&t).starts_with("Still finding its way around: 9 looks"));
+    assert_eq!("Reading up first / Nothing changed yet.", words(&t));
     for _ in 0..9 {
         step(&t, "npm test", None);
     }
-    assert!(words(&t).starts_with("Going well: 18 steps"));
+    assert_eq!("Going well / 18 steps so far", words(&t));
+}
+
+#[test]
+fn what_a_step_shows_depends_on_the_step() {
+    assert_eq!(None, Trouble::of_good_step("curl", "HTTP/1.1 401 Unauthorized"));
+    assert_eq!(None, Trouble::of_good_step("cat", NO_REPO));
+    assert!(Trouble::of_good_step("git log · head", NO_REPO).is_some());
+    assert_eq!(None, Trouble::of_failed_step("cd · grep", "Exit code 1"));
+    assert_eq!(Some(Trouble::default()), Trouble::of_failed_step("cargo test", "Exit code 101"));
 }

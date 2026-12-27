@@ -6,7 +6,7 @@ use crate::files::{lock_file, write_file_quickly};
 use crate::fingerprint;
 use crate::process::{self, ProcessId};
 use crate::reporter_config::ReporterConfig;
-use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
+use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, Todo};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -340,6 +340,15 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
     // An old action would stay in the bubble.
     let action = last.filter(|_| is_waiting).map_or(Some(String::new()), |q| q.action.clone());
     let agents = SubAgent::after(old.agents.as_deref().unwrap_or_default(), report, report.sent_at).into_owned();
+    let mut todo = old.todo;
+    if report.task.is_some() {
+        todo.iter_mut().for_each(Todo::next_task);
+    }
+    if let Some(news) = &report.todo {
+        todo.get_or_insert_default().add(news, false);
+    }
+    // What was said before a prompt has nothing to do with it.
+    let (said, tip) = if report.task.is_some() { (None, None) } else { (old.said, old.tip) };
     let report = report.clone();
     let state = SessionReport {
         account_id: report.account_id.or(old.account_id),
@@ -368,8 +377,9 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         action,
         action_done: false,
         trouble: None,
-        said: report.said.or(old.said),
-        tip: report.tip.or(old.tip),
+        said: report.said.or(said),
+        tip: report.tip.or(tip),
+        todo,
         // Both are in the questions.
         error: None,
         reply: false,
@@ -383,6 +393,9 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
 
 /// What a report that was overtaken still tells. Returns false if nothing.
 fn add_late(old: &mut SessionReport, report: &SessionReport) -> bool {
+    if let Some(news) = &report.todo {
+        old.todo.get_or_insert_default().add(news, true);
+    }
     let questions = old.questions.take().unwrap_or_default();
     let agents = old.agents.take().unwrap_or_default();
     // Several agents report at the same moment. Late for the session can still be news about one of them.
@@ -413,7 +426,7 @@ fn add_late(old: &mut SessionReport, report: &SessionReport) -> bool {
     if report.task.is_some() {
         old.task = report.task.clone();
     }
-    report.task.is_some()
+    report.task.is_some() || report.todo.is_some()
 }
 
 fn read(path: &Path) -> Option<WatchedSession> {

@@ -2,7 +2,7 @@
 
 use crate::action_name::file_name;
 use crate::files::write_file;
-use crate::hook_translator::EVENTS;
+use crate::hook_translator::{self, EVENTS};
 use crate::json::{decode, is_name, Json};
 use std::borrow::Cow;
 use std::io;
@@ -42,7 +42,16 @@ pub fn install(config_dir: &str, executable: &str, answers: bool) -> io::Result<
         add(&mut settings, name, handler(executable, "hook", config_dir, if blocking { 3 } else { 15 }, blocking));
     }
     // Only a word to Claude, so nobody waits for the app.
-    add(&mut settings, "UserPromptSubmit", handler(executable, "tip", config_dir, 3, true));
+    // An older reporter does not know this option and does nothing. An unknown command would block the prompt.
+    let mut tip = handler(executable, "hook", config_dir, 3, true);
+    if let Json::Object(members) = &mut tip {
+        for (_, args) in members.iter_mut().filter(|m| m.0 == "args") {
+            if let Json::List(args) = args {
+                args.push(Json::string(hook_translator::TIP_OPTION));
+            }
+        }
+    }
+    add(&mut settings, "UserPromptSubmit", tip);
     // Claude Code shows its own question at the same time, and the first answer counts.
     if answers {
         add(&mut settings, "PermissionRequest", handler(executable, "ask", config_dir, ASK_TIMEOUT.as_secs(), true));

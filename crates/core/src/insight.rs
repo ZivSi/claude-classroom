@@ -66,11 +66,12 @@ impl Open {
     /// Only the same step proves that it works now: "git status · sleep" is as good as "cd · git status".
     fn is_solved_by(&self, action: &str) -> bool {
         let is_repo = self.trouble.kind == "gitRepo";
-        // In "cargo test · tail", only the exit code of the last one counts.
+        // In "cargo test · head", only the exit code of the last one counts. The end of the output, "tail", shows how it went,
+        // and the reporter has looked for errors there.
         if self.action == action {
             return true;
         }
-        if !is_repo && parts(action).any(|part| matches!(part, "head" | "tail" | "grep" | "sed" | "tee")) {
+        if !is_repo && parts(action).any(|part| matches!(part, "head" | "grep" | "sed" | "tee")) {
             return false;
         }
         let tells = |part: &&str| !MINOR.contains(part) && !LOOKS.contains(part);
