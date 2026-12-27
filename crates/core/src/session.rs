@@ -21,6 +21,9 @@ pub struct Session {
     pub status: SessionStatus,
     #[serde(deserialize_with = "json::or_default")]
     pub folder: String,
+    /// Where Claude is now. It follows every "cd" and every worktree, while `folder` stays the project it was started in.
+    #[serde(deserialize_with = "json::or_default")]
+    pub cwd: String,
     #[serde(deserialize_with = "json::or_default")]
     pub task: String,
     /// What it was started for: the first prompt that the hub knows.
@@ -136,6 +139,7 @@ impl Default for Session {
             account_name: UNKNOWN_NAME.into(),
             status: SessionStatus::Idle,
             folder: String::new(),
+            cwd: String::new(),
             task: String::new(),
             goal: String::new(),
             activity: String::new(),
@@ -344,6 +348,11 @@ impl Session {
         self.agents = Vec::new();
     }
 
+    /// Where Claude works now. An older reporter only tells the project.
+    pub fn working_dir(&self) -> &str {
+        if self.cwd.is_empty() { &self.folder } else { &self.cwd }
+    }
+
     /// Merges a report that is news.
     pub(crate) fn update(&mut self, report: &SessionReport, at: Time, now: Time) {
         let was = self.status;
@@ -360,6 +369,7 @@ impl Session {
         if self.folder.is_empty() {
             set(&mut self.folder, &report.folder, 400);
         }
+        set(&mut self.cwd, &report.cwd, 400);
         let task = report.task.as_deref().map(|t| plain_task(t).into_owned());
         set(&mut self.task, &task, 300);
         if self.goal.is_empty() {

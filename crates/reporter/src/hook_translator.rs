@@ -43,6 +43,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         machine: machine.into(),
         session_id,
         folder: owned(hook, "cwd"),
+        // An agent can work in a worktree of its own.
+        cwd: if is_agent { None } else { owned(hook, "cwd") },
         // In a subagent's hook, this is the subagent's model.
         model: if is_agent { None } else { owned(hook, "model") },
         agent: Some(agent.unwrap_or_default()),
@@ -405,6 +407,12 @@ mod tests {
             let report = t(json);
             assert_eq!((status, activity), (report.status, report.activity.as_deref()), "{json}");
         }
+    }
+
+    #[test]
+    fn an_agent_does_not_move_the_session() {
+        let at = |more: &str| t(&format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/code/shop/src"{more}}}"#)).cwd;
+        assert_eq!((Some("/code/shop/src".into()), None), (at(""), at(r#","agent_id":"x""#)));
     }
 
     #[test]

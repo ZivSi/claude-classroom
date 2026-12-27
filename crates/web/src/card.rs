@@ -261,9 +261,8 @@ impl Details {
         if !s.waits_for_reply() {
             self.row("Claude wrote", &s.said);
         }
-        self.row("Account", &s.account_name);
         self.row("Computer", &s.machine);
-        self.row("Folder", &s.folder);
+        self.row("Working dir", s.working_dir());
         self.row("Model", &s.model);
         if let Some(done) = s.completed_at {
             self.row("Finished", &when(done));

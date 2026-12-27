@@ -208,8 +208,9 @@ fn missing_fields_keep_their_value() {
 fn project_name_survives_a_cd() {
     let t = test();
     t.store.apply(&SessionReport { folder: some("/home/me/shop"), ..t.report(None, 0) });
-    t.store.apply(&SessionReport { folder: some("/home/me/shop/src"), ..t.report(None, SECOND) });
-    assert_eq!("shop", t.only().project());
+    assert_eq!("/home/me/shop", t.only().working_dir());
+    t.store.apply(&SessionReport { folder: some("/home/me/shop/src"), cwd: some("/home/me/shop/src"), ..t.report(None, SECOND) });
+    assert_eq!(("shop", "/home/me/shop/src"), (t.only().project(), t.only().working_dir()), "the card says where Claude is now");
     for (folder, name) in [("", "session"), ("/", "session"), ("x", "x"), (r"C:\a\b\\", "b"), (r"/a/ü\", "ü")] {
         assert_eq!(name, Session { folder: folder.into(), ..Default::default() }.project());
     }

@@ -75,6 +75,9 @@ pub struct SessionReport {
     pub if_working: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// Where Claude is now, which is not always the folder it was started in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
     /// The start of the latest prompt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,

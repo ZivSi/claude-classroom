@@ -298,9 +298,8 @@ impl MainWindow {
         if !session.waits_for_reply() {
             add_row(panel, "Claude wrote", &session.said);
         }
-        add_row(panel, "Account", &session.account_name);
         add_row(panel, "Computer", &session.machine);
-        add_row(panel, "Folder", &session.folder);
+        add_row(panel, "Working dir", session.working_dir());
         add_row(panel, "Model", &session.model);
         if let Some(done) = session.completed_at {
             add_row(panel, "Finished", &when(done));
