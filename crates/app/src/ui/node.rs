@@ -143,6 +143,8 @@ pub struct Node {
     pub max_height: f64,
     /// What the text says about it when the mouse rests there.
     pub tip: Option<&'static str>,
+    /// A button that wants to be seen.
+    pub beats: bool,
     /// Counts through the tree. Zero until `number` is called.
     pub id: u32,
     size: Size,
@@ -159,9 +161,13 @@ pub struct State {
     pub bar: Option<(u32, bool)>,
     /// The window gets the keys.
     pub active: bool,
+    /// How far the present beat has come, from 0 to 1.
+    pub beat: f64,
 }
 
 pub const BAR: f64 = 16.0;
+/// This part of a beat needs new pictures. The rest is a pause.
+pub const BEAT_MOVES: f64 = 0.75;
 /// From the left of a step to its content, and from its top to the middle of its mark.
 const STEP_LEFT: f64 = 30.0;
 const STEP_MIDDLE: f64 = 14.0;
@@ -187,7 +193,7 @@ impl Node {
     pub fn new(kind: Kind) -> Node {
         Node {
             kind, margin: Edges::default(), side: Side::Stretch, upright: Side::Stretch, width: None, max_width: f64::INFINITY, height: None,
-            max_height: f64::INFINITY, tip: None, id: 0, size: Size::new(0.0, 0.0), bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
+            max_height: f64::INFINITY, tip: None, beats: false, id: 0, size: Size::new(0.0, 0.0), bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
         }
     }
 
@@ -215,9 +221,18 @@ impl Node {
         self.max_height = height;
         self
     }
+    pub fn beating(mut self, beats: bool) -> Node {
+        self.beats = beats;
+        self
+    }
     pub fn tip(mut self, tip: &'static str) -> Node {
         self.tip = Some(tip);
         self
+    }
+
+    /// Whether something in it beats.
+    pub fn has_beat(&self) -> bool {
+        self.beats || self.children().into_iter().any(Node::has_beat)
     }
 
     fn children_mut(&mut self) -> Vec<&mut Node> {
@@ -641,7 +656,7 @@ impl Node {
 
     pub fn draw(&self, c: &mut Canvas, state: &State) {
         let b = self.bounds;
-        if !c.visible().intersects(if matches!(self.kind, Kind::Frame { shadow: true, .. }) { b.inflate(50.0) } else { b.inflate(4.0) }) {
+        if !c.visible().intersects(if matches!(self.kind, Kind::Frame { shadow: true, .. }) { b.inflate(50.0) } else { b.inflate(8.0) }) {
             return;
         }
         let over = state.over == Some(self.id);
@@ -685,9 +700,16 @@ impl Node {
                     }
                     child.draw(c, state);
                 };
-                if pressed && over {
+                if self.beats {
+                    // A ring that spreads and fades. It stays off the buttons beside it.
+                    let part = (state.beat / BEAT_MOVES).min(1.0);
+                    let ring = Color::hex("#22C55E").with_alpha(((1.0 - part) * 255.0) as u8);
+                    c.rect(Color::TRANSPARENT, Some(Pen::new(ring, 3.0)), b.inflate(part * 5.0), 10.0 + part * 5.0, 10.0 + part * 5.0);
+                }
+                let scale = if pressed && over { 0.98 } else if self.beats { beat_scale(state.beat) } else { 1.0 };
+                if scale != 1.0 {
                     let middle = b.center();
-                    let m = Matrix::translate(-middle.x, -middle.y) * Matrix::scale(0.98, 0.98) * Matrix::translate(middle.x, middle.y);
+                    let m = Matrix::translate(-middle.x, -middle.y) * Matrix::scale(scale, scale) * Matrix::translate(middle.x, middle.y);
                     c.with_transform(m, draw);
                 } else {
                     draw(c);
@@ -778,6 +800,12 @@ impl Node {
         arrow(bar.track.y + 10.0, -3.5);
         arrow(bar.track.bottom() - 10.0, 3.5);
     }
+}
+
+/// The button grows and shrinks once with each beat, and then rests.
+fn beat_scale(beat: f64) -> f64 {
+    let part = if beat < 0.2 { beat / 0.2 } else { ((0.45 - beat) / 0.25).max(0.0) };
+    1.0 + 0.06 * part * part * (3.0 - 2.0 * part)
 }
 
 /// The mark of a step in its area, and its piece of the line, which goes on in the areas above and below.

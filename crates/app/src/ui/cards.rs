@@ -1,7 +1,7 @@
 //! Everything that floats above the room: where it is, and what the mouse and the keys do there.
 
 use super::field;
-use super::node::{combo_text, Kind, Node, Selection, State, BAR};
+use super::node::{combo_text, Kind, Node, Selection, State, BAR, BEAT_MOVES};
 use super::window::{Cursor, Key, MouseButton};
 use crate::main_window::Act;
 use crate::timeline_view::TimelineView;
@@ -23,6 +23,8 @@ const LAYERS: [Layer; 6] = [Layer::Header, Layer::Empty, Layer::Details, Layer::
 
 /// The height of an entry in a list or menu.
 const ROW: f64 = 28.0;
+/// From one beat of a button to the next.
+const BEAT: Duration = Duration::from_millis(1600);
 
 type Target = (Layer, u32);
 
@@ -77,6 +79,9 @@ pub struct Cards {
     active: bool,
     /// Whether the last picture shows the caret.
     caret_drawn: bool,
+    /// Since when a button beats, and when that needs the next picture.
+    beats: Option<Instant>,
+    beat_at: Option<Instant>,
     /// The buttons that answer a question: where they are in the picture, and since when.
     answers: Vec<(Act, Rect, Instant)>,
     /// A mouse button is down on the details card, so its buttons must not be exchanged now.
@@ -88,7 +93,7 @@ impl Cards {
     pub fn new() -> Self {
         Cards {
             trees: Default::default(), size: Size::new(1.0, 1.0), scale: 1.0, pointer: None, over: None, pressed: None, focus: None, selected: None, bar: None, drag: None,
-            popup: None, tip: None, tip_drawn: false, clicks: (None, Point::new(0.0, 0.0), 0), in_timeline: false, active: true, caret_drawn: false, answers: Vec::new(), pressing: false, dirty: true,
+            popup: None, tip: None, tip_drawn: false, clicks: (None, Point::new(0.0, 0.0), 0), in_timeline: false, active: true, caret_drawn: false, beats: None, beat_at: None, answers: Vec::new(), pressing: false, dirty: true,
         }
     }
 
@@ -141,6 +146,8 @@ impl Cards {
             let again = held.map(|held| Some((layer, *same(&held?)?)));
             (self.pressed, self.focus) = (self.pressed.or(again[0]), self.focus.or(again[1]));
         }
+        let has_beat = self.trees.iter().flatten().any(Node::has_beat);
+        self.beats = has_beat.then(|| self.beats.unwrap_or_else(Instant::now));
         self.place(layer);
         if let (Some(offset), Some(tree)) = (offset, &mut self.trees[layer as usize]) {
             scroll_outer(tree, offset, self.scale);
@@ -758,12 +765,12 @@ impl Cards {
 
     /// When something has to be drawn without any event.
     pub fn next(&self) -> Option<Instant> {
-        [self.tip.filter(|t| t.0 > Instant::now()).map(|t| t.0), self.blink().1].into_iter().flatten().min()
+        [self.tip.filter(|t| t.0 > Instant::now()).map(|t| t.0), self.blink().1, self.beat_at].into_iter().flatten().min()
     }
 
     /// A hint waits to be shown and has not been drawn yet, or the caret blinks.
     pub fn is_due(&self) -> bool {
-        (!self.tip_drawn && self.tip.is_some_and(|t| t.0 <= Instant::now())) || self.blink().0 != self.caret_drawn
+        (!self.tip_drawn && self.tip.is_some_and(|t| t.0 <= Instant::now())) || self.blink().0 != self.caret_drawn || self.beat_at.is_some_and(|at| at <= Instant::now())
     }
 
     /// None: whatever the room wants.
@@ -813,12 +820,15 @@ impl Cards {
         }
         self.caret_drawn = self.blink().0;
         self.tip_drawn = self.tip.is_some_and(|t| t.0 <= Instant::now());
+        let beat = self.beats.map_or(0.0, |since| since.elapsed().as_secs_f64() / BEAT.as_secs_f64()).fract();
+        let wait = if beat < BEAT_MOVES { Duration::from_millis(33) } else { BEAT.mul_f64(1.0 - beat) };
+        self.beat_at = self.beats.map(|_| Instant::now() + wait);
         for layer in LAYERS {
             let Some(tree) = self.tree(layer) else { continue };
             let here = |t: Option<Target>| t.filter(|t| t.0 == layer).map(|t| t.1);
             let held = matches!(self.drag, Some(Drag::Bar(..)));
             let over = if self.popup.is_some() || self.drag.is_some() { None } else { here(self.over) };
-            tree.draw(c, &State { over, pressed: here(self.pressed), focus: here(self.focus), bar: here(self.bar).map(|id| (id, held)), active: self.active });
+            tree.draw(c, &State { over, pressed: here(self.pressed), focus: here(self.focus), bar: here(self.bar).map(|id| (id, held)), active: self.active, beat });
         }
         if let Some(popup) = &self.popup {
             popup.draw(c, self.size);
@@ -989,6 +999,25 @@ mod tests {
         assert!(cards.dirty && offset(&cards) == Some(250.0));
         cards.renew_steps(Layer::Timeline, &steps("3 s"));
         cards.renew_steps(Layer::Details, &words("No steps yet."));
+    }
+
+    #[test]
+    fn a_button_that_beats_asks_for_pictures_until_it_stops() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(800.0, 600.0), 1.0);
+        let next = |beats| Some(button("Next step", Act::NextStep).beating(beats));
+        let draw = |cards: &mut Cards| cards.draw(Surface::new().begin(800, 600, 1.0));
+        cards.set(Layer::Header, next(true), true);
+        draw(&mut cards);
+        assert!(cards.next().is_some_and(|at| at <= Instant::now() + BEAT));
+        // News do not start the beat anew.
+        let since = cards.beats;
+        cards.set(Layer::Header, next(true), true);
+        cards.set(Layer::Details, Some(words("News")), true);
+        assert!(since.is_some() && cards.beats == since);
+        cards.set(Layer::Header, next(false), true);
+        draw(&mut cards);
+        assert!(cards.next().is_none() && !cards.is_due(), "nothing moves, so nothing is drawn");
     }
 
     #[test]
