@@ -197,6 +197,7 @@ pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node 
     }
     let about = if session.has_plan() { "Claude's own list" } else { "Claude has not written a list. This is what it did." };
     let view = in_view(&steps);
+    let runs = session.status_at(now) == SessionStatus::Working;
     let mut list = Vec::new();
     let mut add = |range: std::ops::Range<usize>, fold: Option<(bool, bool)>| {
         if let Some((is_open, is_later)) = fold.filter(|_| !range.is_empty()) {
@@ -211,7 +212,7 @@ pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node 
         for (i, step) in steps.iter().enumerate().take(range.end).skip(range.start) {
             let before = steps.iter().take(i).filter(|s| s.words == step.words).count();
             let why = (step.words.clone(), before);
-            list.push(show_step(step, opened.whys.contains(&why), why));
+            list.push(show_step(step, runs, opened.whys.contains(&why), why));
         }
     };
     add(0..view.start, Some((opened.earlier, false)));
@@ -230,7 +231,7 @@ fn step_node(child: Node, state: Option<StepState>) -> Node {
     Node::new(Kind::Step { child: Box::new(child), state, is_first: false, is_last: false })
 }
 
-fn show_step(step: &PlanStep, is_open: bool, why: Why) -> Node {
+fn show_step(step: &PlanStep, runs: bool, is_open: bool, why: Why) -> Node {
     let ink = if step.state == StepState::Guess { MUTED } else { INK };
     let look = if is_open { PRIMARY } else { PLAIN };
     let mut ask = button_with(centered("?", 12.0, if is_open { Color::WHITE } else { INK }, Weight::Bold), look, Edges::default(), Act::Why(why));
@@ -238,7 +239,7 @@ fn show_step(step: &PlanStep, is_open: bool, why: Why) -> Node {
     let time = text(&step.took.map(time).unwrap_or_default(), 12.0, MUTED, Weight::Regular);
     let mut parts = vec![dock(row(8.0, vec![time, ask]), text(&step.words, 14.0, ink, Weight::Bold))];
     if is_open {
-        let sentences = [step.why.clone(), how_long(step)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        let sentences = [step.why.clone(), how_long(step, runs)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
         parts.push(text(&sentences, 13.0, INK, Weight::Regular).margin(Edges::new(0.0, 0.0, 28.0, 0.0)));
     }
     step_node(column(1.0, parts).margin(Edges::new(0.0, 0.0, 0.0, 6.0)), Some(step.state))
@@ -248,12 +249,14 @@ fn time(ms: i64) -> String {
     if ms < SECOND { "under 1 s".to_owned() } else { duration(ms) }
 }
 
-fn how_long(step: &PlanStep) -> String {
+/// The same words as on the page in T3 Code. `runs`: it has not stopped.
+fn how_long(step: &PlanStep, runs: bool) -> String {
     match (step.state, step.took) {
         (StepState::Done, Some(ms)) => format!("Took {}.", time(ms)),
-        (StepState::Now, Some(ms)) => format!("{} so far.", time(ms)),
+        (StepState::Done, None) => "Nobody saw how long it took.".to_owned(),
+        (StepState::Now, Some(ms)) => format!("{} {}.", time(ms), if runs { "so far" } else { "until it stopped" }),
         (StepState::Next | StepState::Guess, _) => "Not started yet.".to_owned(),
-        _ => String::new(),
+        (StepState::Now, None) => String::new(),
     }
 }
 
@@ -268,11 +271,13 @@ mod tests {
 
     #[test]
     fn says_how_long_a_step_takes() {
-        assert_eq!(how_long(&step(StepState::Done, Some(2 * MINUTE))), "Took 2 min.");
-        assert_eq!(how_long(&step(StepState::Done, Some(5))), "Took under 1 s.");
-        assert_eq!(how_long(&step(StepState::Now, Some(65 * MINUTE))), "1 h 5 min so far.");
-        assert_eq!(how_long(&step(StepState::Next, None)), "Not started yet.");
-        assert_eq!(how_long(&step(StepState::Done, None)), "", "nobody saw it");
+        let how = |state, took| how_long(&step(state, took), true);
+        assert_eq!(how(StepState::Done, Some(2 * MINUTE)), "Took 2 min.");
+        assert_eq!(how(StepState::Done, Some(5)), "Took under 1 s.");
+        assert_eq!(how(StepState::Now, Some(65 * MINUTE)), "1 h 5 min so far.");
+        assert_eq!(how_long(&step(StepState::Now, Some(2 * MINUTE)), false), "2 min until it stopped.");
+        assert_eq!(how(StepState::Next, None), "Not started yet.");
+        assert_eq!(how(StepState::Done, None), "Nobody saw how long it took.");
     }
 
     #[test]

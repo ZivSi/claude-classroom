@@ -214,12 +214,10 @@ impl MainWindow {
 
         let (status, color) = label::describe(if rests { SessionStatus::Finished } else { session.status_at(now) });
         let mut panel = match session.t3_link() {
-            // The way to its chat comes first, and in red if it needs the person.
+            // In red if it needs the person.
             Some(_) => {
                 let look = if session.status_at(now) == SessionStatus::NeedsYou { RED } else { ORANGE };
-                let words = text("Open in T3 Code", 13.0, Color::WHITE, Weight::SemiBold);
-                let open = button_with(words, look, Edges::both(14.0, 7.0), Act::OpenInT3(session.key().to_owned()));
-                vec![dock(button("Close", Act::Select(None)), open), text(session.name(), 20.0, INK, Weight::Bold)]
+                vec![way_to_chat(&session, look), text(session.name(), 20.0, INK, Weight::Bold)]
             }
             None => vec![title_row(session.name(), Act::Select(None))],
         };
@@ -434,14 +432,13 @@ impl MainWindow {
     fn show_helper(&self, session: &Session, helper: &SubAgent) -> Node {
         let (state, color) = if helper.done { ("Done", Color::hex("#15803D")) } else { ("Working", Color::hex("#2457D6")) };
         let docs: Vec<&ReadDoc> = session.docs.iter().filter(|d| d.agent == helper.id).collect();
-        let mut panel = vec![
-            title_row(if helper.name.is_empty() { "Agent" } else { &helper.name }, Act::Select(None)),
-            text(state, 14.0, color, Weight::SemiBold),
-            text(&format!("Agent of {}", session.name()), 14.0, INK, Weight::Regular),
-        ];
-        if session.t3_link().is_some() {
-            panel.push(button("Open in T3 Code", Act::OpenInT3(session.key().to_owned())));
-        }
+        let name = if helper.name.is_empty() { "Agent" } else { &helper.name };
+        let mut panel = match session.t3_link() {
+            Some(_) => vec![way_to_chat(session, ORANGE), text(name, 20.0, INK, Weight::Bold)],
+            None => vec![title_row(name, Act::Select(None))],
+        };
+        panel.push(text(state, 14.0, color, Weight::SemiBold));
+        panel.push(text(&format!("Agent of {}", session.name()), 14.0, INK, Weight::Regular));
         panel.push(self.docs(session, &docs, usize::MAX));
         panel.push(button(&format!("Show {}", session.name()), Act::Select(Some(session.key().to_owned()))));
         column(14.0, panel)
@@ -507,6 +504,12 @@ impl MainWindow {
         panel.push(button("Clear the sofa", Act::ClearSofa));
         self.fill_details(column(8.0, panel), same);
     }
+}
+
+/// The way to its chat comes first on a card.
+fn way_to_chat(session: &Session, look: Look) -> Node {
+    let words = text("Open in T3 Code", 13.0, Color::WHITE, Weight::SemiBold);
+    dock(button("Close", Act::Select(None)), button_with(words, look, Edges::both(14.0, 7.0), Act::OpenInT3(session.key().to_owned())))
 }
 
 /// One text under a small title, if there is one.
