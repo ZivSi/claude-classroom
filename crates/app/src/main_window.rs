@@ -362,6 +362,7 @@ impl MainWindow {
                     }
                 }
             }
+            self.scene.set_has_coach(self.productive.is_some());
             self.scene.coach = self.coach(&look.tables, session.as_deref(), now);
             self.show_details(session);
         }

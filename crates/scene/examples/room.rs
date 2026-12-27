@@ -48,6 +48,7 @@ fn main() -> std::io::Result<()> {
         screen.view.set_insets(*left, *top, *right, *bottom);
     }
     (screen.view.selected_key, screen.view.coach) = (word("select"), word("coach"));
+    screen.view.set_has_coach(screen.view.coach.is_some());
     let frames = option("time").and_then(|n| n.first().copied()).unwrap_or(3000.0) as usize / 50;
     let mut people = people;
     if args.iter().any(|a| a == "walk") {

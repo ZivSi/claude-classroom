@@ -1,5 +1,5 @@
 use crate::plain_task;
-use crate::text::{clean, len};
+use crate::text::{clean, len, short_number as short};
 use crate::{json, time, Plan, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -185,6 +185,14 @@ impl Session {
         Some((used as f64 / size as f64).min(1.0))
     }
 
+    /// All tokens of its main conversation until now, and what they were. Empty while nobody has told.
+    pub fn tokens_so_far(&self) -> String {
+        let Some(t) = &self.tokens else { return String::new() };
+        let read = t.input.saturating_add(t.cache_write);
+        let all = read.saturating_add(t.output).saturating_add(t.cache_read);
+        format!("{}\n{} written  \u{b7}  {} read  \u{b7}  {} read again", short(all), short(t.output), short(read), short(t.cache_read))
+    }
+
     /// The subagents that work right now, in the order in which they came.
     pub fn crew_at(&self, now: Time) -> Vec<&SubAgent> {
         self.crew(now).collect()
@@ -214,9 +222,19 @@ impl Session {
 
     /// Last part of the folder. Handles both kinds of slash, whatever the hub runs on.
     pub fn project(&self) -> &str {
-        match self.folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next() {
-            Some(name) if !name.is_empty() => name,
-            _ => "session",
+        let mut parts = self.folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']);
+        let last = parts.next().unwrap_or_default();
+        let name = clean_name(last);
+        // T3 Code makes ".../worktrees/shop/t3code-1a2b3c4d" for work beside the project "shop".
+        if name != last && matches!(name, "" | "t3code" | "t3") {
+            if let (Some(project), Some("worktrees")) = (parts.next().filter(|p| !p.is_empty()), parts.next()) {
+                return project;
+            }
+        }
+        match name {
+            "" if last.is_empty() => "session",
+            "" => "New chat",
+            _ => name,
         }
     }
 
@@ -448,4 +466,84 @@ pub(crate) fn clean_agents(agents: &[SubAgent]) -> Vec<SubAgent> {
     let named = agents.iter().filter(|a| !a.id.is_empty());
     let count = named.clone().count();
     named.skip(count.saturating_sub(200)).map(|a| SubAgent { id: clean(&a.id, 80), name: clean(&a.name, 60), ..*a }).collect()
+}
+
+/// The name of a folder without the date and the code that programs put into it: T3 Code calls the folder of a chat without a project
+/// "2026-12-27-fix-the-login-1a2b3c4d". Can be empty.
+pub(crate) fn clean_name(folder: &str) -> &str {
+    const AROUND: [char; 4] = ['-', '_', '.', ' '];
+    let is_date = |part: &str| {
+        let kinds = |c: char| if c.is_ascii_digit() { '0' } else { c };
+        part.chars().map(kinds).eq("0000-00-00".chars()) && matches!(part.get(..2), Some("19" | "20"))
+    };
+    let is_code = |part: &str| {
+        let is_hex = part.len() >= 7 && part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && part.bytes().any(|b| b.is_ascii_alphabetic());
+        // The whole id of a chat, such as "thread1a2b...".
+        let is_id = part.len() >= 24 && part.bytes().all(|b| b.is_ascii_alphanumeric()) && part.bytes().filter(u8::is_ascii_digit).count() >= 4;
+        (is_hex || is_id) && part.bytes().any(|b| b.is_ascii_digit())
+    };
+    let is_uuid = |part: &str| part.char_indices().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() });
+    let mut name = folder;
+    if let Some((rest, _)) = name.len().checked_sub(36).and_then(|at| name.split_at_checked(at)).filter(|(_, id)| is_uuid(id)) {
+        name = rest.trim_end_matches(AROUND);
+    }
+    loop {
+        let before = name;
+        if let Some((_, rest)) = name.split_at_checked(10).filter(|(date, rest)| is_date(date) && (rest.is_empty() || rest.starts_with(AROUND))) {
+            name = rest.trim_start_matches(AROUND);
+        }
+        let end = name.len().checked_sub(10).and_then(|at| name.split_at_checked(at));
+        if let Some((rest, _)) = end.filter(|(rest, date)| is_date(date) && rest.ends_with(AROUND)) {
+            name = rest;
+        }
+        let last = name.rfind(AROUND).map_or(0, |at| at + 1);
+        if let Some((rest, _)) = name.split_at_checked(last).filter(|(_, code)| is_code(code)) {
+            name = rest;
+        }
+        name = name.trim_end_matches(AROUND);
+        if name == before {
+            return name;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_has_no_date_and_no_code() {
+        let all = [
+            ("/home/me/.t3/scratch/2026-12-27-fix-the-login-1a2b3c4d", "fix-the-login"),
+            ("C:\\Users\\me\\.t3\\scratch\\2026-12-27-1a2b3c4d\\", "New chat"),
+            ("/s/2026-12-27-logo-thread1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed-0123abcd", "logo"),
+            ("/home/me/.t3/worktrees/shop/t3code-1a2b3c4d", "shop"),
+            ("/home/me/.t3/worktrees/shop/t3-1a2b3c4d", "shop"),
+            ("/home/me/.t3/worktrees/shop/t3code-new-door", "t3code-new-door"),
+            ("/home/me/.t3/worktrees/shop/t3-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "shop"),
+            ("/home/me/backup_2026-12-27", "backup"),
+            ("/home/me/2026-12-27", "New chat"),
+            // These are names.
+            ("/home/me/shop", "shop"),
+            ("/home/me/t3code", "t3code"),
+            ("/home/me/api-v2", "api-v2"),
+            ("/home/me/my-facade", "my-facade"),
+            ("/home/me/advent-2026", "advent-2026"),
+            ("/home/me/invoice-20261227", "invoice-20261227"),
+            ("/home/me/größe-日本語-é", "größe-日本語-é"),
+            ("/", "session"),
+            ("", "session"),
+        ];
+        for (folder, name) in all {
+            assert_eq!(name, Session { folder: folder.into(), ..Session::default() }.name(), "{folder}");
+        }
+        assert_eq!("2026-12-27", Session { folder: "/a".into(), nickname: "2026-12-27".into(), ..Session::default() }.name(), "the person chose that");
+    }
+
+    #[test]
+    fn all_tokens_so_far() {
+        assert_eq!("", Session::default().tokens_so_far());
+        let tokens = Some(TokenTotals { input: 1000, output: 2500, cache_read: 1_200_000, cache_write: 500 });
+        assert_eq!("1.2M\n2.5K written  \u{b7}  1.5K read  \u{b7}  1.2M read again", Session { tokens, ..Session::default() }.tokens_so_far());
+    }
 }

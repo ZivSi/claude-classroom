@@ -248,6 +248,7 @@ impl Page {
             };
             self.show(leader.map_or(Shown::Nothing, |key| Shown::Session(key, None)));
         }
+        self.scene.set_has_coach(self.productive.is_some());
         self.be_productive(now);
         self.update_header(now);
         self.update_card(now);
@@ -364,7 +365,7 @@ impl Page {
             let is_left = !matches!(&shown, Shown::Session(new, _) if new == old);
             if let (true, Some(old)) = (is_left, self.find(old).cloned()) {
                 if let Some(productive) = &mut self.productive {
-                    productive.left(&old);
+                    productive.left(&old, self.answered.contains_key(old.key()));
                 }
             }
         }
@@ -442,10 +443,13 @@ impl Page {
 
     /// To the next one who needs the person.
     fn go_on(&mut self) {
-        let is_free = !matches!(self.shown, Shown::Session(..));
+        if self.next_step(now()) != NextStep::Go {
+            return;
+        }
+        let from = if let Shown::Session(key, _) = &self.shown { key.clone() } else { String::new() };
         self.show(Shown::Nothing);
         if let Some(mode) = &mut self.productive {
-            mode.step(is_free, &self.look.tables, now());
+            mode.step(&from);
         }
         self.refresh();
     }
@@ -740,11 +744,13 @@ mod tests {
         let second = chosen(&page);
         assert!(["a", "b"].contains(&&*second) && second != first);
         assert_eq!(json!(second), said(&mut page)["card"]["key"]);
-        // After the last one comes the whole room, and then the first one again.
+        // The button is gray and off while the one in view still needs something. After "Close" it is green again, and goes back to the first one.
         page.command(br#"{"do":"nextStep"}"#);
-        assert!(page.shown == Shown::Nothing && page.scene.coach.as_ref().is_some_and(|c| c.starts_with("You have seen everyone")));
+        assert_eq!((second, NextStep::Later), (chosen(&page), page.header.next));
+        page.command(br#"{"do":"close"}"#);
+        assert!(page.header.next == NextStep::Go && page.scene.coach_leads);
         page.command(br#"{"do":"nextStep"}"#);
-        assert!(["a", "b"].contains(&&*chosen(&page)));
+        assert_eq!(first, chosen(&page));
         // The person looks at somebody else, and at the settings.
         page.command(br#"{"do":"select","key":"c"}"#);
         assert!(page.set_state(state(true, waiting).as_bytes()));

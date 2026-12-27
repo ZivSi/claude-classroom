@@ -10,6 +10,9 @@ use std::sync::Arc;
 /// After so long, a session that still waits may be shown again.
 const AGAIN_AFTER: i64 = 2 * MINUTE;
 
+/// How much one needs the person that is just finished: once seen, it needs nothing.
+const DONE: u8 = 6;
+
 /// How the button "Next step" is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,7 +20,7 @@ pub enum NextStep {
     /// Nobody else needs the person: gray and off.
     #[default]
     Nobody,
-    /// Somebody does, but the one in view still needs something, or the person has just seen them all: gray and off as well.
+    /// Somebody does, but the one in view still needs something, or the others are only finished, and the person has seen them: gray and off as well.
     Later,
     /// Nobody is in view or that one has what it needs, and somebody else waits: green.
     Go,
@@ -26,10 +29,22 @@ pub enum NextStep {
 /// Remembers which sessions the person has just looked at.
 #[derive(Debug, Default)]
 pub struct Productive {
-    /// How it was when the person left it, and when that was. None until somebody asks who is next.
-    left: HashMap<String, (String, Cell<Option<Time>>)>,
+    left: HashMap<String, Left>,
     /// It has gone to somebody. It only goes on when the person asks for the next step.
     rests: bool,
+    /// Who was in view when the person asked for the next step, or empty.
+    from: String,
+}
+
+/// A session that the person has looked at.
+#[derive(Debug)]
+struct Left {
+    /// How it was then. If that has changed, it is new to the person.
+    how: String,
+    /// None until somebody asks who is next.
+    at: Cell<Option<Time>>,
+    /// The person has just given it something, and it has not read that yet.
+    is_answered: bool,
 }
 
 impl Productive {
@@ -39,14 +54,14 @@ impl Productive {
             return None;
         }
         self.rests = !tables.is_empty();
-        self.next(tables, now)
+        self.clean(tables, now);
+        let from = std::mem::take(&mut self.from);
+        self.follower(tables, now, &from)
     }
 
-    /// The person asks for the next one. `is_free`: nobody is looked at. If all were seen by then, it starts again.
-    pub fn step(&mut self, is_free: bool, tables: &[Arc<Session>], now: Time) {
-        if is_free && self.next(tables, now).is_none() {
-            self.left.clear();
-        }
+    /// The person asks for the next one. `from`: the key of the one in view, or empty.
+    pub fn step(&mut self, from: &str) {
+        self.from = from.to_owned();
         self.rests = false;
     }
 
@@ -56,7 +71,7 @@ impl Productive {
         self.date(now);
         let is_done = is_answered || shown.is_none_or(|s| s.need(now).is_none());
         let key = shown.map_or("", |s| s.key());
-        if is_done && self.first(tables, now, key).is_some() {
+        if is_done && self.follower(tables, now, key).is_some() {
             NextStep::Go
         } else if tables.iter().any(|s| !s.is_all_about(key) && s.need(now).is_some()) {
             NextStep::Later
@@ -75,20 +90,36 @@ impl Productive {
 
     /// The key of the session that needs the person most, or None if nobody does. Not one that they have just left, unless it has news.
     pub fn next(&mut self, tables: &[Arc<Session>], now: Time) -> Option<String> {
-        self.left.retain(|key, _| tables.iter().any(|s| s.key() == key));
-        self.date(now);
+        self.clean(tables, now);
         self.first(tables, now, "")
     }
 
+    fn clean(&mut self, tables: &[Arc<Session>], now: Time) {
+        self.left.retain(|key, _| tables.iter().any(|s| s.key() == key));
+        self.date(now);
+    }
+
     fn date(&self, now: Time) {
-        for (_, at) in self.left.values() {
-            at.set(at.get().or(Some(now)));
+        for left in self.left.values() {
+            left.at.set(left.at.get().or(Some(now)));
         }
+    }
+
+    /// Whom the next step leads to: first those whom the person has not just seen. Whoever still needs them then comes again, the one they left first
+    /// before the others.
+    fn follower(&self, tables: &[Arc<Session>], now: Time, except: &str) -> Option<String> {
+        self.first(tables, now, except).or_else(|| {
+            let still = tables.iter().filter(|s| !s.is_all_about(except)).filter_map(|s| {
+                let left = self.left.get(s.key()).filter(|left| !left.is_answered)?;
+                Some((left.at.get(), s.need(now).filter(|need| *need < DONE)?, s.key()))
+            });
+            still.min().map(|(.., key)| key.to_owned())
+        })
     }
 
     fn first(&self, tables: &[Arc<Session>], now: Time, except: &str) -> Option<String> {
         let is_seen = |s: &Session| {
-            let Some((how, at)) = self.left.get(s.key()) else { return false };
+            let Some(Left { how, at, .. }) = self.left.get(s.key()) else { return false };
             *how == s.how_it_is() && (s.status_at(now) == SessionStatus::Finished || at.get().is_some_and(|at| (0..AGAIN_AFTER).contains(&(now - at))))
         };
         let wanting = tables.iter().filter(|s| !s.is_all_about(except) && !is_seen(s)).filter_map(|s| Some((s.need(now)?, s.waits_since(), s)));
@@ -97,19 +128,17 @@ impl Productive {
     }
 
     /// What to say while nobody is looked at.
-    pub fn nobody(&mut self, tables: &[Arc<Session>], now: Time) -> &'static str {
-        if self.next(tables, now).is_some() {
+    pub fn nobody(&self, tables: &[Arc<Session>], now: Time) -> &'static str {
+        if self.next_step(None, false, tables, now) == NextStep::Go {
             "Somebody needs you. Click me or \"Next step\"."
-        } else if tables.iter().any(|s| s.need(now).is_some_and(|need| need < 6)) {
-            "You have seen everyone who needs you. Click one of them to go back."
         } else {
             "Nobody needs you. Good time for a coffee."
         }
     }
 
     /// The person has looked at this one, and has gone on.
-    pub fn left(&mut self, session: &Session) {
-        self.left.insert(session.key().to_owned(), (session.how_it_is(), Cell::new(None)));
+    pub fn left(&mut self, session: &Session, is_answered: bool) {
+        self.left.insert(session.key().to_owned(), Left { how: session.how_it_is(), at: Cell::new(None), is_answered });
     }
 }
 
@@ -171,7 +200,7 @@ impl Session {
             SessionStatus::Working if self.wish().is_some() => Some(2),
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(4),
-            SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || is_stuck() { 5 } else { 6 }),
+            SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || is_stuck() { 5 } else { DONE }),
             _ => None,
         }
     }

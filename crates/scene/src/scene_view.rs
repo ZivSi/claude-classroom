@@ -99,8 +99,6 @@ struct Focus {
     came: bool,
     /// It is on its way back, slower than the wheel.
     goes_back: bool,
-    /// So far from the middle, in the window, because the small Claude needs the space.
-    aside: Point,
 }
 
 pub struct SceneView {
@@ -124,6 +122,7 @@ pub struct SceneView {
     pixels: f64,
     /// Room for the header and, when details are open, for the card on the right: left, top, right, bottom.
     insets: [f64; 4],
+    has_coach: bool,
     cast: Cast,
     tables: Vec<AccountTable>,
     /// In the room as soon as there is anybody.
@@ -208,6 +207,7 @@ impl SceneView {
             size: Size::default(),
             pixels: 1.0,
             insets: [24.0, 96.0, 24.0, 24.0],
+            has_coach: false,
             cast: Cast::new(FigureTheme::Robots),
             tables: Vec::new(),
             sofa: None,
@@ -273,6 +273,12 @@ impl SceneView {
         let insets = [left, top, right, bottom];
         self.is_stale |= self.insets != insets;
         self.insets = insets;
+    }
+
+    /// Whether the small Claude has its own place at the top of the window, also while it says nothing.
+    pub fn set_has_coach(&mut self, on: bool) {
+        self.is_stale |= self.has_coach != on;
+        self.has_coach = on;
     }
 
     /// The size of the window, and how many pixels a unit has.
@@ -491,7 +497,9 @@ impl SceneView {
         }
         Picture::end();
         if self.adviser.is_here() {
-            self.place_adviser();
+            let part = self.window_part();
+            self.adviser.place(part);
+            self.adviser.draw_ground(c, part, self.size.w);
             self.adviser.draw(c);
         }
         self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(Lounge::is_moving) {
@@ -519,39 +527,6 @@ impl SceneView {
         let chosen = self.selected_key.as_deref().filter(|_| self.coach.is_some());
         self.spotlight.update(chosen, seconds);
         self.adviser.update(self.coach.as_deref(), seconds, now as f64 / 1000.0);
-    }
-
-    /// Finds a place for the small Claude where it is in front of nobody.
-    fn place_adviser(&mut self) {
-        let (space, time) = (self.space(), self.seconds());
-        let (mut taken, mut names) = (Vec::new(), Vec::new());
-        for (which, matrix) in self.arrange() {
-            let first = taken.len();
-            if let Some(place) = self.place(which) {
-                place.taken(self.camera, self.now(), &mut taken);
-                names.push(place.plate_area(self.camera).transform(matrix));
-            }
-            taken[first..].iter_mut().for_each(|r| *r = r.transform(matrix));
-        }
-        let view = self.view();
-        for walk in &self.walks {
-            let (at, size, _) = walk.position(time);
-            let foot = self.camera.project(at);
-            taken.push(Rect::new(foot.x - 50.0 * size, foot.y - 160.0 * size, 100.0 * size, 165.0 * size).transform(view));
-            if !walk.back {
-                taken.push(self.walker_tag(at).transform(view));
-            }
-        }
-        let still = !self.glides && !self.dragging;
-        if self.adviser.place(space, &taken, &names, still, self.passed) || self.focus.key.is_none() || self.focus.is_free {
-            return;
-        }
-        // There is nowhere else to go, so whoever is close makes room, but only once.
-        if self.focus.aside == Point::default() {
-            if let Some(way) = self.adviser.way_out(space, &taken) {
-                (self.focus.aside, self.focus.glides, self.glides) = (way, true, true);
-            }
-        }
     }
 
     fn draw_room(&self, c: &mut Canvas, window: Rect, places: &[(Which, Matrix)], time: f64, now: Time) {
@@ -720,7 +695,14 @@ impl SceneView {
     }
 
     /// What is not covered by the header or a card.
+    /// The part of the window for the room.
     fn space(&self) -> Rect {
+        let part = self.window_part();
+        part.deflate_sides(0.0, if self.has_coach { Coach::strip(part) } else { 0.0 }, 0.0, 0.0)
+    }
+
+    /// The part of the window that nothing covers.
+    fn window_part(&self) -> Rect {
         let [left, top, right, bottom] = self.insets;
         Rect::from_size(self.size).deflate_sides(left, top, right, bottom)
     }
@@ -848,8 +830,7 @@ impl SceneView {
         let close = CLOSE_SCALE.min(self.space().h / CLOSE_HEIGHT);
         let goal = (close / frame.scale).clamp(1.3, MAX_ZOOM);
         let old = frame.scale * self.zoom;
-        let aside = self.focus.aside;
-        let away = (at - frame.center) * old + self.pan - aside;
+        let away = (at - frame.center) * old + self.pan;
         let arrived = (self.zoom / goal - 1.0).abs() < 0.003 && away.distance(Point::default()) < 0.5;
         if arrived && !self.focus.glides {
             return;
@@ -859,7 +840,7 @@ impl SceneView {
         self.zoom *= (goal / self.zoom).powf(step);
         self.zoom_goal = self.zoom;
         // They come to the middle on a straight line.
-        self.set_pan(aside + away * (1.0 - step) - (at - frame.center) * (frame.scale * self.zoom));
+        self.set_pan(away * (1.0 - step) - (at - frame.center) * (frame.scale * self.zoom));
         self.glides |= !arrived;
         if arrived {
             self.focus.glides = false;

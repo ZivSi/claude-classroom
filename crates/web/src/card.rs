@@ -275,6 +275,7 @@ impl Details {
         if let Some(full) = s.fullness() {
             self.row("Conversation", &format!("{}% full", (full * 100.0).round()));
         }
+        self.row("Tokens so far", &s.tokens_so_far());
     }
 }
 

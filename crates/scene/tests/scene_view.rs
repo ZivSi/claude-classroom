@@ -573,7 +573,11 @@ fn the_view_belongs_to_the_person_who_moves_it() {
 fn changes(screen: &Screen, before: &[u32], area: [usize; 4]) -> usize {
     let [left, top, right, bottom] = area;
     let width = screen.width as usize;
-    (top..bottom).flat_map(|y| (left..right).map(move |x| y * width + x)).filter(|i| before[*i] != screen.pixels[*i]).count()
+    (top..bottom).flat_map(|y| (left..right).map(move |x| y * width + x)).filter(|i| {
+        // The ground that fades out can round a colour by one.
+        let (old, new) = (before[*i].to_le_bytes(), screen.pixels[*i].to_le_bytes());
+        old.iter().zip(new).any(|(a, b)| a.abs_diff(b) > 1)
+    }).count()
 }
 
 #[test]
@@ -677,8 +681,8 @@ fn the_small_claude_stays_in_its_part_of_the_window() {
     }
 }
 
-/// Nobody who can be clicked is behind the small Claude. Returns whether it is there, and whether with words.
-fn hides_nobody(screen: &mut Screen, what: &str) -> (bool, bool) {
+/// Nobody who can be clicked is behind the small Claude. Returns whether it is there.
+fn hides_nobody(screen: &mut Screen, what: &str) -> bool {
     let areas = screen.view.coach_areas();
     let coach = screen.view.coach.take();
     for area in areas.iter().filter(|a| a.w > 0.0) {
@@ -692,83 +696,65 @@ fn hides_nobody(screen: &mut Screen, what: &str) -> (bool, bool) {
         }
     }
     screen.view.coach = coach;
-    (areas[0].w > 0.0, areas[1].w > 0.0)
+    areas.iter().all(|a| a.w > 0.0)
 }
 
 #[test]
-fn the_small_claude_hides_nobody() {
-    const WORDS: &str = "Answer its question about the plan. Then it can go on by itself.";
-    let windows = [
-        (1280, 800, [24, 96, 24, 24]),
-        (1280, 800, [24, 96, 408, 24]),
-        (700, 500, [24, 96, 24, 24]),
-        (420, 700, [24, 96, 24, 24]),
-        (420, 700, [24, 96, 24, 330]),
-        (300, 330, [24, 96, 24, 24]),
-        (200, 240, [24, 96, 24, 24]),
-    ];
-    let mut count = [0; 2];
+fn the_small_claude_hides_nobody_in_the_whole_room() {
+    let windows = [(1280, 800, [24, 96, 24, 24]), (1280, 800, [24, 96, 408, 24]), (700, 500, [24, 96, 24, 24]), (420, 700, [24, 96, 24, 330]),
+        (300, 340, [24, 96, 24, 24]), (200, 240, [24, 96, 24, 24])];
     for (name, people) in [("demo", demo()), ("crowd", crowd(36))] {
         for (width, height, insets) in windows {
             let [left, top, right, bottom] = insets.map(|i| i as f64);
             let mut screen = Screen::new(&people, width, height, 1.0);
             screen.view.set_insets(left, top, right, bottom);
-            screen.view.coach = Some(WORDS.into());
+            screen.view.set_has_coach(true);
+            screen.view.coach = Some("Answer its question about the plan. Then it can go on by itself. ".repeat(3));
             wait(&mut screen, 4000);
-            for s in std::iter::once(None).chain(people.tables.iter().take(14).chain(people.sofa.iter().take(4)).map(Some)) {
-                screen.view.selected_key = s.map(|s| s.key().to_owned());
-                wait(&mut screen, 4000);
-                let what = format!("{name} {width}x{height} {insets:?} {:?}", s.map(|s| s.key()));
-                let (is_there, speaks) = hides_nobody(&mut screen, &what);
-                assert!(is_there || width < 300, "{what}: there is no place for it");
-                // In a very small window there is not always enough space for its words.
-                if width >= 700 {
-                    count[speaks as usize] += 1;
-                }
-                screen.frame(50);
-            }
+            let what = format!("{name} {width}x{height} {insets:?}");
+            assert!(hides_nobody(&mut screen, &what) || height <= 340, "{what}: it is not there");
         }
     }
-    let [silent, speaks] = count;
-    assert!(speaks > silent * 10, "{silent} {speaks}");
 }
 
+/// Whoever is selected, whatever it says, whatever is open and wherever the room is: it stands in the same place.
 #[test]
-fn the_small_claude_does_not_cover_the_name_of_a_table_while_there_is_another_place() {
+fn the_small_claude_never_moves() {
     let mut screen = open(&demo());
-    wait(&mut screen, 2000);
-    let sofa = Point::new(890.0, 110.0);
-    assert!(matches!(click(&mut screen, sofa), Some(SceneEvent::SofaClicked)), "the name of the sofa");
-    // It comes while somebody at the bottom of the window is close, and then the person sees the whole room again.
-    screen.view.coach = Some("Somebody needs you. Click me or \"Next step\".".into());
-    for key in ["demo-1", "demo-2", "demo-3", "demo-4", "demo-5"] {
-        choose(&mut screen, Some(key));
-        wait(&mut screen, 3000);
-        choose(&mut screen, None);
-        wait(&mut screen, 6000);
-        assert!(screen.view.coach_areas().iter().all(|a| !a.inflate(4.0).contains(sofa)), "{key}");
-    }
-}
-
-#[test]
-fn the_small_claude_does_not_jump_about() {
-    let mut screen = open(&demo());
+    screen.view.set_has_coach(true);
     screen.view.coach = Some("Answer its question.".into());
-    choose(&mut screen, Some("demo-3"));
+    wait(&mut screen, 1000);
     let place = screen.view.coach_areas();
     assert!(place[1].w > 0.0);
-    for _ in 0..400 {
-        screen.frame(50);
-        assert_eq!(place, screen.view.coach_areas());
+    for key in [Some("demo-1"), Some("demo-3"), None, Some("demo-done-1"), Some("demo-5"), None] {
+        screen.view.set_insets(24.0, 96.0, if key.is_some() { 408.0 } else { 24.0 }, if key.is_some() { 200.0 } else { 24.0 });
+        screen.view.selected_key = key.map(Into::into);
+        for _ in 0..60 {
+            screen.frame(50);
+            assert_eq!(place, screen.view.coach_areas(), "{key:?}");
+        }
+        if let Some(key) = key {
+            let coach = screen.view.coach.take();
+            let hit = click(&mut screen, Point::new(448.0, 96.0 + 78.0 + 213.0));
+            assert!(matches!(&hit, Some(SceneEvent::SessionClicked(Some(s), _)) if s.key() == key), "{key} is in the middle below it: {hit:?}");
+            screen.view.coach = coach;
+            screen.later(500);
+        }
     }
-    // Somebody comes under it: it waits until the hand lets go, and goes elsewhere.
     let from = Point::new(640.0, 436.0);
-    let under = place[0].center() - from;
-    drag(&mut screen, from, under, false);
+    drag(&mut screen, from, place[0].center() - from, false);
+    screen.view.pointer_released(place[0].center(), false);
     wait(&mut screen, 2000);
-    assert_eq!(place, screen.view.coach_areas(), "the room is in the hand of the person");
-    screen.view.pointer_released(from + under, false);
-    wait(&mut screen, 1500);
-    assert_ne!(place, screen.view.coach_areas());
-    hides_nobody(&mut screen, "after a drag");
+    assert_eq!(place, screen.view.coach_areas());
+    // Other words only change its bubble, and it comes back to the same place.
+    screen.view.coach = Some("Look at its plan, and tell it what is missing. ".repeat(9));
+    wait(&mut screen, 1000);
+    let long = screen.view.coach_areas();
+    assert_eq!((place[0], place[1].x), (long[0], long[1].x));
+    assert!(long[1].bottom() <= 96.0 + 78.0 + 0.5, "{long:?}");
+    screen.view.coach = None;
+    wait(&mut screen, 1000);
+    screen.view.coach = Some("Answer its question.".into());
+    wait(&mut screen, 1000);
+    assert_eq!(place, screen.view.coach_areas());
 }

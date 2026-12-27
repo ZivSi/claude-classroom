@@ -114,14 +114,13 @@ impl MainWindow {
         if self.how_next() != NextStep::Go {
             return;
         }
-        let is_free = self.selected.is_none();
+        let from = self.selected.clone().unwrap_or_default();
         self.leave();
         self.close_middle();
         self.lists_finished = false;
         self.go_free();
-        let tables = self.store.look().tables;
         if let Some(mode) = &mut self.productive {
-            mode.step(is_free, &tables, now());
+            mode.step(&from);
         }
         self.refresh();
     }
@@ -131,9 +130,13 @@ impl MainWindow {
         let Some(mode) = &self.productive else { return NextStep::Nobody };
         let look = self.store.look();
         let Some(key) = &self.selected else { return mode.next_step(None, false, &look.tables, now()) };
-        let is_answered = self.sent.contains_key(key) && !matches!(self.prompts.progress(key), Some(Progress::Failed(_)));
         let shown = look.tables.iter().chain(&look.sofa).chain(&look.helpers).find(|s| s.key() == key);
-        shown.map_or(NextStep::Nobody, |s| mode.next_step(Some(s), is_answered, &look.tables, now()))
+        shown.map_or(NextStep::Nobody, |s| mode.next_step(Some(s), self.is_answered(key), &look.tables, now()))
+    }
+
+    /// The person has just given it something, and it has not read that yet.
+    fn is_answered(&self, key: &str) -> bool {
+        self.sent.contains_key(key) && !matches!(self.prompts.progress(key), Some(Progress::Failed(_)))
     }
 
     /// Advanced monitoring takes the person to whoever needs them most.
@@ -159,8 +162,9 @@ impl MainWindow {
 
     /// The person turned away from whoever is on the card.
     pub(super) fn leave(&mut self) {
+        let is_answered = self.shown.as_ref().is_some_and(|shown| self.is_answered(shown.session.key()));
         if let (Some(mode), Some(shown)) = (&mut self.productive, &self.shown) {
-            mode.left(&shown.session);
+            mode.left(&shown.session, is_answered);
         }
     }
 

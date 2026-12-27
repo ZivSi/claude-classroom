@@ -44,3 +44,14 @@ pub fn clean(text: &str, max: usize) -> String {
     result.push('…');
     result
 }
+
+/// 1234 is "1.2K".
+pub fn short_number(n: i64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else if n < 1_000_000 {
+        format!("{}K", (n as f64 / 100.0).round() / 10.0)
+    } else {
+        format!("{}M", (n as f64 / 10_000.0).round() / 100.0)
+    }
+}

@@ -71,7 +71,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   button beside the switch, goes to the next one. It never jumps by itself. That button is gray and off, so a click does nothing,
   while nobody else needs the person or the one in view still needs something. When it is time to go on, it turns bright green and beats by itself, so that nobody
   misses it. A small Claude says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
-  while that is green: otherwise it does nothing. It never hides a character, a label, a bubble or a laptop (`coach.rs`).
+  while that is green: otherwise it does nothing. It always stands at the top left, below the title,
+  whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`coach.rs`).
 - Everyone works on a tiny computer.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any

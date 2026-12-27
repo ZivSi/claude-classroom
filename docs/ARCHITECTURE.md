@@ -153,7 +153,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   nothing more, or its tip was just answered, or nobody is in view, and somebody else waits.
   Otherwise it is gray and off.
   In the picture, `spotlight.rs` draws the light on the one in view and the darker room around it, and tells the figures when to wave.
-  `coach.rs` draws the small Claude with the advice.
+  `coach.rs` draws the small Claude with the advice, always at the top left. `SceneView::set_has_coach` keeps that strip free of the room.
 
 To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.
 

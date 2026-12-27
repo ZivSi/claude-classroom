@@ -8,6 +8,7 @@ use crate::ui::cards::Layer;
 use crate::ui::field::Editor;
 use crate::ui::node::*;
 use crate::ui::window::Key;
+use classroom_core::text::short_number;
 use classroom_core::time::{local, now, DateTime, MONTHS, WEEKDAYS};
 use classroom_core::{Ask, Insight, Progress, Prompt, ReadDoc, Session, SessionStatus, SessionStore, SubAgent, Time, DAY, HOUR, MINUTE};
 use classroom_gfx::{Color, Weight};
@@ -314,13 +315,10 @@ impl MainWindow {
             add_row(panel, "Last signal", &if silent < MINUTE { "just now".to_owned() } else { duration(silent) + " ago" });
         }
         if let (Some(full), Some(context)) = (session.fullness(), session.context) {
-            let size = session.context_size.map_or(String::new(), |size| format!(" of {}", short(size)));
-            add_row(panel, "Conversation", &format!("{}% full  ·  {}{size} tokens", (full * 100.0).round(), short(context)));
+            let size = session.context_size.map_or(String::new(), |size| format!(" of {}", short_number(size)));
+            add_row(panel, "Conversation", &format!("{}% full  ·  {}{size} tokens", (full * 100.0).round(), short_number(context)));
         }
-        if let Some(t) = &session.tokens {
-            let read = t.input.saturating_add(t.cache_write);
-            add_row(panel, "Tokens", &format!("{} written  ·  {} read\n{} read from cache", short(t.output), short(read), short(t.cache_read)));
-        }
+        add_row(panel, "Tokens so far", &session.tokens_so_far());
     }
 
     /// The box for a new prompt, or why there is none.
@@ -591,26 +589,16 @@ fn duration(ms: i64) -> String {
     }
 }
 
-fn short(n: i64) -> String {
-    if n < 1000 {
-        n.to_string()
-    } else if n < 1_000_000 {
-        format!("{}K", (n as f64 / 100.0).round() / 10.0)
-    } else {
-        format!("{}M", (n as f64 / 10_000.0).round() / 100.0)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn writes_numbers_and_times() {
-        assert_eq!(short(999), "999");
-        assert_eq!(short(74_000), "74K");
-        assert_eq!(short(11_150), "11.2K");
-        assert_eq!(short(1_234_000), "1.23M");
+        assert_eq!(short_number(999), "999");
+        assert_eq!(short_number(74_000), "74K");
+        assert_eq!(short_number(11_150), "11.2K");
+        assert_eq!(short_number(1_234_000), "1.23M");
         assert_eq!(duration(59_000), "less than a minute");
         assert_eq!(duration(18 * MINUTE), "18 min");
         assert_eq!(duration(HOUR + MINUTE), "1 h 1 min");

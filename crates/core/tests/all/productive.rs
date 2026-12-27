@@ -17,7 +17,7 @@ fn next(t: &Test, mode: &mut Productive) -> String {
 }
 
 fn leave(t: &Test, mode: &mut Productive, id: &str) {
-    mode.left(t.store.snapshot().iter().find(|s| s.session_id == id).unwrap());
+    mode.left(t.store.snapshot().iter().find(|s| s.session_id == id).unwrap(), false);
 }
 
 #[test]
@@ -35,17 +35,19 @@ fn whoever_needs_the_person_most_comes_first() {
         leave(&t, &mut mode, id);
     }
     assert_eq!("", next(&t, &mut mode), "the rest needs nobody");
-    assert!(mode.nobody(&t.store.snapshot(), t.now()).starts_with("You have seen everyone"));
-    // It goes on only when asked to, and starts again when all were seen.
+    // It goes on only when asked to. Whoever still needs something comes again, the one they left first before the others, but not a finished one.
     let all = t.store.snapshot();
-    assert_eq!((None, None), (mode.go(&all, t.now()), mode.go(&all, t.now())));
-    mode.step(false, &all, t.now());
-    assert_eq!(None, mode.go(&all, t.now()), "first it says that all were seen");
-    let ask = all.iter().find(|s| s.session_id == "ask").unwrap().key().to_owned();
-    let mut again = Productive::default();
-    all.iter().for_each(|s| again.left(s));
-    again.step(true, &all, t.now());
-    assert_eq!((Some(ask), None), (again.go(&all, t.now()), again.go(&all, t.now())));
+    let find = |key: Option<String>| key.and_then(|key| all.iter().find(|s| s.key() == key)).map(|s| s.session_id.as_str());
+    assert!(mode.go(&all, t.now()).is_some() && mode.go(&all, t.now()).is_none());
+    for id in ["ask", "ask2", "wish", "ask"] {
+        t.clock.add(SECOND);
+        assert_eq!(NextStep::Go, mode.next_step(None, false, &all, t.now()), "somebody still needs help");
+        assert!(mode.nobody(&all, t.now()).starts_with("Somebody needs you."));
+        mode.step("");
+        assert_eq!((Some(id), None), (find(mode.go(&all, t.now())), mode.go(&all, t.now())));
+        leave(&t, &mut mode, id);
+        mode.next(&all, t.now());
+    }
     // Who still waits comes back after a while, a finished one does not.
     t.clock.add(2 * MINUTE + SECOND);
     assert_eq!("ask", next(&t, &mut mode));
@@ -120,18 +122,40 @@ fn a_green_button_always_goes_somewhere() {
     leave(&t, &mut mode, "ask");
     let tables = t.store.look().tables;
     let fine = find(&t, "fine");
-    assert_eq!(NextStep::Later, mode.next_step(Some(&fine), false, &tables, t.now()), "they have just seen it");
-    t.clock.add(2 * MINUTE + SECOND);
-    let tables = t.store.look().tables;
-    assert_eq!(NextStep::Go, mode.next_step(Some(&fine), false, &tables, t.now()));
-    mode.left(&fine);
-    mode.step(false, &tables, t.now());
+    assert_eq!(NextStep::Go, mode.next_step(Some(&fine), false, &tables, t.now()), "they have just seen it, but it still waits");
+    mode.left(&fine, false);
+    mode.step(fine.key());
     assert_eq!(Some("ask"), mode.go(&tables, t.now()).as_deref());
     // A clock that is set back hides nobody for longer.
     leave(&t, &mut mode, "ask");
     assert_eq!("", next(&t, &mut mode));
     t.clock.add(-HOUR);
     assert_eq!("ask", next(&t, &mut mode));
+}
+
+#[test]
+fn whoever_is_left_in_need_is_still_the_next() {
+    let t = test();
+    let mut mode = Productive::default();
+    session(&t, "ask", NeedsYou, None);
+    let (tables, ask) = (t.store.look().tables, find(&t, "ask"));
+    assert!(mode.go(&tables, t.now()).is_some());
+    assert_eq!(NextStep::Nobody, mode.next_step(Some(&ask), false, &tables, t.now()), "nobody else");
+    // The person closes its card without an answer.
+    mode.left(&ask, false);
+    assert_eq!(NextStep::Go, mode.next_step(None, false, &tables, t.now()));
+    mode.step("");
+    assert_eq!(Some(ask.key()), mode.go(&tables, t.now()).as_deref());
+    // They have answered, and it has not read that yet.
+    mode.left(&ask, true);
+    assert_eq!(NextStep::Later, mode.next_step(None, false, &tables, t.now()));
+    // Whoever is only finished does not come twice.
+    session(&t, "ask", Finished, None);
+    let (tables, done) = (t.store.look().tables, find(&t, "ask"));
+    assert_eq!(NextStep::Go, mode.next_step(None, false, &tables, t.now()));
+    mode.left(&done, false);
+    assert_eq!(NextStep::Later, mode.next_step(None, false, &tables, t.now()));
+    assert!(mode.nobody(&tables, t.now()).starts_with("Nobody needs you."));
 }
 
 #[test]
@@ -201,7 +225,7 @@ fn next_step_always_does_what_its_colour_says() {
             }
             let look = t.store.look();
             let find = |key: &str| look.tables.iter().chain(&look.sofa).chain(&look.helpers).find(|s| s.key() == key).cloned();
-            let leave = |mode: &mut Productive, shown: &Option<String>| shown.as_deref().and_then(find).iter().for_each(|s| mode.left(s));
+            let leave = |mode: &mut Productive, shown: &Option<String>| shown.as_deref().and_then(find).iter().for_each(|s| mode.left(s, false));
             shown = shown.filter(|key| find(key).is_some());
             if any(3) == 0 {
                 leave(&mut mode, &shown);
@@ -212,13 +236,13 @@ fn next_step_always_does_what_its_colour_says() {
             let session = shown.as_deref().and_then(find);
             let how = mode.next_step(session.as_deref(), false, &look.tables, now);
             assert_eq!(how, mode.next_step(session.as_deref(), false, &look.tables, now), "it does not flicker");
-            if how != NextStep::Nobody && any(2) == 0 {
+            rested += usize::from(how == NextStep::Later);
+            if how == NextStep::Go && any(2) == 0 {
                 leave(&mut mode, &shown);
-                mode.step(shown.is_none(), &look.tables, now);
+                mode.step(shown.as_deref().unwrap_or_default());
                 let to = mode.go(&look.tables, now);
-                assert!(how != NextStep::Go || to.is_some() && to != shown, "green, from {shown:?} to {to:?}");
-                assert!(shown.is_some() || to.is_some(), "whoever starts again gets somewhere");
-                (went, rested) = (went + usize::from(how == NextStep::Go), rested + usize::from(how == NextStep::Later));
+                assert!(to.is_some() && to != shown, "green, from {shown:?} to {to:?}");
+                went += 1;
                 shown = to;
             }
         }
