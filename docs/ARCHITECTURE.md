@@ -400,7 +400,10 @@ is our own because the Linux reporter is static and SQLite itself would be large
   changed, and reports `hidden`.
 - T3 Code closes Claude when its thread is settled, and ends all that this Claude has started: by a mark in the environment, or on Windows with
   its job. So the goodbye already says `hidden`, the watcher does not inherit the mark, and the app wakes the watcher of its own computer once a minute.
-- `testdata/threads.sqlite` was written by the real SQLite. `T3_DATABASE=… T3_KEYS=… cargo test -p claude-reporter reads_a_real -- --ignored --nocapture`
+- The Classroom's own thread is never away for long: `Keeper::guard` (`plugin/t3/README.md`) looks every second and brings it back. The order of
+  the pinned threads comes from the index `…_active_shell_idx`, which is much smaller than the table (`Database::entries`).
+- `testdata/threads.sqlite` and `pins.sqlite` were written by the real SQLite.
+  `T3_DATABASE=… T3_KEYS=… cargo test -p claude-reporter reads_a_real -- --ignored --nocapture`
   shows what is read from any other one.
 
 In T3 Code, a permission question appears in both places. Claude Code starts the `PermissionRequest` hook and calls `canUseTool` at
