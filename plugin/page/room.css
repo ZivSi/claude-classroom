@@ -16,6 +16,8 @@ header p { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-over
 .short { display: none }
 /* Always at the far right, also where the buttons have a row of their own. */
 #whole { margin-left: auto }
+/* A long note ends before the card. */
+@media (min-width: 920px) { header:has(~ #card:not([hidden])) #note { max-width: calc(100% - 372px) } }
 /* With all buttons there is no room beside the title. */
 @media (max-width: 919px) {
   header { padding-top: 10px; row-gap: 4px } #tools { grid-row: 3; grid-column: 1 / -1 }
@@ -112,7 +114,10 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .step { position: relative; display: grid; grid-template-columns: 20px 1fr auto 24px; gap: 0 9px; align-items: center; padding-bottom: 12px }
 .step:last-child { padding-bottom: 0 }
 .step:not(:last-child)::before { content: ""; position: absolute; left: 9px; top: 12px; bottom: -12px; width: 2px; background: #D9C3CE }
-.step.done:not(:last-child)::before { background: #15803D }
+.step.done:not(:last-child)::before, .fold.earlier::before { background: #15803D }
+/* Nothing hangs below the last line in view. */
+.fold.later:has([aria-expanded=false]) { padding-bottom: 0 }
+.fold.later:has([aria-expanded=false])::before { display: none }
 .step.guess:not(:last-child)::before { background: repeating-linear-gradient(#C9A3B5 0 4px, #0000 4px 8px) }
 .node { position: relative; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: #FFF;
   border: 2px solid #B98AA2 }
@@ -161,8 +166,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .waited { background: #EE7B30 }
 .workers { width: 100%; display: grid; gap: 4px }
 .worker { width: 100%; display: grid; grid-template-columns: 44px 1fr 88px; gap: 10px; align-items: center; text-align: left; background: none; padding: 5px 4px }
-.worker:disabled { cursor: default; color: inherit }
-.worker:disabled:hover { background: none }
+.worker:disabled { background: none }
 .worker canvas { display: block; width: 44px; height: 44px }
 .worker b { display: block; font-size: 16px; font-weight: 600 }
 .worker .who { min-width: 0; display: grid; gap: 4px }
