@@ -91,6 +91,18 @@ fn silence_and_problems_are_told_and_nothing_starts_late() {
 }
 
 #[test]
+fn a_computer_that_starts_one_session_is_still_there_for_the_others() {
+    let l = life();
+    l.hello("a", &["s1", "s2"]);
+    assert!(l.desk.send("s1", "Go on"));
+    assert!(l.desk.receive(l.ready("a", &["s1", "s2"]), NEVER).is_some());
+    l.clock.add(PromptDesk::LOST_AFTER + SECOND);
+    assert!(l.desk.can_send("s2") && l.desk.send("s2", "You too"));
+    l.clock.add(PromptDesk::PATIENCE);
+    assert!(!l.desk.can_send("s2"), "it never came back");
+}
+
+#[test]
 fn an_unknown_outcome_changes_nothing() {
     let l = life();
     l.hello("a", &["s1"]);
