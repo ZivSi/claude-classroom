@@ -66,7 +66,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
 - On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button.
 - With the switch on there is also "Productive mode": it goes to the one who needs the person most, who glows like an angel. "Next step", the
-  button beside it, goes to the next one. It never jumps by itself. A small Claude says what to do for the one in view (`productive.rs`). It never hides a character,
+  button beside it, goes to the next one. It never jumps by itself. That button is
+  calm at first, and invites (yellow, beating) once the one in view has what it needs and somebody else waits. A small Claude says what to do for the one in view (`productive.rs`). It never hides a character,
   a label, a bubble or a laptop (`coach.rs`).
 - Everyone works on a tiny computer.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during

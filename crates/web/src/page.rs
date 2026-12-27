@@ -45,6 +45,8 @@ pub enum Command {
     Productive { on: bool },
     /// To the next one who needs the person.
     NextStep,
+    /// The answer to the tip of the session in view has arrived in its chat.
+    Answered { key: String },
     WholeRoom,
 }
 
@@ -69,6 +71,8 @@ struct Header {
     empty: bool,
     monitoring: bool,
     productive: bool,
+    /// The one in view has what it needed, so "Next step" stands out.
+    invites: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -110,6 +114,8 @@ pub struct Page {
     productive: Option<Productive>,
     /// Whether the person wants it, also while advanced monitoring is off.
     wants_productive: bool,
+    /// Whose tip was answered here, and which.
+    answered: (String, String),
     /// Both switches as the helper told them last, and when the person pressed one of them here.
     told: (bool, bool),
     switched: Time,
@@ -123,7 +129,7 @@ impl Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false,
-            productive: None, wants_productive: false, told: (false, false), switched: time::MIN, is_pressed: false,
+            productive: None, wants_productive: false, answered: Default::default(), told: (false, false), switched: time::MIN, is_pressed: false,
         }
     }
 
@@ -289,9 +295,16 @@ impl Page {
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
         let empty = look.tables.is_empty() && look.sofa.is_empty();
+        let invites = match (&self.shown, &self.productive) {
+            (Shown::Session(key, _), Some(mode)) => self.find(key).is_some_and(|s| {
+                let is_answered = !s.tip.is_empty() && self.answered.0 == *key && self.answered.1 == s.tip;
+                mode.invites(s, is_answered, &look.tables, now)
+            }),
+            _ => false,
+        };
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), empty,
-            monitoring: self.monitoring, productive: self.productive.is_some(),
+            monitoring: self.monitoring, productive: self.productive.is_some(), invites,
         };
         if header != self.header {
             self.header.clone_from(&header);
@@ -476,6 +489,12 @@ impl Page {
                     self.show(Shown::Nothing);
                 }
                 self.refresh();
+            }
+            Command::Answered { key } => {
+                if let Some(tip) = self.find(&key).map(|s| s.tip.clone()) {
+                    self.answered = (key, tip);
+                    self.refresh();
+                }
             }
             Command::NextStep => {
                 let is_free = !matches!(self.shown, Shown::Session(..));
@@ -727,6 +746,29 @@ mod tests {
         assert_eq!((Some("Nobody needs you. Good time for a coffee."), ""), (page.scene.coach.as_deref(), &*chosen(&page)));
         assert!(page.set_state(state(false, json!([])).as_bytes()));
         assert!(page.productive.is_none() && page.scene.coach.is_none());
+    }
+
+    #[test]
+    fn next_step_invites_once_the_session_has_what_it_needs() {
+        let one = |id: &str, tip: &str| json!({ "sessionId": id, "status": "Working", "lastSeen": iso(now()), "tip": tip });
+        let state = |a: Value| json!({ "monitoring": true, "productive": true, "tables": [a, one("b", "Give me the login")] }).to_string();
+        let invites = |page: &mut Page| said(page)["header"]["invites"].clone();
+        let mut page = Page::new();
+        assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        assert_eq!(json!(false), invites(&mut page));
+        page.command(br#"{"do":"answered","key":"a"}"#);
+        assert_eq!(json!(true), invites(&mut page));
+        assert!(page.set_state(state(one("a", "Now a second card")).as_bytes()));
+        assert_eq!(json!(false), invites(&mut page), "it asks for something else");
+        assert!(page.set_state(state(one("a", "")).as_bytes()));
+        assert_eq!(json!(true), invites(&mut page));
+        page.command(br#"{"do":"nextStep"}"#);
+        assert_eq!((json!(false), Some("b")), (invites(&mut page), page.scene.selected_key.as_deref()));
+        // Nobody else needs the person.
+        assert!(page.set_state(json!({ "monitoring": true, "productive": true, "tables": [one("b", "")] }).to_string().as_bytes()));
+        page.command(br#"{"do":"productive","on":false}"#);
+        assert_eq!(json!(false), invites(&mut page));
     }
 
     /// Some sessions of every kind. `at` decides which are there.

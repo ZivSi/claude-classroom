@@ -35,6 +35,12 @@ impl Productive {
         self.rests = false;
     }
 
+    /// Whether it is time for the next step: the one in view has what it needs, and somebody else waits. `is_answered`: the person has just
+    /// given it something, and it has not read that yet.
+    pub fn invites(&self, shown: &Session, is_answered: bool, tables: &[Arc<Session>], now: Time) -> bool {
+        (is_answered || shown.need(now).is_none()) && self.first(tables, now, shown.key()).is_some()
+    }
+
     /// The person has chosen for themselves.
     pub fn stay(&mut self) {
         self.rests = true;
@@ -46,11 +52,15 @@ impl Productive {
         for (_, at) in self.left.values_mut() {
             at.get_or_insert(now);
         }
+        self.first(tables, now, "")
+    }
+
+    fn first(&self, tables: &[Arc<Session>], now: Time, except: &str) -> Option<String> {
         let is_seen = |s: &Session| {
             let Some((how, at)) = self.left.get(s.key()) else { return false };
             *how == s.how_it_is() && (s.status_at(now) == SessionStatus::Finished || at.is_some_and(|at| now - at < AGAIN_AFTER))
         };
-        let wanting = tables.iter().filter(|s| !is_seen(s)).filter_map(|s| Some((s.need(now)?, s.last_seen, s)));
+        let wanting = tables.iter().filter(|s| s.key() != except && !is_seen(s)).filter_map(|s| Some((s.need(now)?, s.last_seen, s)));
         // Whoever waits longest comes first.
         wanting.min_by(|a, b| (a.0, a.1, a.2.key()).cmp(&(b.0, b.1, b.2.key()))).map(|(_, _, s)| s.key().to_owned())
     }

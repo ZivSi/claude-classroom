@@ -54,8 +54,8 @@ button.switch::after { content: ""; width: 24px; height: 14px; border-radius: 7p
 button.switch[aria-pressed=true]::after { background: radial-gradient(circle at 17px 7px, #FFF 4.5px, #0000 5px) #FFF6 }
 #monitoring[aria-pressed=true] { color: #FFF; background: #2457D6 }
 #monitoring[aria-pressed=true]:hover { background: #1D48B4 }
-#next, #productive[aria-pressed=true] { background: #FFD766 }
-#next:hover, #productive[aria-pressed=true]:hover { background: #FFCB3D }
+#productive[aria-pressed=true] { background: #FFD766 }
+#productive[aria-pressed=true]:hover { background: #FFCB3D }
 #productive[aria-pressed=true]::after { background: radial-gradient(circle at 17px 7px, #FFF 4.5px, #0000 5px) #8A5A00 }
 @media (max-width: 599px) { button.switch::after { display: none } }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
@@ -129,6 +129,13 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .fold button { grid-column: 2 / -1; justify-self: start; padding: 3px 10px }
 .runs .node::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid #2457D6;
   animation: pulse 2s ease-out var(--begun, 0s) infinite }
+/* "Next step" is calm while the one in view still needs something, and then invites. */
+#next { position: relative }
+#next.inviting { background: #FFD766; box-shadow: 0 0 0 2px #F5A800 }
+#next.inviting:hover { background: #FFCB3D }
+#next.inviting::after { content: ""; position: absolute; inset: -2px; border-radius: 12px; border: 3px solid #F5A800; pointer-events: none; animation: invite 1.5s ease-out infinite }
+@keyframes invite { from { opacity: .9 } 75%, to { opacity: 0; transform: scale(1.22, 1.55) } }
+@media (prefers-reduced-motion: reduce) { #next.inviting::after { animation: none; opacity: 0 } }
 @keyframes pulse { from { opacity: .7 } 80%, to { opacity: 0; transform: scale(1.7) } }
 @media (prefers-reduced-motion: reduce) { .runs .node::after { animation: none; opacity: .3; transform: scale(1.3) } }
 .step b { font-weight: 600 }

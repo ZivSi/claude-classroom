@@ -271,6 +271,7 @@ function showHeader(news) {
   $('whole').disabled = !header.moved;
   $('productive').hidden = !header.monitoring;
   $('next').hidden = !header.productive;
+  $('next').classList.toggle('inviting', !!header.invites);
   for (const mode of ['monitoring', 'productive']) $(mode).setAttribute('aria-pressed', !!header[mode]);
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;
@@ -474,6 +475,7 @@ function replyBox(key, tip) {
     if (!problem) {
       input.value = '';
       if (mine === reply) box.replaceChildren(words);
+      command({ do: 'answered', key });
     }
   };
   box.append(input, button, words);

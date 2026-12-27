@@ -102,6 +102,7 @@ struct HeaderText {
     nameless: bool,
     monitoring: bool,
     productive: bool,
+    invites: bool,
     dark: bool,
 }
 
@@ -400,7 +401,7 @@ impl MainWindow {
         let new = HeaderText {
             summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(),
             narrow: self.size.w < 860.0, small: self.size.w < 1180.0, tiny: self.size.w < 690.0 + words, nameless: self.size.w < 600.0 + words,
-            monitoring: self.settings.monitoring, productive: self.productive.is_some(), dark: night::is_dark(),
+            monitoring: self.settings.monitoring, productive: self.productive.is_some(), invites: self.invites(), dark: night::is_dark(),
         };
         if new == self.header && self.cards.is_open(Layer::Header) {
             return;
@@ -408,7 +409,7 @@ impl MainWindow {
         let on_floor = |day, at_night| if new.dark { Color::hex(at_night) } else { day };
         let mut buttons = Vec::new();
         buttons.push(button("Timeline", Act::ShowTimeline));
-        buttons.extend(Self::monitor_buttons(new.monitoring, new.productive, new.small));
+        buttons.extend(Self::monitor_buttons(new.monitoring, new.productive, new.invites, new.small));
         buttons.push(button("Settings", Act::ShowSettings));
         buttons.push(button("Connect", Act::ShowConnect));
         // Always there and faint while it has nothing to do, so that the others never move.

@@ -4,7 +4,7 @@ use super::{Act, MainWindow};
 use crate::ui::cards::Layer;
 use crate::ui::node::*;
 use classroom_core::time::now;
-use classroom_core::{duration, PlanStep, Productive, Session, SessionStatus, StepState, Time, SECOND};
+use classroom_core::{duration, PlanStep, Productive, Progress, Session, SessionStatus, StepState, Time, SECOND};
 use classroom_gfx::{Color, Weight};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,6 +14,9 @@ const MOST: usize = 12;
 /// The same colours as on the page in T3 Code.
 const BLUE: Look = Look { fill: Color::hex("#2457D6"), over: Color::hex("#1D48B4"), pressed: Color::hex("#183C98"), border: None };
 const YELLOW: Look = Look { fill: Color::hex("#FFD766"), over: Color::hex("#FFCB3D"), pressed: Color::hex("#F5BB1C"), border: None };
+
+/// "Next step", once the one in view has what it needs.
+const INVITING: Look = Look { border: Some((2.0, Color::hex("#F5A800"))), ..YELLOW };
 
 /// A step whose sentence is open: its words, and how many steps with the same words come before it.
 pub(super) type Why = (String, usize);
@@ -41,7 +44,7 @@ impl Opened {
 impl MainWindow {
     /// The two switches of the header. In a small window they have fewer words. "Productive mode" comes and goes at the left of the other one:
     /// what is right of it stays in place, so the second click of a double-click hits the same switch.
-    pub(super) fn monitor_buttons(monitoring: bool, productive: bool, small: bool) -> Vec<Node> {
+    pub(super) fn monitor_buttons(monitoring: bool, productive: bool, invites: bool, small: bool) -> Vec<Node> {
         // As high as the buttons beside them.
         let wide = Edges::both(12.0, 7.0);
         let ink = if monitoring { Color::WHITE } else { INK };
@@ -55,7 +58,7 @@ impl MainWindow {
         let mut all = Vec::new();
         if productive {
             let words = text(if small { "Next" } else { "Next step" }, 13.0, INK, Weight::SemiBold);
-            all.push(button_with(words, YELLOW, wide, Act::NextStep).tip("To the next Claude who needs you"));
+            all.push(button_with(words, if invites { INVITING } else { PLAIN }, wide, Act::NextStep).tip("To the next Claude who needs you"));
         }
         if monitoring {
             let words = text(if small { "Productive" } else { "Productive mode" }, 13.0, INK, Weight::SemiBold);
@@ -114,6 +117,14 @@ impl MainWindow {
             mode.step(is_free, &tables, now());
         }
         self.refresh();
+    }
+
+    /// Whether the one on the card has what it needs, and somebody else waits.
+    pub(super) fn invites(&self) -> bool {
+        let (Some(mode), Some(key)) = (&self.productive, &self.selected) else { return false };
+        let is_answered = self.sent.contains_key(key) && !matches!(self.prompts.progress(key), Some(Progress::Failed(_)));
+        let tables = self.store.look().tables;
+        tables.iter().find(|s| s.key() == key).is_some_and(|s| mode.invites(s, is_answered, &tables, now()))
     }
 
     /// Remembers whether the person wants it.
