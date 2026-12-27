@@ -81,6 +81,11 @@ impl MainWindow {
         self.settings.monitoring = !self.settings.monitoring;
         self.settings.save();
         self.hub.iter().for_each(|hub| hub.set_monitoring(self.settings.monitoring));
+        // It takes the person to whoever needs them most, also from the timeline, the settings or the finished tasks.
+        if self.settings.monitoring {
+            self.close_middle();
+            self.lists_finished = false;
+        }
         self.match_productive();
         self.refresh();
     }
