@@ -463,7 +463,8 @@ impl Program {
         // One mark for each app, because config folders can belong to different ones.
         let offline = self.state_dir.join(format!("offline-{}", fingerprint::of(&config.hub, 4)));
         let is_off = || std::fs::metadata(&offline).and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|e| e < Duration::from_secs(10)));
-        if (blocking || report.status == Some(SessionStatus::Working)) && is_off() {
+        // Without a status, it only adds something to an earlier one.
+        if (blocking || report.status.is_none_or(|s| s == SessionStatus::Working)) && is_off() {
             return false;
         }
         let start = Instant::now();
