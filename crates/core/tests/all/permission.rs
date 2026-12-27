@@ -94,6 +94,41 @@ fn nobody_can_answer_when_nobody_waits() {
 }
 
 #[test]
+fn an_answer_goes_to_the_latest_of_the_same_questions() {
+    let d = desk();
+    let ask = |id: &str| Ask { asked_at: d.t.now(), ..d.question(id, "c") };
+    d.report(NeedsYou, "c", false);
+    let first = d.receive(ask("1"));
+    // Refused at the computer, and Claude tries again. Nobody told the first one.
+    d.report(Working, "c", false);
+    d.report(NeedsYou, "c", false);
+    let second = d.receive(ask("2"));
+    assert_eq!(["2"], *d.asks());
+    assert_eq!((None, false), first.join().unwrap());
+    assert!(d.desk.answer("2", true));
+    assert_eq!(Some(true), second.join().unwrap().0.map(|a| a.allow));
+    assert_eq!(Working, d.t.only().status);
+
+    // The same command twice at the same moment: each of them waits.
+    let d = desk();
+    d.report(NeedsYou, "c", false);
+    let ask = |id: &str| Ask { asked_at: d.t.now(), ..d.question(id, "c") };
+    let both = [d.receive(ask("1")), d.receive(ask("2"))];
+    for (id, status) in [("1", NeedsYou), ("2", Working)] {
+        assert!(d.desk.answer(id, true), "{id}");
+        assert_eq!(status, d.t.only().status);
+    }
+    assert!(both.into_iter().all(|w| w.join().unwrap().0.is_some()));
+    // An answer that nobody has fetched yet, because the connection broke, is still there.
+    d.t.clock.add(SECOND);
+    d.report(NeedsYou, "c", false);
+    let third = d.receive(ask("3"));
+    assert_eq!(Some(true), d.desk.receive(ask("1"), NEVER).0.map(|a| a.allow));
+    assert!(d.desk.answer("3", false));
+    third.join().unwrap();
+}
+
+#[test]
 fn a_question_counts_even_if_its_report_was_overtaken() {
     let d = desk();
     d.report(Working, "", false);

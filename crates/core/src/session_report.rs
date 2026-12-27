@@ -167,6 +167,12 @@ impl SessionReport {
         self.sent_at > last || Self::is_clock_change(self.sent_at, last)
     }
 
+    /// The end of a turn: its work is done, it asks the person, or an error stopped it. A quick goodbye can overtake it.
+    pub fn is_end_of_turn(&self) -> bool {
+        let waits = self.status == Some(SessionStatus::NeedsYou) && (self.reply || self.error.is_some());
+        !self.ended && self.agent.as_ref().is_none_or(String::is_empty) && (waits || self.status == Some(SessionStatus::Finished) && !self.if_working)
+    }
+
     /// Whether this was overtaken by a report that is already known.
     pub fn is_late_after(&self, last: Time, last_rank: i32) -> bool {
         let behind = last - self.sent_at;

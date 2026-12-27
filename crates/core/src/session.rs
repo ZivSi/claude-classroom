@@ -325,6 +325,41 @@ impl Session {
         self
     }
 
+    /// What was saved about it, with what it has reported since then.
+    pub(crate) fn followed_by(self, news: &Session) -> Self {
+        let mut now = news.clone();
+        (now.first_seen, now.started_at) = (self.first_seen, self.started_at);
+        now.docs = ReadDoc::after(&self.docs, &news.docs).into_owned();
+        for (old, new) in [(self.folder, &mut now.folder), (self.goal, &mut now.goal)] {
+            if !old.is_empty() {
+                *new = old;
+            }
+        }
+        for (old, new) in [(self.task, &mut now.task), (self.cwd, &mut now.cwd), (self.model, &mut now.model), (self.t3_title, &mut now.t3_title)] {
+            if new.is_empty() {
+                *new = old;
+            }
+        }
+        if now.task_sent_at < self.task_sent_at {
+            now.task_sent_at = self.task_sent_at;
+            now.trail = self.trail;
+            now.plan = self.plan;
+            if now.tip.is_empty() {
+                now.tip = self.tip;
+            }
+        }
+        if now.account_id == UNKNOWN_ACCOUNT {
+            (now.account_id, now.account_name) = (self.account_id, self.account_name);
+        }
+        now.tokens = now.tokens.or(self.tokens);
+        now.context = now.context.or(self.context);
+        now.context_size = now.context_size.or(self.context_size);
+        now.t3_environment = now.t3_environment.or(self.t3_environment);
+        now.t3_thread = now.t3_thread.or(self.t3_thread);
+        now.t3_parent = now.t3_parent.or(self.t3_parent);
+        now
+    }
+
     /// Shows the latest open question.
     pub(crate) fn show_question(&mut self) {
         if let Some(asking) = self.questions.last() {
@@ -482,6 +517,8 @@ pub(crate) fn clean_name(folder: &str) -> &str {
         let is_id = part.len() >= 24 && part.bytes().all(|b| b.is_ascii_alphanumeric()) && part.bytes().filter(u8::is_ascii_digit).count() >= 4;
         (is_hex || is_id) && part.bytes().any(|b| b.is_ascii_digit())
     };
+    // "cafe2020" is a word with a number: a code goes to and fro. Only asked where nothing else would be left.
+    let is_word = |part: &str| part.as_bytes().windows(2).filter(|two| matches!(two, [a, b] if a.is_ascii_digit() != b.is_ascii_digit())).count() < 2;
     let is_uuid = |part: &str| part.char_indices().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() });
     let mut name = folder;
     if let Some((rest, _)) = name.len().checked_sub(36).and_then(|at| name.split_at_checked(at)).filter(|(_, id)| is_uuid(id)) {
@@ -497,7 +534,7 @@ pub(crate) fn clean_name(folder: &str) -> &str {
             name = rest;
         }
         let last = name.rfind(AROUND).map_or(0, |at| at + 1);
-        if let Some((rest, _)) = name.split_at_checked(last).filter(|(_, code)| is_code(code)) {
+        if let Some((rest, _)) = name.split_at_checked(last).filter(|(_, code)| is_code(code) && !(*code == folder && is_word(code))) {
             name = rest;
         }
         name = name.trim_end_matches(AROUND);
@@ -523,11 +560,15 @@ mod tests {
             ("/home/me/.t3/worktrees/shop/t3-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "shop"),
             ("/home/me/backup_2026-12-27", "backup"),
             ("/home/me/2026-12-27", "New chat"),
+            ("/home/me/1a2b3c4d", "New chat"),
+            ("/home/me/2026-12-27-cafe2020", "New chat"),
             // These are names.
             ("/home/me/shop", "shop"),
             ("/home/me/t3code", "t3code"),
             ("/home/me/api-v2", "api-v2"),
             ("/home/me/my-facade", "my-facade"),
+            ("/home/me/cafe2020", "cafe2020"),
+            ("/home/me/decade90", "decade90"),
             ("/home/me/advent-2026", "advent-2026"),
             ("/home/me/invoice-20261227", "invoice-20261227"),
             ("/home/me/größe-日本語-é", "größe-日本語-é"),

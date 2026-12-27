@@ -238,7 +238,11 @@ impl Watcher {
 
     /// Goes through all sessions once. Returns false if none is left.
     pub fn look(&self, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>, log: &mut dyn FnMut(String)) -> bool {
-        let Ok(files) = std::fs::read_dir(&self.folder) else { return false };
+        let files = match std::fs::read_dir(&self.folder) {
+            Ok(files) => files,
+            // Or its drive is away for a moment.
+            Err(e) => return e.kind() != io::ErrorKind::NotFound,
+        };
         let mut any = false;
         // Each config folder can belong to another app, and one that is off must not silence the others.
         let mut silent = BTreeSet::new();
@@ -269,7 +273,7 @@ impl Watcher {
             delete_if_old(path, A_MINUTE);
             return Ok(false);
         }
-        if !ReporterConfig::path_in(&session.config_dir).exists() {
+        if ReporterConfig::is_removed_from(&session.config_dir) {
             let _ = std::fs::remove_file(path);
             return Ok(false);
         }
@@ -334,6 +338,15 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         if old.ended && report.agent.as_ref().is_some_and(|a| !a.is_empty()) {
             return Ok(!before.done);
         }
+        // The goodbye was quicker than the end of the last turn.
+        let was_at_work = matches!(old.status, Some(SessionStatus::Working | SessionStatus::NeedsYou));
+        if old.ended && !before.done && was_at_work && report.is_end_of_turn() && report.is_late_after(old.sent_at, old.rank) {
+            let (status, open) = Question::after(old.status, old.questions.as_deref().unwrap_or_default(), report, report.sent_at);
+            (old.status, old.questions) = (status, Some(open));
+            (old.said, old.tip) = (report.said.clone().or(old.said.take()), report.tip.clone().or(old.tip.take()));
+            write(path, before)?;
+            return Ok(true);
+        }
         // A state from the future is from before the clock was set back.
         if old.sent_at <= time::now() && report.is_late_after(old.sent_at, old.rank) {
             if before.done {
@@ -354,7 +367,10 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         return Ok(old.is_some());
     }
     let old = old.unwrap_or_default();
-    let (status, open) = Question::after(old.status, old.questions.as_deref().unwrap_or_default(), report, report.sent_at);
+    let known = old.questions.as_deref().unwrap_or_default();
+    // Closing it only answers what Claude asked at the end of its turn. Whoever was still at work has not finished.
+    let is_left = report.ended && !(old.status == Some(SessionStatus::NeedsYou) && known.last().is_some_and(|q| q.reply));
+    let (status, open) = if is_left { (old.status, known.to_vec()) } else { Question::after(old.status, known, report, report.sent_at) };
     let last = open.last();
     let is_waiting = status == Some(SessionStatus::NeedsYou);
     let still_waiting = is_waiting && report.status != status;
@@ -599,6 +615,53 @@ mod tests {
         assert!(!desk.note(tool(at + 6000, "PostToolUse", "y", "two")));
         assert!(desk.note(hook(at + 7000, r#""hook_event_name":"SessionStart""#)));
         assert_eq!((false, Some(SessionStatus::Idle)), (desk.state().state.ended, desk.state().state.status));
+    }
+
+    #[test]
+    fn a_goodbye_repeats_how_the_last_turn_ended() {
+        let bye = |reason: &str| hook(time::now() - 1000, &format!(r#""hook_event_name":"SessionEnd","reason":"{reason}""#));
+        let stop = |at: Time, said: &str| hook(at, &format!(r#""hook_event_name":"Stop","last_assistant_message":"{said}""#));
+        let start = time::now() - 9000;
+        // The goodbye can be quicker, and the app is off all the time.
+        for (is_first, said, reason, expected) in [
+            (false, "Done.", "other", SessionStatus::Finished),
+            (true, "Done.", "other", SessionStatus::Finished),
+            (true, "Shall I go on?", "other", SessionStatus::NeedsYou),
+            (false, "Shall I go on?", "prompt_input_exit", SessionStatus::Finished),
+        ] {
+            let desk = Desk::new();
+            let note = |report: &SessionReport| desk.1.note_from((1, 1), report, &desk.0.path(""), false, false).unwrap();
+            note(&hook(start, r#""hook_event_name":"UserPromptSubmit","prompt":"go""#));
+            let both = [bye(reason), stop(time::now() - 1040, said)];
+            (if is_first { [0, 1] } else { [1, 0] }).iter().for_each(|i| assert!(note(&both[*i])));
+            let state = desk.state().state;
+            assert_eq!((true, Some(expected)), (state.ended, state.status), "{is_first} {said} {reason}");
+        }
+        // Closed in the middle of the work.
+        let desk = Desk::new();
+        desk.note(tool(start, "PreToolUse", "a", ""));
+        desk.1.note_from((1, 1), &bye("prompt_input_exit"), &desk.0.path(""), false, false).unwrap();
+        assert_eq!(Some(SessionStatus::Working), desk.state().state.status);
+    }
+
+    /// For example a network drive, or one that wakes up slower than the computer.
+    #[test]
+    fn a_folder_that_is_away_for_a_moment_costs_no_session() {
+        let desk = Desk::new();
+        let (dir, away) = (desk.0.path("drive"), desk.0.path("away"));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(ReporterConfig::path_in(&dir), "{}").unwrap();
+        let me = std::process::id() as i32;
+        let prompt = hook(time::now(), r#""hook_event_name":"UserPromptSubmit""#);
+        desk.1.note_from((me, process::started_for_test(me)), &prompt, &dir, true, false).unwrap();
+        let look = || desk.1.look(true, &mut |_, dir| ReporterConfig::load(dir).map(|_| Reply::Accepted), &mut |_| ());
+        std::fs::rename(&dir, &away).unwrap();
+        assert!(look());
+        std::fs::rename(&away, &dir).unwrap();
+        assert!(look() && desk.1.path_of("s").exists());
+        // Without its settings, somebody has removed the reporter.
+        std::fs::remove_file(ReporterConfig::path_in(&dir)).unwrap();
+        assert!(!look() && !desk.1.path_of("s").exists());
     }
 
     #[test]

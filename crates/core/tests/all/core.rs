@@ -853,3 +853,83 @@ fn nobody_stays_for_ever_after_the_clock_was_wrong() {
         assert_eq!((0, 0, 0, 0), t.store.sizes(), "{restart}");
     }
 }
+
+/// `claude --print` ends its turn and itself at nearly the same moment, and the hook of the goodbye has less to do.
+#[test]
+fn a_goodbye_that_is_quicker_than_the_end_of_the_turn_leaves_no_ghost() {
+    let turn = |t: &Test, status, ms| SessionReport { agent: some(""), rank: 2, said: some("All done."), ..t.report(Some(status), ms) };
+    let bye = |t: &Test| SessionReport { ended: true, rank: 3, ..t.report(None, 40) };
+    for (reply, expected) in [(false, Finished), (true, NeedsYou)] {
+        let t = test();
+        t.apply(Some(Working), -9000);
+        t.store.apply(&bye(&t));
+        assert_eq!(Gone, t.status());
+        let end = SessionReport { reply, ..turn(&t, if reply { NeedsYou } else { Finished }, 0) };
+        assert!(t.store.apply(&end));
+        assert_eq!((expected, reply, "All done."), (t.status(), t.only().waits_for_reply(), t.only().said.as_str()));
+        assert!(t.only().waits_closed() && !t.store.apply(&end), "once");
+        assert!(!t.apply(Some(Working), 20), "a step that comes later still does not bring it back");
+        t.pass(20 * MINUTE);
+        assert_eq!(expected, t.status());
+    }
+    // Who was stopped before has not finished.
+    let t = test();
+    t.apply(Some(Working), -9000);
+    t.apply(Some(Idle), -100);
+    t.store.apply(&bye(&t));
+    assert!(!t.store.apply(&turn(&t, Finished, -200)));
+    assert_eq!(Gone, t.status());
+}
+
+#[test]
+fn who_finished_and_left_while_the_app_was_off_is_no_ghost() {
+    for (status, replaced) in [(Finished, false), (Working, false), (Finished, true)] {
+        let t = test();
+        t.apply(Some(Working), 0);
+        t.clock.add(MINUTE);
+        // As the watcher repeats it.
+        let happened_at = Some(t.now() - 30 * SECOND);
+        let bye = SessionReport { ended: true, replaced, rank: 3, happened_at, questions: Some(vec![]), ..t.report(Some(status), 0) };
+        t.store.apply(&bye);
+        if replaced {
+            assert_eq!(1, t.store.look().sofa.len());
+        } else {
+            assert_eq!(if status == Working { Gone } else { Finished }, t.status());
+        }
+    }
+}
+
+/// The app answers as soon as it has the port, and reads its file a moment later.
+#[test]
+fn what_was_saved_is_not_lost_when_somebody_reports_before_it_is_read() {
+    let t = test();
+    let prompt = SessionReport { task: some("Fix the login"), folder: some("/shop"), account_id: some("me"), ..t.report(Some(Working), 0) };
+    t.store.apply(&prompt);
+    t.store.apply(&SessionReport { docs: Some(vec![doc("/a.md", t.now())]), ..t.report(Some(Working), 10) });
+    t.store.rename("s1", "Rosie");
+    let done = SessionReport { session_id: "s2".into(), ..t.report(Some(Finished), 0) };
+    t.store.apply(&done);
+    t.store.dismiss("s2");
+    let (saved, seen) = (t.store.save(), t.store.snapshot()[0].first_seen);
+    t.clock.add(MINUTE);
+    let new = t.another();
+    new.apply(&SessionReport { folder: some("/shop/web"), action: some("ls"), ..t.report(Some(Working), 0) });
+    // Nothing new, only that it is still there.
+    new.apply(&SessionReport { beat: true, happened_at: Some(done.sent_at), sent_at: t.now(), ..done });
+    new.load(&saved);
+    let all = new.snapshot();
+    let s = all.iter().find(|s| s.key() == "s1").unwrap();
+    assert_eq!(("Rosie", "Fix the login", "Fix the login"), (s.name(), &*s.goal, &*s.task));
+    assert_eq!(("/shop", "me", "ls"), (&*s.folder, &*s.account_id, &*s.action));
+    assert_eq!((1, seen, t.now()), (s.docs.len(), s.first_seen, s.last_sent_at));
+    assert_eq!(["s2"], *new.look().sofa.iter().map(|s| s.key()).collect::<Vec<_>>(), "it stays on the sofa");
+}
+
+#[test]
+fn large_numbers_are_short() {
+    let small = [(999, "999"), (999_949, "999.9K"), (999_950, "1M"), (12_345_678, "12.35M")];
+    let large = [(999_994_999, "999.99M"), (999_995_000, "1B"), (3_456_000_000, "3.46B")];
+    for (number, short) in small.into_iter().chain(large) {
+        assert_eq!(short, classroom_core::text::short_number(number));
+    }
+}

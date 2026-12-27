@@ -449,17 +449,26 @@ impl SessionStore {
             for s in saved.sessions.into_iter().filter(|s| !s.session_id.is_empty() && (s.ended_at.is_none() || s.waits_closed())) {
                 // It can have said goodbye while this was still loading.
                 let ended = s.ended_at.is_none() && room.ended.get(s.key()).is_some_and(|ended| ended.sent_at >= s.last_sent_at);
-                if ended || room.sessions.contains_key(s.key()) {
+                if ended {
                     continue;
                 }
                 let mut s = s.without_gaps();
                 s.dismissed |= !saved.dismissals && s.completed_at.is_some_and(|at| saved.saved_at - at >= MINUTE);
+                // It can also have reported something new. That is only a part of what is known about it.
+                if let Some(news) = room.sessions.get(s.key()).filter(|news| news.last_sent_at > s.last_sent_at) {
+                    s = s.followed_by(news);
+                }
                 s.nickname = room.name_of(s.key());
                 // Heartbeats could not arrive while the app was off, but ghosts stay ghosts.
                 if s.last_beat.is_some() && s.gone_since(saved.saved_at).is_none() {
                     s.last_beat = Some(now);
                 }
                 room.sessions.insert(s.session_id.clone(), Arc::new(s));
+            }
+            for s in room.sessions.values_mut().filter(|s| s.nickname.is_empty()) {
+                if let Some(known) = room.names.iter().find(|n| n.session_id == s.session_id) {
+                    Arc::make_mut(s).nickname.clone_from(&known.name);
+                }
             }
             for s in saved.completed.into_iter().filter(|s| !s.session_id.is_empty() && s.completed_at.is_some()) {
                 if !room.sessions.contains_key(s.key()) && !room.completed.contains_key(s.key()) {
@@ -568,7 +577,9 @@ impl Room {
         }
         if let Some(goodbye) = self.ended.get(key) {
             if at <= goodbye.sent_at && !SessionReport::is_clock_change(at, goodbye.sent_at) {
-                return false;
+                // The last turn ended just before.
+                let Some(old) = old.filter(|old| old.ended_at.is_some() && at >= old.task_sent_at && report.is_end_of_turn()) else { return false };
+                return self.end_late(key, old, report, at, now, change);
             }
             // Agents can go on for a moment after the end. Only the session itself can come back.
             if !goodbye.removed && report.agent.as_deref().is_some_and(|a| !a.is_empty()) {
@@ -616,6 +627,22 @@ impl Room {
         true
     }
 
+    /// The goodbye was quicker than the end of the last turn. `claude --print` says both at nearly the same moment.
+    fn end_late(&mut self, key: &str, mut old: Arc<Session>, report: &SessionReport, at: Time, now: Time, change: &mut Option<StatusChange>) -> bool {
+        let before = old.status;
+        if !matches!(before, SessionStatus::Working | SessionStatus::NeedsYou) || old.waits_closed() {
+            return false;
+        }
+        let s = Arc::make_mut(&mut old);
+        let (ended_at, last_sent_at, last_rank) = (s.ended_at, s.last_sent_at, s.last_rank);
+        s.update(report, at, now);
+        (s.ended_at, s.last_sent_at, s.last_rank) = (ended_at, last_sent_at, last_rank);
+        s.leave_work();
+        *change = Some(StatusChange { session: old.clone(), before: Some(before) }).filter(|c| c.session.status != before);
+        self.sessions.insert(key.into(), old);
+        true
+    }
+
     /// It said goodbye.
     fn end(&mut self, key: &str, old: Option<Arc<Session>>, report: &SessionReport, mut at: Time, now: Time) {
         // It can start slightly before the last report, whose duplicate must not count as news.
@@ -625,6 +652,10 @@ impl Room {
         self.ended.insert(key.into(), Goodbye { sent_at: at, at: now, removed: false });
         self.lost.remove(key);
         let Some(mut old) = old else { return };
+        // Repeated with the whole state: the app was off when the last turn ended.
+        if old.ended_at.is_none() && report.questions.is_some() && matches!(report.status, Some(SessionStatus::Finished | SessionStatus::NeedsYou)) {
+            Arc::make_mut(&mut old).update(report, at, now);
+        }
         if report.replaced {
             self.sessions.remove(key);
             self.complete(old, now);
