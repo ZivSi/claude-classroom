@@ -437,7 +437,11 @@ impl SceneView {
         }
         Picture::begin(scale, still);
         let fade = ((self.ticks() - self.arranged_at) as f64 / 350.0).clamp(0.0, 1.0);
-        c.with_opacity(fade, |c| self.draw_room(c, window, &places, time, now));
+        self.draw_room(c, window, &places, time, now);
+        // It comes out of the wall as it is now: in the evening, the one of the day would be a flash.
+        if fade < 1.0 {
+            c.fill_rect(night::floor().with_alpha(((1.0 - fade) * 255.0).round() as u8), window);
+        }
         Picture::end();
         self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(Lounge::is_moving) {
             33

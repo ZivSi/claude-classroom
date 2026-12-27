@@ -80,7 +80,7 @@ async function start() {
 
 // Drawing. No picture is made while nobody can see it, and none before it is due.
 
-let size = '', image = null, timer = 0, frame = 0, drawnAt = 0;
+let size = '', image = null, timer = 0, frame = 0, drawnAt = 0, wall = '';
 let box = null; // The canvas in real pixels: only the browser knows how it rounds, and one pixel off would blur everything
 const canDraw = () => room && connected && size !== '';
 
@@ -175,6 +175,9 @@ function draw() {
   if (image?.data.buffer !== memory) {
     image = new ImageData(new Uint8ClampedArray(memory, room.pixels(), canvas.width * canvas.height * 4), canvas.width, canvas.height);
   }
+  // While the window grows, the page behind the picture is seen for a moment. It gets the colour of the wall, which is another one at night.
+  const now = new Uint8Array(memory, room.pixels(), 3).join();
+  if (wall !== now) document.documentElement.style.background = document.body.style.background = `rgb(${wall = now})`;
   const areas = new Uint32Array(memory, room.areas(), room.area_count() * 4);
   for (let i = 0; i < areas.length; i += 4) screen2d.putImageData(image, 0, 0, areas[i], areas[i + 1], areas[i + 2], areas[i + 3]);
   listen();

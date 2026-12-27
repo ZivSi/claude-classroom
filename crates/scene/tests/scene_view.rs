@@ -405,6 +405,27 @@ fn nothing_is_made_up_for_after_a_long_absence() {
     assert!(other.view.is_anybody_moving());
 }
 
+/// The room fades in when a window of another shape arranges it anew. That must not flash.
+#[test]
+fn no_flash_in_the_evening_when_the_window_changes() {
+    classroom_scene::night::set_level(1.0);
+    let mut screen = Screen::new(&people(9, 8), 1600, 700, 1.0);
+    wait(&mut screen, 3000);
+    let wall = screen.pixels[0];
+    (screen.width, screen.height, screen.pixels) = (700, 1000, vec![0; 700 * 1000]);
+    screen.view.resize(Size::new(700.0, 1000.0), 1.0);
+    let light = |pixel: &u32| (0..3).map(|i| pixel >> (8 * i) & 255).sum::<u32>();
+    for step in 0..30 {
+        screen.frame(16);
+        assert!(screen.pixels[0].to_be_bytes().iter().zip(wall.to_be_bytes()).all(|(a, b)| a.abs_diff(b) <= 2), "{step}: {:x} {wall:x}", screen.pixels[0]);
+        if step == 1 {
+            let bright = screen.pixels.iter().filter(|p| light(p) > light(&wall) + 60).count();
+            assert!(bright < 1000, "{bright} pixels are bright at once");
+        }
+    }
+    classroom_scene::night::set_level(0.0);
+}
+
 /// Seven days in a few seconds, as a page sees them that is never closed: busy hours, nights, and pauses of any length.
 #[test]
 fn after_a_week_everybody_is_still_where_they_belong() {

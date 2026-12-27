@@ -75,6 +75,10 @@ body:has([data-thread-item$=":ROOM"] [aria-current="page"]) {
     left: -100000px !important;
     visibility: hidden !important;
   }
+  /* T3 Code's white behind every page would flash while the window changes its size. Not for other pages: some count on it. */
+  [data-electron-browser-host] webview[src^="http://127.0.0.1:48"][data-preview-tab*="\"ROOM\""] {
+    background: transparent !important;
+  }
   /* It is open. T3 Code would give it a part of the window, and here it gets all of it, so T3 Code's button for that has nothing to do. */
   [data-chat-column]:has(~ [data-preview-panel-mode="inline"]) { flex: none; width: 0; visibility: hidden; }
   [data-chat-column] ~ [data-preview-panel-mode="inline"] {
