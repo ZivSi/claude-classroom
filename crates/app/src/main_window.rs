@@ -96,8 +96,9 @@ struct HeaderText {
     narrow: bool,
     /// Without the words of the switches.
     small: bool,
-    /// Even the name of the app is too long.
+    /// Even the name of the app is too long, or has no place at all.
     tiny: bool,
+    nameless: bool,
     monitoring: bool,
     productive: bool,
     dark: bool,
@@ -349,9 +350,11 @@ impl MainWindow {
             // An agent that is done merges into its session, and its card leaves with it. A file that somebody reads stays.
             if let (Some(id), Some(s), None) = (&self.agent, &session, &self.doc) {
                 if !s.crew(now).any(|a| a.id == *id) {
-                    (self.agent, self.selected, self.scene.selected_key, session) = (None, None, None, None);
-                    // The productive mode goes on to the next one.
-                    self.refresh_at = self.productive.as_ref().map(|_| Instant::now());
+                    self.agent = None;
+                    // Whoever is productive stays with the session.
+                    if self.productive.is_none() {
+                        (self.selected, self.scene.selected_key, session) = (None, None, None);
+                    }
                 }
             }
             self.scene.coach = self.coach(&look.tables, session.as_deref(), now);
@@ -374,7 +377,7 @@ impl MainWindow {
             Some(id) if self.helpers.iter().any(|s| s.key() == id) => (Some(id), None),
             agent => (key, agent),
         };
-        if key.is_none() {
+        if self.shown.as_ref().is_some_and(|s| key.as_deref() != Some(s.session.key())) {
             self.leave();
         }
         (self.agent, self.doc, self.more, self.naming, self.opened) = (agent, None, false, None, Default::default());
@@ -391,9 +394,10 @@ impl MainWindow {
     /// The header stands in the room, so its colours follow the light there.
     fn update_header(&mut self) {
         // A narrow window needs the space for the summary.
+        let words = if self.settings.monitoring { 90.0 } else { 0.0 }; // The second switch
         let new = HeaderText {
             summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(),
-            narrow: self.size.w < 860.0, small: self.size.w < 1180.0, tiny: self.size.w < 700.0,
+            narrow: self.size.w < 860.0, small: self.size.w < 1180.0, tiny: self.size.w < 690.0 + words, nameless: self.size.w < 600.0 + words,
             monitoring: self.settings.monitoring, productive: self.productive.is_some(), dark: night::is_dark(),
         };
         if new == self.header && self.cards.is_open(Layer::Header) {
@@ -409,7 +413,8 @@ impl MainWindow {
         let ink = if new.moved { INK } else { Color::hex("#C9A3B5") };
         let words = text(if new.narrow { "Room" } else { "Whole room" }, 13.0, ink, Weight::SemiBold);
         buttons.push(button_with(words, PLAIN, Edges::both(14.0, 7.0), Act::WholeRoom).tip("Show the whole room. Or double-click on the floor"));
-        let (name, height) = (if new.tiny { "Classroom" } else { "Claude Classroom" }, if new.narrow { 17.0 } else { 24.0 });
+        let name = if new.nameless { "" } else if new.tiny { "Classroom" } else { "Claude Classroom" };
+        let height = if new.narrow { 17.0 } else { 24.0 };
         let title = text(name, height, on_floor(INK, "#FFFFFF"), Weight::Bold);
         let texts = vec![
             text(&new.summary, 14.0, on_floor(MUTED, "#F6DCE8"), Weight::Regular),
@@ -424,7 +429,7 @@ impl MainWindow {
             let gap = if self.header.small { 8.0 } else if self.header.monitoring { 10.0 } else { 14.0 };
             dock(buttons(gap), column(2.0, [title].into_iter().chain(texts).collect()).upright(Side::Left))
         };
-        self.cards.set(Layer::Header, Some(header), false);
+        self.cards.set(Layer::Header, Some(header), true);
         if dark_changed && self.cards.is_open(Layer::Empty) {
             self.show_empty_room();
         }
@@ -439,7 +444,10 @@ impl MainWindow {
             Act::ShowTimeline => self.show_timeline(),
             Act::ShowSettings => self.show_settings(),
             Act::ShowConnect => self.show_connect(),
-            Act::CloseCard => self.cards.set(layer, None, false),
+            Act::CloseCard => {
+                self.cards.set(layer, None, false);
+                self.refresh(); // The productive mode has waited for that.
+            }
             Act::Select(key) => self.select(key, None),
             Act::Answer(id, allow) => self.answer(&id, allow),
             Act::OpenInT3(key) => self.open_in_t3(&key),
@@ -799,11 +807,9 @@ impl App for MainWindow {
                 let (used, done) = self.cards.key(key, ctrl, shift);
                 self.done(window, done);
                 if !used && key == Key::Escape {
-                    let middle = [Layer::Connect, Layer::Settings, Layer::Timeline];
-                    if middle.iter().any(|l| self.cards.is_open(*l)) {
-                        for layer in middle {
-                            self.cards.set(layer, None, false);
-                        }
+                    if self.is_middle_open() {
+                        self.close_middle();
+                        self.refresh();
                     } else {
                         if self.productive.is_some() {
                             self.want_productive(false);

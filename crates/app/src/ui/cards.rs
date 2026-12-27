@@ -108,11 +108,12 @@ impl Cards {
         self.trees[layer as usize].as_mut()?.find_mut(id)
     }
 
-    /// Changes the content of a card, or closes it. With `stay`, it stays scrolled where it was.
+    /// Changes the content of a card, or closes it. With `stay`, it stays scrolled where it was, and the same button stays pressed or chosen.
     pub fn set(&mut self, layer: Layer, tree: Option<Node>, stay: bool) {
         // Whoever writes goes on writing in the new card.
         let written = self.focus.filter(|t| t.0 == layer).and_then(|t| self.editor(t));
         let offset = if stay { self.tree(layer).and_then(outer_scroll) } else { None };
+        let held = [self.pressed, self.focus].map(|t| t.filter(|t| stay && t.0 == layer).and_then(|t| stop(&self.node(t)?.kind)));
         for target in [&mut self.over, &mut self.pressed, &mut self.focus, &mut self.selected, &mut self.bar] {
             if target.is_some_and(|t| t.0 == layer) {
                 *target = None;
@@ -134,6 +135,11 @@ impl Cards {
         if let Some(tree) = &mut self.trees[layer as usize] {
             tree.number(&mut 0);
             self.focus = self.focus.or(written.and_then(|e| Some((layer, tree.field(&e)?))));
+            let mut ids = Vec::new();
+            tree.stops(&mut ids);
+            let same = |held: &Act| ids.iter().find(|id| tree.find(**id).and_then(|n| stop(&n.kind)).as_ref() == Some(held));
+            let again = held.map(|held| Some((layer, *same(&held?)?)));
+            (self.pressed, self.focus) = (self.pressed.or(again[0]), self.focus.or(again[1]));
         }
         self.place(layer);
         if let (Some(offset), Some(tree)) = (offset, &mut self.trees[layer as usize]) {
@@ -915,6 +921,15 @@ fn scroll_outer(tree: &mut Node, to: f64, scale: f64) {
     }
 }
 
+/// What makes a button the same one on a card that was made anew.
+fn stop(kind: &Kind) -> Option<Act> {
+    match kind {
+        Kind::Button { act, .. } | Kind::Check { act, .. } => Some(act.clone()),
+        Kind::Combo { act, .. } => Some(act(0)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::node::{button, column, scroll, text as label, Edges};
@@ -990,6 +1005,31 @@ mod tests {
         assert!(cards.popup.is_some());
         cards.set(Layer::Details, None, false);
         assert!(cards.popup.is_none());
+    }
+
+    #[test]
+    fn a_button_stays_pressed_and_chosen_when_its_card_is_made_anew() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(800.0, 600.0), 1.0);
+        let buttons = || [button("Timeline", Act::ShowTimeline), button("Settings", Act::ShowSettings)];
+        let header = |first: &str| Some(column(10.0, [words(first)].into_iter().chain(buttons()).collect()));
+        cards.set(Layer::Header, header("1 working"), true);
+        let settings = |cards: &Cards| {
+            let mut ids = Vec::new();
+            cards.tree(Layer::Header).unwrap().stops(&mut ids);
+            cards.node((Layer::Header, ids[1])).unwrap().bounds.center()
+        };
+        let at = settings(&cards);
+        cards.press(at, MouseButton::Left, false);
+        cards.set(Layer::Header, header("2 working"), true);
+        assert!(matches!(cards.release(at, MouseButton::Left), Some(Done::Act(Act::ShowSettings, ..))));
+        cards.next_stop(true);
+        cards.set(Layer::Header, header("3 working"), true);
+        assert!(matches!(cards.key(Key::Enter, false, false), (true, Some(Done::Act(Act::ShowSettings, ..)))));
+        // Not on another card.
+        cards.press(at, MouseButton::Left, false);
+        cards.set(Layer::Header, header("4 working"), false);
+        assert!(cards.release(at, MouseButton::Left).is_none());
     }
 
     fn prompt_card(editor: &field::Shared, more: &str) -> Option<Node> {
