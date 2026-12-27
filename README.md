@@ -91,6 +91,7 @@ When you settle or archive a thread there, its character leaves within a few sec
 
 The classroom can also live inside T3 Code, for the sessions on this computer. On Windows, run `ClaudeClassroom-for-T3Code-Setup.exe`. On Mac
 and Linux, run `claude-reporter plugin install`. Then open T3 Code and click **Classroom** at the top of the list.
+It always stays there: if it is settled, archived, snoozed or unpinned, it is back after a moment. Only **Delete** takes it away.
 
 The **Classroom** entry also tells you what is going on: it beats in warm yellow when a Claude needs you, and is green when one has finished.
 It goes back to blue when you have answered, or have sent the finished one to the sofa. If you rename the entry, it keeps your name and shows no news.

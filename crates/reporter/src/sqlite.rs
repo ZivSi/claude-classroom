@@ -110,6 +110,25 @@ impl Database {
         Some(columns.into_iter().zip(row).collect())
     }
 
+    /// These parts of all entries of an index. Each part goes by some words that only its column has.
+    pub fn entries<const N: usize>(&self, index: &str, parts: [&str; N]) -> Option<Vec<[Value; N]>> {
+        let (mut root, mut columns) = (None, Vec::new());
+        self.each_row(1, 0, &mut |row| {
+            if let [_, Value::Text(name), _, Value::Int(page), Value::Text(sql)] = &row[..] {
+                if name == index {
+                    (root, columns) = (u32::try_from(*page).ok(), parts_of(sql));
+                }
+            }
+        })?;
+        let places = parts.map(|part| columns.iter().position(|column| column.contains(part)));
+        if places.contains(&None) {
+            return None;
+        }
+        let mut result = Vec::new();
+        self.each_entry(root?, 0, &mut |entry| result.push(places.map(|at| at.and_then(|at| entry.get(at).cloned()).unwrap_or(Value::Null))))?;
+        self.log.as_ref().is_none_or(Log::is_same).then_some(result)
+    }
+
     fn page(&self, number: u32) -> Option<Page> {
         let mut bytes = vec![0; self.page_size];
         match self.log.as_ref().and_then(|log| Some((&log.file, *log.pages.get(&number)?))) {
@@ -169,6 +188,21 @@ impl Database {
             }
         }
         if page.kind == TABLE_INNER { self.each_row(page.last, depth + 1, visit) } else { Some(()) }
+    }
+
+    fn each_entry(&self, root: u32, depth: usize, visit: &mut dyn FnMut(Vec<Value>)) -> Option<()> {
+        let page = self.page(root).filter(|p| depth < MAX_DEPTH && matches!(p.kind, INDEX_INNER | INDEX_LEAF))?;
+        let is_inner = page.kind == INDEX_INNER;
+        for cell in &page.cells {
+            let mut at = *cell;
+            if is_inner {
+                self.each_entry(number(&page.bytes, at, 4)? as u32, depth + 1, visit)?;
+                at += 4;
+            }
+            let size = varint(&page.bytes, &mut at)?;
+            visit(values(&self.payload(&page, at, size)?)?);
+        }
+        if is_inner { self.each_entry(page.last, depth + 1, visit) } else { Some(()) }
     }
 
     /// Looks up a text in an index. Returns the number of its row.
@@ -298,8 +332,8 @@ fn values(record: &[u8]) -> Option<Vec<Value>> {
     Some(result)
 }
 
-/// The names of the columns, from the command that made the table.
-fn columns_of(sql: &str) -> Vec<String> {
+/// What the command that made a table or an index says about each column.
+fn parts_of(sql: &str) -> Vec<String> {
     let Some((_, inside)) = sql.split_once('(') else { return Vec::new() };
     let (mut depth, mut parts) = (0, vec![String::new()]);
     for c in inside.chars() {
@@ -317,8 +351,13 @@ fn columns_of(sql: &str) -> Vec<String> {
             part.push(c);
         }
     }
+    parts
+}
+
+/// The names of the columns of a table.
+fn columns_of(sql: &str) -> Vec<String> {
     let name = |part: &String| Some(part.split_whitespace().next()?.trim_matches(['"', '`', '[', ']']).to_owned());
-    parts.iter().filter_map(name).collect()
+    parts_of(sql).iter().filter_map(name).collect()
 }
 
 #[cfg(test)]
@@ -353,18 +392,24 @@ mod tests {
     fn a_broken_file_is_no_problem() {
         let dir = TempDir::new();
         let path = example(&dir);
-        let whole = std::fs::read(&path).unwrap();
+        survives(&path, &std::fs::read(&path).unwrap());
+        std::fs::remove_file(dir.path("statev2.sqlite-wal")).unwrap();
+        survives(&path, include_bytes!("../testdata/pins.sqlite"));
+    }
+
+    fn survives(path: &Path, whole: &[u8]) {
         let mut seed: usize = 7;
         for round in 0..400 {
-            let mut bytes = whole.clone();
+            let mut bytes = whole.to_vec();
             for _ in 0..1 + round % 20 {
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 let at = (seed >> 20) % bytes.len();
                 bytes[at] = (seed >> 8) as u8;
             }
             bytes.truncate(whole.len() - (round % 7) * 100);
-            std::fs::write(&path, bytes).unwrap();
-            if let Some(database) = Database::open(&path) {
+            std::fs::write(path, bytes).unwrap();
+            if let Some(database) = Database::open(path) {
+                database.entries("orchestration_v2_projection_threads_active_shell_idx", ["thread_id", "pinnedAt"]);
                 for i in [0, 7, 33, 59] {
                     database.row("orchestration_v2_projection_threads", &format!("thread:{i}"));
                 }

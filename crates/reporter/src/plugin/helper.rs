@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 /// So long after the last session and the last open page.
 const REST_AFTER: Duration = Duration::from_secs(600);
 /// T3 Code forgets the page's tab at each start. Whoever opens the thread before the tab is back finds the panel closed, and it stays closed.
-/// So a start must be seen at once. Until then this only looks at the date of one file.
-const TEND: Duration = Duration::from_secs(2);
+/// So a start must be seen at once. Until then this only looks at the date of one file, and later, for `Keeper::guard`, at those of two more.
+const TEND: Duration = Duration::from_secs(1);
 const TEND_WITHOUT_T3: Duration = Duration::from_millis(500);
 /// Somebody who rests still looks after everything now and then, and sees at once that the program was updated or removed.
 const LOOK_WHILE_RESTING: Duration = Duration::from_secs(60);
@@ -170,7 +170,8 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
     let work = move || {
         let (mut keeper, mut last_problem) = (Keeper::default(), String::new());
         loop {
-            if let Err(problem) = keeper.tend(&url).and(keeper.keep_tab(&url, room.viewers())).and(keeper.name(&room.title())) {
+            let in_place = keeper.tend(&url).and(keeper.guard(&url));
+            if let Err(problem) = in_place.and(keeper.keep_tab(&url, room.viewers())).and(keeper.name(&room.title())) {
                 if problem != last_problem {
                     log(&state_dir, &format!("plugin: {problem}"));
                     last_problem = problem;

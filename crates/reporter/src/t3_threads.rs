@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 const TABLE: &str = "orchestration_v2_projection_threads";
+/// Of all threads that are not archived or deleted, with what T3 Code's list needs of them.
+const LISTED: &str = "orchestration_v2_projection_threads_active_shell_idx";
 
 /// A thread, as T3 Code knows it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -47,6 +49,26 @@ fn thread_in(database: &Database, id: &str) -> Option<Thread> {
 
 pub fn look_up(t3_home: &Path, id: &str) -> Option<Thread> {
     thread_in(&Database::open(&database_in(t3_home))?, id)
+}
+
+/// All that T3 Code knows about a thread, as JSON, and the places of the other pinned threads in its list, where the smallest is the first.
+pub fn look_closely(t3_home: &Path, id: &str) -> Option<(String, Vec<String>)> {
+    let database = Database::open(&database_in(t3_home))?;
+    let (_, thread) = database.row(TABLE, id)?.into_iter().find(|(column, _)| column == "payload_json")?;
+    let Value::Text(thread) = thread else { return None };
+    // Another version may not have this. Then only the order is not known.
+    let listed = database.entries(LISTED, ["thread_id", "'$.pinnedAt'", "'$.pinOrderKey'"]).unwrap_or_default();
+    let place = |entry: [Value; 3]| match entry {
+        [Value::Text(other), Value::Text(_), Value::Text(place)] if other != id => Some(place),
+        _ => None,
+    };
+    Some((thread, listed.into_iter().filter_map(place).collect()))
+}
+
+/// Something else after each change of the database.
+pub fn changes(t3_home: &Path) -> Marks {
+    let database = database_in(t3_home);
+    [&database, &database.with_extension("sqlite-wal")].map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok()).into()
 }
 
 /// A session whose thread is watched.
@@ -84,7 +106,7 @@ fn read(path: &Path) -> Option<Followed> {
 }
 
 /// When the database and the sessions in a folder have last changed.
-type Marks = Vec<Option<SystemTime>>;
+pub type Marks = Vec<Option<SystemTime>>;
 
 #[derive(Default)]
 pub struct Threads {
@@ -127,8 +149,8 @@ impl Threads {
         }
         for (home, sessions) in homes {
             let database = database_in(&home);
-            let changed = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-            let marks = vec![changed(&database), changed(&database.with_extension("sqlite-wal")), changed(&self.folder)];
+            let mut marks = changes(&home);
+            marks.push(std::fs::metadata(&self.folder).and_then(|m| m.modified()).ok());
             if self.seen.borrow().get(&home) == Some(&marks) {
                 continue;
             }
@@ -189,6 +211,23 @@ mod tests {
         assert!(get("thread:8").unwrap().is_away, "settled");
         assert!(!get("thread:7").unwrap().is_deleted, "it can still be opened");
         assert_eq!(None, look_up(Path::new("/nowhere"), "thread:1"));
+    }
+
+    #[test]
+    fn knows_the_order_of_the_pinned_ones() {
+        let (_dir, home) = rig();
+        // This T3 Code has no such index.
+        assert!(look_closely(&home, "thread:1").is_some_and(|(thread, others)| thread.starts_with('{') && others.is_empty()));
+        std::fs::write(database_in(&home), include_bytes!("../testdata/pins.sqlite")).unwrap();
+        let get = |id: &str| {
+            let (thread, mut others) = look_closely(&home, id).unwrap();
+            others.sort();
+            (serde_json::from_str::<serde_json::Value>(&thread).unwrap()["id"].as_str().unwrap().to_owned(), others.join(" "))
+        };
+        assert_eq!(("thread:1".into(), "h n t".into()), get("thread:1"), "neither the archived nor the deleted one, nor the one without a place");
+        assert_eq!(("thread:20".into(), "n t".into()), get("thread:20"));
+        assert_eq!(("thread:50".into(), "h n t".into()), get("thread:50"), "although it is archived");
+        assert_eq!(None, look_closely(&home, "thread:99"));
     }
 
     #[test]

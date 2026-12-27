@@ -108,6 +108,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - In T3 Code, the Classroom entry is a soft, subtle blue with a yellow edge and a robot, set apart from the others by a thin line. The user
   wants no pink there, and a bold colour was too much. When a Claude waits or was stopped, it turns warm yellow and beats like a heart. When
   one has finished and is not on the sofa yet, it is green. The name says how many (`title` in `plugin_t3.rs`). Its text keeps T3 Code's own colours (`plugin_t3.css`).
+- In T3 Code, nobody can settle, archive, snooze or unpin Classroom, and it is always the first in the list. T3 Code cannot forbid that, so the helper
+  takes it back within about a second (`Keeper::guard`). Only a deleted one stays away.
 - In T3 Code, a click on Classroom has to show the room in the full window, without panels, Maximize or Settings. T3 Code itself allows this only
   through the theme (`plugin/t3/README.md`): one click more the first time. The Windows setup asks before it replaces the person's theme.
 - Do not touch the user's Claude Code status line.
