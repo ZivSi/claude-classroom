@@ -126,7 +126,8 @@ impl Session {
 
     /// Claude itself said that it needs nothing.
     fn is_fine(&self) -> bool {
-        const AFTER_NO: [&str; 9] = ["thanks", "thank", "need", "needs", "help", "input", "tip", "tips", "further"];
+        const AFTER_NO: [&str; 14] =
+            ["thanks", "thank", "need", "needs", "help", "input", "tip", "tips", "further", "more", "problem", "problems", "questions", "issues"];
         let tip = self.tip.trim_start_matches(|c: char| !c.is_alphanumeric());
         let (first, rest) = tip.split_at(tip.find(|c: char| !c.is_alphanumeric()).unwrap_or(tip.len()));
         let is = |word: &str, one: &str| word.eq_ignore_ascii_case(one);

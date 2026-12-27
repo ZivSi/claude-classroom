@@ -167,7 +167,7 @@ fn an_agent_in_view_and_its_leader_are_one() {
 #[test]
 fn a_tip_that_begins_with_no() {
     let t = test();
-    for (tip, wish) in [("No access to the test database.", true), ("No, all good.", false), ("no", false), ("No help needed", false), ("None", false), ("Nothing.", false)] {
+    for (tip, wish) in [("No access to the test database.", true), ("No, all good.", false), ("no", false), ("No help needed", false), ("No problems here", false), ("None", false), ("Nothing.", false)] {
         session(&t, "a", Working, Some(tip));
         assert_eq!(wish, find(&t, "a").wish().is_some(), "{tip}");
     }
