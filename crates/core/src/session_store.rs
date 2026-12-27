@@ -194,6 +194,7 @@ impl SessionStore {
                     applied = true;
                 }
             }
+            let is_words = report.status.is_none() && report.todo.is_some();
             // Many steps end at the same moment, and each of them counts.
             if let Some(session) = room.sessions.get_mut(&key).filter(|s| !report.ended && (report.sent_at == s.task_sent_at || report.is_after(s.task_sent_at))) {
                 if applied || report.action_done {
@@ -201,8 +202,9 @@ impl SessionStore {
                     let session = Arc::make_mut(session);
                     applied |= session.trail.follow(report);
                     applied |= session.plan.follow(report, at);
-                    // The app was off or could not be reached when the turn ended.
-                    applied |= report.beat && session.status == SessionStatus::Finished && session.plan.missed_end(session.last_sent_at, at);
+                    // The app was off or could not be reached when the turn ended, or the words of a quick turn came after its end.
+                    let (is_over, is_stopped) = (session.status == SessionStatus::Finished, session.status == SessionStatus::Idle);
+                    applied |= (report.beat && is_over || is_words && (is_over || is_stopped)) && session.plan.missed_end(is_stopped, session.last_sent_at, at);
                 }
             }
             if !applied {
@@ -643,7 +645,12 @@ impl Room {
     /// A report that was overtaken by another one can still tell something.
     fn apply_late(&mut self, key: &str, old: &Session, report: &SessionReport, at: Time, change: &mut Option<StatusChange>) -> bool {
         let mut late = old.clone();
-        if old.status == SessionStatus::NeedsYou && Question::is_answer(&old.questions, report, at) {
+        // The words in front of a quick step come after its end, and nobody tells them again if it was the last one.
+        if report.status.is_none() && !report.agent_done && at > old.task_sent_at && (report.tip.is_some() || report.todo.is_some()) {
+            if let Some(tip) = report.tip.as_deref().filter(|_| late.tip.is_empty()) {
+                late.tip = clean(tip, 160);
+            }
+        } else if old.status == SessionStatus::NeedsYou && Question::is_answer(&old.questions, report, at) {
             // The answer to a question can be overtaken by what somebody else does.
             let (answered, rest) = Question::after(Some(old.status), &old.questions, report, at);
             late.status = answered.unwrap_or(old.status);

@@ -4,7 +4,7 @@ use crate::action_name::{file_name, name_for};
 use crate::asks;
 use crate::fingerprint;
 use crate::json::Json;
-use classroom_core::{plain_task, text, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
+use classroom_core::{plain_task, shorten, text, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
 
 /// Events registered in settings.json. True means the hook must finish before Claude Code goes on:
 /// SessionEnd and Interrupt, because Claude Code may exit or ignores "async" there.
@@ -76,8 +76,9 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         "UserPromptSubmit" => {
             say(Working, words("Thinking"), words(""));
             // The news that an agent or a command is done is no new task: the person's own words stay.
-            let prompt = hook.text("prompt").filter(|p| include_text && !p.trim_start().starts_with("<task-notification>"));
-            report.task = prompt.map(|p| text::head(&plain_task(&p), 300).to_owned());
+            let prompt = hook.text("prompt");
+            report.goes_on = prompt.as_ref().is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
+            report.task = prompt.filter(|_| include_text && !report.goes_on).map(|p| text::head(&plain_task(&p), 300).to_owned());
         }
         "PreToolUse" if tool == "AskUserQuestion" => say(NeedsYou, words("Asked you a question"), action()),
         "PreToolUse" if tool == "ExitPlanMode" => say(NeedsYou, words("Plan ready for review"), action()),
@@ -93,7 +94,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         // Arrives after the interruption, which already said everything.
         "PostToolUseFailure" if hook.is_true("is_interrupt") => return None,
         "SubagentStart" if has_agent => report.folder = None,
-        "SubagentStop" if has_agent => {
+        // An error of the API ends an agent as well. Claude hears of it and goes on: nobody waits for the person.
+        "SubagentStop" | "StopFailure" if has_agent => {
             report.agent_done = true;
             report.folder = None;
             report.call = None;
@@ -152,11 +154,9 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         "StopFailure" => {
             let kind = hook.text("error").filter(|e| e != "unknown").map_or("API error".into(), |e| e.replace('_', " "));
             say(NeedsYou, Some(format!("Stopped: {kind}")), words(""));
-            if !is_agent {
-                // What Claude Code shows to the person, such as "API Error: 529 Overloaded".
-                let said = hook.text("last_assistant_message").filter(|said| include_text && !said.trim().is_empty());
-                report.error = Some(said.map_or(kind, |said| text::head(&said, 400).to_owned()));
-            }
+            // What Claude Code shows to the person, such as "API Error: 529 Overloaded".
+            let said = hook.text("last_assistant_message").filter(|said| include_text && !said.trim().is_empty());
+            report.error = Some(said.map_or(kind, |said| text::head(&said, 400).to_owned()));
         }
         "Interrupt" => say(Idle, words("Interrupted"), words("")),
         "SessionEnd" => {
@@ -185,7 +185,9 @@ fn todo(tool: &str, hook: &Json) -> Option<Todo> {
     match tool {
         "TodoWrite" => {
             let step = |s: &Json| TodoStep { words: text(s, "content", 120), state: state(s), ..TodoStep::default() };
-            Some(Todo { all: true, steps: input.list("todos")?.iter().take(30).map(step).collect(), ..Todo::default() })
+            let mut steps: Vec<TodoStep> = input.list("todos")?.iter().map(step).collect();
+            shorten(&mut steps, |s| s.state);
+            Some(Todo { all: true, steps, ..Todo::default() })
         }
         "TaskCreate" => {
             let task = hook.get("tool_response")?.get("task")?;
@@ -223,9 +225,17 @@ pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom
     \"TIP: \" and what you need, said to the user in at most 15 words. Never make one up, and never stop or wait for it. \
     If you need nothing, \"TIP: nothing, I'm good\" is a perfectly good answer, and so is leaving the line out.";
 
-/// Also given to Claude in a session that a program has started, as T3 Code does: Claude Code switches off its to-do list there.
+/// Also given to Claude where Claude Code offers it no to-do list: in a session that a program has started, as T3 Code does, and for
+/// newer models everywhere (`has_list`).
 pub const ASK_FOR_STEPS: &str = " If the work takes more than two steps, also write one line \"STEPS: \" before you begin: each step in at most three words, \
     then in brackets why, with \" > \" between the steps. When you begin one of the later steps, write a line \"STEP: \" with its words.";
+
+/// Whether Claude Code offers this model a to-do list. Version 2.1.358 does so up to Claude 4.7. A model without a number is most likely new.
+pub fn has_list(model: &str) -> bool {
+    // "claude-haiku-4-5-20251001", "claude-3-5-haiku-20241022", "claude-opus-5-6[1m]"
+    let mut numbers = model.split(|c: char| !c.is_ascii_alphanumeric()).filter_map(|part| part.parse::<u32>().ok()).filter(|n| *n < 1000);
+    numbers.next().is_some_and(|first| (first, numbers.next().unwrap_or(0)) < (4, 8))
+}
 
 /// What Claude wrote, without the lines that are only for us.
 #[derive(Default, PartialEq, Debug)]
@@ -443,7 +453,8 @@ mod tests {
         assert_eq!(Some("API Error: 529 Overloaded."), t(overloaded).error.as_deref());
         assert_eq!(Some("server error"), translate_text(overloaded, false).unwrap().error.as_deref());
         assert_eq!(Some("API error"), t(r#"{"hook_event_name":"StopFailure","error":"unknown"}"#).error.as_deref());
-        assert_eq!(None, t(r#"{"hook_event_name":"StopFailure","error":"rate_limit","agent_id":"x"}"#).error, "only an agent");
+        let agent = t(r#"{"hook_event_name":"StopFailure","error":"rate_limit","agent_id":"x"}"#);
+        assert_eq!((None, None, true), (agent.status, agent.error, agent.agent_done), "only an agent");
     }
 
     #[test]
@@ -607,6 +618,16 @@ mod tests {
         let next = sort_out("Found it.\n**STEP: Fix bug**");
         assert_eq!(("Found it.", Some("Fix bug".to_owned()), false), (&*next.said, next.todo.as_ref().unwrap().now.clone(), next.todo.unwrap().all));
         assert_eq!(None, sort_out("STEPS: one\nNothing else").todo, "one step is no plan");
+    }
+
+    #[test]
+    fn newer_models_have_no_list() {
+        for model in ["claude-opus-4-7", "claude-haiku-4-5-20251001", "claude-3-5-haiku-20241022", "claude-opus-4-20250514", "us.anthropic.claude-sonnet-4-6-v1:0"] {
+            assert!(has_list(model), "{model}");
+        }
+        for model in ["claude-opus-4-8", "claude-sonnet-5", "claude-opus-5-6[1m]", "claude-haiku-5-5", "opus", ""] {
+            assert!(!has_list(model), "{model}");
+        }
     }
 
     #[test]

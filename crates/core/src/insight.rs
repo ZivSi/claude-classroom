@@ -127,6 +127,9 @@ impl Trail {
         if report.status != Some(SessionStatus::Working) {
             return false;
         }
+        if report.goes_on {
+            self.over_at = None;
+        }
         let is_new = self.over_at.is_some_and(|over| report.is_after(over));
         if is_new {
             *self = Trail::default();

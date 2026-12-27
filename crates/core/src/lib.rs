@@ -45,5 +45,5 @@ pub use sub_agent::SubAgent;
 pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
 pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};
 pub use productive::{NextStep, Productive};
-pub use plan::{in_view, Plan, PlanStep, State as StepState, Todo, TodoStep};
+pub use plan::{in_view, shorten, Plan, PlanStep, State as StepState, Todo, TodoStep};
 pub use trouble::Trouble;

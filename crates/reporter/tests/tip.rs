@@ -1,7 +1,7 @@
 //! What `claude-reporter hook --tip` gives Claude together with a prompt, as Claude Code runs it: once, and only when somebody can see the answer.
 #![cfg(target_os = "linux")] // The notes about sessions name processes as Linux does.
 
-use classroom_core::{envelope, SessionStatus, SessionStore, SystemClock};
+use classroom_core::{envelope, Clock, SessionStatus, SessionStore, StepState, SystemClock};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -41,6 +41,20 @@ impl Home {
         }
     }
 
+    /// What the hooks have noted about a session. `file`: the start of the SHA-256 of its id.
+    fn know(&self, file: &str, session: &str, more: serde_json::Value, process: u32) {
+        let id = std::process::id();
+        let stat = std::fs::read_to_string(format!("/proc/{id}/stat")).unwrap();
+        let start: i64 = stat.rsplit(')').next().unwrap().split_whitespace().nth(19).unwrap().parse().unwrap();
+        let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        let name: String = name.trim().split('.').next().unwrap().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let space = std::fs::read_link("/proc/self/ns/pid").unwrap().to_string_lossy().chars().filter(char::is_ascii_digit).collect::<String>();
+        let mut state = serde_json::json!({"sentAt": "2026-01-01T12:00:00Z", "machine": "a", "sessionId": session});
+        state.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let note = serde_json::json!({"state": state, "configDir": "", "processId": process, "processStarted": start});
+        self.write(&format!(".claude-classroom/sessions/{name}{space}/{file}.json"), &note.to_string());
+    }
+
     /// What Claude would get.
     fn tip(&self, session: &str, prompt: &str, variables: &[(&str, &str)]) -> String {
         self.hook(&["--tip"], serde_json::json!({"session_id": session, "hook_event_name": "UserPromptSubmit", "prompt": prompt}), variables)
@@ -69,7 +83,12 @@ fn claude_is_only_asked_while_the_switch_is_on() {
     let json: serde_json::Value = serde_json::from_str(&asked).unwrap();
     assert_eq!("UserPromptSubmit", json["hookSpecificOutput"]["hookEventName"]);
     assert_eq!((1, 1), (asked.lines().count(), asked.matches("TIP: nothing").count()));
-    assert!(!asked.contains("STEPS:") && home.tip("a", "Fix it", &IN_T3).contains("STEPS:"));
+    // Newer models have no to-do list in Claude Code, and older ones only outside of T3 Code.
+    home.know("11507A0E2F5E69D5DFA40A62", "new", serde_json::json!({"model": "claude-opus-5-6"}), 0);
+    home.know("CBA06B5736FAF67E54B07B56", "old", serde_json::json!({"model": "claude-opus-4-6"}), 0);
+    let is_asked = |id: &str, variables: &[(&str, &str)]| home.tip(id, "Fix it", variables).contains("STEPS:");
+    assert_eq!([true, true, false], [is_asked("a", &[]), is_asked("new", &[]), is_asked("old", &[])]);
+    assert_eq!([true, false], [is_asked("old", &IN_T3), is_asked("new", &[("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")])]);
     assert_eq!("", home.tip("a", "<task-notification>done</task-notification>", &[]));
     assert_eq!("", home.tip("a", "Fix it", &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")]));
     home.monitor(false);
@@ -107,18 +126,9 @@ fn claude_is_not_asked_while_the_switch_is_off_in_the_app() {
 #[test]
 fn a_script_of_a_session_in_t3_code_is_left_alone() {
     let home = Home::new("script");
-    // The folder has the name of this computer, which only the program knows. This process plays the Claude Code of the session.
+    // This process plays the Claude Code of the session.
     let id = std::process::id();
-    let stat = std::fs::read_to_string(format!("/proc/{id}/stat")).unwrap();
-    let start = stat.rsplit(')').next().unwrap().split_whitespace().nth(19).unwrap().to_owned();
-    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
-    let name: String = name.trim().split('.').next().unwrap().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let space = std::fs::read_link("/proc/self/ns/pid").unwrap().to_string_lossy().chars().filter(char::is_ascii_digit).collect::<String>();
-    let note = |status: &str, process: u32| {
-        let state = serde_json::json!({"sentAt": "2026-01-01T12:00:00Z", "machine": "a", "sessionId": "outer", "t3Thread": "t", "status": status});
-        let session = serde_json::json!({"state": state, "configDir": "", "processId": process, "processStarted": start.parse::<i64>().unwrap()});
-        home.write(&format!(".claude-classroom/sessions/{name}{space}/outer.json"), &session.to_string());
-    };
+    let note = |status: &str, process: u32| home.know("outer", "outer", serde_json::json!({"t3Thread": "t", "status": status}), process);
     note("Working", id);
     assert_eq!("", home.tip("script", "Answer with JSON", &IN_T3), "its output is for a program");
     assert_ne!("", home.tip("outer", "And the menu", &IN_T3), "a prompt while it works");
@@ -159,14 +169,21 @@ fn the_words_before_a_question_are_there_while_it_waits() {
         let input = serde_json::json!({"session_id": "a", "hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": "rm x"}, "transcript_path": transcript});
         home.hook(&[], input, &[])
     };
-    std::thread::scope(|s| {
-        s.spawn(|| hook("PreToolUse"));
-        std::thread::sleep(Duration::from_millis(80));
-        s.spawn(|| hook("PermissionRequest"));
-        std::thread::sleep(Duration::from_millis(200));
-        let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
-        writeln!(file, r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"The old file has to go."}}]}}}}"#).unwrap();
-    });
-    let session = store.look().tables[0].clone();
+    let ask_and_say = |words: &str| {
+        std::thread::scope(|s| {
+            s.spawn(|| hook("PreToolUse"));
+            std::thread::sleep(Duration::from_millis(80));
+            s.spawn(|| hook("PermissionRequest"));
+            std::thread::sleep(Duration::from_millis(200));
+            let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+            writeln!(file, r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{words}"}}]}}}}"#).unwrap();
+        });
+        store.look().tables[0].clone()
+    };
+    let session = ask_and_say("The old file has to go.\\nSTEPS: Find file > Delete it");
     assert_eq!((SessionStatus::NeedsYou, "The old file has to go."), (session.status, &*session.said));
+    // Often there is nothing but a line for us.
+    let session = ask_and_say("STEP: Delete it");
+    let states: Vec<_> = session.steps(SystemClock.now()).into_iter().map(|s| s.state).collect();
+    assert_eq!((vec![StepState::Done, StepState::Now], "The old file has to go."), (states, &*session.said));
 }

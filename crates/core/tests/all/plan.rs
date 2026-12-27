@@ -268,3 +268,104 @@ fn an_end_that_the_app_missed_also_ends_the_steps() {
     prompt(&t);
     assert!(!t.only().has_plan());
 }
+
+fn tell_steps(t: &Test, words: &[&str], now: Option<&str>) {
+    t.clock.add(SECOND);
+    let steps = words.iter().map(|words| TodoStep { words: (*words).into(), ..TodoStep::default() }).collect();
+    let todo = Some(Todo { all: !words.is_empty(), told: !words.is_empty(), steps, now: now.map(str::to_owned) });
+    t.store.apply(&SessionReport { action: some("read a.rs"), todo, ..t.report(Some(Working), 0) });
+}
+
+#[test]
+fn the_present_step_of_a_long_list_stays() {
+    // All at once, and also what the watcher keeps
+    for (len, now) in [(40, 0), (40, 35), (150, 0), (150, 60), (150, 149)] {
+        let t = test();
+        prompt(&t);
+        let words: Vec<String> = (0..len).map(|i| format!("Step {i}")).collect();
+        let list: Vec<_> = words.iter().enumerate().map(|(i, w)| ("", &**w, "", Some(if i < now { Done } else if i == now { Now } else { Next }))).collect();
+        news(&t, true, &list);
+        let all = steps(&t);
+        assert_eq!(Some(&words[now]), all.iter().find(|s| s.1 == Now).map(|s| &s.0), "{len} {now}");
+        assert_eq!(len.min(100), all.len());
+        let mut kept = Todo::default();
+        let step = |s: &(&str, &str, &str, Option<StepState>)| TodoStep { words: s.1.into(), state: s.3, ..TodoStep::default() };
+        kept.add(&Todo { all: true, steps: list.iter().map(step).collect(), ..Todo::default() }, false);
+        assert!(kept.steps.len() <= 100 && kept.steps.iter().any(|s| s.state == Some(Now)));
+    }
+    // One after the other
+    let t = test();
+    prompt(&t);
+    for i in 1..=40 {
+        news(&t, false, &[(&i.to_string(), &format!("Step {i}"), "", Some(Next))]);
+    }
+    news(&t, false, &[("1", "", "", Some(Now))]);
+    assert_eq!(("Step 1".to_owned(), Now, 40), (steps(&t)[0].0.clone(), steps(&t)[0].1, steps(&t).len()));
+}
+
+#[test]
+fn a_list_that_comes_after_the_end_of_a_quick_turn_is_done() {
+    let t = test();
+    prompt(&t);
+    t.clock.add(SECOND);
+    t.apply(Some(Finished), 0);
+    let end = t.now();
+    let told = ["Read it", "Fix it"].map(|words| TodoStep { words: words.into(), ..TodoStep::default() }).to_vec();
+    t.clock.add(10 * SECOND);
+    t.store.apply(&SessionReport { status: Some(Finished), happened_at: Some(end), todo: Some(Todo { all: true, told: true, steps: told, now: None }), ..t.beat() });
+    assert_eq!((Finished, vec![Done, Done]), (t.status(), steps_of(&t)));
+}
+
+/// The hook looks for them 0.6 seconds after the start of the step, which is over by then.
+#[test]
+fn words_in_front_of_a_quick_last_step_are_not_lost() {
+    // Stopped by the person, only what it did is left, as if it had told no steps.
+    for (end, states) in [(Working, vec![Now, Next]), (Finished, vec![Done, Done]), (Idle, vec![Done])] {
+        let t = test();
+        prompt(&t);
+        t.clock.add(SECOND);
+        let told = ["Read it", "Fix it"].map(|words| TodoStep { words: words.into(), ..TodoStep::default() }).to_vec();
+        let todo = Some(Todo { all: true, told: true, steps: told, now: None });
+        let late = SessionReport { todo, tip: some("Give me a key"), said: some("I look."), ..t.report(None, 1) };
+        work(&t, "read a.rs", false);
+        t.store.apply(&SessionReport { action: some("read a.rs"), action_done: true, ..t.report(Some(Working), 60) });
+        t.apply(Some(end), 500);
+        t.clock.add(600);
+        assert!(t.store.apply(&late));
+        assert_eq!((end, "Give me a key", states), (t.status(), &*t.only().tip, steps_of(&t)));
+        // But not from before a new prompt.
+        prompt(&t);
+        t.store.apply(&late);
+        assert_eq!("", t.only().tip);
+    }
+}
+
+#[test]
+fn a_command_in_the_background_that_is_done_is_no_new_task() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Build it", "Fix it", "Test it"], None);
+    tell_steps(&t, &[], Some("Fix it"));
+    work(&t, "edit a.rs", true);
+    t.clock.add(SECOND);
+    t.apply(Some(Finished), 0);
+    t.clock.add(MINUTE);
+    let how = t.only().insight(t.now());
+    t.store.apply(&SessionReport { goes_on: true, ..t.report(Some(Working), 0) });
+    assert_eq!(vec![Done, Now, Next], steps_of(&t), "it goes on where it was");
+    assert_eq!(Some(1), t.only().insight(t.now()).map(|i| i.steps.len()));
+    tell_steps(&t, &[], Some("Test it"));
+    assert_eq!(vec![Done, Done, Now], steps_of(&t));
+    assert!(steps(&t)[1].2.unwrap() < 10 * SECOND, "without the time in which it only waited");
+    t.clock.add(SECOND);
+    t.apply(Some(Finished), 0);
+    assert_eq!((vec![Done, Done, Done], how), (steps_of(&t), t.only().insight(t.now())));
+}
+
+#[test]
+fn a_question_is_no_work() {
+    let t = test();
+    prompt(&t);
+    ["question", "plan", "toolsearch"].iter().for_each(|action| work(&t, action, true));
+    assert!(steps(&t).is_empty());
+}
