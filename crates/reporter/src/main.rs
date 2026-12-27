@@ -459,7 +459,7 @@ impl Program {
         // The app's computer is off: do not pile up processes that all wait for it.
         // One mark for each app, because config folders can belong to different ones.
         let offline = self.state_dir.join(format!("offline-{}", fingerprint::of(&config.hub, 4)));
-        let is_off = || std::fs::metadata(&offline).and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().map_or(true, |e| e < Duration::from_secs(10)));
+        let is_off = || std::fs::metadata(&offline).and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|e| e < Duration::from_secs(10)));
         if (blocking || report.status == Some(SessionStatus::Working)) && is_off() {
             return false;
         }
@@ -766,6 +766,18 @@ mod tests {
             }
             assert_eq!(expected, count.load(Ordering::Relaxed), "after {after} ms");
         }
+    }
+
+    #[test]
+    fn an_app_that_is_there_is_not_off_because_the_clock_went_back() {
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        let config = config(serve(Duration::ZERO, b"HTTP/1.1 204 No Content\r\n\r\n").0);
+        let report = SessionReport { session_id: "s".into(), status: Some(SessionStatus::Working), ..Default::default() };
+        let mark = std::fs::File::create(program.state_dir.join(format!("offline-{}", fingerprint::of(&config.hub, 4)))).unwrap();
+        assert!(!program.deliver(&config, &report, false), "it was off just now");
+        mark.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600)).unwrap();
+        assert!(program.deliver(&config, &report, false));
     }
 
     #[test]
