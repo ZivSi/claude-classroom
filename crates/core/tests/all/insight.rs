@@ -31,7 +31,7 @@ fn a_session_that_does_not_find_the_repository() {
     prompt(&t);
     assert_eq!("Just getting started.", words(&t));
     step(&t, "git status", Some(NO_REPO));
-    assert_eq!((Mood::Calm, "Had a little trouble to find the git repository, and goes on."), (mood(&t), &*words(&t)));
+    assert_eq!((Mood::Calm, "Struggled a little to find the git repository, and goes on."), (mood(&t), &*words(&t)));
     step(&t, "ls", None);
     step(&t, "git log", Some(NO_REPO));
     assert_eq!("Seems to struggle to find the git repository. It went wrong 2 times. Tell it which folder the project is in.", words(&t));
@@ -39,8 +39,10 @@ fn a_session_that_does_not_find_the_repository() {
     let other = t.another();
     other.load(&t.store.save());
     assert_eq!(t.only().insight(t.now()), other.snapshot()[0].insight(t.now()));
+    step(&t, "cd · ls", None);
+    assert_eq!(Mood::Stuck, mood(&t), "looking around proves nothing");
     // It found it.
-    step(&t, "git log", None);
+    step(&t, "git status · sleep", None);
     assert_eq!((Mood::Good, "Struggled to find the git repository, but found a way."), (mood(&t), &*words(&t)));
     for _ in 0..6 {
         step(&t, "edit main.rs", None);

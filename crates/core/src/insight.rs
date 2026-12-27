@@ -57,9 +57,22 @@ pub struct Insight {
     pub words: String,
 }
 
+impl Open {
+    /// Only the same step proves that it works now: "git status · sleep" is as good as "cd · git status". With a repository, git itself works.
+    fn is_solved_by(&self, action: &str) -> bool {
+        let tells = |part: &&str| !part.is_empty() && !MINOR.contains(part) && !LOOKS.contains(part);
+        self.action == action
+            || action.split(" · ").filter(tells).any(|part| {
+                self.action.split(" · ").any(|before| before == part) || (self.trouble.kind == "gitRepo" && part.split(' ').next() == Some("git"))
+            })
+    }
+}
+
 /// After so many steps that went well, an old problem does not matter any more.
 const FORGOTTEN_AFTER: u32 = 6;
 const LONG: i64 = 3 * MINUTE;
+/// Programs that say nothing about what a command was for.
+const MINOR: [&str; 5] = ["cd", "sleep", "echo", "pwd", "mkdir"];
 const LOOKS: [&str; 12] = ["read", "grep", "glob", "find", "ls", "cat", "rg", "search", "head", "tail", "tree", "sed"];
 
 impl Trail {
@@ -130,9 +143,7 @@ impl Trail {
         for open in &mut self.open {
             open.since = open.since.saturating_add(1);
         }
-        // Only the same step proves that it works now. "cd · git status" is the same as "git status".
-        let last = |action: &str| action.rsplit(" · ").next().unwrap_or_default().to_owned();
-        if let Some(at) = self.open.iter().position(|o| last(&o.action) == last(action)) {
+        if let Some(at) = self.open.iter().position(|o| o.is_solved_by(action)) {
             let open = self.open.remove(at);
             if open.times > 1 {
                 (self.solved, self.solved_at) = (open.trouble.words(&open.action), self.steps);
@@ -206,7 +217,7 @@ impl Session {
             return say(Mood::Stuck, format!("Its conversation is {}% full. It may soon forget details.", (full * 100.0).round()));
         }
         if let Some(o) = trail.open.last() {
-            return say(Mood::Calm, format!("Had a little trouble {}, and goes on.", o.trouble.words(&o.action)));
+            return say(Mood::Calm, format!("Struggled a little {}, and goes on.", o.trouble.words(&o.action)));
         }
         if !trail.solved.is_empty() && trail.steps - trail.solved_at.min(trail.steps) < FORGOTTEN_AFTER {
             return say(Mood::Good, format!("Struggled {}, but found a way.", trail.solved));
