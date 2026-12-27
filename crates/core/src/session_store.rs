@@ -449,17 +449,26 @@ impl SessionStore {
             for s in saved.sessions.into_iter().filter(|s| !s.session_id.is_empty() && (s.ended_at.is_none() || s.waits_closed())) {
                 // It can have said goodbye while this was still loading.
                 let ended = s.ended_at.is_none() && room.ended.get(s.key()).is_some_and(|ended| ended.sent_at >= s.last_sent_at);
-                if ended || room.sessions.contains_key(s.key()) {
+                if ended {
                     continue;
                 }
                 let mut s = s.without_gaps();
                 s.dismissed |= !saved.dismissals && s.completed_at.is_some_and(|at| saved.saved_at - at >= MINUTE);
+                // It can also have reported something new. That is only a part of what is known about it.
+                if let Some(news) = room.sessions.get(s.key()).filter(|news| news.last_sent_at > s.last_sent_at) {
+                    s = s.followed_by(news);
+                }
                 s.nickname = room.name_of(s.key());
                 // Heartbeats could not arrive while the app was off, but ghosts stay ghosts.
                 if s.last_beat.is_some() && s.gone_since(saved.saved_at).is_none() {
                     s.last_beat = Some(now);
                 }
                 room.sessions.insert(s.session_id.clone(), Arc::new(s));
+            }
+            for s in room.sessions.values_mut().filter(|s| s.nickname.is_empty()) {
+                if let Some(known) = room.names.iter().find(|n| n.session_id == s.session_id) {
+                    Arc::make_mut(s).nickname.clone_from(&known.name);
+                }
             }
             for s in saved.completed.into_iter().filter(|s| !s.session_id.is_empty() && s.completed_at.is_some()) {
                 if !room.sessions.contains_key(s.key()) && !room.completed.contains_key(s.key()) {
