@@ -61,10 +61,29 @@ enum Writing {
 
 /// What was sent to a session, until it is seen there.
 pub(super) enum Sent {
-    /// Whether it has worked since.
-    Prompt { worked: bool },
+    /// Whether it has worked since, and whether it came from the box and not from a button.
+    Prompt { worked: bool, written: bool },
     /// To this tip, while it works.
     Answer { tip: String },
+}
+
+impl Sent {
+    /// Whether what stands in the box is done with, and whether all of it is. `session`: None if it has left.
+    fn settle(&mut self, session: Option<&Session>, progress: Option<&Progress>, now: Time) -> (bool, bool) {
+        let has_worked = match self {
+            Sent::Prompt { worked, .. } => {
+                *worked |= session.is_some_and(|s| s.status_at(now) == SessionStatus::Working);
+                *worked
+            }
+            // An answer is over with the tip, which its next prompt takes away. But Claude also changes its tip by itself while it
+            // works, so one that failed stays, with what was written.
+            Sent::Answer { tip } => session.is_none_or(|s| s.tip != *tip && !matches!(progress, Some(Progress::Failed(_)))),
+        };
+        // Until its computer has told how it went, it can still fail.
+        let is_known = progress != Some(&Progress::Sending);
+        let is_written = !matches!(self, Sent::Prompt { written: false, .. });
+        (is_written && is_known && (has_worked || progress == Some(&Progress::Started)), has_worked && is_known)
+    }
 }
 
 /// `done`: it is finished, at the table or on the sofa.
@@ -137,7 +156,7 @@ impl MainWindow {
 
     pub(super) fn resume(&mut self, session: &Session) {
         if self.prompts.send(session.key(), GO_ON) {
-            self.sent.insert(session.key().to_owned(), Sent::Prompt { worked: false });
+            self.sent.insert(session.key().to_owned(), Sent::Prompt { worked: false, written: false });
         } else if let (Writing::Off(_), Some(link)) = (self.writing_of(session, true), session.t3_link()) {
             links::open_link(&link);
         }
@@ -347,7 +366,7 @@ impl MainWindow {
         let Some(text): Option<String> = self.drafts.get(key).map(|e| e.borrow().text().trim().to_owned()).filter(|t| !t.is_empty()) else { return };
         let now = now();
         let answered = self.shown.as_ref().map(|s| &s.session).filter(|s| s.key() == key && s.takes_answer(now) && s.status_at(now) != SessionStatus::Finished);
-        let sent = answered.map_or(Sent::Prompt { worked: false }, |s| Sent::Answer { tip: s.tip.clone() });
+        let sent = answered.map_or(Sent::Prompt { worked: false, written: true }, |s| Sent::Answer { tip: s.tip.clone() });
         if self.prompts.send(key, &text) {
             self.sent.insert(key.to_owned(), sent);
         }
@@ -356,23 +375,14 @@ impl MainWindow {
 
     /// What was written is only forgotten once its session goes on.
     pub(super) fn settle_prompts(&mut self, tables: &[Arc<Session>], now: Time) {
-        let (prompts, drafts) = (&self.prompts, &mut self.drafts);
+        let (prompts, drafts, helpers) = (&self.prompts, &mut self.drafts, &self.helpers);
         self.sent.retain(|key, sent| {
-            let session = tables.iter().find(|s| s.key() == key);
-            let works = session.is_some_and(|s| s.status_at(now) == SessionStatus::Working);
+            let session = tables.iter().chain(helpers).find(|s| s.key() == key);
             let progress = prompts.progress(key);
-            // An answer is over with the tip, which its next prompt takes away.
-            let has_worked = match sent {
-                Sent::Prompt { worked } => {
-                    *worked |= works;
-                    *worked
-                }
-                Sent::Answer { tip } => session.is_none_or(|s| s.tip != *tip),
-            };
-            if has_worked || progress == Some(Progress::Started) {
+            let (is_draft_done, is_over) = sent.settle(session.map(|s| &**s), progress.as_ref(), now);
+            if is_draft_done {
                 drafts.remove(key);
             }
-            let is_over = has_worked && progress != Some(Progress::Sending);
             if is_over {
                 prompts.forget(key);
             }
@@ -380,7 +390,7 @@ impl MainWindow {
         });
         let resting = &self.resting;
         drafts.retain(|key, editor| {
-            let is_here = tables.iter().chain(resting).any(|s| s.key() == key);
+            let is_here = tables.iter().chain(resting).chain(helpers).any(|s| s.key() == key);
             is_here && (self.selected.as_deref() == Some(key) || !editor.borrow().text().is_empty())
         });
     }
@@ -615,6 +625,25 @@ mod tests {
         assert_eq!(without_own("/code/blog-old/docs", "/code/blog"), "/code/blog-old/docs", "another folder");
         assert_eq!(without_own("/docs", "/"), "docs");
         assert_eq!(without_own("/docs", ""), "/docs");
+    }
+
+    #[test]
+    fn what_was_written_stays_until_it_has_arrived() {
+        let failed = Progress::Failed("No".into());
+        let at_work = Session { status: SessionStatus::Working, last_seen: 5, tip: "Something new".into(), ..Default::default() };
+        let mut answer = Sent::Answer { tip: "Give me access".into() };
+        // Claude goes on and says something else before the answer is there.
+        assert_eq!(answer.settle(Some(&at_work), Some(&Progress::Sending), 5), (false, false));
+        assert_eq!(answer.settle(Some(&at_work), Some(&failed), 5), (false, false), "the person has to see that");
+        assert_eq!(answer.settle(Some(&at_work), Some(&Progress::Started), 5), (true, true));
+        assert_eq!(answer.settle(None, Some(&failed), 5), (true, true), "it has left");
+        let mut prompt = Sent::Prompt { worked: false, written: true };
+        assert_eq!(prompt.settle(Some(&Session::default()), Some(&Progress::Started), 5), (true, false));
+        assert_eq!(prompt.settle(Some(&at_work), Some(&Progress::Sending), 5), (false, false));
+        assert_eq!(prompt.settle(Some(&at_work), Some(&Progress::Started), 5), (true, true));
+        // "Resume" sends its own word, not what stands in the box.
+        let mut button = Sent::Prompt { worked: false, written: false };
+        assert_eq!(button.settle(Some(&at_work), Some(&Progress::Started), 5), (false, true));
     }
 
     #[test]
