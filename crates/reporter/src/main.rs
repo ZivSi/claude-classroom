@@ -365,6 +365,9 @@ impl Program {
             return 0;
         };
         eprint_line(&format!("Could not reach the app at {}: {problem}", config.hub));
+        if matches!(problem, Undelivered::Refused(_)) {
+            return 1; // The app itself said why, so the way there is fine.
+        }
         if ReporterConfig::place_of(&config.hub).is_ok_and(|(host, _)| host.parse::<std::net::IpAddr>().is_err()) {
             eprint_line("If this computer cannot find the other one by its name, install again with its address instead, for example --hub 192.168.1.5:47800.");
         }

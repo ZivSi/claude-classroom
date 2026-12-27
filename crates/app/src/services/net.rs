@@ -91,11 +91,15 @@ pub fn local_address() -> String {
         }
         break;
     }
-    best.map_or_else(|| "127.0.0.1".into(), |b| b.1.to_string())
+    best.map_or_else(address_on_the_way, |b| b.1.to_string())
 }
 
 #[cfg(not(windows))]
 pub fn local_address() -> String {
+    address_on_the_way()
+}
+
+fn address_on_the_way() -> String {
     // This sends nothing. The system only chooses the way, and with it our address.
     let way = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
         socket.connect("192.0.2.1:9")?;
