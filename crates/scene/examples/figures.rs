@@ -158,8 +158,8 @@ fn things() -> Sheet {
             let computer = Computer::new(Color::hex("#2F63E8"), 1.3);
             s.cell(90.0, 90.0, move |c| at(c, 45.0, 55.0, |c| computer.draw(c, camera, status, 0.9)));
         }
-        for fullness in [0.1, 0.3, 0.5, 0.65, 0.8, 1.0] {
-            s.cell(80.0, 90.0, move |c| at(c, 35.0, 60.0, |c| drinks::draw(c, camera, fullness, "a")));
+        for draw in [drinks::draw_mug, drinks::draw_can] {
+            s.cell(80.0, 90.0, move |c| at(c, 35.0, 60.0, |c| draw(c, camera)));
         }
         let kit = DeskKit::new(Color::hex("#19A68A"), if angle > 1.0 { 0.76 } else { 1.0 });
         s.cell(90.0, 90.0, move |c| at(c, 45.0, 45.0, |c| kit.draw(c, camera)));

@@ -62,7 +62,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). This is the only thing in the program that costs tokens, so keep it short.
 - With the switch on there is also "Productive mode": it goes to the one who needs the person most, who glows like an angel, and to the next one
-  when the person leaves them. A small Claude says what to do for the one in view (`productive.rs`).
+  when the person leaves them. A small Claude says what to do for the one in view (`productive.rs`). It never hides a character,
+  a label, a bubble or a laptop (`coach.rs`).
 - Everyone works on a tiny computer.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
@@ -84,7 +85,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   team that works on something together. Teams never face each other: each has its own stretch of the table.
 - Tables keep their order, also after a restart of the app.
 - No budget on the tables: it was there and the user had it removed.
-- Energy cans pile up next to a character as its context fills. Dust and cobwebs collect where nothing happens for days.
+- At most one energy can on a whole table, the black one with the green claw mark, beside whoever has been there longest with a context
+  that is a quarter full. The user wants it clean: no heaps of cans. Dust and cobwebs collect where nothing happens for days.
 - It gets dark in the evening, with lamps. By day the pink look stays exactly as it was.
 - Permission questions can be answered in the app, but only for a computer that was installed with `--allow-answers`. Always show
   the whole command, and never make this the default.

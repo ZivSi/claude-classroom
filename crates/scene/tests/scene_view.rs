@@ -571,9 +571,10 @@ fn whoever_deserves_attention_glows_and_the_small_claude_says_why() {
     assert!(usual == screen.pixels, "it fades in, and no time has passed");
     wait(&mut screen, 1000);
     assert!(!screen.view.needs_draw());
-    assert!(changes(&screen, &usual, [24, 700, 200, 780]) > 5000);
+    let areas = screen.view.coach_areas();
+    assert!(areas.iter().all(|a| a.w > 50.0));
     // A click on it is for nobody, and it hides whoever is behind it.
-    let (claude, bubble) = (Point::new(50.0, 745.0), Point::new(120.0, 745.0));
+    let [claude, bubble] = areas.map(|a| a.center());
     for at in [claude, bubble] {
         screen.later(500);
         assert!(click(&mut screen, at).is_none());
@@ -598,7 +599,7 @@ fn whoever_deserves_attention_glows_and_the_small_claude_says_why() {
     assert!(screen.view.needs_draw());
     choose(&mut screen, None);
     assert!(!screen.view.needs_draw());
-    assert!(changes(&screen, &usual, [24, 700, 200, 780]) < 1500);
+    assert!(screen.view.coach_areas().iter().all(|a| a.w == 0.0));
     screen.later(500);
     assert!(click(&mut screen, claude).is_some());
 }
@@ -637,4 +638,83 @@ fn the_small_claude_stays_in_its_part_of_the_window() {
             assert!(before == screen.pixels && screen.view.next_frame().is_none());
         }
     }
+}
+
+/// Nobody who can be clicked is behind the small Claude. Returns whether it is there, and whether with words.
+fn hides_nobody(screen: &mut Screen, what: &str) -> (bool, bool) {
+    let areas = screen.view.coach_areas();
+    let coach = screen.view.coach.take();
+    for area in areas.iter().filter(|a| a.w > 0.0) {
+        for i in 0..=12 {
+            for j in 0..=6 {
+                screen.later(500);
+                let at = Point::new(area.x + area.w * i as f64 / 12.0, area.y + area.h * j as f64 / 6.0);
+                let hit = click(screen, at);
+                assert!(!matches!(&hit, Some(SceneEvent::SessionClicked(Some(_), _) | SceneEvent::RemoveClicked(_))), "{what}: {at:?} {hit:?}");
+            }
+        }
+    }
+    screen.view.coach = coach;
+    (areas[0].w > 0.0, areas[1].w > 0.0)
+}
+
+#[test]
+fn the_small_claude_hides_nobody() {
+    const WORDS: &str = "Answer its question about the plan. Then it can go on by itself.";
+    let windows = [
+        (1280, 800, [24, 96, 24, 24]),
+        (1280, 800, [24, 96, 408, 24]),
+        (700, 500, [24, 96, 24, 24]),
+        (420, 700, [24, 96, 24, 24]),
+        (420, 700, [24, 96, 24, 330]),
+        (300, 330, [24, 96, 24, 24]),
+        (200, 240, [24, 96, 24, 24]),
+    ];
+    let mut count = [0; 2];
+    for (name, people) in [("demo", demo()), ("crowd", crowd(36))] {
+        for (width, height, insets) in windows {
+            let [left, top, right, bottom] = insets.map(|i| i as f64);
+            let mut screen = Screen::new(&people, width, height, 1.0);
+            screen.view.set_insets(left, top, right, bottom);
+            screen.view.coach = Some(WORDS.into());
+            wait(&mut screen, 4000);
+            for s in std::iter::once(None).chain(people.tables.iter().take(14).chain(people.sofa.iter().take(4)).map(Some)) {
+                screen.view.selected_key = s.map(|s| s.key().to_owned());
+                wait(&mut screen, 4000);
+                let what = format!("{name} {width}x{height} {insets:?} {:?}", s.map(|s| s.key()));
+                let (is_there, speaks) = hides_nobody(&mut screen, &what);
+                assert!(is_there || width < 300, "{what}: there is no place for it");
+                // In a very small window there is not always enough space for its words.
+                if width >= 700 {
+                    count[speaks as usize] += 1;
+                }
+                screen.frame(50);
+            }
+        }
+    }
+    let [silent, speaks] = count;
+    assert!(speaks > silent * 10, "{silent} {speaks}");
+}
+
+#[test]
+fn the_small_claude_does_not_jump_about() {
+    let mut screen = open(&demo());
+    screen.view.coach = Some("Answer its question.".into());
+    choose(&mut screen, Some("demo-3"));
+    let place = screen.view.coach_areas();
+    assert!(place[1].w > 0.0);
+    for _ in 0..400 {
+        screen.frame(50);
+        assert_eq!(place, screen.view.coach_areas());
+    }
+    // Somebody comes under it: it waits until the hand lets go, and goes elsewhere.
+    let from = Point::new(640.0, 436.0);
+    let under = place[0].center() - from;
+    drag(&mut screen, from, under, false);
+    wait(&mut screen, 2000);
+    assert_eq!(place, screen.view.coach_areas(), "the room is in the hand of the person");
+    screen.view.pointer_released(from + under, false);
+    wait(&mut screen, 1500);
+    assert_ne!(place, screen.view.coach_areas());
+    hides_nobody(&mut screen, "after a drag");
 }

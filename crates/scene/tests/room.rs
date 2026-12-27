@@ -262,3 +262,36 @@ fn everybody_keeps_their_seat_and_a_newcomer_takes_the_free_one() {
     state.seat(&all, time::now());
     assert_eq!(Some(1), state.find_seat("a-9"));
 }
+
+#[test]
+fn a_table_has_one_can_and_it_stays_where_it_is() {
+    let new = |number: usize, minutes: i64, context: i64| {
+        let first_seen = 1_000_000 + minutes * time::MINUTE;
+        Arc::new(Session { first_seen, context: Some(context), context_size: Some(200_000), ..someone("a", number) })
+    };
+    let seat = |state: TableState, sessions: &[Arc<Session>]| {
+        let mut figure = |s: &Session, _: &str| Rc::new(Figure::create(FigureTheme::Robots, s.key()));
+        AccountTable::new(state, sessions, &mut figure, &HashSet::new()).into_state()
+    };
+    let owners = |state: &TableState, sessions: &[Arc<Session>]| -> Vec<usize> {
+        (0..sessions.len()).filter(|i| state.has_can(sessions[*i].key())).collect()
+    };
+    // Nobody has earned one yet.
+    let mut people = vec![new(0, 0, 10_000), new(1, 5, 20_000), new(2, 9, 30_000)];
+    let state = seat(TableState::new("a"), &people);
+    assert!(owners(&state, &people).is_empty());
+    // Two have: it goes to the one who has been here longer.
+    (people[1], people[2]) = (new(1, 5, 60_000), new(2, 9, 190_000));
+    let state = seat(state, &people);
+    assert_eq!(vec![1], owners(&state, &people));
+    // It does not move when somebody older earns one, too.
+    people[0] = new(0, 0, 100_000);
+    let state = seat(state, &people);
+    assert_eq!(vec![1], owners(&state, &people));
+    // Only when its owner starts afresh or leaves.
+    people[1] = new(1, 5, 1_000);
+    let state = seat(state, &people);
+    assert_eq!(vec![0], owners(&state, &people));
+    people.remove(0);
+    assert_eq!(vec![1], owners(&seat(state, &people), &people));
+}

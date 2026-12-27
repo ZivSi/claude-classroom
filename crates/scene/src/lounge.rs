@@ -657,6 +657,22 @@ impl Place for Lounge {
     /// They sleep in the dark.
     fn draw_light(&self, _: &mut Canvas, _: &Scene) {}
 
+    fn taken(&self, camera: Camera, _: Time, out: &mut Vec<Rect>) {
+        for (_, spot) in self.here() {
+            let spot = &SPOTS[spot];
+            out.push(tag_area(camera, spot));
+            let (from, reach) = (camera.project(spot.at), 160.0 * SIZE);
+            out.push(match spot.head {
+                Some(head) => {
+                    let along = camera.project(head);
+                    let to = from + along * (reach * along.length().clamp(0.7, 1.1) / along.length().max(0.01));
+                    Rect::from_points(Point::new(from.x.min(to.x), from.y.min(to.y)), Point::new(from.x.max(to.x), from.y.max(to.y))).inflate(22.0)
+                }
+                None => Rect::new(from.x - 52.0, from.y - 118.0, 104.0, 128.0),
+            });
+        }
+    }
+
     fn hit(&self, camera: Camera, point: Point, _: Time, labels: bool) -> Option<Arc<Session>> {
         if labels {
             return self.here().find(|g| tag_area(camera, &SPOTS[g.1]).contains(point)).map(|g| g.0.session.clone());

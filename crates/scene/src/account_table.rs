@@ -166,6 +166,7 @@ impl AccountTable {
                 turn: Camera::new(0.0),
             });
         }
+        state.give_can(here().map(|s| &**s));
         let shape = TableShape::new(&state.account_id, state.columns, |seat| state.room_of(seat, false));
         let mut table = AccountTable { name, state, total: sessions.len(), shape, final_shape: OnceCell::new(), seats, moment_at: Cell::new(f64::NAN) };
         table.arrange();
@@ -326,12 +327,13 @@ impl AccountTable {
 
     /// Beside its place, on the side away from the mouse.
     fn draw_things(&self, c: &mut Canvas, camera: Camera, own: Camera, seat: &Seat, status: SessionStatus, now: Time) {
-        if let Some(fullness) = seat.session.fullness() {
+        let has_can = self.state.has_can(seat.session.key());
+        if has_can || seat.session.fullness().is_some_and(|f| !drinks::earns_can(f)) {
             let edge = match self.crew(seat) {
                 None => seat.position + seat.turn(DRINKS_X, 78.0, TOP_Z),
                 Some(crew) => seat.middle + seat.turn(DRINKS_X - (crew.width - 1.0) * PITCH / 2.0, 78.0, TOP_Z),
             };
-            at(c, camera, edge, |c| drinks::draw(c, own, fullness, seat.session.key()));
+            at(c, camera, edge, |c| if has_can { drinks::draw_can(c, own) } else { drinks::draw_mug(c, own) });
         }
         let dust = if status == SessionStatus::Working { 0.0 } else { dust::level(now - seat.session.last_seen) };
         if dust <= 0.0 {
@@ -708,6 +710,40 @@ impl Place for AccountTable {
         }
         c.text(&title, bounds.top_left());
         c.text(&line, bounds.top_left() + Point::new(0.0, 32.0));
+    }
+
+    fn taken(&self, camera: Camera, now: Time, out: &mut Vec<Rect>) {
+        for seat in &self.seats {
+            let own = camera.turned(seat.turn.angle());
+            let foot = camera.project(seat.position);
+            // With the halo and with raised arms
+            let head = 170.0 + seat.lift();
+            out.push(Rect::new(foot.x - 60.0, foot.y - head, 120.0, head + 4.0));
+            out.push(label::area(self.shown_label(camera, seat, now)));
+            let tip = self.bubble_tip(camera, seat);
+            if seat.has_bubble(now) {
+                let area = bubble::area(tip, seat.session.action_at(now), seat.asks());
+                out.push(Rect::new(area.x, area.y, area.w, tip.y - area.y));
+            } else if seat.has_sign(now) {
+                out.push(Rect::new(tip.x - 30.0, tip.y - 56.0, 60.0, 56.0));
+            }
+            if seat.session.status_at(now) == SessionStatus::NeedsYou {
+                out.push(alert_bubble::area(foot));
+            }
+            let aside = (-own.facing(AHEAD) / 0.6).clamp(0.0, 1.0);
+            let laptop = camera.project(seat.position + seat.turn(16.0 * aside, 68.0 + 22.0 * aside, TOP_Z));
+            out.push(Rect::new(laptop.x - 40.0, laptop.y - 46.0, 80.0, 66.0));
+            if self.crew(seat).is_some() {
+                let screen = camera.project(seat.middle + seat.turn(0.0, 100.0, TOP_Z));
+                out.push(Rect::new(screen.x - 72.0, screen.y - 85.0, 144.0, 110.0));
+            }
+            for m in self.helpers(seat) {
+                let foot = camera.project(seat.helper_position(m));
+                let hands = camera.project(seat.helper_position(m) + seat.turn(0.0, 40.0, TOP_Z));
+                out.push(Rect::new(foot.x - 36.0, foot.y - 138.0, 72.0, 142.0));
+                out.push(Rect::new(hands.x - 30.0, hands.y - 22.0, 60.0, 40.0));
+            }
+        }
     }
 
     fn hit(&self, camera: Camera, point: Point, now: Time, labels: bool) -> Option<Arc<Session>> {
