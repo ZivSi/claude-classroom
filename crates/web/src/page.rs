@@ -199,6 +199,8 @@ impl Page {
         c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, 104.0));
         self.areas = self.surface.finish(&mut self.pixels, self.is_kept);
         self.is_kept = true;
+        // The view only starts to glide with a picture, and then "Whole room" has something to do.
+        self.update_moved();
         self.scene.next_frame().map_or(REFRESH as f64, |wait| wait.as_secs_f64() * 1000.0)
     }
 
