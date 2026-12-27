@@ -197,6 +197,8 @@ function listen() {
   for (const act of acts) if (act !== opening) send(act);
   if (opening) openInT3(opening);
 }
+  // The second half of a double-click.
+  if (opening && going?.key === opening.key && performance.now() - going.at < 1000) return;
 
 // The mouse. The program knows what it is on.
 
@@ -772,7 +774,7 @@ function send(act) {
  */
 let going = null, hintTimer = 0;
 async function openInT3(act) {
-  const mine = going = {};
+  const mine = going = { key: act.key, at: performance.now() };
   isPassed = false;
   say('Opening in T3 Code…');
   let words;
