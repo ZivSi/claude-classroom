@@ -439,6 +439,18 @@ impl Program {
         if watcher.note(&report, &installed_in, delivered, blocking).map_err(|e| e.to_string())? {
             watcher.ensure_running().map_err(|e| e.to_string())?;
         }
+        let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some();
+        if event == "PreToolUse" && config.include_text && is_own_step {
+            // Claude Code writes the words in front of a step a moment later, and the step itself can take long.
+            std::thread::sleep(Duration::from_millis(600));
+            let mut late = SessionReport { sent_at: sent_at + 1, machine: report.machine.clone(), session_id: report.session_id.clone(), ..Default::default() };
+            add_words(&mut late, &hook.text("transcript_path").unwrap_or_default());
+            if (&late.said, &late.tip, &late.todo) != (&report.said, &report.tip, &report.todo) && late.said.is_some() {
+                let is_told = !config.plugin || plugin::tell(self, &late);
+                let delivered = (config.hub.is_empty() || self.deliver(&config, &late, false)) && is_told;
+                watcher.note(&late, &installed_in, delivered, false).map_err(|e| e.to_string())?;
+            }
+        }
         Ok(())
     }
 
@@ -471,8 +483,11 @@ impl Program {
         if is_own_news || is_script && !is_from_app && local_files::t3_place().is_none() {
             return Ok(());
         }
-        if Running::find(&Options::read(args)?)?.config.include_text {
-            let words = Json::string(hook_translator::ASK_FOR_TIP).compact();
+        let config = Running::find(&Options::read(args)?)?.config;
+        // Without the app, only the page in T3 Code could show it, and only with its switch on.
+        if config.include_text && (!config.hub.is_empty() || plugin::is_monitoring(&self.state_dir)) {
+            let words = hook_translator::ASK_FOR_TIP.to_owned() + if is_script { hook_translator::ASK_FOR_STEPS } else { "" };
+            let words = Json::string(&words).compact();
             print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{words}}}}}"#));
         }
         Ok(())
@@ -627,9 +642,7 @@ fn add_facts(report: &mut SessionReport, hook: &Json, is_turn: bool, config_dir:
     let transcript = hook.text("transcript_path").unwrap_or_default();
     let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some();
     if config.include_text && is_own_step {
-        let (said, tip) = local_files::last_words(&transcript).map(|said| hook_translator::without_tip(&said)).unzip();
-        report.said = said.and_then(|said| hook_translator::in_short(&said));
-        report.tip = tip.flatten();
+        add_words(report, &transcript);
     }
     if !is_turn && !local_files::is_small(&transcript) {
         return;
@@ -643,6 +656,14 @@ fn add_facts(report: &mut SessionReport, hook: &Json, is_turn: bool, config_dir:
     if config.include_text && is_turn {
         report.docs = Some(facts.docs);
     }
+}
+
+/// What Claude has written last. A report of its to-do list keeps that.
+fn add_words(report: &mut SessionReport, transcript: &str) {
+    let Some(said) = local_files::last_words(transcript) else { return };
+    let words = hook_translator::sort_out(&said);
+    (report.said, report.tip) = (hook_translator::in_short(&words.said), words.tip);
+    report.todo = report.todo.take().or(words.todo);
 }
 
 fn read_input() -> Res<String> {

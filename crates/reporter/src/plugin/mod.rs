@@ -94,6 +94,11 @@ fn hello() -> SessionReport {
     SessionReport { sent_at: time::now(), machine: process::machine_name(), ..Default::default() }
 }
 
+/// Whether "Advanced monitoring" is on in the page.
+pub fn is_monitoring(state_dir: &Path) -> bool {
+    is_installed(state_dir) && folder(state_dir).join(room::MONITORING).is_file()
+}
+
 /// Whether the helper answers.
 pub fn nudge(program: &Program) -> bool {
     is_installed(&program.state_dir) && tell(program, &hello())

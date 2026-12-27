@@ -83,7 +83,7 @@ pub struct Room {
 /// This file is there if the person wants no notes.
 const NO_NOTES: &str = "no-notes";
 /// This file is there while advanced monitoring is on.
-const MONITORING: &str = "monitoring";
+pub const MONITORING: &str = "monitoring";
 /// The same for productive mode, which is remembered also while advanced monitoring is off.
 const PRODUCTIVE: &str = "productive";
 /// The sessions at the last start, if the file with those of now is damaged. Names are given for good.

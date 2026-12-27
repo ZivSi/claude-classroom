@@ -188,7 +188,7 @@ fn with_plan(id: &str, task: &str, now: Time) -> Option<Session> {
         let state = |i| if i < at { StepState::Done } else if i == at { StepState::Now } else { StepState::Next };
         let step = |i, words: &str, why: &str| TodoStep { words: words.into(), why: why.into(), state: Some(state(i)), ..Default::default() };
         let list = steps.iter().enumerate().map(|(i, (words, why, _))| step(i, words, why));
-        store.apply(&SessionReport { todo: Some(Todo { all: true, steps: list.collect() }), ..report() });
+        store.apply(&SessionReport { todo: Some(Todo { all: true, steps: list.collect(), ..Todo::default() }), ..report() });
         clock.add(seconds * SECOND);
     }
     let session = store.snapshot().pop()?;

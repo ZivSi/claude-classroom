@@ -25,8 +25,14 @@ pub struct Todo {
     /// This is the whole list, not only what has changed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub all: bool,
+    /// Claude has told these steps in its own words, because some sessions cannot keep a list. They belong to this one task.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
     #[serde(deserialize_with = "json::list")]
     pub steps: Vec<TodoStep>,
+    /// The words of the step that it begins now. Those before it are done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -47,8 +53,20 @@ impl Todo {
     pub fn add(&mut self, news: &Todo, is_late: bool) {
         if news.all {
             if !is_late || self.steps.is_empty() {
-                *self = news.clone();
+                let old = std::mem::replace(self, Todo { now: None, ..news.clone() });
+                // Told again, they are where they were.
+                for step in self.steps.iter_mut().filter(|s| s.state.is_none()) {
+                    step.state = old.steps.iter().find(|s| s.words == step.words).and_then(|s| s.state);
+                }
             }
+        }
+        let place = news.now.as_ref().filter(|_| !is_late).and_then(|now| place_of(self.steps.iter().map(|s| &*s.words), now));
+        if let Some(place) = place.filter(|at| self.steps.get(*at).is_some_and(|s| s.state != Some(State::Done))) {
+            for (i, step) in self.steps.iter_mut().enumerate().take(place + 1) {
+                step.state = Some(if i < place { State::Done } else { State::Now });
+            }
+        }
+        if news.all {
             return;
         }
         for step in &news.steps {
@@ -71,8 +89,18 @@ impl Todo {
 
     /// A new prompt: what is done goes, the rest stays on the list of Claude.
     pub fn next_task(&mut self) {
-        self.steps.retain(|s| s.state != Some(State::Done) && !s.gone);
+        let is_over = self.told;
+        self.steps.retain(|s| !is_over && s.state != Some(State::Done) && !s.gone);
     }
+}
+
+/// Which step is meant. Claude does not always repeat its words exactly.
+fn place_of<'a>(steps: impl Iterator<Item = &'a str>, words: &str) -> Option<usize> {
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let steps: Vec<String> = steps.map(plain).collect();
+    let words = plain(words);
+    let is_near = |s: &String| !s.is_empty() && !words.is_empty() && (s.starts_with(&words) || words.starts_with(s));
+    steps.iter().position(|s| *s == words).or_else(|| steps.iter().position(is_near))
 }
 
 /// What is remembered of one step.
@@ -98,6 +126,9 @@ struct Step {
 pub struct Plan {
     #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
     todo: Vec<Step>,
+    /// The list is from what Claude said, not from its tool.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    told: bool,
     /// Kinds of work, for a session without a list. `id`: the name of the kind.
     #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
     work: Vec<Step>,
@@ -177,8 +208,7 @@ impl Plan {
         if report.beat || report.happened_at.is_some() {
             // It only repeats what this app may have missed.
             let missed = report.todo.as_ref().filter(|todo| self.todo.is_empty() && !todo.steps.is_empty());
-            missed.inspect(|todo| self.list(todo, report.sent_at, at));
-            return missed.is_some();
+            return missed.is_some_and(|todo| self.list(todo, report.sent_at, at));
         }
         if report.task.is_some() {
             self.next_task();
@@ -188,19 +218,26 @@ impl Plan {
         if is_over || report.ended || report.reply || report.error.is_some() {
             self.over_at = Some(report.sent_at);
             self.end(at);
+            if is_over && self.told {
+                // Claude says at the beginning of a step that the one before is done, but nobody says it of the last one.
+                for step in self.todo.iter_mut().filter(|s| s.state != State::Done) {
+                    (step.state, step.until) = (State::Done, Some(at));
+                }
+            }
             return true;
         }
-        if let Some(todo) = &report.todo {
-            self.list(todo, report.sent_at, at);
+        // With a list that Claude told comes what else happened. The tool for lists is no work by itself.
+        let has_list = report.todo.as_ref().is_some_and(|todo| self.list(todo, report.sent_at, at));
+        if has_list && !self.told {
             return true;
         }
         if report.status != Some(SessionStatus::Working) {
-            return false;
+            return has_list;
         }
         if self.over_at.is_some_and(|over| report.sent_at > over) {
             self.next_task();
         }
-        let Some(kind) = report.action.as_deref().and_then(kind_of) else { return false };
+        let Some(kind) = report.action.as_deref().and_then(kind_of) else { return has_list };
         // Several can run at once, so the end of one can be that of the kind before.
         let count = if report.action_done { 2 } else { 1 };
         if let Some((back, known)) = self.work.iter_mut().rev().take(count).enumerate().find(|(_, s)| s.id == kind.name) {
@@ -211,7 +248,7 @@ impl Plan {
             if back == 0 {
                 known.state = State::Now;
             }
-            return *known != was;
+            return has_list || *known != was;
         }
         self.end(at);
         self.work.push(Step { id: kind.name.into(), state: State::Now, from: Some(at), ..Step::default() });
@@ -223,7 +260,9 @@ impl Plan {
 
     /// What is not done yet stays on the list of Claude, also after a new prompt.
     fn next_task(&mut self) {
-        self.todo.retain(|s| s.state != State::Done);
+        let is_over = self.told;
+        self.todo.retain(|s| !is_over && s.state != State::Done);
+        self.told = false;
         self.work.clear();
         self.over_at = None;
     }
@@ -236,13 +275,17 @@ impl Plan {
     }
 
     /// `told_at`: by the clock of the reporter.
-    fn list(&mut self, news: &Todo, told_at: Time, at: Time) {
-        if news.all && self.listed_at.is_some_and(|last| told_at < last) {
-            return;
+    fn list(&mut self, news: &Todo, told_at: Time, at: Time) -> bool {
+        let before = self.todo.clone();
+        if (news.all || news.now.is_some()) && self.listed_at.is_some_and(|last| told_at < last) {
+            return false;
         }
         let old = if news.all { std::mem::take(&mut self.todo) } else { Vec::new() };
-        if news.all {
+        if news.all || news.now.is_some() {
             self.listed_at = Some(told_at);
+        }
+        if news.all {
+            self.told = news.told;
         }
         for step in news.steps.iter().take(MOST) {
             let id = if step.id.is_empty() { format!("#{}", clean(&step.words, 80)) } else { clean(&step.id, 20) };
@@ -281,6 +324,23 @@ impl Plan {
         }
         while self.todo.len() > MOST {
             self.todo.remove(0);
+        }
+        if self.told {
+            let has_begun = self.todo.iter().any(|s| s.state != State::Next);
+            let place = news.now.as_ref().and_then(|now| place_of(self.todo.iter().map(|s| &*s.words), now)).or(Some(0).filter(|_| !has_begun));
+            self.begin(place, at);
+        }
+        self.todo != before
+    }
+
+    /// Claude begins the step at this place, so those before it are done.
+    fn begin(&mut self, place: Option<usize>, at: Time) {
+        let Some(place) = place.filter(|place| self.todo.get(*place).is_some_and(|s| s.state == State::Next)) else { return };
+        for step in self.todo.iter_mut().take(place).filter(|s| s.state != State::Done) {
+            (step.state, step.until) = (State::Done, Some(at));
+        }
+        if let Some(step) = self.todo.get_mut(place) {
+            (step.state, step.from, step.until) = (State::Now, Some(at), None);
         }
     }
 }

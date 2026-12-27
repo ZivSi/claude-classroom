@@ -128,8 +128,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 return Some(report);
             }
             // Its tip is no part of what it says, and no question that it waits for.
-            let (last, tip) = hook.text("last_assistant_message").map(|said| without_tip(&said)).unzip();
-            let question = last.as_deref().and_then(asks::question_of);
+            let last = hook.text("last_assistant_message").map(|said| sort_out(&said));
+            let question = last.as_ref().map(|words| &*words.said).and_then(asks::question_of);
             match running.as_ref().map_or(0, Vec::len) {
                 0 if question.is_some() && !is_agent => {
                     let shown = question.filter(|_| include_text).map(|q| text::head(&q, 200).to_owned());
@@ -142,8 +142,9 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             }
             report.running = running;
             if include_text && !is_agent {
-                report.tip = tip.flatten();
-                report.said = last.filter(|_| !report.reply).and_then(|said| in_short(&said));
+                let words = last.unwrap_or_default();
+                (report.tip, report.todo) = (words.tip, words.todo);
+                report.said = Some(words.said).filter(|_| !report.reply).and_then(|said| in_short(&said));
             }
         }
         "StopFailure" => {
@@ -182,18 +183,18 @@ fn todo(tool: &str, hook: &Json) -> Option<Todo> {
     match tool {
         "TodoWrite" => {
             let step = |s: &Json| TodoStep { words: text(s, "content", 120), state: state(s), ..TodoStep::default() };
-            Some(Todo { all: true, steps: input.list("todos")?.iter().take(30).map(step).collect() })
+            Some(Todo { all: true, steps: input.list("todos")?.iter().take(30).map(step).collect(), ..Todo::default() })
         }
         "TaskCreate" => {
             let task = hook.get("tool_response")?.get("task")?;
             let step = TodoStep { id: text(task, "id", 20), words: text(input, "subject", 120), why: text(input, "description", 200), state: Some(StepState::Next), gone: false };
-            Some(Todo { all: false, steps: vec![step] }).filter(|t| !t.steps.iter().any(|s| s.id.is_empty()))
+            Some(Todo { steps: vec![step], ..Todo::default() }).filter(|t| !t.steps.iter().any(|s| s.id.is_empty()))
         }
         "TaskUpdate" => {
             let id = text(input, "taskId", 20);
             let gone = input.text("status").as_deref() == Some("deleted");
             let step = TodoStep { id, words: text(input, "subject", 120), why: text(input, "description", 200), state: state(input), gone };
-            Some(Todo { all: false, steps: vec![step] }).filter(|t| !t.steps.iter().any(|s| s.id.is_empty()))
+            Some(Todo { steps: vec![step], ..Todo::default() }).filter(|t| !t.steps.iter().any(|s| s.id.is_empty()))
         }
         _ => None,
     }
@@ -220,20 +221,55 @@ pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom
     \"TIP: \" and what you need, said to the user in at most 15 words. Never make one up, and never stop or wait for it. \
     If you need nothing, \"TIP: nothing, I'm good\" is a perfectly good answer, and so is leaving the line out.";
 
-/// Takes the line with the tip out of what Claude wrote. Returns the rest, and the tip word for word.
-pub fn without_tip(said: &str) -> (String, Option<String>) {
-    let tip_of = |line: &str| {
-        let line = line.trim().trim_matches(['*', '`', '_', '>', ' ']);
-        let rest = line.get(..4).filter(|start| start.eq_ignore_ascii_case("tip:")).and_then(|_| line.get(4..))?;
-        Some(text::clean(rest.trim_matches(['*', '_', ' ']), 160)).filter(|tip| !tip.is_empty())
-    };
+/// Also given to Claude in a session that a program has started, as T3 Code does: Claude Code switches off its to-do list there.
+pub const ASK_FOR_STEPS: &str = " If the work takes more than two steps, also write one line \"STEPS: \" before you begin: each step in at most three words, \
+    then in brackets why, with \" > \" between the steps. When you begin one of the later steps, write a line \"STEP: \" with its words.";
+
+/// What Claude wrote, without the lines that are only for us.
+#[derive(Default, PartialEq, Debug)]
+pub struct Words {
+    pub said: String,
+    /// Word for word.
+    pub tip: Option<String>,
+    pub todo: Option<Todo>,
+}
+
+fn after_mark<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
+    let line = line.trim().trim_matches(['*', '`', '_', '>', ' ']);
+    let rest = line.get(..mark.len()).filter(|start| start.eq_ignore_ascii_case(mark)).and_then(|_| line.get(mark.len()..))?;
+    Some(rest.trim_matches(['*', '_', ' '])).filter(|rest| !rest.is_empty())
+}
+
+pub fn sort_out(said: &str) -> Words {
+    let mut words = Words::default();
     // The last line of all, or it is a tip in some text that Claude wrote about something else.
     let written = said.trim_end();
     let (before, last) = written.rsplit_once('\n').unwrap_or(("", written));
-    match tip_of(last) {
-        Some(tip) => (before.trim_end().to_owned(), Some(tip)),
-        None => (said.to_owned(), None),
+    words.tip = after_mark(last, "TIP:").map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
+    let mut todo = Todo::default();
+    for line in if words.tip.is_some() { before } else { said }.split('\n') {
+        if let Some(steps) = after_mark(line, "STEPS:").map(told_steps).filter(|steps| steps.len() > 1) {
+            (todo.all, todo.told, todo.steps) = (true, true, steps);
+        } else if let Some(now) = after_mark(line, "STEP:") {
+            todo.now = Some(text::clean(now, 80));
+        } else {
+            words.said.push_str(line);
+            words.said.push('\n');
+        }
     }
+    words.said.truncate(words.said.trim_end().len());
+    words.todo = Some(todo).filter(|todo| *todo != Todo::default());
+    words
+}
+
+/// "Read code (to see how it works) > Fix bug (it crashes)"
+fn told_steps(line: &str) -> Vec<TodoStep> {
+    let step = |part: &str| {
+        let part = part.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | ' '));
+        let (words, why) = part.split_once('(').unwrap_or((part, ""));
+        TodoStep { words: text::clean(words, 80), why: text::clean(why.trim_end_matches([')', ' ', '.']), 160), ..TodoStep::default() }
+    };
+    line.split(['>', '→']).map(step).filter(|s| !s.words.is_empty()).take(12).collect()
 }
 
 /// The first paragraph of what Claude wrote, without the marks of Markdown.
@@ -459,7 +495,7 @@ mod tests {
 
     #[test]
     fn a_tip_is_word_for_word_and_no_part_of_the_answer() {
-        let cut = |said: &str| without_tip(said);
+        let cut = |said: &str| (sort_out(said).said, sort_out(said).tip);
         assert_eq!(("Done.".into(), Some("Give me access to staging.".into())), cut("Done.\n\n**TIP:** Give me access to staging.\n"));
         assert_eq!((String::new(), Some("nothing, I'm good".into())), cut("tip: nothing, I'm good"));
         for none in ["", "TIP:", "TIP: a\nMore text", "tïp: x", "A TIP: x"] {
@@ -469,6 +505,18 @@ mod tests {
         let asked = t(stop);
         assert_eq!((Some(SessionStatus::NeedsYou), true, Some("nothing, I'm good")), (asked.status, asked.reply, asked.tip.as_deref()));
         assert_eq!(None, translate_text(stop, false).unwrap().tip);
+    }
+
+    #[test]
+    fn steps_that_claude_tells() {
+        let words = sort_out("I will fix it.\n\nSTEPS: Read code (to see how it works) > 2. Fix bug > Run tests (to be sure.)\n\nTIP: nothing, I'm good");
+        let todo = words.todo.unwrap();
+        let steps: Vec<_> = todo.steps.iter().map(|s| (&*s.words, &*s.why, s.state)).collect();
+        assert_eq!(vec![("Read code", "to see how it works", None), ("Fix bug", "", None), ("Run tests", "to be sure", None)], steps);
+        assert_eq!((true, true, "I will fix it."), (todo.all, todo.told, &*words.said));
+        let next = sort_out("Found it.\n**STEP: Fix bug**");
+        assert_eq!(("Found it.", Some("Fix bug".to_owned()), false), (&*next.said, next.todo.as_ref().unwrap().now.clone(), next.todo.unwrap().all));
+        assert_eq!(None, sort_out("STEPS: one\nNothing else").todo, "one step is no plan");
     }
 
     #[test]

@@ -132,12 +132,17 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   a few words, one short line and the latest 8 steps as marks. Trouble is over when the same step goes well, or after some good ones.
 - `plan.rs`: `Session::steps` are the steps of the to-do list that Claude keeps itself (`todo`: `TodoWrite`, `TaskCreate`, `TaskUpdate`), in at
   most three words, with the reason and the time. Without a list they are the kinds of work it did, and what usually comes next is a `Guess`.
+  Claude Code switches its to-do list off in sessions that a program starts, as T3 Code does. There `ASK_FOR_STEPS` asks for the steps in one
+  line of text: "STEPS: Read code (why) > Fix bug (why)", and later "STEP: Fix bug" (`Todo::told`, `Todo::now`). They count for one task only.
   Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning.
-- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 110 tokens. It may
-  answer "nothing, I'm good", or not at all. `without_tip` takes the line "TIP: ..." out of its message. We never make one up. Not for scripts
+- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 110 tokens, and
+  about 80 more with the steps. Without the app, only while "Advanced monitoring" is on in T3 Code. It may
+  answer "nothing, I'm good", or not at all. `sort_out` takes these lines out of its message. We never make one up. Not for scripts
   (`claude -p`), not with `--no-text`.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
+  Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again after 0.6 seconds.
 - `productive.rs`: "Productive mode". `Productive::next` is the session that needs the person most, and `Session::advice` what they can do.
+  In the picture, `angel.rs` draws the glow, and `coach.rs` the small Claude with the advice.
 
 To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.
 

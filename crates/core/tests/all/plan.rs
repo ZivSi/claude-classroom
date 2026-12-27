@@ -7,7 +7,7 @@ use StepState::*;
 fn news(t: &Test, all: bool, steps: &[(&str, &str, &str, Option<StepState>)]) {
     t.clock.add(SECOND);
     let steps = steps.iter().map(|(id, words, why, state)| TodoStep { id: (*id).into(), words: (*words).into(), why: (*why).into(), state: *state, gone: false }).collect();
-    t.store.apply(&SessionReport { action: some("todo"), action_done: true, todo: Some(Todo { all, steps }), ..t.report(Some(Working), 0) });
+    t.store.apply(&SessionReport { action: some("todo"), action_done: true, todo: Some(Todo { all, steps, ..Todo::default() }), ..t.report(Some(Working), 0) });
 }
 
 fn work(t: &Test, action: &str, done: bool) {
@@ -79,7 +79,7 @@ fn reports_that_overtake_each_other() {
     prompt(&t);
     let tell = |ms: i64, all: bool, id: &str, words: &str, state: StepState| {
         let step = TodoStep { id: id.into(), words: words.into(), state: Some(state), ..TodoStep::default() };
-        t.store.apply(&SessionReport { action: some("todo"), action_done: true, todo: Some(Todo { all, steps: vec![step] }), ..t.report(Some(Working), ms) });
+        t.store.apply(&SessionReport { action: some("todo"), action_done: true, todo: Some(Todo { all, steps: vec![step], ..Todo::default() }), ..t.report(Some(Working), ms) });
     };
     tell(30, false, "2", "Second", Next);
     tell(40, false, "1", "", Now);
@@ -101,15 +101,42 @@ fn a_beat_brings_a_list_that_was_missed() {
     let t = test();
     prompt(&t);
     let step = |words: &str| TodoStep { id: "1".into(), words: words.into(), state: Some(Next), ..TodoStep::default() };
-    let beat = |words: &str| SessionReport { todo: Some(Todo { all: false, steps: vec![step(words)] }), status: Some(Working), ..t.beat() };
+    let beat = |words: &str| SessionReport { todo: Some(Todo { steps: vec![step(words)], ..Todo::default() }), status: Some(Working), ..t.beat() };
     t.store.apply(&beat("Missed step"));
     t.store.apply(&beat("Other words"));
     assert_eq!("Missed step", steps(&t)[0].0, "it only fills the gap");
     let mut kept = Todo::default();
-    kept.add(&Todo { all: false, steps: vec![step("A")] }, false);
-    kept.add(&Todo { all: false, steps: vec![TodoStep { state: Some(Done), ..step("") }] }, false);
-    kept.add(&Todo { all: false, steps: vec![step("Late")] }, true);
+    kept.add(&Todo { steps: vec![step("A")], ..Todo::default() }, false);
+    kept.add(&Todo { steps: vec![TodoStep { state: Some(Done), ..step("") }], ..Todo::default() }, false);
+    kept.add(&Todo { steps: vec![step("Late")], ..Todo::default() }, true);
     assert_eq!(("A", Some(Done)), (&*kept.steps[0].words, kept.steps[0].state));
     kept.next_task();
     assert!(kept.steps.is_empty());
+}
+
+#[test]
+fn the_steps_that_claude_told() {
+    let t = test();
+    prompt(&t);
+    let step = |words: &str| TodoStep { words: words.into(), ..TodoStep::default() };
+    let tell = |all: bool, now: Option<&str>, action: &str| {
+        t.clock.add(SECOND);
+        let steps = if all { ["Read code", "Fix bug", "Run tests"].map(step).to_vec() } else { Vec::new() };
+        let todo = Some(Todo { all, told: all, steps, now: now.map(str::to_owned) });
+        t.store.apply(&SessionReport { action: some(action), todo, ..t.report(Some(Working), 0) });
+    };
+    let states = || steps(&t).into_iter().map(|s| s.1).collect::<Vec<_>>();
+    tell(true, None, "read a.rs");
+    assert_eq!(vec![Now, Next, Next], states(), "the first one begins by itself");
+    tell(false, Some("fix the bug"), "edit a.rs");
+    assert_eq!(vec![Now, Next, Next], states(), "unknown words change nothing");
+    tell(false, Some("Fix bug."), "edit a.rs");
+    assert_eq!(vec![Done, Now, Next], states());
+    tell(false, Some("Read code"), "read a.rs");
+    assert_eq!(vec![Done, Now, Next], states(), "never backwards");
+    t.clock.add(SECOND);
+    t.store.apply(&t.report(Some(Finished), 0));
+    assert_eq!(vec![Done, Done, Done], states());
+    prompt(&t);
+    assert!(!t.only().has_plan(), "told for one task only");
 }
