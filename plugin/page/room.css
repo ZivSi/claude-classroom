@@ -50,7 +50,21 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .task b, .docs b { display: block; font-weight: 600 }
 .tasks { width: 100%; display: grid; gap: 8px }
 .docs { width: 100%; display: grid; gap: 4px }
-.how { width: 100%; display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px }
+.how { width: 100%; display: grid; grid-template-columns: 20px 1fr; gap: 0 9px; padding: 11px 12px; border-radius: 10px }
+.how > div { display: grid; gap: 3px; min-width: 0 }
+.how > div b { font-size: 15px; line-height: 20px; font-weight: 600 }
+.how > div p { font-size: 13px; line-height: 18px; min-height: 18px }
+/* A tick, three dots or an exclamation mark, so that nobody has to know the colours apart. */
+.sign { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center }
+.sign::before { content: ""; width: 3px; height: 3px; border-radius: 50%; background: #FFF }
+.sign.calm::before { box-shadow: -5px 0 #FFF, 5px 0 #FFF }
+.sign.stuck::before { width: 2.5px; height: 11px; border-radius: 1px; background: linear-gradient(#FFF 7px, #0000 7px 9px, #FFF 9px) }
+.sign.good::before { width: 9px; height: 5px; border-radius: 0; background: none; border: solid #FFF; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg) }
+.marks { display: flex; gap: 7px; height: 8px; align-items: center; margin-top: 4px }
+.marks i { width: 6px; height: 6px; border-radius: 50%; background: #9A7088 }
+.marks i.wrong { width: 8px; height: 8px; margin: 0 -1px; border-radius: 0; background: linear-gradient(45deg, #0000 42%, #B4400A 42% 58%, #0000 58%), linear-gradient(-45deg, #0000 42%, #B4400A 42% 58%, #0000 58%) }
+.tip { grid-column: 1 / -1; margin-top: 10px; padding-top: 9px; border-top: 1px solid #3A0F2B1F; font-size: 13px; user-select: text }
+.tip b { display: block; font-size: 12px; font-weight: 600; color: var(--muted) }
 .doc { text-align: left; font-weight: 400; padding: 6px 10px }
 .docs small.top { margin-bottom: 3px }
 .read { width: 100%; font-size: 13px; user-select: text }

@@ -1,7 +1,8 @@
-//! Says in one or two sentences how it goes for a session: "Seems to struggle to find the git repository". It is worked out from the
+//! Says in a few words how it goes for a session: "Can't find the git project. Tell it which folder to use." It is worked out from the
 //! steps that the hooks report. No model is asked, so it costs no tokens and nothing leaves the computer.
 
 use crate::text::clean;
+use crate::trouble::{parts, LOOKS, MINOR};
 use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, MINUTE};
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +11,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase", default)]
 pub struct Trail {
     steps: u32,
-    failed: u32,
     /// Steps that only read or searched, and those that changed a file.
     looks: u32,
     changes: u32,
@@ -19,9 +19,9 @@ pub struct Trail {
     /// What is not solved yet, the latest last.
     #[serde(deserialize_with = "json::list")]
     open: Vec<Open>,
-    /// What went wrong several times and then well, and at which step.
-    solved: String,
+    /// The step at which something went well at last, and how often it had gone wrong.
     solved_at: u32,
+    solved_after: u32,
     /// Files that were changed, with how often.
     #[serde(deserialize_with = "json::list")]
     files: Vec<(String, u32)>,
@@ -54,26 +54,55 @@ pub enum Mood {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Insight {
     pub mood: Mood,
-    pub words: String,
+    /// A few words: what is the matter.
+    pub head: String,
+    /// One short line: what the person can do, or how much is done.
+    pub hint: String,
+    /// The latest steps, up to 8, the newest last: whether each went well.
+    pub steps: Vec<bool>,
 }
 
 impl Open {
-    /// Only the same step proves that it works now: "git status · sleep" is as good as "cd · git status". With a repository, git itself works.
+    /// Only the same step proves that it works now: "git status · sleep" is as good as "cd · git status".
     fn is_solved_by(&self, action: &str) -> bool {
-        let tells = |part: &&str| !part.is_empty() && !MINOR.contains(part) && !LOOKS.contains(part);
-        self.action == action
-            || action.split(" · ").filter(tells).any(|part| {
-                self.action.split(" · ").any(|before| before == part) || (self.trouble.kind == "gitRepo" && part.split(' ').next() == Some("git"))
-            })
+        let is_repo = self.trouble.kind == "gitRepo";
+        // In "cargo test · tail", only the exit code of the last one counts.
+        if self.action == action {
+            return true;
+        }
+        if !is_repo && parts(action).any(|part| matches!(part, "head" | "tail" | "grep" | "sed" | "tee")) {
+            return false;
+        }
+        let tells = |part: &&str| !MINOR.contains(part) && !LOOKS.contains(part);
+        parts(action).filter(tells).any(|part| {
+            let has = |words: &[&str]| words.iter().any(|word| part.contains(word));
+            parts(&self.action).any(|before| before == part)
+                || match &*self.trouble.kind {
+                    "gitRepo" => part.starts_with("git "), // With a repository, git itself works.
+                    "tests" => has(&["test"]),
+                    "build" => has(&["test", "build", "check", "tsc", "make"]),
+                    "push" => has(&["push"]),
+                    _ => false,
+                }
+        })
+    }
+
+    fn is_forgotten(&self) -> bool {
+        self.since >= if self.trouble.is_lasting() { 5 * FORGOTTEN_AFTER } else { FORGOTTEN_AFTER }
+    }
+
+    /// What the person can do, or else how often it went wrong.
+    fn hint(&self) -> String {
+        match self.trouble.help() {
+            "" => format!("It failed {}.", count(self.times, "time")),
+            help => help.to_owned(),
+        }
     }
 }
 
 /// After so many steps that went well, an old problem does not matter any more.
 const FORGOTTEN_AFTER: u32 = 6;
 const LONG: i64 = 3 * MINUTE;
-/// Programs that say nothing about what a command was for.
-const MINOR: [&str; 5] = ["cd", "sleep", "echo", "pwd", "mkdir"];
-const LOOKS: [&str; 12] = ["read", "grep", "glob", "find", "ls", "cat", "rg", "search", "head", "tail", "tree", "sed"];
 
 impl Trail {
     pub(crate) fn is_empty(&self) -> bool {
@@ -94,14 +123,17 @@ impl Trail {
             self.over_at = Some(report.sent_at);
             return true;
         }
-        if !report.action_done || report.status != Some(SessionStatus::Working) {
+        if report.status != Some(SessionStatus::Working) {
             return false;
         }
-        if self.over_at.is_some_and(|over| report.sent_at > over) {
+        let is_new = self.over_at.is_some_and(|over| report.sent_at > over);
+        if is_new {
             *self = Trail::default();
         }
-        self.add(report);
-        true
+        if report.action_done {
+            self.add(report);
+        }
+        is_new || report.action_done
     }
 
     fn add(&mut self, report: &SessionReport) {
@@ -116,9 +148,8 @@ impl Trail {
             self.went_well(&action);
             return;
         };
-        self.failed = self.failed.saturating_add(1);
         let trouble = Trouble { kind: clean(&trouble.kind, 20), about: clean(&trouble.about, 40) };
-        let is_same = |o: &Open| o.trouble.kind == trouble.kind && (!trouble.kind.is_empty() || o.action == action);
+        let is_same = |o: &Open| o.trouble.kind == trouble.kind && (!matches!(&*trouble.kind, "" | "file") || o.action == action);
         let times = self.open.iter().position(is_same).map_or(0, |at| self.open.remove(at).times);
         self.open.push(Open { trouble, action, times: times.saturating_add(1), since: 0 });
         if self.open.len() > 4 {
@@ -146,16 +177,28 @@ impl Trail {
         if let Some(at) = self.open.iter().position(|o| o.is_solved_by(action)) {
             let open = self.open.remove(at);
             if open.times > 1 {
-                (self.solved, self.solved_at) = (open.trouble.words(&open.action), self.steps);
-                self.recent = 0; // What went wrong on the way there is over.
+                (self.solved_at, self.solved_after) = (self.steps, open.times);
             }
         }
-        self.open.retain(|o| o.since < FORGOTTEN_AFTER);
+        self.open.retain(|o| !o.is_forgotten());
     }
 
     /// What matters most: whatever needs the person, then what failed most often.
-    fn worst(&self) -> Option<&Open> {
-        self.open.iter().max_by_key(|o| (o.trouble.needs_person(), o.times))
+    fn worst(&self, counts: impl Fn(&&Open) -> bool) -> Option<&Open> {
+        self.open.iter().filter(counts).max_by_key(|o| (o.trouble.needs_person(), o.times))
+    }
+
+    /// Whether each of the latest steps went well, the newest last.
+    fn latest(&self) -> Vec<bool> {
+        (0..self.steps.min(8)).rev().map(|i| self.recent >> i & 1 == 0).collect()
+    }
+
+    /// How much is done.
+    fn sum(&self) -> String {
+        match self.files.len() as u32 {
+            0 => format!("{} so far", count(self.steps, "step")),
+            files => format!("{} changed", count(files, "file")),
+        }
     }
 }
 
@@ -171,75 +214,67 @@ impl Session {
     /// How it goes right now, or None if there is nothing to tell.
     pub fn insight(&self, now: Time) -> Option<Insight> {
         let trail = &self.trail;
-        let say = |mood, words: String| Some(Insight { mood, words });
-        let worst = trail.worst();
-        match self.status_at(now) {
-            SessionStatus::Working => self.insight_at_work(now),
-            SessionStatus::Quiet => say(Mood::Stuck, format!("Nothing was heard from it for {}. It may hang.", minutes(now - self.last_heard()))),
+        let (mood, head, hint) = match self.status_at(now) {
+            SessionStatus::Working => self.insight_at_work(now)?,
+            SessionStatus::Quiet => (Mood::Stuck, "No news from it".into(), format!("For {}. It may hang.", minutes(now - self.last_heard()))),
             SessionStatus::NeedsYou => {
                 // The question has the clock of its computer.
                 let asked = self.questions.last().map_or(self.last_seen, |q| q.at + (self.last_seen - self.last_sent_at));
-                let waits = Some(now - asked).filter(|ms| *ms >= MINUTE).map_or(String::new(), |ms| format!(" It has been waiting for {}.", minutes(ms)));
-                let before = worst.filter(|o| o.times > 1).map_or(String::new(), |o| format!(" Before that, it struggled {}.", o.trouble.words(&o.action)));
-                say(Mood::Stuck, format!("It cannot go on without you.{waits}{before}"))
+                let what = if self.waits_for_reply() { "It has a question for you." } else { "It can't go on without you." };
+                (Mood::Stuck, "Waiting for you".into(), if now - asked >= MINUTE { format!("For {}.", minutes(now - asked)) } else { what.into() })
             }
-            SessionStatus::Finished if trail.steps > 0 => match worst.filter(|o| o.times > 1 && o.since < 3) {
-                Some(o) => say(Mood::Stuck, format!("It stopped, but it still struggled {} at the end. Better have a look.", o.trouble.words(&o.action))),
-                None => say(Mood::Good, format!("Done after {}.", trail.summary())),
+            SessionStatus::Finished if trail.steps > 0 => match trail.worst(|o| o.trouble.is_lasting() || o.times > 1 && o.since < 3) {
+                Some(o) => (Mood::Stuck, "Stopped with a problem".into(), format!("{}.", o.trouble.head())),
+                None => (Mood::Good, "Done".into(), trail.sum().replace(" so far", "")),
             },
-            _ => None,
-        }
+            _ => return None,
+        };
+        Some(Insight { mood, head, hint, steps: trail.latest() })
     }
 
-    fn insight_at_work(&self, now: Time) -> Option<Insight> {
+    fn insight_at_work(&self, now: Time) -> Option<(Mood, String, String)> {
         let trail = &self.trail;
-        let say = |mood, words: String| Some(Insight { mood, words });
-        if let Some(o) = trail.worst().filter(|o| o.times > 1 || o.trouble.needs_person()) {
-            let tries = if o.times > 1 { format!(" It went wrong {} times.", o.times) } else { String::new() };
-            return say(Mood::Stuck, format!("Seems to struggle {}.{tries} {}", o.trouble.words(&o.action), o.trouble.help()).trim_end().to_owned());
+        let say = |mood, head: &str, hint: String| Some((mood, head.to_owned(), hint));
+        let has_agents = self.crew(now).next().is_some();
+        let running = if self.action_done || self.action.is_empty() || has_agents { 0 } else { now - self.action_since };
+        if running >= 5 * LONG {
+            return say(Mood::Stuck, "One step takes very long", format!("{} already. It may hang.", minutes(running)));
         }
+        if let Some(o) = trail.worst(|o| o.times >= o.trouble.patience()) {
+            return say(Mood::Stuck, &o.trouble.head(), o.hint());
+        }
+        // Not what went wrong before the last problem was solved.
         let failed = (trail.recent & 0b11_1111).count_ones();
-        if failed >= 3 {
-            return say(Mood::Stuck, format!("Seems to be looking for a way: {failed} of its last 6 steps went wrong."));
+        if failed >= 3 && trail.steps.saturating_sub(trail.solved_at) >= 6 {
+            return say(Mood::Stuck, "Several steps went wrong", format!("{failed} of the last 6."));
+        }
+        let is_lost = trail.open.iter().any(|o| matches!(&*o.trouble.kind, "tests" | "build"));
+        if let Some((file, times)) = trail.files.iter().max_by_key(|f| f.1).filter(|f| f.1 >= 6 && is_lost) {
+            return say(Mood::Stuck, "Keeps changing one file", format!("{}, {times} times.", clean(file, 24)));
         }
         if trail.in_a_row >= 4 {
-            return say(Mood::Stuck, format!("Seems to go in circles: the same step {} times in a row.", trail.in_a_row));
+            return say(Mood::Calm, "Repeats the same step", format!("{} times in a row.", trail.in_a_row));
         }
-        let has_agents = self.crew(now).next().is_some();
-        let running = now - self.action_since;
-        if !self.action_done && !self.action.is_empty() && running >= LONG && !has_agents {
-            let hint = if running >= 5 * LONG { " It may hang." } else { "" };
-            return say(if hint.is_empty() { Mood::Calm } else { Mood::Stuck }, format!("“{}” has been running for {}.{hint}", self.action, minutes(running)));
+        if running >= LONG {
+            return say(Mood::Calm, "One step takes long", format!("{}, {} already.", clean(&self.action, 20), minutes(running)));
         }
-        if let Some((file, times)) = trail.files.iter().max_by_key(|f| f.1).filter(|f| f.1 >= 6) {
-            return say(Mood::Stuck, format!("Keeps changing {file}: {times} times so far. It may not be sure how to do it."));
+        if trail.solved_after > 0 && trail.steps.saturating_sub(trail.solved_at) < FORGOTTEN_AFTER {
+            return say(Mood::Good, "Problem solved", format!("After {}.", count(trail.solved_after, "failed try").replace("trys", "tries")));
         }
-        if let Some(full) = self.fullness().filter(|full| *full >= 0.85) {
-            return say(Mood::Stuck, format!("Its conversation is {}% full. It may soon forget details.", (full * 100.0).round()));
+        // Its agents or a workflow go on, and its status says so.
+        if self.activity.starts_with("Waiting for") {
+            return None;
         }
-        if let Some(o) = trail.open.last() {
-            return say(Mood::Calm, format!("Struggled a little {}, and goes on.", o.trouble.words(&o.action)));
+        let quiet = now - self.last_seen.max(self.action_since);
+        if running == 0 && quiet >= LONG && !has_agents {
+            return say(Mood::Calm, "Thinking", format!("For {}.", minutes(quiet)));
         }
-        if !trail.solved.is_empty() && trail.steps - trail.solved_at.min(trail.steps) < FORGOTTEN_AFTER {
-            return say(Mood::Good, format!("Struggled {}, but found a way.", trail.solved));
-        }
-        if (self.action_done || self.action.is_empty()) && now - self.last_seen >= LONG && !has_agents {
-            return say(Mood::Calm, format!("Has been thinking for {}.", minutes(now - self.last_seen)));
+        if self.fullness().is_some_and(|full| full >= 0.85) {
+            return say(Mood::Calm, "Its memory is almost full", "It may forget early details.".into());
         }
         if trail.looks >= 8 && trail.changes == 0 && trail.looks >= trail.steps / 4 * 3 {
-            return say(Mood::Calm, format!("Still finding its way around: {} so far, nothing changed yet.", count(trail.looks, "look")));
+            return say(Mood::Calm, "Reading up first", "Nothing changed yet.".into());
         }
-        match trail.steps {
-            0 => say(Mood::Calm, "Just getting started.".into()),
-            _ => say(Mood::Good, format!("Going well: {}.", trail.summary())),
-        }
-    }
-}
-
-impl Trail {
-    fn summary(&self) -> String {
-        let files = if self.files.is_empty() { String::new() } else { format!(", {} changed", count(self.files.len() as u32, "file")) };
-        let failed = if self.failed == 0 { ", no problems".into() } else { format!(", {} on the way", count(self.failed, "problem")) };
-        format!("{}{files}{failed}", count(self.steps, "step"))
+        if trail.steps == 0 { None } else { say(Mood::Good, "Going well", trail.sum()) }
     }
 }

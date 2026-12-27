@@ -4,7 +4,7 @@ use crate::action_name::{file_name, name_for};
 use crate::asks;
 use crate::fingerprint;
 use crate::json::Json;
-use classroom_core::{plain_task, text, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, Trouble};
+use classroom_core::{plain_task, text, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
 
 /// Events registered in settings.json. True means the hook must finish before Claude Code goes on:
 /// SessionEnd and Interrupt, because Claude Code may exit or ignores "async" there.
@@ -99,7 +99,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         "PostToolUse" | "PostToolUseFailure" => {
             say(Working, Some(prefix.to_owned() + "Thinking"), action());
             report.action_done = true;
-            report.trouble = trouble(hook, event == "PostToolUseFailure", include_text);
+            report.trouble = trouble(hook, report.action.as_deref().unwrap_or_default(), event == "PostToolUseFailure", include_text);
+            report.todo = todo(tool, hook).filter(|_| include_text && event == "PostToolUse");
             let read = hook.get("tool_input").filter(|i| i.is_object() && include_text && tool == "Read" && event == "PostToolUse");
             if let Some(path) = read.and_then(|r| owned(r, "file_path")).filter(|p| ReadDoc::is_doc(p)) {
                 let agent = report.agent.clone().unwrap_or_default();
@@ -126,7 +127,9 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 say(Working, words("Waiting for a workflow"), words(""));
                 return Some(report);
             }
-            let question = hook.text("last_assistant_message").and_then(|said| asks::question_of(&said));
+            // Its tip is no part of what it says, and no question that it waits for.
+            let (last, tip) = hook.text("last_assistant_message").map(|said| without_tip(&said)).unzip();
+            let question = last.as_deref().and_then(asks::question_of);
             match running.as_ref().map_or(0, Vec::len) {
                 0 if question.is_some() && !is_agent => {
                     let shown = question.filter(|_| include_text).map(|q| text::head(&q, 200).to_owned());
@@ -138,8 +141,10 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 count => say(Working, Some(format!("Waiting for {count} agents")), words("")),
             }
             report.running = running;
-            let said = hook.text("last_assistant_message").filter(|_| include_text && !is_agent && !report.reply);
-            report.said = said.and_then(|said| in_short(&said));
+            if include_text && !is_agent {
+                report.tip = tip.flatten();
+                report.said = last.filter(|_| !report.reply).and_then(|said| in_short(&said));
+            }
         }
         "StopFailure" => {
             let kind = hook.text("error").filter(|e| e != "unknown").map_or("API error".into(), |e| e.replace('_', " "));
@@ -164,16 +169,68 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
     Some(report)
 }
 
+/// What a tool did with the to-do list of Claude: `TodoWrite` gives all of it, the newer ones a step at a time.
+fn todo(tool: &str, hook: &Json) -> Option<Todo> {
+    let input = hook.get("tool_input")?;
+    let state = |from: &Json| match from.text("status").as_deref() {
+        Some("pending") => Some(StepState::Next),
+        Some("in_progress") => Some(StepState::Now),
+        Some("completed") => Some(StepState::Done),
+        _ => None,
+    };
+    let text = |from: &Json, name: &str, most: usize| from.text(name).map(|t| text::clean(&t, most)).unwrap_or_default();
+    match tool {
+        "TodoWrite" => {
+            let step = |s: &Json| TodoStep { words: text(s, "content", 120), state: state(s), ..TodoStep::default() };
+            Some(Todo { all: true, steps: input.list("todos")?.iter().take(30).map(step).collect() })
+        }
+        "TaskCreate" => {
+            let task = hook.get("tool_response")?.get("task")?;
+            let step = TodoStep { id: text(task, "id", 20), words: text(input, "subject", 120), why: text(input, "description", 200), state: Some(StepState::Next), gone: false };
+            Some(Todo { all: false, steps: vec![step] }).filter(|t| !t.steps.iter().any(|s| s.id.is_empty()))
+        }
+        "TaskUpdate" => {
+            let id = text(input, "taskId", 20);
+            let gone = input.text("status").as_deref() == Some("deleted");
+            let step = TodoStep { id, words: text(input, "subject", 120), why: text(input, "description", 200), state: state(input), gone };
+            Some(Todo { all: false, steps: vec![step] }).filter(|t| !t.steps.iter().any(|s| s.id.is_empty()))
+        }
+        _ => None,
+    }
+}
+
 /// What went wrong in a step. A command such as "git log | head" counts as fine and only its output tells.
-fn trouble(hook: &Json, failed: bool, include_text: bool) -> Option<Trouble> {
+fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Option<Trouble> {
     let found = if failed {
-        Trouble::of_failure(&hook.text("error").unwrap_or_default())
+        Trouble::of_failed_step(action, &hook.text("error").unwrap_or_default())
     } else {
         let result = hook.get("tool_response").filter(|r| r.is_object())?;
         // Long output of a command that went well can be about anything.
-        ["stderr", "stdout"].iter().find_map(|part| result.text(part).filter(|t| t.len() < 400).and_then(|t| Trouble::of_success(&t)))
+        ["stderr", "stdout"].iter().find_map(|part| result.text(part).filter(|t| t.len() < 400).and_then(|t| Trouble::of_good_step(action, &t)))
     }?;
     Some(if include_text { found } else { Trouble { about: String::new(), ..found } })
+}
+
+/// What Claude Code gives Claude together with a prompt. It costs about 110 tokens. Nothing is too little of an answer.
+pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom. If something that only the user can give (a decision, access, a file, \
+    a missing fact) would make your current work faster or better, end one of your messages, as soon as you know it, with one line of its own: \
+    \"TIP: \" and what you need, said to the user in at most 15 words. Never make one up, and never stop or wait for it. \
+    If you need nothing, \"TIP: nothing, I'm good\" is a perfectly good answer, and so is leaving the line out.";
+
+/// Takes the line with the tip out of what Claude wrote. Returns the rest, and the tip word for word.
+pub fn without_tip(said: &str) -> (String, Option<String>) {
+    let tip_of = |line: &str| {
+        let line = line.trim().trim_matches(['*', '`', '_', '>', ' ']);
+        let rest = line.get(..4).filter(|start| start.eq_ignore_ascii_case("tip:")).and_then(|_| line.get(4..))?;
+        Some(text::clean(rest.trim_matches(['*', '`', '_', ' ']), 160)).filter(|tip| !tip.is_empty())
+    };
+    // The last line of all, or it is a tip in some text that Claude wrote about something else.
+    let written = said.trim_end();
+    let (before, last) = written.rsplit_once('\n').unwrap_or(("", written));
+    match tip_of(last) {
+        Some(tip) => (before.trim_end().to_owned(), Some(tip)),
+        None => (said.to_owned(), None),
+    }
 }
 
 /// The first paragraph of what Claude wrote, without the marks of Markdown.

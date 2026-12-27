@@ -66,14 +66,19 @@ fn writing(session: &Session, done: bool, can_send: bool, progress: Option<Progr
 /// What a stopped session is told when the person only presses a button.
 const GO_ON: &str = "Continue";
 
-/// How it goes, in a box with the colour of its mood, and what Claude itself has just written.
-fn show_insight(insight: &Insight, said: &str) -> Node {
+/// How it goes: a sign, a few words, one short line, and the latest steps. Always as high, so that nothing jumps.
+fn show_insight(insight: &Insight, tip: &str) -> Node {
     let (ink, back) = label::mood(insight.mood);
-    let mut lines = vec![text("How it goes", 12.0, ink, Weight::SemiBold), text(&insight.words, 14.0, INK, Weight::Regular)];
-    if !said.is_empty() {
-        lines.push(text(&format!("Claude: “{said}”"), 12.0, MUTED, Weight::Regular));
+    let lines = vec![
+        text(&insight.head, 15.0, ink, Weight::SemiBold),
+        text(&insight.hint, 13.0, INK, Weight::Regular),
+        Node::new(Kind::Steps(insight.steps.clone())),
+    ];
+    let mut parts = vec![row(9.0, vec![Node::new(Kind::Mood(insight.mood)), column(5.0, lines)])];
+    if !tip.is_empty() {
+        parts.push(column(2.0, vec![text("TIP from Claude", 12.0, MUTED, Weight::SemiBold), text(tip, 13.0, INK, Weight::Regular)]));
     }
-    frame(column(5.0, lines), back, None, 10.0, Edges::both(12.0, 10.0))
+    frame(column(11.0, parts), back, None, 10.0, Edges::both(12.0, 10.0))
 }
 
 impl MainWindow {
@@ -171,7 +176,7 @@ impl MainWindow {
             panel.push(self.ask_box(&session, ask));
         }
         if let Some(insight) = session.insight(now) {
-            panel.push(show_insight(&insight, &session.said));
+            panel.push(show_insight(&insight, &session.tip));
         }
         self.late = None;
         if failed {
@@ -223,6 +228,9 @@ impl MainWindow {
                 .map(|(name, count)| if count > 1 { format!("{name} × {count}") } else { name.to_owned() })
                 .collect();
             add_row(panel, &format!("{} agent{}", crew.len(), plural(crew.len())), &lines.join("\n"));
+        }
+        if !session.waits_for_reply() {
+            add_row(panel, "Claude wrote", &session.said);
         }
         add_row(panel, "Account", &session.account_name);
         add_row(panel, "Computer", &session.machine);

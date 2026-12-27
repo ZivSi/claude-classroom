@@ -15,6 +15,7 @@ pub mod mission;
 pub mod near;
 mod permission;
 mod plain_task;
+mod plan;
 #[cfg(not(target_family = "wasm"))]
 mod prompt;
 mod question;
@@ -42,4 +43,5 @@ pub use session_store::{MAX_RESTING, Goodbye, Look, Nickname, SavedSessions, Ses
 pub use sub_agent::SubAgent;
 pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
 pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};
+pub use plan::{Plan, PlanStep, State as StepState, Todo, TodoStep};
 pub use trouble::Trouble;

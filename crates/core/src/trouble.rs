@@ -18,9 +18,9 @@ struct Kind {
     name: &'static str,
     /// In small letters. The first kind that fits counts.
     signs: &'static [&'static str],
-    /// Goes on after "Seems to struggle".
-    words: &'static str,
-    /// What the person can do.
+    /// What is the matter, in a few words.
+    head: &'static str,
+    /// What the person can do, in a few words, or empty.
     help: &'static str,
     /// Claude cannot solve this alone, so already the first time counts.
     needs_person: bool,
@@ -28,37 +28,60 @@ struct Kind {
     is_clear: bool,
 }
 
-const fn kind(name: &'static str, signs: &'static [&'static str], words: &'static str, help: &'static str) -> Kind {
-    Kind { name, signs, words, help, needs_person: false, is_clear: false }
+const fn kind(name: &'static str, signs: &'static [&'static str], head: &'static str, help: &'static str) -> Kind {
+    Kind { name, signs, head, help, needs_person: false, is_clear: false }
 }
 
 const KINDS: [Kind; 16] = [
-    Kind { is_clear: true, ..kind("gitRepo", &["not a git repository"], "to find the git repository", "Tell it which folder the project is in.") },
-    kind("conflict", &["conflict (", "fix conflicts", "unmerged files", "needs merge"], "with a merge conflict", "You may have to say which version is right.") ,
+    Kind { is_clear: true, ..kind("gitRepo", &["not a git repository"],
+        "Can't find the git project", "Tell it which folder to use.") },
+    kind("conflict", &["conflict (", "fix conflicts", "unmerged files", "needs merge"],
+        "Two versions clash", "Tell it which one to keep."),
     kind("package", &["cannot find module", "no module named", "modulenotfounderror", "unresolved import", "could not resolve dependency"],
-        "with a missing package", "It may have to be installed first."),
+        "Missing a package", "It may need installing."),
     kind("build", &["error[e", "could not compile", "error ts", "error cs", "syntaxerror", "syntax error", "build failed", "compilation failed", "fatal error:"],
-        "to get the code to build", ""),
+        "The code doesn't build", ""),
     kind("tests", &["test result: failed", "tests failed", "test failed", "failed tests", " failed, ", " failed in ", "failing", "assertionerror", "failures:"],
-        "to get the tests to pass", ""),
-    kind("push", &["failed to push", "[rejected]", "non-fast-forward"], "to push its work", "Somebody else may have pushed first."),
-    Kind { needs_person: true, is_clear: true, ..kind("login", &["authentication failed", "permission denied (publickey", "invalid api key", "not logged in", "could not read username",
-        "401 unauthorized", "bad credentials"], "to sign in somewhere", "You may have to sign in first.") },
+        "The tests fail", ""),
+    kind("push", &["failed to push", "[rejected]", "non-fast-forward"],
+        "Can't push its work", "Someone else may have pushed first."),
+    Kind { needs_person: true, is_clear: true, ..kind("login", &["authentication failed", "permission denied (publickey", "invalid api key", "not logged in", "could not read username", "401 unauthorized", "bad credentials"],
+        "Can't sign in", "You may need to sign in.") },
     Kind { is_clear: true, ..kind("program", &["command not found", "is not recognized as", "executable file not found", "exit code 127"],
-        "with a missing program", "Install it, or tell it what to use instead.") },
+        "Missing a program", "Install it, or suggest another.") },
     Kind { needs_person: true, ..kind("refused", &["the user doesn't want to", "user rejected", "permission to use", "requires approval"],
-        "with an action that is not allowed", "Tell it what to do instead.") },
-    Kind { needs_person: true, is_clear: true, ..kind("disk", &["no space left on device", "not enough space on the disk"], "with a full disk", "Make some room on the disk.") },
-    kind("port", &["address already in use", "eaddrinuse", "port is already allocated"], "with a port that is in use", "Another program may still be running."),
-    kind("edit", &["string to replace not found", "file has not been read yet", "modified since read", "matches of the string to replace"], "to change a file", ""),
+        "A step was not allowed", "Tell it what to do instead.") },
+    Kind { needs_person: true, is_clear: true, ..kind("disk", &["no space left on device", "not enough space on the disk"],
+        "The disk is full", "Free up some space.") },
+    kind("port", &["address already in use", "eaddrinuse", "port is already allocated"],
+        "Its port is already in use", "Is another copy still running?"),
+    kind("edit", &["string to replace not found", "file has not been read yet", "modified since read", "matches of the string to replace"],
+        "Can't change a file", ""),
     kind("file", &["no such file or directory", "file does not exist", "cannot find the file", "cannot find the path", "cannot find path", "enoent"],
-        "to find a file", "Tell it where the file is."),
-    kind("access", &["permission denied", "access is denied", "access to the path", "eacces", "operation not permitted"], "with missing rights to a file or folder",
-        "You may have to allow it."),
+        "Can't find a file", "Tell it where the file is."),
+    kind("access", &["permission denied", "access is denied", "access to the path", "eacces", "operation not permitted"],
+        "No access to a file", "You may need to allow it."),
     kind("network", &["could not resolve host", "connection refused", "econnrefused", "enotfound", "network is unreachable", "connection reset", "connection timed out", "etimedout"],
-        "to reach a server", "Check that the server is running and can be reached."),
-    kind("time", &["command timed out", "timed out after"], "with a command that takes too long", ""),
+        "Can't reach a server", "Check that the server is running."),
+    kind("time", &["command timed out", "timed out after"],
+        "A command takes too long", ""),
 ];
+
+/// Programs that only show something. What they print can be about anything.
+pub(crate) const LOOKS: [&str; 12] = ["read", "grep", "glob", "find", "ls", "cat", "rg", "search", "head", "tail", "tree", "sed"];
+/// Programs that say nothing about what a command was for.
+pub(crate) const MINOR: [&str; 5] = ["cd", "sleep", "echo", "pwd", "mkdir"];
+/// Their exit code only says that nothing was found, or that two things differ.
+const SEARCHES: [&str; 8] = ["grep", "rg", "find", "diff", "cmp", "test", "[", "which"];
+
+/// The programs of a command, such as "git status" and "head" in "git status · head".
+pub(crate) fn parts(action: &str) -> impl Iterator<Item = &str> {
+    action.split(" · ").filter(|part| !part.is_empty())
+}
+
+fn program(part: &str) -> &str {
+    part.split(' ').next().unwrap_or_default()
+}
 
 /// So much of the start and of the end of an output is looked at.
 const LOOKED_AT: usize = 4000;
@@ -72,6 +95,18 @@ impl Trouble {
             return None;
         }
         Some(Self::find(first, false).unwrap_or_default())
+    }
+
+    /// The same, for a step whose name is known: "cargo test" that fails without a word is trouble, "grep" is not.
+    pub fn of_failed_step(action: &str, said: &str) -> Option<Trouble> {
+        let is_silent = !said.trim().is_empty() && !parts(action).any(|part| SEARCHES.contains(&program(part)));
+        Self::of_failure(said).or_else(|| is_silent.then(Trouble::default))
+    }
+
+    /// What a step shows that went well. The answers of a web page, or the lines of a file, are not about the step.
+    pub fn of_good_step(action: &str, said: &str) -> Option<Trouble> {
+        let tells = |part: &str| ![&LOOKS[..], &MINOR[..], &["curl", "wget"]].iter().any(|names| names.contains(&program(part)));
+        if parts(action).any(tells) { Self::of_success(said) } else { None }
     }
 
     /// What the output of a step that went well still shows.
@@ -95,18 +130,29 @@ impl Trouble {
         KINDS.iter().find(|k| k.name == self.kind)
     }
 
-    /// Goes on after "Seems to struggle". `action`: what it did, for trouble without a name.
-    pub(crate) fn words(&self, action: &str) -> String {
-        let words = match self.known() {
-            Some(known) => known.words.to_owned(),
-            None if action.is_empty() => "with its last step".into(),
-            None => return format!("with “{action}”"),
-        };
-        if self.about.is_empty() { words } else { format!("{words} ({})", self.about) }
+    /// What is the matter: "Missing a program: jq".
+    pub(crate) fn head(&self) -> String {
+        let head = self.known().map_or("The same step keeps failing", |k| k.head);
+        if self.about.is_empty() { head.to_owned() } else { format!("{head}: {}", text::clean(&self.about, 16)) }
     }
 
     pub(crate) fn help(&self) -> &'static str {
         self.known().map_or("", |k| k.help)
+    }
+
+    /// So often it has to go wrong before it is worth a word. Tests and builds fail all the time while somebody works on them.
+    pub(crate) fn patience(&self) -> u32 {
+        match &*self.kind {
+            _ if self.needs_person() => 1,
+            "gitRepo" => 2,
+            "tests" | "build" => 4,
+            _ => 3,
+        }
+    }
+
+    /// Whoever stops with this has not reached the end.
+    pub(crate) fn is_lasting(&self) -> bool {
+        matches!(&*self.kind, "tests" | "build" | "push" | "conflict" | "login")
     }
 
     pub(crate) fn needs_person(&self) -> bool {

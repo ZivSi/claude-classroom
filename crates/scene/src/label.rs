@@ -28,6 +28,34 @@ pub fn mood(mood: Mood) -> (Color, Color) {
     }
 }
 
+/// The sign of a mood, 20 wide: a tick, three dots or an exclamation mark, so that nobody has to know the colours apart.
+pub fn draw_mood(c: &mut Canvas, at: Point, mood: Mood) {
+    let status = match mood {
+        Mood::Good => SessionStatus::Finished,
+        Mood::Calm => SessionStatus::Working,
+        Mood::Stuck => SessionStatus::NeedsYou,
+    };
+    c.ellipse(self::mood(mood).0, None, at, 10.0, 10.0);
+    draw_icon(c, at, status, WHITE, 0.0);
+}
+
+/// The latest steps as a row of small marks: a dot, or a cross for one that failed. `at`: the middle of the first one.
+pub fn draw_steps(c: &mut Canvas, at: Point, steps: &[bool]) {
+    let pen = Pen::hex("#B4400A", 2.0).round();
+    for (i, went_well) in steps.iter().enumerate() {
+        let near = |x: f64, y: f64| at + Point::new(i as f64 * STEP + x, y);
+        if *went_well {
+            c.ellipse(Color::hex("#9A7088"), None, near(0.0, 0.0), 3.0, 3.0);
+        } else {
+            c.line(pen, near(-3.0, -3.0), near(3.0, 3.0));
+            c.line(pen, near(-3.0, 3.0), near(3.0, -3.0));
+        }
+    }
+}
+
+/// From one mark to the next.
+pub const STEP: f64 = 13.0;
+
 pub fn area(center: Point) -> Rect {
     Rect::new(center.x - WIDTH / 2.0, center.y - HEIGHT / 2.0, WIDTH, HEIGHT)
 }

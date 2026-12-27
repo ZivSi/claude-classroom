@@ -111,7 +111,7 @@ fn poses() -> Sheet {
                 }
                 s.cell(160.0, 220.0, move |c| {
                     at(c, 80.0, 190.0, |c| {
-                        f.draw(c, Camera::new(angle), status, 2.3 + angle);
+                        f.draw_at_table(c, Camera::new(angle), status, 2.3 + angle);
                         f.draw_hands(c, Camera::new(angle), status, 2.3 + angle);
                     })
                 });
@@ -121,7 +121,7 @@ fn poses() -> Sheet {
             let f = Figure::create(theme, "pose4");
             s.cell(160.0, 220.0, move |c| {
                 at(c, 80.0, 190.0, |c| {
-                    f.draw(c, Camera::new(0.0), status, 4.1);
+                    f.draw_at_table(c, Camera::new(0.0), status, 4.1);
                     f.draw_hands(c, Camera::new(0.0), status, 4.1);
                 })
             });

@@ -5,7 +5,9 @@ use super::field;
 use crate::main_window::Act;
 use crate::timeline_view::TimelineView;
 use classroom_gfx::{Align, Canvas, Color, Matrix, PathBuilder, Pen, Point, Rect, Size, Text, Weight};
+use classroom_core::Mood;
 use classroom_scene::figure_preview::FigurePreview;
+use classroom_scene::label;
 use std::rc::Rc;
 
 pub const INK: Color = Color::hex("#3A0F2B");
@@ -112,6 +114,10 @@ pub enum Kind {
     /// Text to write. The hint shows as long as there is none, and the act is for the Enter key.
     Field { editor: field::Shared, hint: &'static str, act: Act },
     Preview(FigurePreview),
+    /// The sign of a mood.
+    Mood(Mood),
+    /// The latest steps, as marks.
+    Steps(Vec<bool>),
     Timeline(TimelineView),
 }
 
@@ -378,6 +384,8 @@ impl Node {
                 let height = editor.borrow_mut().lay((space.w - FIELD.left - FIELD.right).max(20.0));
                 Size::new(space.w, height + FIELD.top + FIELD.bottom)
             }
+            Kind::Mood(_) => Size::new(20.0, 20.0),
+            Kind::Steps(steps) => Size::new(steps.len() as f64 * label::STEP, 8.0),
             Kind::Preview(_) => Size::new(FigurePreview::WIDTH, FigurePreview::HEIGHT),
             Kind::Timeline(view) => Size::new(space.w, view.height()),
         }
@@ -682,6 +690,8 @@ impl Node {
                 c.rect(Color::WHITE, Some(Pen::new(color, width)), b.deflate(width / 2.0), 8.0, 8.0);
                 editor.borrow().draw(c, self.field_area(), hint, focus && state.active);
             }
+            Kind::Mood(mood) => label::draw_mood(c, Point::new(b.x + 10.0, b.y + 10.0), *mood),
+            Kind::Steps(steps) => label::draw_steps(c, Point::new(b.x + 4.0, b.y + 4.0), steps),
             Kind::Preview(figure) => c.with_transform(Matrix::translate(b.x, b.y), |c| figure.draw(c)),
             Kind::Timeline(view) => c.with_transform(Matrix::translate(b.x, b.y), |c| view.draw(c)),
             _ => {

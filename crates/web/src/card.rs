@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{ReadDoc, Session, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_core::{Mood, ReadDoc, Session, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -69,11 +69,15 @@ pub struct Details {
     leader: String,
 }
 
-/// How it goes, and what Claude itself has just written.
+/// How it goes: a sign for the mood, a few words, one short line, and whether each of the latest steps went well.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct How {
-    words: String,
-    said: String,
+    sign: &'static str,
+    head: String,
+    hint: String,
+    steps: Vec<bool>,
+    /// What Claude itself asked for, or that it needs nothing.
+    tip: String,
     color: String,
     back: String,
 }
@@ -109,7 +113,8 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, now: Time) ->
     };
     card.insight = s.insight(now).map(|i| {
         let (color, back) = label::mood(i.mood);
-        How { words: i.words, said: s.said.clone(), color: hex(color), back: hex(back) }
+        let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
+        How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(), color: hex(color), back: hex(back) }
     });
     if failed {
         card.row("Error", s.failure().unwrap_or_default());
@@ -186,6 +191,9 @@ impl Details {
         if !crew.is_empty() {
             let names: Vec<&str> = crew.iter().map(|a| if a.name.is_empty() { "agent" } else { &a.name }).collect();
             self.row(&format!("{} agent{}", crew.len(), if crew.len() == 1 { "" } else { "s" }), &names.join("\n"));
+        }
+        if !s.waits_for_reply() {
+            self.row("Claude wrote", &s.said);
         }
         self.row("Account", &s.account_name);
         self.row("Computer", &s.machine);

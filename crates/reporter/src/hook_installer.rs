@@ -41,6 +41,8 @@ pub fn install(config_dir: &str, executable: &str, answers: bool) -> io::Result<
         // "args" makes Claude Code start the program directly, so no shell can misread the path.
         add(&mut settings, name, handler(executable, "hook", config_dir, if blocking { 3 } else { 15 }, blocking));
     }
+    // Only a word to Claude, so nobody waits for the app.
+    add(&mut settings, "UserPromptSubmit", handler(executable, "tip", config_dir, 3, true));
     // Claude Code shows its own question at the same time, and the first answer counts.
     if answers {
         add(&mut settings, "PermissionRequest", handler(executable, "ask", config_dir, ASK_TIMEOUT.as_secs(), true));

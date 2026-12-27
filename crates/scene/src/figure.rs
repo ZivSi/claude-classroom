@@ -58,6 +58,7 @@ impl FigureTheme {
     }
 }
 
+const AHEAD: P3 = p3(0.0, 1.0, 0.0);
 pub(crate) const SEAT_HEIGHT: f64 = 46.0;
 /// Seconds from one wave of someone who has finished to the next, and how long one takes.
 const WAVE_EVERY: f64 = 8.0;
@@ -186,24 +187,65 @@ impl Figure {
         Some(if self.has_mouse.get() || self.reach.get().is_some() { now.calm() } else { now })
     }
 
-    /// Where the elbow and the hand are of someone who types, slams the computer on the table or has both arms up.
-    fn typing_arm(now: &Typing, camera: Camera, side: f64) -> (P3, P3) {
-        let mix = |a: P3, b: P3, part: f64| a + (b - a) * part;
-        let (mut elbow, mut hand) = (p3(side * 30.0, 32.0, 90.0), p3(side * 15.0, 53.0, 88.0 + now.hands[(side > 0.0) as usize]));
-        if side == raised_side(camera) {
-            let held = typing_hold(camera);
-            (elbow, hand) = (mix(elbow, p3(side * 40.0, 18.0, 96.0), now.lift), mix(hand, held + p3(0.0, -2.0, 4.0), now.lift));
-        }
-        (mix(elbow, p3(side * 43.0, 14.0, 104.0), now.fists), mix(hand, p3(side * 38.0, 18.0, 142.0), now.fists))
+    /// Draws everything but the arms, for those who are not at a table.
+    pub fn draw(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
+        self.draw_with_face(c, camera, status, status, time);
     }
 
-    /// Draws everything except hands that rest on the table (see draw_hands).
-    pub fn draw(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
-        let wave = self.wave(status, time);
-        if wave > 0.0 && camera.facing(p3(0.0, 1.0, 0.0)) < -0.5 {
-            self.draw_wave(c, camera, wave, time); // From behind, the body covers the arm until it comes up.
+    /// Draws everything except what lies on the table (see draw_hands).
+    pub fn draw_at_table(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
+        // Behind the body: whatever is raised, so that it never crosses the face, and the upper arm on the far side.
+        for side in [-1.0, 1.0] {
+            let arm = self.arm(camera, side, status, time);
+            if arm.behind {
+                self.draw_arm(c, camera, &arm, true, true);
+            } else if arm.is_far(camera, side) && camera.facing(AHEAD) > 0.0 {
+                self.draw_arm(c, camera, &arm, true, false);
+            }
         }
-        self.draw_with_face(c, camera, status, status, time);
+        self.draw(c, camera, status, time);
+    }
+
+    /// Where an arm is right now.
+    fn arm(&self, camera: Camera, side: f64, status: SessionStatus, time: f64) -> Arm {
+        let shoulder = p3(side * 23.0, 14.0, 70.0);
+        if let Some(goal) = self.reach.get().filter(|goal| side == if goal.x >= 0.0 { 1.0 } else { -1.0 }) {
+            let way = goal - shoulder;
+            let hand = shoulder + way * (74.0 / way.dot(way).sqrt()).min(1.0);
+            return Arm { shoulder, elbow: (shoulder + hand) * 0.5 + p3(0.0, 0.0, 4.0), hand, behind: false };
+        }
+        let t = time + self.phase;
+        let (elbow, mut hand) = (p3(side * 31.0, 37.0, 82.0), p3(side * 16.0, 53.0, 88.0));
+        if self.has_mouse.get() && side == 1.0 {
+            // Pushes the mouse around.
+            let busy = if status == SessionStatus::Working { 1.0 } else { 0.0 };
+            hand = p3(27.0 + (t * 2.86).sin() * 3.0 * busy, 53.0 + (t * 4.18).cos() * 2.5 * busy, 88.0);
+        }
+        // How far it is up, how far it swings outwards, and where its hand is then.
+        let is_raised = side == raised_side(camera);
+        let (mut up, mut sway, mut top) = (0.0, 0.0, p3(0.0, 0.0, 130.0));
+        if let Some(now) = self.typing(status, time) {
+            hand.z += now.hands[(side > 0.0) as usize];
+            up = now.fists;
+            if is_raised && now.lift > 0.0 {
+                (up, sway, top.z) = (now.lift, -4.0, 114.0);
+            }
+        } else if is_raised && status == SessionStatus::NeedsYou {
+            (up, sway) = (1.0, (t * 6.0).sin() * 5.0);
+        } else if is_raised {
+            up = self.wave(status, time);
+            sway = (t * 9.0).sin() * 8.0 * up;
+        }
+        if up <= 0.0 {
+            return Arm { shoulder, elbow, hand, behind: false };
+        }
+        let out = if is_raised { 1.0 } else { -1.0 };
+        Arm {
+            shoulder,
+            elbow: raise(elbow, beside(camera, out * 50.0) + p3(0.0, 0.0, 92.0), up),
+            hand: raise(hand, beside(camera, out * (60.0 + sway)) + top, up),
+            behind: up > 0.5,
+        }
     }
 
     /// How far the arm of someone who has finished is up: 0 to 1. A short wave now and then, until it leaves for the sofa.
@@ -217,36 +259,13 @@ impl Figure {
         up * up * (3.0 - 2.0 * up)
     }
 
-    fn draw_wave(&self, c: &mut Canvas, camera: Camera, up: f64, time: f64) {
-        let side = raised_side(camera);
-        let sway = ((time + self.phase) * 9.0).sin() * 9.0 * up;
-        let (elbow, hand) = (p3(side * 30.0, 30.0, 90.0), p3(side * 17.0, 52.0, 88.0));
-        let elbow = elbow + (p3(side * 46.0, 8.0, 94.0) - elbow) * up;
-        let hand = hand + (p3(side * (54.0 + sway), 8.0, 128.0) - hand) * up;
-        self.arm(c, camera.project(p3(side * 23.0, 14.0, 82.0)), camera.project(elbow), camera.project(hand));
-    }
-
     /// `face`: the status that its face shows.
     fn draw_with_face(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, face: SessionStatus, time: f64) {
         let typing = self.typing(status, time);
-        if let Some(now) = typing.as_ref().filter(|now| now.fists + now.lift > 0.0 && camera.facing(p3(0.0, 1.0, 0.0)) < -0.5) {
-            // From behind, the body covers them until they come up beside the head.
-            for side in [-1.0, 1.0].into_iter().filter(|side| now.fists > 0.0 || *side == raised_side(camera)) {
-                let (elbow, hand) = Figure::typing_arm(now, camera, side);
-                self.arm(c, camera.project(p3(side * 23.0, 14.0, 82.0)), camera.project(elbow), camera.project(hand));
-            }
-        }
         // Whoever types bends over the keys, the head more than the body.
         let lean = typing.map_or_else(|| Point::new(0.0, bob(status, time + self.phase)), |now| camera.project(p3(0.0, 6.0, -3.0) * now.bend));
         let body = if typing.is_some() { lean * 0.4 } else { Point::default() };
         c.with_transform(Matrix::translate(body.x, body.y), |c| self.look.torso.draw(c, camera));
-        // Before the head, so that it never crosses the face.
-        if status == SessionStatus::NeedsYou {
-            // Always the arm on the viewer's right, where the head does not hide it.
-            let side = raised_side(camera);
-            let sway = ((time + self.phase) * 6.0).sin() * 5.0;
-            self.arm(c, camera.project(p3(side * 24.0, 0.0, 78.0)), camera.project(p3(side * 50.0, 0.0, 92.0)), camera.project(p3(side * (54.0 + sway), 0.0, 128.0)));
-        }
         c.with_transform(Matrix::translate(lean.x, lean.y), |c| {
             if let Face::Pip(both) = &self.look.face {
                 both[0].draw(c, camera, face, time + self.phase);
@@ -276,60 +295,31 @@ impl Figure {
 
     /// What lies on the table, drawn after it.
     pub fn draw_hands(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
-        let t = time + self.phase;
-        let hidden = camera.facing(p3(0.0, 1.0, 0.0)) < -0.5; // By the body
-        let reach = self.reach.get();
-        let typing = self.typing(status, time);
+        let hidden = camera.facing(AHEAD) < -0.5; // By the body
         for side in [-1.0, 1.0] {
-            if hidden && reach.is_none() {
-                continue;
+            let arm = self.arm(camera, side, status, time);
+            if !arm.behind && (!hidden || self.reach.get().is_some()) {
+                self.draw_arm(c, camera, &arm, !arm.is_far(camera, side) || self.reach.get().is_some(), true);
             }
-            if side == raised_side(camera) && status == SessionStatus::NeedsYou {
-                continue; // This one is raised.
-            }
-            let wave = self.wave(status, time);
-            if side == raised_side(camera) && wave > 0.0 {
-                if !hidden {
-                    self.draw_wave(c, camera, wave, time);
-                }
-                continue;
-            }
-            if let Some(goal) = reach.filter(|goal| side == if goal.x >= 0.0 { 1.0 } else { -1.0 }) {
-                let shoulder = p3(side * 23.0, 14.0, 82.0);
-                let way = goal - shoulder;
-                let hand = shoulder + way * (66.0 / way.dot(way).sqrt()).min(1.0);
-                self.arm(c, camera.project(shoulder), camera.project((shoulder + hand) * 0.5 + p3(0.0, 0.0, 4.0)), camera.project(hand));
-                continue;
-            }
-            if hidden {
-                continue;
-            }
-            let working = status == SessionStatus::Working;
-            let (mut elbow, mut resting) = (p3(side * 30.0, 30.0, 90.0), p3(side * 17.0, 52.0, 88.0));
-            if let Some(now) = &typing {
-                (elbow, resting) = Figure::typing_arm(now, camera, side);
-            }
-            if self.has_mouse.get() && side == 1.0 {
-                // Pushes the mouse around.
-                let t = t * 2.2;
-                let busy = if working { 1.0 } else { 0.0 };
-                resting = p3(27.0 + (t * 1.3).sin() * 3.0 * busy, 53.0 + (t * 1.9).cos() * 2.5 * busy, 88.0);
-            }
-            self.arm(c, camera.project(p3(side * 23.0, 14.0, 82.0)), camera.project(elbow), camera.project(resting));
         }
         if let Face::Pip(both) = &self.look.face {
             // In a team there is company enough, and the table is full.
             if !self.has_mouse.get() {
-                pips::draw_helper(c, &both[1], camera, status, t + 1.9);
+                pips::draw_helper(c, &both[1], camera, status, time + self.phase + 1.9);
             }
         }
     }
 
-    fn arm(&self, c: &mut Canvas, shoulder: Point, elbow: Point, hand: Point) {
+    fn draw_arm(&self, c: &mut Canvas, camera: Camera, arm: &Arm, upper: bool, lower: bool) {
         let pen = paint::round_pen(self.look.sleeve, 7.5);
-        c.line(pen, shoulder, elbow);
-        c.line(pen, elbow, hand);
-        c.ellipse(self.look.hand, None, hand, 6.5, 6.0);
+        let [shoulder, elbow, hand] = [arm.shoulder, arm.elbow, arm.hand].map(|p| camera.project(p));
+        if upper {
+            c.line(pen, shoulder, elbow);
+        }
+        if lower {
+            c.line(pen, elbow, hand);
+            c.ellipse(self.look.hand, None, hand, 6.5, 6.0);
+        }
     }
 
     /// Upright on two legs, for those on their way to the sofa. The origin is on the floor.
@@ -341,9 +331,37 @@ impl Figure {
     }
 }
 
-/// Where someone holds up the computer: beside the head, on the viewer's right. Seen from its user.
-pub(crate) fn typing_hold(camera: Camera) -> P3 {
-    p3(raised_side(camera) * 46.0, 24.0, 116.0)
+/// Seen from the seat of its owner.
+struct Arm {
+    shoulder: P3,
+    elbow: P3,
+    hand: P3,
+    /// Raised, and drawn behind the head.
+    behind: bool,
+}
+
+impl Arm {
+    /// On the side of the body that the viewer does not see.
+    fn is_far(&self, camera: Camera, side: f64) -> bool {
+        camera.facing(p3(side, 0.0, 0.0)) < 0.0
+    }
+}
+
+/// Where the computer is that someone lifts from `place` on the table: up beside the head, on the viewer's right. Seen from its user.
+pub(crate) fn typing_hold(camera: Camera, place: P3, lift: f64) -> P3 {
+    raise(place, beside(camera, 80.0) + p3(0.0, 0.0, 106.0), lift)
+}
+
+/// From the table up beside the head: first out to the side and then up, so that nothing passes the face.
+fn raise(from: P3, to: P3, part: f64) -> P3 {
+    let way = to - from;
+    let out = 1.0 - (1.0 - part).powi(3);
+    from + p3(way.x * out, way.y * out, way.z * part.powi(3))
+}
+
+/// So far to the viewer's right, whichever way the figure looks.
+fn beside(camera: Camera, right: f64) -> P3 {
+    Camera::new(-camera.angle()).rotate(Camera::floor_at(Point::new(right, 0.0)))
 }
 
 fn raised_side(camera: Camera) -> f64 {

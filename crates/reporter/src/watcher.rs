@@ -369,6 +369,7 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         action_done: false,
         trouble: None,
         said: report.said.or(old.said),
+        tip: report.tip.or(old.tip),
         // Both are in the questions.
         error: None,
         reply: false,

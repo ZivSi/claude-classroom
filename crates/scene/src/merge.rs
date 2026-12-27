@@ -61,7 +61,7 @@ fn draw_figure(c: &mut Canvas, own: Camera, figure: &Figure, at: Point, mouth: P
     let stretch = Matrix::rotate(-angle) * Matrix::scale(1.0 + 0.42 * pull, 1.0 - 0.3 * pull) * Matrix::rotate(angle);
     let whole = Matrix::translate(0.0, MIDDLE) * Matrix::scale(size, size) * stretch * Matrix::translate(at.x, at.y);
     c.with_transform(whole, |c| {
-        figure.draw(c, own, SessionStatus::Finished, time);
+        figure.draw_at_table(c, own, SessionStatus::Finished, time);
         figure.draw_hands(c, own, SessionStatus::Finished, time);
     });
 }

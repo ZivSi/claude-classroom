@@ -10,20 +10,21 @@ const FILLERS: &[&str] = &[
 ];
 
 pub fn in_two_words(session: &Session) -> String {
+    let words = in_words(&session.goal, 2);
+    if words.is_empty() { session.project().into() } else { words }
+}
+
+/// The words that tell most, at most so many. Empty if there are none.
+pub(crate) fn in_words(said: &str, most: usize) -> String {
     let words = || {
-        session
-            .goal
-            .split([' ', ',', ';', ':', '!', '?', '(', ')', '"', '`', '*', '#', '<', '>', '[', ']', '{', '}', '|', '='])
+        said.split([' ', ',', ';', ':', '!', '?', '(', ')', '"', '`', '*', '#', '<', '>', '[', ']', '{', '}', '|', '='])
             .map(|w| w.trim_matches(['.', '\'', '-', '_', '/', '\\']))
             .filter(|w| w.chars().any(char::is_alphanumeric))
     };
-    let mut telling: Vec<&str> = words().filter(|w| !FILLERS.iter().any(|f| f.eq_ignore_ascii_case(w))).take(2).collect();
+    let mut telling: Vec<&str> = words().filter(|w| !FILLERS.iter().any(|f| f.eq_ignore_ascii_case(w))).take(most).collect();
     // A prompt of nothing but small words
     if telling.is_empty() {
-        telling = words().take(2).collect();
-    }
-    if telling.is_empty() {
-        return session.project().into();
+        telling = words().take(most).collect();
     }
     let mut result = String::new();
     for word in telling {

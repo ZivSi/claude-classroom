@@ -360,12 +360,7 @@ function sessionCard(c) {
   if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
   if (c.hasLink) all.push(control('Open in T3 Code', { do: 'open', key }));
   if (c.insight) {
-    const box = make('div', 'how'), head = make('small', 'top', 'How it goes');
-    box.style.background = c.insight.back;
-    head.style.color = c.insight.color;
-    box.append(head, make('p', '', c.insight.words));
-    if (c.insight.said) box.append(make('small', '', `Claude: “${c.insight.said}”`));
-    all.push(box);
+    all.push(howBox(c.insight));
   }
   for (const [name, value] of c.rows) {
     const row = make('div');
@@ -389,6 +384,27 @@ function sessionCard(c) {
   if (c.leader) line.append(control('Show ' + c.leader, { do: 'select', key }));
   all.push(line);
   return all;
+}
+
+/** How it goes: a sign, a few words, one short line, the latest steps as marks, and what Claude asks for. */
+function howBox(how) {
+  const box = make('div', 'how'), words = make('div'), head = make('b', '', how.head), marks = make('span', 'marks');
+  box.setAttribute('aria-label', 'How it goes');
+  box.style.background = how.back;
+  head.style.color = how.color;
+  const sign = make('i', 'sign ' + how.sign);
+  sign.style.background = how.color;
+  marks.setAttribute('role', 'img');
+  marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(ok => !ok).length} went wrong`);
+  for (const ok of how.steps) marks.append(make('i', ok ? '' : 'wrong'));
+  words.append(head, make('p', '', how.hint), marks);
+  box.append(sign, words);
+  if (how.tip) {
+    const tip = make('p', 'tip');
+    tip.append(make('b', '', 'TIP from Claude'), how.tip);
+    box.append(tip);
+  }
+  return box;
 }
 
 function docCard(c) {

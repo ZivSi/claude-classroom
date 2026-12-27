@@ -366,7 +366,7 @@ impl AccountTable {
         if let (true, Some(desk)) = (shared < 1.0, &chair.desk) {
             let mut place = p3(16.0 * aside, 68.0 + 22.0 * aside, TOP_Z);
             let typing = if self.is_here(seat) { seat.figure.typing(status, time) } else { None }.unwrap_or_default();
-            place = place + (typing_hold(own) - place) * typing.lift + p3(0.0, 0.0, typing.jump);
+            place = typing_hold(own, place, typing.lift) + p3(0.0, 0.0, typing.jump);
             c.with_opacity(1.0 - shared, |c| {
                 at(c, camera, seat.position + seat.turn(place.x, place.y, place.z), |c| {
                     if typing.lift > 0.12 { desk.computer.draw_held(c, own) } else { desk.computer.draw(c, own, status, time) }
@@ -421,7 +421,7 @@ impl AccountTable {
                             ghost::draw(c, own, &seat.figure, time);
                         } else {
                             let shift = camera.project(moment.map_or(P3::default(), |m| m.offset_of(seat.number)));
-                            c.with_transform(self.swallow(seat) * Matrix::translate(shift.x, shift.y), |c| seat.figure.draw(c, own, status, time));
+                            c.with_transform(self.swallow(seat) * Matrix::translate(shift.x, shift.y), |c| seat.figure.draw_at_table(c, own, status, time));
                         }
                     }
                     if !behind {
@@ -897,6 +897,6 @@ fn draw_helper(c: &mut Canvas, camera: Camera, own: Camera, seat: &Seat, m: &Mem
         if m.merge > 0.0 {
             return;
         }
-        helper(c, camera, seat, m, |c| m.figure.draw(c, own, seat.status_of(m), time));
+        helper(c, camera, seat, m, |c| m.figure.draw_at_table(c, own, seat.status_of(m), time));
     });
 }

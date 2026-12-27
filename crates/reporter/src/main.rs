@@ -70,6 +70,7 @@ fn main() {
     let background: Option<Background> = match command {
         "hook" => Some(Program::hook),
         "ask" => Some(Program::ask),
+        "tip" => Some(Program::tip),
         "watch" => Some(Program::watch),
         "plugin" => match options.first().map(String::as_str) {
             Some("run") => Some(Program::watch),
@@ -439,6 +440,19 @@ impl Program {
         false
     }
 
+    /// Asks Claude, together with a prompt, what it needs from the person. Prints nothing for a script, whose output is for a program.
+    fn tip(&self, args: &[String]) -> Res<()> {
+        let is_script = variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk"));
+        if is_script && variable(restart::FROM_APP).is_none() && local_files::t3_place().is_none() {
+            return Ok(());
+        }
+        if Running::find(&Options::read(args)?)?.config.include_text {
+            let words = Json::string(hook_translator::ASK_FOR_TIP).compact();
+            print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{words}}}}}"#));
+        }
+        Ok(())
+    }
+
     /// Waits until somebody allows or denies a tool in the app, and prints that for Claude Code. The question is on the terminal
     /// at the same time. Whatever goes wrong here, nothing is printed, and the terminal decides.
     fn ask(&self, args: &[String]) -> Res<()> {
@@ -588,7 +602,9 @@ fn add_facts(report: &mut SessionReport, hook: &Json, is_turn: bool, config_dir:
     let transcript = hook.text("transcript_path").unwrap_or_default();
     let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some();
     if config.include_text && is_own_step {
-        report.said = local_files::last_words(&transcript).and_then(|said| hook_translator::in_short(&said));
+        let (said, tip) = local_files::last_words(&transcript).map(|said| hook_translator::without_tip(&said)).unzip();
+        report.said = said.and_then(|said| hook_translator::in_short(&said));
+        report.tip = tip.flatten();
     }
     if !is_turn && !local_files::is_small(&transcript) {
         return;
