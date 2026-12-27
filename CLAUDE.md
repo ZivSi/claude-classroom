@@ -66,7 +66,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
 - On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button.
-- There is only this one switch. With it on, the program goes to the one who needs the person most, who glows like an angel. "Next step", the
+- There is only this one switch. With it on, the program goes to the one who needs the person most, who is in a spotlight and waves to the
+  camera, while the rest of the room is a bit darker (`spotlight.rs`). "Next step", the
   button beside the switch, goes to the next one. It never jumps by itself. That button is gray and off while nobody else needs the person,
   and gray while the one in view still needs something. When it is time to go on, it turns bright green and beats by itself, so that nobody
   misses it. A small Claude says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only

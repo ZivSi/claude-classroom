@@ -556,7 +556,7 @@ fn changes(screen: &Screen, before: &[u32], area: [usize; 4]) -> usize {
 }
 
 #[test]
-fn whoever_deserves_attention_glows_and_the_small_claude_says_why() {
+fn whoever_deserves_attention_is_in_a_spotlight_and_the_small_claude_says_why() {
     let people = demo();
     let mut screen = open(&people);
     screen.frame(0);
@@ -601,9 +601,12 @@ fn whoever_deserves_attention_glows_and_the_small_claude_says_why() {
         let before = screen.pixels.clone();
         screen.view.coach = Some("Answer its question.".into());
         screen.frame(0);
-        // Beside the body, where only the light is. Nobody else is so close.
+        // The room around it is darker.
         wait(&mut screen, 1000);
-        assert!(changes(&screen, &before, [440, 236, 840, 636]) > 20_000, "{} has no light", s.key());
+        assert!(changes(&screen, &before, [0, 100, 1280, 800]) > 500_000, "{} is in no spotlight", s.key());
+        let brightness = |all: &[u32]| all.iter().flat_map(|p| p.to_le_bytes()).map(u64::from).sum::<u64>() / all.len() as u64;
+        let (before, now) = (brightness(&before), brightness(&screen.pixels));
+        assert!(now + 40 < before, "{}: {before} and {now}", s.key());
         let wait = screen.view.next_frame().map_or(0, |t| t.as_millis());
         assert!((33..=100).contains(&wait), "{wait}");
     }

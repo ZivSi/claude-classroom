@@ -3,7 +3,6 @@
 
 pub mod account_table;
 pub mod alert_bubble;
-mod angel;
 pub mod bubble;
 mod cast;
 mod coach;
@@ -33,6 +32,7 @@ pub mod place;
 mod robot;
 pub mod scene_view;
 pub mod shared_screen;
+mod spotlight;
 mod stride;
 pub mod table_shape;
 pub mod table_state;

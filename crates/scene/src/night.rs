@@ -5,12 +5,15 @@ use classroom_gfx::{Brush, Canvas, Color, Matrix, Picture, Point, Rect};
 use std::cell::Cell;
 
 const DARKNESS: f64 = 0.55;
+/// How much darker the room is around a spotlight, by day and at night.
+const DIMMED: (f64, f64) = (0.3, 0.15);
 const DARK: Color = Color::hex("#221650");
 /// The floor by day.
 pub(crate) const DAY: Color = Color::hex("#FFD9E1");
 
 thread_local! {
     static LEVEL: Cell<f64> = const { Cell::new(0.0) };
+    static DIM: Cell<f64> = const { Cell::new(0.0) };
     static LIGHT: Picture = shine();
     static LAMP: Sprite = build();
 }
@@ -24,6 +27,21 @@ pub fn set_level(level: f64) {
     LEVEL.with(|l| l.set(level));
 }
 
+/// How much of a spotlight is there, from 0 to 1. Set before each picture.
+pub(crate) fn set_dim(dim: f64) {
+    DIM.with(|d| d.set(dim));
+}
+
+/// Whether the room is darker because of a spotlight. Text on the floor has to be stronger then.
+pub fn is_dim() -> bool {
+    DIM.with(|d| d.get()) > 0.5
+}
+
+fn darkness() -> f64 {
+    let level = level();
+    DARKNESS * level + DIM.with(|d| d.get()) * (DIMMED.0 + (DIMMED.1 - DIMMED.0) * level)
+}
+
 /// Whether text on the floor has to be light.
 pub fn is_dark() -> bool {
     level() > 0.5
@@ -34,12 +52,12 @@ pub fn title() -> Color {
 }
 
 pub fn subtitle() -> Color {
-    if is_dark() { Color::hex("#F1CFE0") } else { Color::hex("#94456F") }
+    if is_dark() { Color::hex("#F1CFE0") } else if is_dim() { title() } else { Color::hex("#94456F") }
 }
 
 /// The floor as it looks now.
 pub fn floor() -> Color {
-    let k = DARKNESS * level();
+    let k = darkness();
     let mix = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * k) as u8;
     Color::rgb(mix(DAY.r, DARK.r), mix(DAY.g, DARK.g), mix(DAY.b, DARK.b))
 }
@@ -50,15 +68,10 @@ pub fn at(hours: f64) -> f64 {
     (dark * 100.0).round_ties_even() / 100.0
 }
 
-/// What lies over everything. `part`: how much of it, from 0 to 1.
-pub(crate) fn dark(part: f64) -> Color {
-    DARK.with_alpha((255.0 * DARKNESS * level() * part) as u8)
-}
-
-pub fn draw_dark(c: &mut Canvas, area: Rect) {
-    if level() > 0.0 {
-        c.fill_rect(dark(1.0), area);
-    }
+/// What lies over everything. `light`: how much a spotlight is there, from 0 to 1.
+pub fn veil(light: f64) -> Color {
+    let (around, inside) = (darkness(), DARKNESS * level() * 0.12);
+    DARK.with_alpha((255.0 * (around + (inside - around) * light)) as u8)
 }
 
 /// What a lamp lights up around it.

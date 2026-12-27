@@ -269,6 +269,7 @@ let header = { empty: true }, isKnown = false, hint = '', problem = '';
 function showHeader(news) {
   if (news) [header, isKnown] = [news, true];
   document.body.classList.toggle('dark', !!header.dark);
+  document.body.classList.toggle('dim', !!header.dim);
   $('whole').disabled = !header.moved;
   $('next').hidden = !header.monitoring;
   $('next').classList.toggle('inviting', header.next === 'go');

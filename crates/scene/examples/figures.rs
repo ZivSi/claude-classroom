@@ -193,7 +193,7 @@ fn things() -> Sheet {
                 at(c, x, 320.0, |c| computer.draw(c, Camera::new(angle), SessionStatus::Working, 1.0));
             }
             at(c, 250.0, 330.0, |c| night::draw_lamp(c, Camera::new(0.0)));
-            night::draw_dark(c, Rect::new(20.0, 20.0, 490.0, 360.0));
+            c.fill_rect(night::veil(0.0), Rect::new(20.0, 20.0, 490.0, 360.0));
             night::draw_light(c, Point::new(250.0, 300.0));
             c.fill_rect(night::floor(), Rect::new(0.0, 0.0, 20.0, 400.0));
             c.fill_rect(night::title(), Rect::new(30.0, 0.0, 20.0, 20.0));

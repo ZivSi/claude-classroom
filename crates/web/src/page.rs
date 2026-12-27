@@ -67,6 +67,8 @@ struct Header {
     summary: String,
     moved: bool,
     dark: bool,
+    /// Around a spotlight, by day.
+    dim: bool,
     empty: bool,
     monitoring: bool,
     next: NextStep,
@@ -313,7 +315,7 @@ impl Page {
         let empty = look.tables.is_empty() && look.sofa.is_empty();
         let next = self.next_step(now);
         let header = Header {
-            summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), empty,
+            summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), dim: night::is_dim(), empty,
             monitoring: self.monitoring, next,
         };
         if header != self.header {

@@ -28,6 +28,8 @@ header p { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-over
   header { padding: 10px 16px 0 } h1 { font-size: 19px } header p { font-size: 12.5px }
   .long { display: none } .short { display: inline } #tools { gap: 6px } header button { padding: 7px 9px }
 }
+/* The room is darker around a spotlight. */
+.dim header p { color: var(--ink) }
 .dark { background: #856E91 }
 .dark h1, .dark h2 { color: #FFF }
 .dark header p, .dark main p { color: #F6DCE8 }

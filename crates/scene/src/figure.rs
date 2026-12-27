@@ -4,11 +4,13 @@ use crate::failure;
 use crate::typing::{self, Typing};
 use crate::iso::{p3, Baked, Camera, Sprite, P3};
 use crate::pips::Drop;
-use crate::{critters, goofs, ninja, paint, pips, robot, smirk, stride};
+use crate::walk::half_turn;
+use crate::{critters, goofs, ninja, paint, pips, robot, smirk, spotlight, stride};
 use classroom_core::SessionStatus;
 use classroom_gfx::{Canvas, Color, Matrix, Pen, Point, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::f64::consts::PI;
 use std::rc::{Rc, Weak};
 
 /// Who sits at the tables. The names are saved in the settings, so do not rename them.
@@ -126,6 +128,8 @@ pub struct Figure {
     pub reach: Cell<Option<P3>>,
     /// Works with a keyboard and a mouse instead of a small computer.
     pub has_mouse: Cell<bool>,
+    /// Waves to the camera: 0 not at all, 0.5 turned to it, 1 with the arm up (`spotlight.rs`).
+    pub greets: Cell<f64>,
 }
 
 impl Figure {
@@ -139,12 +143,12 @@ impl Figure {
             *pick = (choices % count) as usize;
             choices /= count;
         }
-        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false) }
+        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0) }
     }
 
     /// The one that gives advice (`coach.rs`). It has a look of its own, so that its images are not those of somebody in the room.
     pub(crate) fn coach() -> Figure {
-        Figure { phase: 0.0, look: Rc::new(critters::build([0, 1, 2, 0, 0])), reach: Cell::new(None), has_mouse: Cell::new(false) }
+        Figure { phase: 0.0, look: Rc::new(critters::build([0, 1, 2, 0, 0])), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0) }
     }
 
     fn look(theme: FigureTheme, picks: Picks) -> Rc<Look> {
@@ -189,7 +193,43 @@ impl Figure {
     /// What it does at its computer, or none if it does not work.
     pub(crate) fn typing(&self, status: SessionStatus, time: f64) -> Option<Typing> {
         let now = (status == SessionStatus::Working).then(|| typing::at(time + self.phase))?;
-        Some(if self.has_mouse.get() || self.reach.get().is_some() { now.calm() } else { now })
+        let now = if self.has_mouse.get() || self.reach.get().is_some() { now.calm() } else { now };
+        // The computer goes down before the hand comes up.
+        Some(match 1.0 - self.greeting().0 {
+            1.0 => now,
+            rest => Typing { lift: now.lift * rest, fists: now.fists * rest, jump: now.jump * rest, bend: now.bend * rest, winks: false, ..now },
+        })
+    }
+
+    /// How far it has turned to the camera, and how far its arm is up to wave.
+    fn greeting(&self) -> (f64, f64) {
+        if self.reach.get().is_some() { (0.0, 0.0) } else { spotlight::parts(self.greets.get()) }
+    }
+
+    /// Whoever sits with the back to the camera looks around to wave: how the camera sees it then.
+    fn turned(&self, camera: Camera) -> Option<Camera> {
+        let k = self.greeting().0;
+        if k <= 0.0 || camera.facing(AHEAD) > 0.2 {
+            return None;
+        }
+        let way = half_turn(camera.towards_viewer() - PI / 2.0) * k;
+        // In fixed steps, so that its picture is not made anew every time.
+        Some(camera.turned((way / 0.1).round_ties_even() * 0.1))
+    }
+
+    /// What its face shows.
+    fn face(&self, status: SessionStatus) -> SessionStatus {
+        let wakes = self.greeting().0 > 0.5 && !matches!(status, SessionStatus::Failed | SessionStatus::Gone);
+        if wakes { SessionStatus::NeedsYou } else { status }
+    }
+
+    /// On the sofa or a beanbag. It only wakes up to wave.
+    pub fn draw_resting(&self, c: &mut Canvas, camera: Camera, time: f64) {
+        let up = self.greeting().1;
+        if up > 0.0 {
+            self.draw_arm(c, camera, &self.waving_arm(camera, raised_side(camera), up, time), true, true);
+        }
+        self.draw_with_face(c, camera, SessionStatus::Idle, self.face(SessionStatus::Idle), time);
     }
 
     /// Draws everything but the arms, for those who are not at a table.
@@ -199,6 +239,12 @@ impl Figure {
 
     /// Draws everything except what lies on the table (see draw_hands).
     pub fn draw_at_table(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
+        if let Some(camera) = self.turned(camera) {
+            let (side, up) = (raised_side(camera), self.greeting().1);
+            self.draw_arm(c, camera, &self.waving_arm(camera, side, up, time), true, true);
+            self.draw_with_face(c, camera, status, self.face(status), time);
+            return self.draw_arm(c, camera, &self.waving_arm(camera, -side, 0.0, time), true, true);
+        }
         // Behind the body: whatever is raised, so that it never crosses the face, and the upper arm on the far side.
         for side in [-1.0, 1.0] {
             let arm = self.arm(camera, side, status, time);
@@ -208,7 +254,13 @@ impl Figure {
                 self.draw_arm(c, camera, &arm, true, false);
             }
         }
-        self.draw(c, camera, status, time);
+        self.draw_with_face(c, camera, status, self.face(status), time);
+    }
+
+    /// Without a table in front of it: hangs down, or waves. `up`: 0 to 1.
+    fn waving_arm(&self, camera: Camera, side: f64, up: f64, time: f64) -> Arm {
+        let (elbow, hand) = (p3(side * 33.0, 16.0, 56.0), p3(side * 29.0, 30.0, 47.0));
+        self.raised_arm(camera, side, elbow, hand, (up, spotlight::sway(time) * up, p3(0.0, 0.0, 130.0)))
     }
 
     /// Where an arm is right now.
@@ -241,10 +293,20 @@ impl Figure {
             up = self.wave(status, time);
             sway = (t * 9.0).sin() * 8.0 * up;
         }
+        let waves = self.greeting().1;
+        if is_raised && waves > up {
+            (up, sway) = (waves, spotlight::sway(time) * waves);
+        }
+        self.raised_arm(camera, side, elbow, hand, (up, sway, top))
+    }
+
+    /// From where its elbow and its hand lie to beside the head.
+    fn raised_arm(&self, camera: Camera, side: f64, elbow: P3, hand: P3, (up, sway, top): (f64, f64, P3)) -> Arm {
+        let shoulder = p3(side * 23.0, 14.0, 70.0);
         if up <= 0.0 {
             return Arm { shoulder, elbow, hand, behind: false };
         }
-        let out = if is_raised { 1.0 } else { -1.0 };
+        let out = if side == raised_side(camera) { 1.0 } else { -1.0 };
         Arm {
             shoulder,
             elbow: raise(elbow, beside(camera, out * 50.0) + p3(0.0, 0.0, 92.0), up),
@@ -300,7 +362,7 @@ impl Figure {
 
     /// What lies on the table, drawn after it.
     pub fn draw_hands(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
-        let hidden = camera.facing(AHEAD) < -0.5; // By the body
+        let hidden = self.turned(camera).is_some() || camera.facing(AHEAD) < -0.5; // By the body
         for side in [-1.0, 1.0] {
             let arm = self.arm(camera, side, status, time);
             if !arm.behind && (!hidden || self.reach.get().is_some()) {
@@ -330,9 +392,11 @@ impl Figure {
     /// Upright on two legs, for those on their way to the sofa. The origin is on the floor.
     /// `legs`: 0 as on a chair, 1 with straight legs. `looks`: with wide open eyes, because somebody has clicked it.
     pub fn draw_walking(&self, c: &mut Canvas, camera: Camera, distance: f64, swing: f64, time: f64, legs: f64, looks: bool) {
+        let up = if looks { self.greeting().1 } else { 0.0 };
+        let wave = (up, spotlight::sway(time) * up);
         let face = if looks { SessionStatus::NeedsYou } else { SessionStatus::Finished };
         let colors = stride::Colors { leg: self.look.sleeve, sole: self.sole(), sleeve: self.look.sleeve, hand: self.look.hand };
-        stride::draw(c, camera, stride::at(distance, swing), legs, colors, |c| self.draw_with_face(c, camera, SessionStatus::Finished, face, time));
+        stride::draw(c, camera, stride::at(distance, swing), legs, colors, wave, |c| self.draw_with_face(c, camera, SessionStatus::Finished, face, time));
     }
 }
 
@@ -358,18 +422,18 @@ pub(crate) fn typing_hold(camera: Camera, place: P3, lift: f64) -> P3 {
 }
 
 /// From the table up beside the head: first out to the side and then up, so that nothing passes the face.
-fn raise(from: P3, to: P3, part: f64) -> P3 {
+pub(crate) fn raise(from: P3, to: P3, part: f64) -> P3 {
     let way = to - from;
     let out = 1.0 - (1.0 - part).powi(3);
     from + p3(way.x * out, way.y * out, way.z * part.powi(3))
 }
 
 /// So far to the viewer's right, whichever way the figure looks.
-fn beside(camera: Camera, right: f64) -> P3 {
+pub(crate) fn beside(camera: Camera, right: f64) -> P3 {
     Camera::new(-camera.angle()).rotate(Camera::floor_at(Point::new(right, 0.0)))
 }
 
-fn raised_side(camera: Camera) -> f64 {
+pub(crate) fn raised_side(camera: Camera) -> f64 {
     if camera.project(p3(1.0, 0.0, 0.0)).x >= 0.0 { 1.0 } else { -1.0 }
 }
 

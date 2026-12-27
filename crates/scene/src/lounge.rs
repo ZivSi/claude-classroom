@@ -8,8 +8,8 @@ use crate::figure::Figure;
 use crate::iso::{p3, Camera, Outline, Sprite, P3};
 use crate::place::{Place, Scene};
 use crate::walk::{half_turn, smooth};
-use crate::{angel, dust, label, night, paint, stride};
-use classroom_core::{time, Session, SessionStatus, Time};
+use crate::{dust, label, night, paint, spotlight, stride};
+use classroom_core::{time, Session, Time};
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, PathBuilder, Point, Rect, Text, Weight};
 use std::f64::consts::PI;
 use std::ops::Range;
@@ -523,10 +523,10 @@ impl Lounge {
         let bounce = 1.0 + (-since * 5.0).exp() * (since * 22.0).sin() * 0.12;
         let lying = Matrix::scale(SIZE * breath * bounce, SIZE * stretch) * Matrix::rotate(landing(camera, spot).0) * Matrix::translate(feet.x, feet.y);
         c.with_transform(lying, |c| {
-            angel::draw(c, &guest.session, time, 0.0, true, |c| {
-                c.rect(Color::hex("#FFF6FA"), None, Rect::new(-42.0, -160.0, 84.0, 58.0), 20.0, 20.0); // Pillow
-                guest.figure.draw(c, Camera::new(0.0), SessionStatus::Idle, time);
-            });
+            spotlight::mark(c, &guest.session, 0.0);
+            c.rect(Color::hex("#FFF6FA"), None, Rect::new(-42.0, -160.0, 84.0, 58.0), 20.0, 20.0); // Pillow
+            guest.figure.greets.set(spotlight::greeting(&guest.session));
+            guest.figure.draw_resting(c, Camera::new(0.0), time);
             c.with_opacity(((since - 0.5) * 1.6).clamp(0.0, 1.0), |c| {
                 let color = guest.figure.accent();
                 c.rect(paint::shade(color, 0.1), None, Rect::new(-37.0, -86.0, 74.0, 86.0), 20.0, 20.0); // Blanket
@@ -567,7 +567,9 @@ impl Lounge {
             let breath = 1.0 + (time * 1.3 + spot.at.x).sin() * 0.015;
             let sitting = Matrix::scale(SIZE, SIZE * breath) * Matrix::rotate(tilt) * Matrix::translate(shift.x, shift.y);
             c.with_transform(sitting, |c| {
-                angel::draw(c, &guest.session, time, 0.0, true, |c| guest.figure.draw(c, camera, SessionStatus::Idle, time))
+                spotlight::mark(c, &guest.session, 0.0);
+                guest.figure.greets.set(spotlight::greeting(&guest.session));
+                guest.figure.draw_resting(c, camera, time);
             });
             let dust = dust_on(&guest.session, now);
             c.with_transform(Matrix::translate(-46.0, -52.0), |c| dust::draw_web(c, dust, 46.0));
@@ -723,7 +725,8 @@ impl Hop {
         let at = from + (to - from) * smooth(k) - Point::new(0.0, 60.0 * 4.0 * k * (1.0 - k));
         c.with_transform(Matrix::scale(SIZE, SIZE) * Matrix::rotate(tilt) * Matrix::translate(at.x, at.y), |c| {
             let legs = (k * PI).sin();
-            angel::draw(c, &guest.session, time, stride::DROP * legs, true, |c| guest.figure.draw_walking(c, camera, 0.0, 0.0, time, legs, false))
+            spotlight::mark(c, &guest.session, stride::DROP * legs);
+            guest.figure.draw_walking(c, camera, 0.0, 0.0, time, legs, false)
         });
     }
 }

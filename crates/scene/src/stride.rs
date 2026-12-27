@@ -1,6 +1,7 @@
 //! How they walk: on tiny legs, rocking from one foot to the other like a small creature.
 
 use crate::iso::{p3, Camera, P3};
+use crate::figure::{beside, raise, raised_side};
 use crate::paint;
 use classroom_gfx::{Canvas, Color, Matrix};
 use std::f64::consts::TAU;
@@ -47,8 +48,8 @@ pub fn at(distance: f64, swing: f64) -> Step {
     }
 }
 
-/// `legs`: 0 as on a chair, 1 on its feet. `body` draws the body as it sits on a chair.
-pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Colors, body: impl FnOnce(&mut Canvas)) {
+/// `legs`: 0 as on a chair, 1 on its feet. `wave`: how far an arm is up to wave, and where the hand swings. `body` draws the body as it sits on a chair.
+pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Colors, (up, sway): (f64, f64), body: impl FnOnce(&mut Canvas)) {
     let hip = HIP + (SEAT - HIP) * (1.0 - legs);
     if legs > 0.05 {
         let mut feet = [(-11.0, step.lift.0, step.reach.0), (11.0, step.lift.1, step.reach.1)];
@@ -68,6 +69,10 @@ pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Color
     c.with_transform(tipped, |c| {
         // Short arms that stick out and flap along
         let mut arms = [-1.0, 1.0].map(|s| (p3(s * 23.0, 0.0, 78.0), p3(s * 36.0, 5.0, 66.0 + step.roll * s * 45.0 + step.hop * 1.5)));
+        if up > 0.0 {
+            let raised = &mut arms[(raised_side(camera) > 0.0) as usize].1;
+            *raised = raise(*raised, beside(camera, 58.0 + sway) + p3(0.0, 0.0, 118.0), up);
+        }
         arms.sort_by(|a, b| camera.depth(a.0).total_cmp(&camera.depth(b.0)));
         let arm = |c: &mut Canvas, (from, to): (P3, P3)| {
             c.line(paint::round_pen(colors.sleeve, 8.0), camera.project(from), camera.project(to));

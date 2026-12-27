@@ -105,7 +105,7 @@ impl Album {
                 t.draw_part(i, c, &scene);
             }
             if look.night > 0.0 {
-                night::draw_dark(c, area);
+                c.fill_rect(night::veil(0.0), area);
                 t.draw_light(c, &scene);
             }
             t.draw_plate(c, camera, now);

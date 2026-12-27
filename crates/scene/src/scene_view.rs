@@ -5,7 +5,6 @@ mod mouse;
 mod walking;
 
 use crate::account_table::AccountTable;
-use crate::angel::{self, Angels};
 use crate::cast::Cast;
 use crate::coach::Coach;
 use crate::failure::{Card, Offer};
@@ -14,6 +13,7 @@ use crate::floor_plan::{self, Layout, Which};
 use crate::iso::{Camera, Sprite, P3};
 use crate::lounge::{self, Lounge};
 use crate::place::{Place, Scene};
+use crate::spotlight::{self, Spotlight};
 use crate::table_state::TableState;
 use crate::walk::Walk;
 use crate::{bubble, draw_order, night};
@@ -105,7 +105,7 @@ struct Focus {
 
 pub struct SceneView {
     pub selected_key: Option<String>,
-    /// What the person can do for whoever is selected. While it is there, a small Claude says it, and whoever is selected has a halo.
+    /// What the person can do for whoever is selected. While it is there, a small Claude says it, and whoever is selected is in a spotlight.
     pub coach: Option<String>,
     /// The one in view has what it needs, so a click on the small Claude leads to the next one. Otherwise it is only there to be read.
     pub coach_leads: bool,
@@ -143,7 +143,7 @@ pub struct SceneView {
     pan: Point,
     anchor: Option<Anchor>,
     focus: Focus,
-    angels: Angels,
+    spotlight: Spotlight,
     adviser: Coach,
     drawn_at: i64,
     /// Seconds since the picture before, but not more than fades can use.
@@ -224,7 +224,7 @@ impl SceneView {
             pan: Point::default(),
             anchor: None,
             focus: Focus::default(),
-            angels: Angels::default(),
+            spotlight: Spotlight::default(),
             adviser: Coach::default(),
             drawn_at: 0,
             passed: 0.0,
@@ -503,10 +503,10 @@ impl SceneView {
         } else {
             200 // They only breathe.
         };
-        if self.adviser.is_lively() || self.angels.is_changing() {
+        if self.adviser.is_lively() || self.spotlight.is_moving() {
             self.interval = self.interval.min(50);
-        } else if !self.angels.is_empty() || self.adviser.is_here() {
-            self.interval = self.interval.min(100); // The light moves slowly, and the small Claude blinks.
+        } else if self.adviser.is_here() {
+            self.interval = self.interval.min(100); // It blinks.
         }
     }
 
@@ -517,7 +517,7 @@ impl SceneView {
         let seconds = 0.05f64.min((now - self.drawn_at) as f64 / 1000.0).max(0.0);
         (self.drawn_at, self.passed) = (now, seconds);
         let chosen = self.selected_key.as_deref().filter(|_| self.coach.is_some());
-        self.angels.update(chosen, seconds);
+        self.spotlight.update(chosen, seconds);
         self.adviser.update(self.coach.as_deref(), seconds, now as f64 / 1000.0);
     }
 
@@ -573,13 +573,13 @@ impl SceneView {
         if !places.is_empty() {
             self.draw_parts(c, &shown, view, time);
         }
+        spotlight::draw_dark(c, window);
         if night::level() > 0.0 {
-            angel::draw_dark(c, window);
             for (_, place, matrix, scene) in &shown {
                 c.with_transform(*matrix, |c| place.draw_light(c, scene));
             }
-            angel::draw_light(c, time);
         }
+        spotlight::draw_light(c);
         for (_, place, matrix, _) in &shown {
             c.with_transform(*matrix, |c| place.draw_plate(c, camera, now));
         }
