@@ -119,6 +119,13 @@ fn an_answer_goes_to_the_latest_of_the_same_questions() {
         assert_eq!(status, d.t.only().status);
     }
     assert!(both.into_iter().all(|w| w.join().unwrap().0.is_some()));
+    // An answer that nobody has fetched yet, because the connection broke, is still there.
+    d.t.clock.add(SECOND);
+    d.report(NeedsYou, "c", false);
+    let third = d.receive(ask("3"));
+    assert_eq!(Some(true), d.desk.receive(ask("1"), NEVER).0.map(|a| a.allow));
+    assert!(d.desk.answer("3", false));
+    third.join().unwrap();
 }
 
 #[test]

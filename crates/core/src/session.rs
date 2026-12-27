@@ -351,7 +351,9 @@ impl Session {
         if now.account_id == UNKNOWN_ACCOUNT {
             (now.account_id, now.account_name) = (self.account_id, self.account_name);
         }
-        (now.tokens, now.context, now.context_size) = (now.tokens.or(self.tokens), now.context.or(self.context), now.context_size.or(self.context_size));
+        now.tokens = now.tokens.or(self.tokens);
+        now.context = now.context.or(self.context);
+        now.context_size = now.context_size.or(self.context_size);
         now.t3_environment = now.t3_environment.or(self.t3_environment);
         now.t3_thread = now.t3_thread.or(self.t3_thread);
         now.t3_parent = now.t3_parent.or(self.t3_parent);

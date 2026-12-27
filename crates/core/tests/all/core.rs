@@ -888,7 +888,8 @@ fn who_finished_and_left_while_the_app_was_off_is_no_ghost() {
         t.apply(Some(Working), 0);
         t.clock.add(MINUTE);
         // As the watcher repeats it.
-        let bye = SessionReport { ended: true, replaced, rank: 3, happened_at: Some(t.now() - 30 * SECOND), questions: Some(vec![]), ..t.report(Some(status), 0) };
+        let happened_at = Some(t.now() - 30 * SECOND);
+        let bye = SessionReport { ended: true, replaced, rank: 3, happened_at, questions: Some(vec![]), ..t.report(Some(status), 0) };
         t.store.apply(&bye);
         if replaced {
             assert_eq!(1, t.store.look().sofa.len());
@@ -918,14 +919,17 @@ fn what_was_saved_is_not_lost_when_somebody_reports_before_it_is_read() {
     new.load(&saved);
     let all = new.snapshot();
     let s = all.iter().find(|s| s.key() == "s1").unwrap();
-    assert_eq!(("Rosie", "Fix the login", "Fix the login", "/shop", "me", "ls"), (s.name(), &*s.goal, &*s.task, &*s.folder, &*s.account_id, &*s.action));
+    assert_eq!(("Rosie", "Fix the login", "Fix the login"), (s.name(), &*s.goal, &*s.task));
+    assert_eq!(("/shop", "me", "ls"), (&*s.folder, &*s.account_id, &*s.action));
     assert_eq!((1, seen, t.now()), (s.docs.len(), s.first_seen, s.last_sent_at));
     assert_eq!(["s2"], *new.look().sofa.iter().map(|s| s.key()).collect::<Vec<_>>(), "it stays on the sofa");
 }
 
 #[test]
 fn large_numbers_are_short() {
-    for (number, short) in [(999, "999"), (999_949, "999.9K"), (999_950, "1M"), (12_345_678, "12.35M"), (999_994_999, "999.99M"), (999_995_000, "1B"), (3_456_000_000, "3.46B")] {
+    let small = [(999, "999"), (999_949, "999.9K"), (999_950, "1M"), (12_345_678, "12.35M")];
+    let large = [(999_994_999, "999.99M"), (999_995_000, "1B"), (3_456_000_000, "3.46B")];
+    for (number, short) in small.into_iter().chain(large) {
         assert_eq!(short, classroom_core::text::short_number(number));
     }
 }

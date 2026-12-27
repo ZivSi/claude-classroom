@@ -591,15 +591,17 @@ mod tests {
             tell.send(ready).unwrap();
             Ok(match *count {
                 1 => (200, envelope::seal_prompt(&prompt, &key)),
+                2 => (503, Vec::new()), // Too much to do. It is asked again long before it thinks that nobody is here.
                 _ => (204, Vec::new()),
             })
         });
         let restarts = Restarts::new(&rig.watched(), post, Arc::new(|_| ()));
         assert!(restarts.tend() && restarts.tend());
         let wait = || told.recv_timeout(Duration::from_secs(10)).unwrap();
-        let (first, second, third) = (wait(), wait(), wait());
+        let (first, busy, second, third) = (wait(), wait(), wait(), wait());
         assert_eq!((None, vec!["s1".to_owned()]), (first.done, first.sessions));
         assert_eq!(Some(Outcome { id: "p".into(), problem: String::new() }), second.done);
+        assert_eq!(second.done, busy.done);
         assert!(third.done.is_none() && first.id != second.id && first.reader == second.reader && first.sent_at <= second.sent_at);
         assert_eq!("go", std::fs::read_to_string(out).unwrap());
         // Forbidden: it stops by itself.

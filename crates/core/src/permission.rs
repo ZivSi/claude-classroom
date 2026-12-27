@@ -188,7 +188,7 @@ impl AskDesk {
             if is_new {
                 // Claude tries the same once more after a refusal at the computer, which nobody told the one that asked before. An
                 // answer to that one would get lost.
-                entries.retain(|e| !(e.is_about(&ask) && ask.asked_at.saturating_sub(e.ask.asked_at) > TOGETHER));
+                entries.retain(|e| !(e.allow.is_none() && e.is_about(&ask) && ask.asked_at.saturating_sub(e.ask.asked_at) > TOGETHER));
                 if entries.len() >= MAX {
                     return (None, false);
                 }

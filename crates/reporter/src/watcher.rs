@@ -652,7 +652,8 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(ReporterConfig::path_in(&dir), "{}").unwrap();
         let me = std::process::id() as i32;
-        desk.1.note_from((me, process::started_for_test(me)), &hook(time::now(), r#""hook_event_name":"UserPromptSubmit""#), &dir, true, false).unwrap();
+        let prompt = hook(time::now(), r#""hook_event_name":"UserPromptSubmit""#);
+        desk.1.note_from((me, process::started_for_test(me)), &prompt, &dir, true, false).unwrap();
         let look = || desk.1.look(true, &mut |_, dir| ReporterConfig::load(dir).map(|_| Reply::Accepted), &mut |_| ());
         std::fs::rename(&dir, &away).unwrap();
         assert!(look());
