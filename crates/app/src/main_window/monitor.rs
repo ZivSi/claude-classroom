@@ -1,5 +1,6 @@
 //! "Advanced monitoring": the steps of a session on its card, and "Next step", which goes to whoever needs the person most.
 
+use super::details::{heading, Part, INSIDE};
 use super::{Act, MainWindow};
 use crate::ui::cards::Layer;
 use crate::ui::node::*;
@@ -100,7 +101,7 @@ impl MainWindow {
             return None;
         }
         if self.steps_at.is_none_or(|at| at <= start) {
-            let new = show_steps(&shown.session, &self.opened, now);
+            let (Part::Box(new) | Part::Plain(new)) = show_steps(&shown.session, &self.opened, now);
             self.cards.renew_steps(Layer::Details, &new);
             self.steps_at = Some(start + Duration::from_secs(1));
         }
@@ -193,14 +194,19 @@ impl MainWindow {
     }
 }
 
-/// The way of a session from top to bottom.
-pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node {
+/// Around the way of a session.
+const SOFT: Color = Color::hex("#F0D3DF");
+
+/// The way of a session from top to bottom, in a box of its own.
+pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Part {
     let steps = session.steps(now);
-    let line = |words: &str| text(words, 12.0, MUTED, Weight::Regular);
     if steps.is_empty() {
-        return line("No steps yet.");
+        return Part::Plain(text("No steps yet.", 13.0, MUTED, Weight::Regular));
     }
-    let about = if session.has_plan() { "Claude's plan" } else { "Claude has not written a list. This is what it did." };
+    let mut parts = vec![heading(if session.has_plan() { "Claude's plan" } else { "What Claude did" })];
+    if !session.has_plan() {
+        parts.push(text("It has not written a list.", 12.0, MUTED, Weight::Regular).margin(Edges::new(0.0, 2.0, 0.0, 0.0)));
+    }
     let view = in_view(&steps);
     let runs = session.status_at(now) == SessionStatus::Working;
     let mut list = Vec::new();
@@ -229,7 +235,9 @@ pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node 
             (*is_first, *is_last) = (i == 0, i == last);
         }
     }
-    column(8.0, vec![line(about), column(0.0, list)])
+    // The space below the last step is its own.
+    parts.push(column(0.0, list).margin(Edges::new(0.0, 6.0, 0.0, -4.0)));
+    Part::Box(frame(column(0.0, parts), Color::WHITE, Some((1.0, SOFT)), 10.0, INSIDE))
 }
 
 fn step_node(child: Node, state: Option<StepState>) -> Node {
@@ -237,7 +245,7 @@ fn step_node(child: Node, state: Option<StepState>) -> Node {
 }
 
 fn show_step(step: &PlanStep, runs: bool, is_open: bool, why: Why) -> Node {
-    let ink = if step.state == StepState::Guess { MUTED } else { INK };
+    let ink = if matches!(step.state, StepState::Next | StepState::Guess) { MUTED } else { INK };
     let look = if is_open { PRIMARY } else { PLAIN };
     let mut ask = button_with(centered("?", 12.0, if is_open { Color::WHITE } else { INK }, Weight::Bold), look, Edges::default(), Act::Why(why));
     (ask.width, ask.height, ask.margin) = (Some(20.0), Some(20.0), Edges::both(0.0, 4.0));

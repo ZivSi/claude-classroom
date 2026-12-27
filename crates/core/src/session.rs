@@ -190,7 +190,7 @@ impl Session {
         let Some(t) = &self.tokens else { return String::new() };
         let read = t.input.saturating_add(t.cache_write);
         let all = read.saturating_add(t.output).saturating_add(t.cache_read);
-        format!("{}\n{} written  \u{b7}  {} read  \u{b7}  {} read again", short(all), short(t.output), short(read), short(t.cache_read))
+        format!("{}\n{} written  \u{b7}  {} read\n{} read again", short(all), short(t.output), short(read), short(t.cache_read))
     }
 
     /// The subagents that work right now, in the order in which they came.
@@ -544,6 +544,6 @@ mod tests {
     fn all_tokens_so_far() {
         assert_eq!("", Session::default().tokens_so_far());
         let tokens = Some(TokenTotals { input: 1000, output: 2500, cache_read: 1_200_000, cache_write: 500 });
-        assert_eq!("1.2M\n2.5K written  \u{b7}  1.5K read  \u{b7}  1.2M read again", Session { tokens, ..Session::default() }.tokens_so_far());
+        assert_eq!("1.2M\n2.5K written  \u{b7}  1.5K read\n1.2M read again", Session { tokens, ..Session::default() }.tokens_so_far());
     }
 }

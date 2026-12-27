@@ -65,6 +65,8 @@ pub struct Details {
     said: String,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
+    /// What only matters now and then: names with what they are.
+    facts: Vec<(String, String)>,
     docs: Vec<File>,
     docs_title: String,
     /// Whether everything is shown. None: there is nothing more.
@@ -234,6 +236,12 @@ impl Details {
         }
     }
 
+    fn fact(&mut self, name: &str, value: &str) {
+        if !value.is_empty() {
+            self.facts.push((name.to_owned(), value.to_owned()));
+        }
+    }
+
     /// The Markdown files that someone has read. `agent`: whose card it is, or empty for the session itself.
     fn read(&mut self, s: &Session, docs: &[&ReadDoc], agent: &str, most: usize) {
         if docs.is_empty() {
@@ -261,19 +269,19 @@ impl Details {
         let crew = s.crew_at(now);
         if !crew.is_empty() {
             let names: Vec<&str> = crew.iter().map(|a| if a.name.is_empty() { "agent" } else { &a.name }).collect();
-            self.row(&format!("{} agent{}", crew.len(), if crew.len() == 1 { "" } else { "s" }), &names.join("\n"));
+            self.fact(&format!("{} agent{}", crew.len(), if crew.len() == 1 { "" } else { "s" }), &names.join("\n"));
         }
-        self.row("Computer", &s.machine);
-        self.row("Working dir", s.working_dir());
-        self.row("Model", &s.model);
+        self.fact("Computer", &s.machine);
+        self.fact("Working dir", s.working_dir());
+        self.fact("Model", &s.model);
         if let Some(done) = s.completed_at {
-            self.row("Finished", &when(done));
+            self.fact("Finished", &when(done));
         }
         if s.ended_at.is_none() && s.started_at > 0 {
-            self.row("Open for", &duration(now.saturating_sub(s.started_at)));
+            self.fact("Open for", &duration(now.saturating_sub(s.started_at)));
         }
         if let Some(full) = s.fullness() {
-            self.row("Conversation", &format!("{}% full", (full * 100.0).round()));
+            self.fact("Conversation", &format!("{}% full", (full * 100.0).round()));
         }
         self.row("Tokens so far", &s.tokens_so_far());
     }

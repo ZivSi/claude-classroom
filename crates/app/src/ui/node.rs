@@ -756,7 +756,7 @@ impl Node {
             Kind::Field { editor, hint, .. } => {
                 let focus = state.focus == Some(self.id);
                 let (width, color) = if focus { (2.0, ACCENT) } else { (1.0, Color::hex(if over { "#7A3F60" } else { "#C9A3B5" })) };
-                c.rect(Color::WHITE, Some(Pen::new(color, width)), b.deflate(width / 2.0), 8.0, 8.0);
+                c.rect(Color::WHITE, Some(Pen::new(color, width)), b.deflate(width / 2.0), 9.5, 9.5);
                 editor.borrow().draw(c, self.field_area(), hint, focus && state.active);
             }
             Kind::Mood(mood) => label::draw_mood(c, Point::new(b.x + 10.0, b.y + 10.0), *mood),
@@ -919,6 +919,13 @@ pub fn row(spacing: f64, children: Vec<Node>) -> Node {
 
 pub fn dock(right: Node, fill: Node) -> Node {
     Node::new(Kind::Dock { right: Box::new(right), fill: Box::new(fill) })
+}
+
+/// A hair line from side to side.
+pub fn rule(color: Color) -> Node {
+    let mut line = Node::new(Kind::Frame { child: None, fill: color, border: None, radius: 0.0, padding: Edges::default(), shadow: false });
+    line.height = Some(1.0);
+    line
 }
 
 pub fn scroll(child: Node) -> Node {

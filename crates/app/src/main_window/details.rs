@@ -1,7 +1,7 @@
 //! The card at the side: one session, one of its agents, a file that was read, or all finished tasks.
 
 use super::monitor::{show_steps, Opened};
-use super::{card, title_row, Act, MainWindow, PROBLEM};
+use super::{title_row, Act, MainWindow, PROBLEM};
 use crate::services::{links, local_doc};
 use crate::timeline_view::clock;
 use crate::ui::cards::Layer;
@@ -121,8 +121,52 @@ const GO_ON: &str = "Continue";
 const ORANGE: Look = Look { fill: Color::hex("#BF4A06"), over: Color::hex("#A23E04"), pressed: Color::hex("#863303"), border: None };
 const RED: Look = Look { fill: Color::hex("#C81E1E"), over: Color::hex("#A81818"), pressed: Color::hex("#8C1313"), border: None };
 
+/// Between two parts of a card. Inside of a part, everything is closer together.
+const APART: f64 = 14.0;
+/// Inside of each box, so that all words in boxes begin at the same place. The edge comes on top.
+pub(super) const INSIDE: Edges = Edges::both(13.0, 11.0);
+
+/// One part of a card. Boxes stand out by themselves, and a line sets the others apart.
+pub(super) enum Part {
+    Box(Node),
+    Plain(Node),
+}
+
+/// The small title of a part.
+pub(super) fn heading(words: &str) -> Node {
+    text(words, 13.0, MUTED, Weight::Bold)
+}
+
+/// All parts below each other, with the buttons as the last one.
+fn join(head: Node, parts: Vec<Part>, buttons: Vec<Node>) -> Node {
+    let line = || rule(Color::hex("#F3DCE5"));
+    let mut all = vec![head];
+    let mut after_box = false;
+    for part in parts {
+        let is_box = matches!(part, Part::Box(_));
+        if !is_box && !after_box {
+            all.push(line());
+        }
+        let (Part::Box(node) | Part::Plain(node)) = part;
+        all.push(node);
+        after_box = is_box;
+    }
+    all.extend([line(), row(10.0, buttons)]);
+    column(APART, all)
+}
+
+/// Its name, and below it, closer than anything else, what belongs to the name.
+fn head_of(session: &Session, name: &str, look: Look, below: Vec<Node>) -> Node {
+    let mut lines = Vec::new();
+    let way = session.t3_link().map(|_| way_to_chat(session, look));
+    lines.push(if way.is_some() { text(name, 20.0, INK, Weight::Bold) } else { title_row(name, Act::Select(None)) });
+    lines.extend(below);
+    column(APART, way.into_iter().chain([column(3.0, lines)]).collect())
+}
+
 /// How it goes: a sign, a few words, one short line, and the latest steps. Always as high, so that nothing jumps.
-fn show_insight(insight: &Insight, tip: &str) -> Node {
+/// `answer`: what belongs to the tip.
+fn show_insight(insight: &Insight, tip: &str, answer: Vec<Node>) -> Node {
     let (ink, back) = label::mood(insight.mood);
     let lines = vec![
         text(&insight.head, 15.0, ink, Weight::SemiBold),
@@ -131,9 +175,11 @@ fn show_insight(insight: &Insight, tip: &str) -> Node {
     ];
     let mut parts = vec![row(9.0, vec![Node::new(Kind::Mood(insight.mood)), column(5.0, lines)])];
     if !tip.is_empty() {
+        parts.push(rule(INK.with_alpha(0x1F)));
         parts.push(column(2.0, vec![text("TIP from Claude", 12.0, MUTED, Weight::SemiBold), text(tip, 13.0, INK, Weight::Regular)]));
     }
-    frame(column(11.0, parts), back, None, 10.0, Edges::both(12.0, 10.0))
+    parts.extend(answer);
+    frame(column(10.0, parts), back, None, 10.0, Edges::both(14.0, 12.0))
 }
 
 impl MainWindow {
@@ -214,59 +260,58 @@ impl MainWindow {
         }
 
         let (status, color) = label::describe(if rests { SessionStatus::Finished } else { session.status_at(now) });
-        let mut panel = match session.t3_link() {
-            // In red if it needs the person.
-            Some(_) => {
-                let look = if session.status_at(now) == SessionStatus::NeedsYou { RED } else { ORANGE };
-                vec![way_to_chat(&session, look), text(session.name(), 20.0, INK, Weight::Bold)]
-            }
-            None => vec![title_row(session.name(), Act::Select(None))],
-        };
+        // In red if it needs the person.
+        let look = if session.status_at(now) == SessionStatus::NeedsYou { RED } else { ORANGE };
+        let mut below = Vec::new();
         if let Some((_, editor)) = &self.naming {
             let mut buttons = vec![primary_button("Save name", Act::SaveName)];
             if !session.nickname.is_empty() {
                 buttons.push(button("Use its own name", Act::OwnName));
             }
-            panel.push(column(8.0, vec![Node::new(Kind::Field { editor: editor.clone(), hint: "Write a name…", act: Act::SaveName }), row(10.0, buttons)]));
+            let field = Node::new(Kind::Field { editor: editor.clone(), hint: "Write a name…", act: Act::SaveName });
+            below.push(column(8.0, vec![field, row(10.0, buttons)]).margin(Edges::both(0.0, 6.0)));
         }
         let activity = if failed || session.activity.is_empty() { String::new() } else { format!("  ·  {}", session.activity) };
-        panel.push(text(&format!("{status}{activity}"), 14.0, color, Weight::SemiBold));
-        for ask in &asks {
-            panel.push(self.ask_box(&session, ask));
-        }
+        below.push(text(&format!("{status}{activity}"), 14.0, color, Weight::SemiBold));
+        let head = head_of(&session, session.name(), look, below);
+        let mut parts: Vec<Part> = asks.iter().map(|ask| Part::Box(self.ask_box(&session, ask))).collect();
         // Beside the tip that it answers. Without the switch, there is no tip.
         let is_answer = matches!(writing, Writing::Answer(_) | Writing::Answering | Writing::Answered);
-        let said = (!session.said.is_empty() && !session.waits_for_reply()).then(|| {
-            let words = vec![text("Claude wrote", 15.0, Color::hex("#1B45B0"), Weight::Bold), selectable(&session.said, 15.0, false)];
-            frame(column(3.0, words), Color::hex("#EAF0FF"), Some((1.5, Color::hex("#2457D6"))), 10.0, Edges::both(14.0, 11.0))
-        });
+        let has_no_place = is_answer && !self.settings.monitoring;
+        let mut writes = if has_no_place { Vec::new() } else { self.show_writing(session.key(), &writing) };
         if self.settings.monitoring {
-            let insight = session.insight(now).map(|insight| show_insight(&insight, &session.tip));
-            panel.extend(insight);
-            if is_answer {
-                self.add_writing(&mut panel, session.key(), &writing);
+            if let Some(insight) = session.insight(now) {
+                let answer = if is_answer { std::mem::take(&mut writes) } else { Vec::new() };
+                parts.push(Part::Box(show_insight(&insight, &session.tip, answer)));
             }
-            panel.extend(said);
-            panel.push(show_steps(&session, &self.opened, now));
-        } else {
-            panel.extend(said);
+        }
+        if !session.said.is_empty() && !session.waits_for_reply() {
+            let words = vec![text("Claude wrote", 15.0, Color::hex("#1B45B0"), Weight::Bold), selectable(&session.said, 15.0, false)];
+            let edge = Some((1.5, Color::hex("#2457D6")));
+            parts.push(Part::Box(frame(column(3.0, words), Color::hex("#EAF0FF"), edge, 10.0, Edges::both(12.5, 10.5))));
+        }
+        if self.settings.monitoring {
+            parts.push(show_steps(&session, &self.opened, now));
         }
         self.late = None;
         if failed {
-            add_row(&mut panel, "Error", session.failure().unwrap_or_default());
+            add_row(&mut parts, "Error", session.failure().unwrap_or_default());
         }
-        add_row(&mut panel, "Task", &session.task);
+        add_row(&mut parts, "Task", &session.task);
         if failed && matches!(writing, Writing::Open(_)) {
-            panel.push(primary_button("Resume", Act::Resume));
+            writes.insert(0, primary_button("Resume", Act::Resume));
         }
-        if !is_answer {
-            self.add_writing(&mut panel, session.key(), &writing);
+        if !writes.is_empty() {
+            parts.push(Part::Plain(column(10.0, writes)));
         }
         if !session.docs.is_empty() {
-            panel.push(self.docs(&session, &session.docs.iter().collect::<Vec<_>>(), if self.more { usize::MAX } else { 5 }));
+            parts.push(Part::Plain(self.docs(&session, &session.docs.iter().collect::<Vec<_>>(), if self.more { usize::MAX } else { 5 })));
         }
         if self.more {
-            self.add_more(&mut panel, &session, now);
+            let facts = facts(&session, now);
+            if !facts.is_empty() {
+                parts.push(Part::Plain(column(6.0, facts)));
+            }
         }
         let to_sofa = !rests && session.waits_to_be_seen() && session.status_at(now) != SessionStatus::Working;
         let mut buttons = vec![button(if self.more { "Less" } else { "More" }, Act::More)];
@@ -275,8 +320,7 @@ impl MainWindow {
         } else if rests {
             buttons.push(button("Remove from sofa", Act::Remove(session.key().to_owned())));
         }
-        panel.push(row(10.0, buttons));
-        self.fill_details(column(14.0, panel), same);
+        self.fill_details(join(head, parts, buttons), same);
     }
 
     pub(super) fn open_in_t3(&self, key: &str) {
@@ -285,44 +329,9 @@ impl MainWindow {
         }
     }
 
-    /// What only matters now and then.
-    fn add_more(&self, panel: &mut Vec<Node>, session: &Session, now: Time) {
-        let crew = session.crew_at(now);
-        if !crew.is_empty() {
-            let mut names: Vec<(&str, usize)> = Vec::new();
-            for agent in &crew {
-                match names.iter_mut().find(|n| n.0 == agent.name) {
-                    Some(name) => name.1 += 1,
-                    None => names.push((&agent.name, 1)),
-                }
-            }
-            let lines: Vec<String> = names
-                .into_iter()
-                .map(|(name, count)| (if name.is_empty() { "agent" } else { name }, count))
-                .map(|(name, count)| if count > 1 { format!("{name} × {count}") } else { name.to_owned() })
-                .collect();
-            add_row(panel, &format!("{} agent{}", crew.len(), plural(crew.len())), &lines.join("\n"));
-        }
-        add_row(panel, "Computer", &session.machine);
-        add_row(panel, "Working dir", session.working_dir());
-        add_row(panel, "Model", &session.model);
-        if let Some(done) = session.completed_at {
-            add_row(panel, "Finished", &when(done));
-        }
-        if session.ended_at.is_none() {
-            add_row(panel, "Open for", &duration(now - session.started_at));
-            let silent = now - session.last_heard();
-            add_row(panel, "Last signal", &if silent < MINUTE { "just now".to_owned() } else { duration(silent) + " ago" });
-        }
-        if let (Some(full), Some(context)) = (session.fullness(), session.context) {
-            let size = session.context_size.map_or(String::new(), |size| format!(" of {}", short_number(size)));
-            add_row(panel, "Conversation", &format!("{}% full  ·  {}{size} tokens", (full * 100.0).round(), short_number(context)));
-        }
-        add_row(panel, "Tokens so far", &session.tokens_so_far());
-    }
-
     /// The box for a new prompt, or why there is none.
-    fn add_writing(&mut self, panel: &mut Vec<Node>, key: &str, writing: &Writing) {
+    fn show_writing(&mut self, key: &str, writing: &Writing) -> Vec<Node> {
+        let mut panel = Vec::new();
         let line = |t: &str| text(t, 13.0, MUTED, Weight::Regular);
         if let Writing::Open(Some(problem)) | Writing::Off(Some(problem)) | Writing::Answer(Some(problem)) = writing {
             panel.push(text(problem, 13.0, PROBLEM, Weight::SemiBold));
@@ -341,6 +350,7 @@ impl MainWindow {
                 panel.push(column(8.0, vec![Node::new(Kind::Field { editor, hint, act: send.clone() }), primary_button("Send", send)]));
             }
         }
+        panel
     }
 
     /// Opens the box for a new name on the card that is open.
@@ -424,9 +434,11 @@ impl MainWindow {
 
     /// Changes the content of the card at the side. The same card stays scrolled where it was.
     fn fill_details(&mut self, panel: Node, same: bool) {
-        // For the scroll bar
-        let panel = panel.margin(Edges::new(0.0, 0.0, 12.0, 0.0));
-        self.cards.set(Layer::Details, Some(card(scroll(panel), 360.0)), same);
+        // The content goes up to the edge of the card when it is scrolled, and the scroll bar stands beside it.
+        let panel = panel.margin(Edges::new(0.0, 22.0, 16.0, 22.0));
+        let (child, padding) = (Some(Box::new(scroll(panel))), Edges::new(22.0, 0.0, 6.0, 0.0));
+        let card = Node::new(Kind::Frame { child, fill: Color::WHITE, border: None, radius: 18.0, padding, shadow: true });
+        self.cards.set(Layer::Details, Some(card.with_width(360.0)), same);
     }
 
     /// One subagent, with what it has read itself.
@@ -434,21 +446,15 @@ impl MainWindow {
         let (state, color) = if helper.done { ("Done", Color::hex("#15803D")) } else { ("Working", Color::hex("#2457D6")) };
         let docs: Vec<&ReadDoc> = session.docs.iter().filter(|d| d.agent == helper.id).collect();
         let name = if helper.name.is_empty() { "Agent" } else { &helper.name };
-        let mut panel = match session.t3_link() {
-            Some(_) => vec![way_to_chat(session, ORANGE), text(name, 20.0, INK, Weight::Bold)],
-            None => vec![title_row(name, Act::Select(None))],
-        };
-        panel.push(text(state, 14.0, color, Weight::SemiBold));
-        panel.push(text(&format!("Agent of {}", session.name()), 14.0, INK, Weight::Regular));
-        panel.push(self.docs(session, &docs, usize::MAX));
-        panel.push(button(&format!("Show {}", session.name()), Act::Select(Some(session.key().to_owned()))));
-        column(14.0, panel)
+        let below = vec![text(state, 14.0, color, Weight::SemiBold), text(&format!("Agent of {}", session.name()), 14.0, INK, Weight::Regular)];
+        let show = button(&format!("Show {}", session.name()), Act::Select(Some(session.key().to_owned())));
+        join(head_of(session, name, ORANGE, below), vec![Part::Plain(self.docs(session, &docs, usize::MAX))], vec![show])
     }
 
     /// The Markdown files that someone has read. Those on this computer can be opened.
     fn docs(&self, session: &Session, docs: &[&ReadDoc], most: usize) -> Node {
         let title = if docs.is_empty() { "Read".to_owned() } else { format!("Read {} .md file{}", docs.len(), plural(docs.len())) };
-        let mut list = vec![text(&title, 12.0, MUTED, Weight::SemiBold)];
+        let mut list = vec![heading(&title).margin(Edges::new(0.0, 0.0, 0.0, 2.0))];
         if docs.is_empty() {
             list.push(text("No .md files yet", 14.0, INK, Weight::Regular));
         }
@@ -476,7 +482,7 @@ impl MainWindow {
         if !docs.is_empty() && !here {
             list.push(text(&format!("These files are on {}, so they cannot be opened here.", session.machine), 12.0, MUTED, Weight::Regular));
         }
-        column(4.0, list)
+        column(5.0, list)
     }
 
     /// All finished tasks, in the details card.
@@ -513,10 +519,53 @@ fn way_to_chat(session: &Session, look: Look) -> Node {
     dock(button("Close", Act::Select(None)), button_with(words, look, Edges::both(14.0, 7.0), Act::OpenInT3(session.key().to_owned())))
 }
 
+/// What only matters now and then: names at the left, and what they are at the right.
+fn facts(session: &Session, now: Time) -> Vec<Node> {
+    let mut all = Vec::new();
+    let mut add = |name: &str, value: &str| {
+        if !value.is_empty() {
+            all.push(dock(selectable(value, 13.0, false).with_width(212.0), text(name, 13.0, MUTED, Weight::Regular).upright(Side::Left)));
+        }
+    };
+    let crew = session.crew_at(now);
+    if !crew.is_empty() {
+        let mut names: Vec<(&str, usize)> = Vec::new();
+        for agent in &crew {
+            match names.iter_mut().find(|n| n.0 == agent.name) {
+                Some(name) => name.1 += 1,
+                None => names.push((&agent.name, 1)),
+            }
+        }
+        let lines: Vec<String> = names
+            .into_iter()
+            .map(|(name, count)| (if name.is_empty() { "agent" } else { name }, count))
+            .map(|(name, count)| if count > 1 { format!("{name} × {count}") } else { name.to_owned() })
+            .collect();
+        add(&format!("{} agent{}", crew.len(), plural(crew.len())), &lines.join("\n"));
+    }
+    add("Computer", &session.machine);
+    add("Working dir", session.working_dir());
+    add("Model", &session.model);
+    if let Some(done) = session.completed_at {
+        add("Finished", &when(done));
+    }
+    if session.ended_at.is_none() {
+        add("Open for", &duration(now - session.started_at));
+        let silent = now - session.last_heard();
+        add("Last signal", &if silent < MINUTE { "just now".to_owned() } else { duration(silent) + " ago" });
+    }
+    if let (Some(full), Some(context)) = (session.fullness(), session.context) {
+        let size = session.context_size.map_or(String::new(), |size| format!(" of {}", short_number(size)));
+        add("Conversation", &format!("{}% full  ·  {}{size} tokens", (full * 100.0).round(), short_number(context)));
+    }
+    add("Tokens so far", &session.tokens_so_far());
+    all
+}
+
 /// One text under a small title, if there is one.
-fn add_row(panel: &mut Vec<Node>, name: &str, value: &str) {
+fn add_row(parts: &mut Vec<Part>, name: &str, value: &str) {
     if !value.is_empty() {
-        panel.push(column(2.0, vec![text(name, 12.0, MUTED, Weight::SemiBold), selectable(value, 14.0, false)]));
+        parts.push(Part::Plain(column(3.0, vec![heading(name), selectable(value, 14.0, false)])));
     }
 }
 
