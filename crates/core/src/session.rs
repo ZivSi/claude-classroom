@@ -323,7 +323,10 @@ impl Session {
             (self.ended_at, self.completed_at, self.last_beat) = (None, None, None);
         }
         // What the team does is a sign of life of the session, too.
-        self.last_seen = team.iter().map(|s| s.last_seen).fold(self.last_seen, Time::max);
+        let seen = team.iter().map(|s| s.last_seen).fold(self.last_seen, Time::max);
+        // Both clocks go on together, because the times of its questions are read with them.
+        self.last_sent_at = self.last_sent_at.saturating_add(seen - self.last_seen);
+        self.last_seen = seen;
         for s in team.iter().filter(|s| s.status_at(now) == SessionStatus::NeedsYou) {
             self.status = SessionStatus::NeedsYou;
             let shown = |text: &String| Some(text.clone());

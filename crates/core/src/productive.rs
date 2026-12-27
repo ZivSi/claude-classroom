@@ -3,6 +3,7 @@
 use crate::insight::Mood;
 use crate::{Session, SessionStatus, Time, MINUTE};
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -25,8 +26,8 @@ pub enum NextStep {
 /// Remembers which sessions the person has just looked at.
 #[derive(Debug, Default)]
 pub struct Productive {
-    /// How it was when the person left it, and when that was.
-    left: HashMap<String, (String, Option<Time>)>,
+    /// How it was when the person left it, and when that was. None until somebody asks who is next.
+    left: HashMap<String, (String, Cell<Option<Time>>)>,
     /// It has gone to somebody. It only goes on when the person asks for the next step.
     rests: bool,
 }
@@ -52,11 +53,12 @@ impl Productive {
     /// Whether it is time for the next step.
     /// `is_answered`: the person has just given it something, and it has not read that yet.
     pub fn next_step(&self, shown: Option<&Session>, is_answered: bool, tables: &[Arc<Session>], now: Time) -> NextStep {
+        self.date(now);
         let is_done = is_answered || shown.is_none_or(|s| s.need(now).is_none());
         let key = shown.map_or("", |s| s.key());
         if is_done && self.first(tables, now, key).is_some() {
             NextStep::Go
-        } else if tables.iter().any(|s| s.key() != key && s.need(now).is_some()) {
+        } else if tables.iter().any(|s| !s.is_all_about(key) && s.need(now).is_some()) {
             NextStep::Later
         } else {
             NextStep::Nobody
@@ -74,18 +76,22 @@ impl Productive {
     /// The key of the session that needs the person most, or None if nobody does. Not one that they have just left, unless it has news.
     pub fn next(&mut self, tables: &[Arc<Session>], now: Time) -> Option<String> {
         self.left.retain(|key, _| tables.iter().any(|s| s.key() == key));
-        for (_, at) in self.left.values_mut() {
-            at.get_or_insert(now);
-        }
+        self.date(now);
         self.first(tables, now, "")
+    }
+
+    fn date(&self, now: Time) {
+        for (_, at) in self.left.values() {
+            at.set(at.get().or(Some(now)));
+        }
     }
 
     fn first(&self, tables: &[Arc<Session>], now: Time, except: &str) -> Option<String> {
         let is_seen = |s: &Session| {
             let Some((how, at)) = self.left.get(s.key()) else { return false };
-            *how == s.how_it_is() && (s.status_at(now) == SessionStatus::Finished || at.is_some_and(|at| now - at < AGAIN_AFTER))
+            *how == s.how_it_is() && (s.status_at(now) == SessionStatus::Finished || at.get().is_some_and(|at| (0..AGAIN_AFTER).contains(&(now - at))))
         };
-        let wanting = tables.iter().filter(|s| s.key() != except && !is_seen(s)).filter_map(|s| Some((s.need(now)?, s.last_seen, s)));
+        let wanting = tables.iter().filter(|s| !s.is_all_about(except) && !is_seen(s)).filter_map(|s| Some((s.need(now)?, s.waits_since(), s)));
         // Whoever waits longest comes first.
         wanting.min_by(|a, b| (a.0, a.1, a.2.key()).cmp(&(b.0, b.1, b.2.key()))).map(|(_, _, s)| s.key().to_owned())
     }
@@ -103,7 +109,7 @@ impl Productive {
 
     /// The person has looked at this one, and has gone on.
     pub fn left(&mut self, session: &Session) {
-        self.left.insert(session.key().to_owned(), (session.how_it_is(), None));
+        self.left.insert(session.key().to_owned(), (session.how_it_is(), Cell::new(None)));
     }
 }
 
@@ -120,14 +126,33 @@ impl Session {
 
     /// Claude itself said that it needs nothing.
     fn is_fine(&self) -> bool {
-        let first = self.tip.split(|c: char| !c.is_alphanumeric()).find(|word| !word.is_empty()).unwrap_or_default();
-        ["nothing", "none", "no"].iter().any(|no| first.eq_ignore_ascii_case(no)) && crate::text::len(&self.tip) < 40
+        const AFTER_NO: [&str; 9] = ["thanks", "thank", "need", "needs", "help", "input", "tip", "tips", "further"];
+        let tip = self.tip.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let (first, rest) = tip.split_at(tip.find(|c: char| !c.is_alphanumeric()).unwrap_or(tip.len()));
+        let is = |word: &str, one: &str| word.eq_ignore_ascii_case(one);
+        // "No access to the server" is a wish, "No, all good" is none.
+        let says_no = || {
+            let next = rest.trim_start().split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
+            is(first, "no") && (next.is_empty() || AFTER_NO.iter().any(|word| is(next, word)))
+        };
+        (is(first, "nothing") || is(first, "none") || says_no()) && crate::text::len(&self.tip) < 40
+    }
+
+    /// It is that session, or only leads it and waits for nothing but its answer.
+    fn is_all_about(&self, key: &str) -> bool {
+        self.key() == key || !key.is_empty() && !self.questions.is_empty() && self.questions.iter().all(|q| q.agent == key)
+    }
+
+    /// Hub clock. Its agents can go on while it waits, so the latest report says little.
+    fn waits_since(&self) -> Time {
+        // The question has the clock of its computer.
+        self.questions.first().map_or(self.completed_at.unwrap_or(self.last_seen), |q| q.at + (self.last_seen - self.last_sent_at))
     }
 
     /// Changes when there is something new for the person to see.
     fn how_it_is(&self) -> String {
         let question = self.questions.last().map_or(0, |q| q.at);
-        format!("{:?} {question} {} {} {}", self.status, self.goal, self.tip, self.failure().unwrap_or_default())
+        format!("{:?} {question} {:?} {} {} {}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default())
     }
 
     /// How much it needs the person: 0 is the most. None: it does not.
@@ -171,6 +196,7 @@ impl Session {
             SessionStatus::Quiet => "It has been silent for long. Open its chat and see whether a command hangs there.".into(),
             SessionStatus::Finished => self.advice_at_end(now, is_full),
             SessionStatus::Working => self.advice_at_work(now, is_full),
+            SessionStatus::Gone if self.completed_at.is_none() => "It was closed, or its computer is off. Go on in its chat, or press × and it leaves.".into(),
             _ => "It rests. Give it a new task when you have one.".into(),
         }
     }

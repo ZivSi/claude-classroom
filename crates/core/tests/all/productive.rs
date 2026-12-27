@@ -91,3 +91,137 @@ fn advice() {
     t.store.apply(&SessionReport { session_id: "a".into(), ..t.report(Some(Finished), 1) });
     assert!(of("a").contains("save them in git"), "{}", of("a"));
 }
+
+fn find(t: &Test, id: &str) -> Arc<Session> {
+    t.store.look().tables.iter().find(|s| s.session_id == id).unwrap().clone()
+}
+
+#[test]
+fn a_session_that_finished_once_more_is_shown_again() {
+    let t = test();
+    let mut mode = Productive::default();
+    session(&t, "a", Finished, None);
+    assert_eq!("a", next(&t, &mut mode));
+    leave(&t, &mut mode, "a");
+    assert_eq!("", next(&t, &mut mode));
+    t.clock.add(HOUR);
+    session(&t, "a", Working, None);
+    session(&t, "a", Finished, None);
+    assert_eq!("a", next(&t, &mut mode), "another task is done");
+}
+
+#[test]
+fn a_green_button_always_goes_somewhere() {
+    let t = test();
+    let mut mode = Productive::default();
+    session(&t, "ask", NeedsYou, None);
+    session(&t, "fine", Working, None);
+    // The person clicks from the one who asks to the other one.
+    leave(&t, &mut mode, "ask");
+    let tables = t.store.look().tables;
+    let fine = find(&t, "fine");
+    assert_eq!(NextStep::Later, mode.next_step(Some(&fine), false, &tables, t.now()), "they have just seen it");
+    t.clock.add(2 * MINUTE + SECOND);
+    let tables = t.store.look().tables;
+    assert_eq!(NextStep::Go, mode.next_step(Some(&fine), false, &tables, t.now()));
+    mode.left(&fine);
+    mode.step(false, &tables, t.now());
+    assert_eq!(Some("ask"), mode.go(&tables, t.now()).as_deref());
+    // A clock that is set back hides nobody for longer.
+    leave(&t, &mut mode, "ask");
+    assert_eq!("", next(&t, &mut mode));
+    t.clock.add(-HOUR);
+    assert_eq!("ask", next(&t, &mut mode));
+}
+
+#[test]
+fn whoever_asked_first_comes_first_also_when_its_agents_go_on() {
+    let t = test();
+    session(&t, "first", NeedsYou, None);
+    t.clock.add(5 * MINUTE);
+    session(&t, "second", NeedsYou, None);
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { session_id: "first".into(), agent: some("x"), call: some("c"), action: some("grep"), ..t.report(Some(Working), 0) });
+    assert_eq!(NeedsYou, find(&t, "first").status_at(t.now()));
+    assert_eq!("first", next(&t, &mut Productive::default()));
+}
+
+#[test]
+fn an_agent_in_view_and_its_leader_are_one() {
+    let t = test();
+    let of = |id: &str, status, parent: Option<&str>| SessionReport {
+        session_id: id.into(), t3_environment: some("e"), t3_thread: some(id), t3_parent: parent.map(Into::into), action: some("rm"), call: some("c"), ..t.report(Some(status), 0)
+    };
+    t.store.apply(&of("lead", Working, None));
+    t.clock.add(20 * MINUTE);
+    t.store.apply(&of("helper", NeedsYou, Some("lead")));
+    t.clock.add(5 * MINUTE);
+    let look = t.store.look();
+    assert_eq!(("For 5 min.", 1), (&*look.tables[0].insight(t.now()).unwrap().hint, look.helpers.len()));
+    let mode = Productive::default();
+    assert_eq!(NextStep::Nobody, mode.next_step(Some(&look.helpers[0]), false, &look.tables, t.now()), "it is the same question");
+    t.store.apply(&of("other", NeedsYou, Some("lead")));
+    assert_eq!(NextStep::Later, mode.next_step(Some(&look.helpers[0]), false, &t.store.look().tables, t.now()));
+}
+
+#[test]
+fn a_tip_that_begins_with_no() {
+    let t = test();
+    for (tip, wish) in [("No access to the test database.", true), ("No, all good.", false), ("no", false), ("No help needed", false), ("None", false), ("Nothing.", false)] {
+        session(&t, "a", Working, Some(tip));
+        assert_eq!(wish, find(&t, "a").wish().is_some(), "{tip}");
+    }
+}
+
+/// A person who clicks around, like in the app and on the page.
+#[test]
+fn next_step_always_does_what_its_colour_says() {
+    let mut seed = 7u32;
+    let mut any = |n: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % n
+    };
+    let (mut went, mut rested) = (0, 0);
+    for _ in 0..60 {
+        let t = test();
+        let mut mode = Productive::default();
+        let mut shown: Option<String> = None;
+        for _ in 0..80 {
+            t.clock.add(i64::from(any(50)) * SECOND);
+            let (id, parent) = (format!("s{}", any(6)), any(6));
+            let status = [Working, Working, NeedsYou, Finished, Idle][any(5) as usize];
+            let is_agent = id == "s5" && parent > 0;
+            t.store.apply(&SessionReport {
+                session_id: id.clone(), t3_environment: some("e"), t3_thread: some(&id), t3_parent: is_agent.then(|| "s0".into()), action: some("rm"),
+                task: (any(4) == 0).then(|| "More".into()), tip: (any(4) == 0).then(|| "Give me the key".into()), reply: status == NeedsYou && any(2) == 0,
+                error: (status == NeedsYou && any(3) == 0).then(|| "Overloaded".into()), ended: any(12) == 0, ..t.report(Some(status), 0)
+            });
+            if any(6) == 0 {
+                t.store.dismiss(&id);
+            }
+            let look = t.store.look();
+            let find = |key: &str| look.tables.iter().chain(&look.sofa).chain(&look.helpers).find(|s| s.key() == key).cloned();
+            let leave = |mode: &mut Productive, shown: &Option<String>| shown.as_deref().and_then(find).iter().for_each(|s| mode.left(s));
+            shown = shown.filter(|key| find(key).is_some());
+            if any(3) == 0 {
+                leave(&mut mode, &shown);
+                mode.stay();
+                shown = Some(format!("s{}", any(6))).filter(|key| find(key).is_some());
+            }
+            let now = t.now();
+            let session = shown.as_deref().and_then(find);
+            let how = mode.next_step(session.as_deref(), false, &look.tables, now);
+            assert_eq!(how, mode.next_step(session.as_deref(), false, &look.tables, now), "it does not flicker");
+            if how != NextStep::Nobody && any(2) == 0 {
+                leave(&mut mode, &shown);
+                mode.step(shown.is_none(), &look.tables, now);
+                let to = mode.go(&look.tables, now);
+                assert!(how != NextStep::Go || to.is_some() && to != shown, "green, from {shown:?} to {to:?}");
+                assert!(shown.is_some() || to.is_some(), "whoever starts again gets somewhere");
+                (went, rested) = (went + usize::from(how == NextStep::Go), rested + usize::from(how == NextStep::Later));
+                shown = to;
+            }
+        }
+    }
+    assert!(went > 100 && rested > 100, "{went} {rested}");
+}
