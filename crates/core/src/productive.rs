@@ -66,7 +66,7 @@ impl Productive {
     }
 
     /// What the small Claude says while the next step invites.
-    pub const GO_ON: &str = "All good here. Press \"Next step\".";
+    pub const GO_ON: &str = "All good here. Click me or \"Next step\".";
 
     /// The person has chosen for themselves.
     pub fn stay(&mut self) {
@@ -99,7 +99,7 @@ impl Productive {
     /// What to say while nobody is looked at.
     pub fn nobody(&mut self, tables: &[Arc<Session>], now: Time) -> &'static str {
         if self.next(tables, now).is_some() {
-            "Somebody needs you. Press \"Next step\", and I take you there."
+            "Somebody needs you. Click me or \"Next step\"."
         } else if tables.iter().any(|s| s.need(now).is_some_and(|need| need < 6)) {
             "You have seen everyone who needs you. Press \"Next step\" to start again."
         } else {
