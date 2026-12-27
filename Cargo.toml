@@ -24,7 +24,7 @@ strip = true
 # The page of the plugin is loaded by a browser: small, but it still draws many times per second.
 [profile.web]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 
 # Most of the work is painting.
 [profile.web.package.classroom-gfx]

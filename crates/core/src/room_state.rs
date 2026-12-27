@@ -28,6 +28,8 @@ pub struct RoomState {
     /// Whether a note on the screen says who waits. None: this computer has no notes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<bool>,
+    /// The cards say how it goes, and with which steps.
+    pub monitoring: bool,
 }
 
 /// What the person did on the page. `key` is that of the session.
@@ -44,6 +46,8 @@ pub enum RoomAct {
     Theme { name: String },
     /// The note on the screen that says who waits.
     Notes { on: bool },
+    /// How it goes and the steps on the cards.
+    Monitoring { on: bool },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
     /// Closes this page where it stands beside that thread in T3 Code: a maximized page hides the chat.
@@ -63,6 +67,7 @@ impl RoomState {
             names: everybody.filter(|s| !s.nickname.is_empty()).map(|s| (s.key().to_owned(), s.nickname.clone())).collect(),
             theme,
             notes: None,
+            monitoring: false,
         }
     }
 

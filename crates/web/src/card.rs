@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{Mood, ReadDoc, Session, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_core::{Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, DAY, HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -55,7 +55,9 @@ pub struct Details {
     /// It has a name from the person.
     named: bool,
     has_link: bool,
+    /// Only with advanced monitoring, like its steps.
     insight: Option<How>,
+    way: Option<Way>,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
     docs: Vec<File>,
@@ -82,6 +84,27 @@ pub struct How {
     back: String,
 }
 
+/// Its steps, from the first to the last.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Way {
+    /// Claude has written this list itself.
+    own: bool,
+    /// It has not stopped, so the time of the present step goes on.
+    runs: bool,
+    steps: Vec<Step>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Step {
+    words: String,
+    why: String,
+    state: StepState,
+    /// When the present step began: the script counts from there, so that not every second is news.
+    since: Option<Time>,
+    /// How long it took, in milliseconds.
+    took: Option<i64>,
+}
+
 /// A file that was read. Without a path it only says how many more there are.
 #[derive(Clone, Default, PartialEq, Serialize)]
 pub struct File {
@@ -102,7 +125,29 @@ fn hex(c: Color) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
-pub fn session(s: &Session, rests: bool, naming: bool, more: bool, now: Time) -> Card {
+fn how(s: &Session, now: Time) -> Option<How> {
+    s.insight(now).map(|i| {
+        let (color, back) = label::mood(i.mood);
+        let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
+        How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(), color: hex(color), back: hex(back) }
+    })
+}
+
+fn way(s: &Session, now: Time) -> Way {
+    let runs = matches!(s.status_at(now), SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Quiet);
+    // The present step of a session that stopped took no longer than until then.
+    let over = if runs { 0 } else { now.saturating_sub(s.completed_at.unwrap_or(s.last_seen)).max(0) };
+    let step = |p: PlanStep| {
+        let is_now = p.state == StepState::Now;
+        let since = p.took.filter(|_| is_now && runs).map(|took| now.saturating_sub(took));
+        let took = p.took.filter(|_| since.is_none()).map(|took| if is_now { took.saturating_sub(over).max(0) } else { took });
+        Step { words: p.words, why: p.why, state: p.state, since, took }
+    };
+    Way { own: s.has_plan(), runs, steps: s.steps(now).into_iter().map(step).collect() }
+}
+
+/// `monitoring`: also how it goes, and its steps.
+pub fn session(s: &Session, rests: bool, naming: bool, more: bool, monitoring: bool, now: Time) -> Card {
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
     let (words, color) = label::describe(if rests { SessionStatus::Finished } else { status });
@@ -111,11 +156,9 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, now: Time) ->
         key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
         has_link: s.t3_link().is_some(), more: Some(more), ..Details::default()
     };
-    card.insight = s.insight(now).map(|i| {
-        let (color, back) = label::mood(i.mood);
-        let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
-        How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(), color: hex(color), back: hex(back) }
-    });
+    if monitoring {
+        (card.insight, card.way) = (how(s, now), Some(way(s, now)));
+    }
     if failed {
         card.row("Error", s.failure().unwrap_or_default());
         if !card.has_link {

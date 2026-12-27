@@ -108,6 +108,13 @@ Click **Timeline** to see who worked how long: the face and name of each charact
 worked (blue) and the time it waited for you (orange). Who worked longest is at the top. It covers the last 1, 4 or 12 hours, and only
 time in which the app, or T3 Code's classroom, was running.
 
+## Advanced monitoring
+
+Switch on **Advanced monitoring**, and the card of a character also says how it goes, and lists its steps: done, going on, and still to come.
+A click on **?** says why a step is on the list, and how long it took. If Claude keeps no list of its own, you see what it did.
+
+With it comes **Productive mode**: it goes to the character that needs you most, and to the next one when you close the card. **Escape** ends it.
+
 ## Energy cans, evenings and dust
 
 - The drinks next to a character show how full its conversation is: a mug below 25 %, then one to five energy cans, the fifth

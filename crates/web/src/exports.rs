@@ -100,7 +100,7 @@ extern "C" fn area_count() -> usize {
 
 #[no_mangle]
 extern "C" fn pressed(x: f64, y: f64, right: bool, ctrl: bool) {
-    page(|p| p.scene.pointer_pressed(Point::new(x, y), right, ctrl))
+    page(|p| p.pressed(Point::new(x, y), right, ctrl))
 }
 #[no_mangle]
 extern "C" fn moved(x: f64, y: f64) {
@@ -116,7 +116,7 @@ extern "C" fn left() {
 }
 #[no_mangle]
 extern "C" fn lost() {
-    page(|p| p.scene.capture_lost())
+    page(Page::lost)
 }
 #[no_mangle]
 extern "C" fn wheel(x: f64, y: f64, by: f64) {

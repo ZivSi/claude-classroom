@@ -3,7 +3,7 @@
 use crate::card::{self, Card, Themes};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
-use classroom_core::{Look, Session, SessionStatus, Time, SECOND};
+use classroom_core::{Look, Productive, Session, SessionStatus, Time, SECOND};
 use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::figure::FigureTheme;
@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// Durations and the light change without any news.
 const REFRESH: i64 = 10 * SECOND;
+/// Said in productive mode when there is nobody to go to.
+const NOBODY: &str = "Nobody needs you. Good time for a coffee.";
 /// Larger pages do not exist.
 const MAX_SIZE: u32 = 8192;
 
@@ -39,6 +41,8 @@ pub enum Command {
     ShowTimeline { hours: Option<i64> },
     Theme { name: String },
     Notes { on: bool },
+    Monitoring { on: bool },
+    Productive { on: bool },
     WholeRoom,
 }
 
@@ -61,6 +65,8 @@ struct Header {
     moved: bool,
     dark: bool,
     empty: bool,
+    monitoring: bool,
+    productive: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -96,13 +102,21 @@ pub struct Page {
     header: Header,
     card: Option<Card>,
     notes: Option<bool>,
+    /// The cards say how it goes, and with which steps.
+    monitoring: bool,
+    /// Goes from one who needs the person to the next. None: the person goes where they want.
+    productive: Option<Productive>,
+    /// A mouse button is down in the room.
+    is_pressed: bool,
 }
 
 impl Page {
     pub fn new() -> Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
-            look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN, news: News::default(), header: Header::default(), card: None, notes: None,
+            look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
+            news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false,
+            productive: None, is_pressed: false,
         }
     }
 
@@ -122,6 +136,10 @@ impl Page {
         self.look = state.look();
         self.scene.table_order = state.order;
         self.notes = state.notes;
+        self.monitoring = state.monitoring;
+        if !self.monitoring {
+            self.productive = None;
+        }
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
             self.scene.set_characters(theme);
@@ -205,10 +223,32 @@ impl Page {
             Shown::Nothing | Shown::Themes | Shown::Timeline(_) => true,
         };
         if !is_here {
-            self.show(Shown::Nothing);
+            // Whoever is productive stays with the session when only its agent is done.
+            let leader = match &self.shown {
+                Shown::Session(key, Some(_)) if self.productive.is_some() && self.find(key).is_some() => Some(key.clone()),
+                _ => None,
+            };
+            self.show(leader.map_or(Shown::Nothing, |key| Shown::Session(key, None)));
         }
+        self.be_productive(now);
         self.update_header(now);
         self.update_card(now);
+    }
+
+    /// In productive mode: goes to whoever needs the person most, unless the person looks at somebody or something, and has the small Claude
+    /// say what would help.
+    fn be_productive(&mut self, now: Time) {
+        if self.shown == Shown::Nothing && !self.is_pressed {
+            if let Some(key) = self.productive.as_mut().and_then(|p| p.next(&self.look.tables, now)) {
+                self.show(Shown::Session(key, None));
+            }
+        }
+        self.scene.coach = match &self.shown {
+            _ if self.productive.is_none() => None,
+            Shown::Session(key, _) => self.find(key).map(|s| s.advice(now)),
+            Shown::Nothing => Some(NOBODY.to_owned()),
+            _ => None,
+        };
     }
 
     fn update_header(&mut self, now: Time) {
@@ -220,7 +260,10 @@ impl Page {
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
         let empty = look.tables.is_empty() && look.sofa.is_empty();
-        let header = Header { summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), empty };
+        let header = Header {
+            summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), empty,
+            monitoring: self.monitoring, productive: self.productive.is_some(),
+        };
         if header != self.header {
             self.header.clone_from(&header);
             self.news.header = Some(header);
@@ -246,7 +289,7 @@ impl Page {
                 }
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
-                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, now), |a| card::agent(s, a))
+                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, self.monitoring, now), |a| card::agent(s, a))
             }),
         };
         if card != self.card {
@@ -261,6 +304,14 @@ impl Page {
             Shown::Session(_, Some(id)) if self.look.helpers.iter().any(|s| s.key() == id) => Shown::Session(id, None),
             other => other,
         };
+        if let Shown::Session(old, _) = &self.shown {
+            let is_left = !matches!(&shown, Shown::Session(new, _) if new == old);
+            if let (true, Some(old)) = (is_left, self.find(old).cloned()) {
+                if let Some(productive) = &mut self.productive {
+                    productive.left(&old);
+                }
+            }
+        }
         (self.doc, self.more, self.naming) = (None, false, false);
         self.scene.selected_key = if let Shown::Session(key, _) = &shown { Some(key.clone()) } else { None };
         self.shown = shown;
@@ -293,7 +344,18 @@ impl Page {
         }
     }
 
+    pub fn pressed(&mut self, at: Point, right: bool, ctrl: bool) {
+        self.is_pressed = true;
+        self.scene.pointer_pressed(at, right, ctrl);
+    }
+
+    pub fn lost(&mut self) {
+        self.is_pressed = false;
+        self.scene.capture_lost();
+    }
+
     pub fn released(&mut self, at: Point, right: bool) {
+        self.is_pressed = false;
         let event = self.scene.pointer_released(at, right);
         self.update_moved();
         let Some(event) = event else { return };
@@ -369,6 +431,14 @@ impl Page {
             }),
             Command::Theme { name } => self.news.acts.push(RoomAct::Theme { name }),
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
+            Command::Monitoring { on } => self.news.acts.push(RoomAct::Monitoring { on }),
+            Command::Productive { on } => {
+                self.productive = (on && self.monitoring).then(Productive::default);
+                if on && !matches!(self.shown, Shown::Session(..)) {
+                    self.show(Shown::Nothing);
+                }
+                self.refresh();
+            }
             Command::WholeRoom => {
                 self.scene.show_all();
                 self.update_moved();
@@ -525,6 +595,84 @@ mod tests {
     }
 
     #[test]
+    fn advanced_monitoring_shows_how_it_goes_and_the_steps() {
+        let (at, began) = (iso(now() - 5 * MINUTE), iso(now() - 2 * MINUTE));
+        let state = |on: bool, status: SessionStatus| {
+            let steps = json!([{ "id": "1", "words": "Find the bug", "state": "done", "from": at, "until": began },
+                { "id": "2", "words": "Fix the bug", "why": "It crashes.", "state": "now", "from": began },
+                { "id": "3", "words": "Run all tests", "state": "next" }]);
+            json!({ "monitoring": on, "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at,
+                "lastSeen": iso(now()), "completedAt": iso(now() - MINUTE), "plan": { "todo": steps } }] }).to_string()
+        };
+        let mut page = Page::new();
+        assert!(page.set_state(state(false, SessionStatus::Working).as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        let news = said(&mut page);
+        assert_eq!(json!(false), news["header"]["monitoring"]);
+        assert_eq!((Value::Null, Value::Null), (news["card"]["way"].clone(), news["card"]["insight"].clone()));
+        page.command(br#"{"do":"monitoring","on":true}"#);
+        assert_eq!(json!([{ "act": "monitoring", "on": true }]), said(&mut page)["acts"]);
+        assert!(page.set_state(state(true, SessionStatus::NeedsYou).as_bytes()));
+        let news = said(&mut page);
+        let way = &news["card"]["way"];
+        assert_eq!((json!(true), json!(true), json!(true)), (news["header"]["monitoring"].clone(), way["own"].clone(), way["runs"].clone()));
+        assert!(news["card"]["insight"]["head"].is_string());
+        let states: Vec<_> = way["steps"].as_array().unwrap().iter().map(|s| s["state"].as_str().unwrap()).collect();
+        assert_eq!(vec!["done", "now", "next"], states);
+        assert_eq!((json!(3 * MINUTE), Value::Null), (way["steps"][0]["took"].clone(), way["steps"][0]["since"].clone()));
+        assert_eq!((json!("It crashes."), Value::Null), (way["steps"][1]["why"].clone(), way["steps"][1]["took"].clone()));
+        assert!((way["steps"][1]["since"].as_i64().unwrap() - time::parse(&began).unwrap()).abs() < 5);
+        // It has stopped, and so has the clock of its step.
+        assert!(page.set_state(state(true, SessionStatus::Finished).as_bytes()));
+        let step = said(&mut page)["card"]["way"]["steps"][1].clone();
+        assert_eq!(Value::Null, step["since"]);
+        assert!((step["took"].as_i64().unwrap() - MINUTE).abs() < 1000, "{step}");
+    }
+
+    #[test]
+    fn productive_mode_goes_from_one_who_needs_the_person_to_the_next() {
+        let at = iso(now());
+        let one = |id: &str, status: SessionStatus| {
+            json!({ "sessionId": id, "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "completedAt": at })
+        };
+        let state = |on: bool, tables: Value| json!({ "monitoring": on, "tables": tables }).to_string();
+        let waiting = json!([one("a", SessionStatus::NeedsYou), one("b", SessionStatus::NeedsYou), one("c", SessionStatus::Idle)]);
+        let chosen = |page: &Page| page.scene.selected_key.clone().unwrap_or_default();
+        let mut page = Page::new();
+        assert!(page.set_state(state(false, waiting.clone()).as_bytes()));
+        page.command(br#"{"do":"productive","on":true}"#);
+        assert!(page.productive.is_none() && page.shown == Shown::Nothing, "only with advanced monitoring");
+        assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
+        page.command(br#"{"do":"productive","on":true}"#);
+        let first = chosen(&page);
+        assert!(["a", "b"].contains(&&*first) && page.scene.coach.as_ref().is_some_and(|c| !c.is_empty()));
+        assert_eq!(json!(true), said(&mut page)["header"]["productive"]);
+        // It stays there until the person leaves.
+        assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
+        assert_eq!(first, chosen(&page));
+        page.command(br#"{"do":"close"}"#);
+        let second = chosen(&page);
+        assert!(["a", "b"].contains(&&*second) && second != first);
+        assert_eq!(json!(second), said(&mut page)["card"]["key"]);
+        // The person looks at somebody else, and at the settings.
+        page.command(br#"{"do":"select","key":"c"}"#);
+        assert!(page.set_state(state(true, waiting).as_bytes()));
+        assert_eq!("c", chosen(&page));
+        page.command(br#"{"do":"showThemes"}"#);
+        assert!(page.shown == Shown::Themes && page.scene.coach.is_none());
+        // Not while a button is down.
+        page.shown = Shown::Nothing;
+        page.pressed(Point::new(1.0, 1.0), false, false);
+        page.refresh();
+        assert!(page.shown == Shown::Nothing);
+        page.lost();
+        assert!(page.set_state(state(true, json!([one("c", SessionStatus::Idle)])).as_bytes()));
+        assert_eq!((Some(NOBODY), ""), (page.scene.coach.as_deref(), &*chosen(&page)));
+        assert!(page.set_state(state(false, json!([])).as_bytes()));
+        assert!(page.productive.is_none() && page.scene.coach.is_none());
+    }
+
+    #[test]
     fn a_file_is_read_while_the_session_works() {
         let at = iso(now());
         let doc = |path: &str, agent: &str| json!({ "path": path, "at": at, "agent": agent, "agentName": agent });
@@ -616,10 +764,14 @@ mod tests {
         let long = "\u{202E}<img src=x onerror=alert(1)>\u{1F600}\u{5D0}\0".repeat(300);
         let one = |id: usize| json!({ "sessionId": format!("s{}", id % 5), "folder": long, "accountName": long, "accountId": format!("{}", id % 2), "task": long, "action": long,
             "context": i64::MAX, "contextSize": -1, "startedAt": iso(time::MIN), "completedAt": iso(time::MAX), "lastSeen": iso(time::MAX), "lastSentAt": iso(time::MIN),
-            "agents": [{ "id": "x" }, null, { "id": "x" }], "docs": [{ "path": long }, null] });
+            "agents": [{ "id": "x" }, null, { "id": "x" }],
+            "plan": { "todo": [{ "words": long, "state": "now", "from": iso(time::MIN) },
+                { "state": "done", "from": iso(time::MAX), "until": iso(time::MIN) }] }, "docs": [{ "path": long }, null] });
         let all: Vec<Value> = (0..9).map(one).collect();
         for (tables, sofa) in [(&all[..], &all[..]), (&all[..2], &all[2..]), (&[], &all[..])] {
-            page.set_state(json!({ "tables": tables, "sofa": sofa, "kept": ["s1", "s1", "none"], "order": [long], "names": { "s2": long }, "theme": long }).to_string().as_bytes());
+            page.set_state(json!({ "tables": tables, "sofa": sofa, "kept": ["s1", "s1", "none"], "order": [long], "names": { "s2": long },
+                "theme": long, "monitoring": true }).to_string().as_bytes());
+            page.command(br#"{"do":"productive","on":true}"#);
             for key in ["s0", "s1", "s2", "none"] {
                 page.command(json!({ "do": "select", "key": key }).to_string().as_bytes());
                 page.command(br#"{"do":"more"}"#);
