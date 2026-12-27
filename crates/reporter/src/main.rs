@@ -480,7 +480,10 @@ impl Program {
         let is_from_app = variable(restart::FROM_APP).is_some_and(|id| hook.text("session_id").is_some_and(|mine| mine == id));
         let is_own_news = hook.text("prompt").is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
         let is_script = variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk"));
-        let is_in_t3 = local_files::t3_place().is_some();
+        // A script that a session of T3 Code starts has the thread and the entry of that one.
+        let session = hook.text("session_id").unwrap_or_default();
+        let place = local_files::t3_place();
+        let is_in_t3 = place.is_some_and(|(_, thread)| !is_script || !Watcher::new(&self.state_dir).works_for_another(&session, &thread));
         if is_own_news || is_script && !is_from_app && !is_in_t3 {
             return Ok(());
         }

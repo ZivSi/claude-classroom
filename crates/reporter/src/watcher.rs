@@ -119,6 +119,17 @@ impl Watcher {
         read(&self.path_of(session_id)).is_none_or(|s| !s.state.ended && s.state.questions.iter().flatten().any(|q| q.agent == agent && q.call == call))
     }
 
+    /// Whether another session works in this thread of T3 Code right now. Then this one is most likely a script that it has
+    /// started. What such a script gets from its parent looks exactly like a session of T3 Code.
+    pub fn works_for_another(&self, session_id: &str, thread: &str) -> bool {
+        let files = std::fs::read_dir(&self.folder).into_iter().flatten().flatten().map(|f| f.path());
+        files.filter(|path| path.extension().is_some_and(|e| e == "json")).filter_map(|path| read(&path)).any(|other| {
+            let state = &other.state;
+            let is_other = state.session_id != session_id && state.t3_thread.as_deref() == Some(thread) && !state.ended;
+            is_other && state.status == Some(SessionStatus::Working) && process::is_alive(other.process())
+        })
+    }
+
     /// Many hooks run at the same time, and each reads, changes and writes the file. So they take turns.
     fn alone(&self, path: &Path, seconds: u64) -> Option<File> {
         std::fs::create_dir_all(&self.folder).ok()?;

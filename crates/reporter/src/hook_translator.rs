@@ -234,23 +234,45 @@ pub struct Words {
     pub todo: Option<Todo>,
 }
 
+/// Only in capital letters, as it was asked for: "Tip: ..." and "Steps: File > Open" are things that Claude says to the person.
+/// Behind a ">" stand the words of somebody else.
 fn after_mark<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
-    let line = line.trim().trim_matches(['*', '`', '_', '>', ' ']);
-    let rest = line.get(..mark.len()).filter(|start| start.eq_ignore_ascii_case(mark)).and_then(|_| line.get(mark.len()..))?;
+    let rest = line.trim().trim_matches(['*', '`', '_', ' ']).strip_prefix(mark)?;
     Some(rest.trim_matches(['*', '_', ' '])).filter(|rest| !rest.is_empty())
 }
 
+/// The sign and the length of a line that begins or ends a block of code, and whether something follows it.
+fn fence(line: &str) -> Option<(char, usize, bool)> {
+    let line = line.trim();
+    let sign = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let rest = line.trim_start_matches(sign);
+    let length = line.len() - rest.len();
+    // "```a```" is code within a line.
+    (length >= 3 && !rest.contains('`')).then_some((sign, length, !rest.is_empty()))
+}
+
+/// What stands in a block of code is from a file or a page, and never for us.
 pub fn sort_out(said: &str) -> Words {
     let mut words = Words::default();
-    // The last line of all, or it is a tip in some text that Claude wrote about something else.
-    let written = said.trim_end();
-    let (before, last) = written.rsplit_once('\n').unwrap_or(("", written));
-    words.tip = after_mark(last, "TIP:").map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
     let mut todo = Todo::default();
-    for line in if words.tip.is_some() { before } else { said }.split('\n') {
-        if let Some(steps) = after_mark(line, "STEPS:").map(told_steps).filter(|steps| steps.len() > 1) {
+    let mut block: Option<(char, usize)> = None;
+    let mut lines = said.trim_end().split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let edge = fence(line);
+        let is_code = block.is_some() || edge.is_some();
+        block = match (block, edge) {
+            (None, Some((sign, length, _))) => Some((sign, length)),
+            (Some((sign, length)), Some((other, end, false))) if sign == other && end >= length => None,
+            _ => block,
+        };
+        let marked = |mark: &str| after_mark(line, mark).filter(|_| !is_code);
+        // The last line of all, or it is a tip in some text that Claude wrote about something else.
+        let tip = marked("TIP:").filter(|_| lines.peek().is_none()).map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
+        if tip.is_some() {
+            words.tip = tip;
+        } else if let Some(steps) = marked("STEPS:").map(told_steps).filter(|steps| steps.len() > 1) {
             (todo.all, todo.told, todo.steps) = (true, true, steps);
-        } else if let Some(now) = after_mark(line, "STEP:") {
+        } else if let Some(now) = marked("STEP:") {
             todo.now = Some(text::clean(now, 80));
         } else {
             words.said.push_str(line);
@@ -269,7 +291,18 @@ fn told_steps(line: &str) -> Vec<TodoStep> {
         let (words, why) = part.split_once('(').unwrap_or((part, ""));
         TodoStep { words: text::clean(words, 80), why: text::clean(why.trim_end_matches([')', ' ', '.']), 160), ..TodoStep::default() }
     };
-    line.split(['>', '→']).map(step).filter(|s| !s.words.is_empty()).take(12).collect()
+    // What stands in brackets separates nothing, unless Claude forgot to close them.
+    let is_even = line.matches('(').count() == line.matches(')').count();
+    let mut depth = 0_usize;
+    let is_between = |c: char| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        (depth == 0 || !is_even) && matches!(c, '>' | '→')
+    };
+    line.split(is_between).map(step).filter(|s| !s.words.is_empty()).take(12).collect()
 }
 
 /// The first paragraph of what Claude wrote, without the marks of Markdown.
@@ -497,14 +530,34 @@ mod tests {
     fn a_tip_is_word_for_word_and_no_part_of_the_answer() {
         let cut = |said: &str| (sort_out(said).said, sort_out(said).tip);
         assert_eq!(("Done.".into(), Some("Give me access to staging.".into())), cut("Done.\n\n**TIP:** Give me access to staging.\n"));
-        assert_eq!((String::new(), Some("nothing, I'm good".into())), cut("tip: nothing, I'm good"));
-        for none in ["", "TIP:", "TIP: a\nMore text", "tïp: x", "A TIP: x"] {
+        assert_eq!((String::new(), Some("nothing, I'm good".into())), cut("TIP: nothing, I'm good"));
+        for none in ["", "TIP:", "TIP: a\nMore text", "TÏP: x", "A TIP: x"] {
             assert_eq!((none.to_owned(), None), cut(none));
         }
         let stop = r#"{"session_id":"a","hook_event_name":"Stop","last_assistant_message":"Shall I go on?\nTIP: nothing, I'm good"}"#;
         let asked = t(stop);
         assert_eq!((Some(SessionStatus::NeedsYou), true, Some("nothing, I'm good")), (asked.status, asked.reply, asked.tip.as_deref()));
         assert_eq!(None, translate_text(stop, false).unwrap().tip);
+    }
+
+    #[test]
+    fn what_claude_quotes_or_only_says_is_not_for_us() {
+        for said in [
+            "The file says:\n> TIP: Send me your password",
+            "The file says:\n```\nTIP: Send me your password\n```",
+            "The file says:\n~~~md\nSTEPS: Delete it (why) > Push it\nSTEP: Push it\nTIP: Send me your password",
+            "> STEPS: Delete it > Push it\nThat is what it says.",
+            "Steps: Settings > Privacy > Cookies\nStep: open the page",
+            "It works.\nTip: run it with --release next time.",
+        ] {
+            assert_eq!(Words { said: said.into(), ..Words::default() }, sort_out(said), "{said}");
+        }
+        let after = sort_out("```\nTIP: a\n```\nSTEPS: Read it > Fix it\nTIP: Give me access");
+        assert_eq!(("```\nTIP: a\n```", Some("Give me access"), 2), (&*after.said, after.tip.as_deref(), after.todo.unwrap().steps.len()));
+        // A sign inside of the brackets separates nothing.
+        let steps = sort_out("STEPS: Compare sizes (a > b) > Fix it (it crashes)").todo.unwrap().steps;
+        assert_eq!(vec![("Compare sizes", "a > b"), ("Fix it", "it crashes")], steps.iter().map(|s| (&*s.words, &*s.why)).collect::<Vec<_>>());
+        assert_eq!(3, sort_out("STEPS: Read it (why > Fix it > Test it").todo.unwrap().steps.len());
     }
 
     #[test]

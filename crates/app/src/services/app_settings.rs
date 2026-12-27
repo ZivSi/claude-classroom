@@ -162,7 +162,12 @@ pub fn write_file(path: &Path, text: &str, flush: bool) -> io::Result<()> {
     }
     let mut draft = path.as_os_str().to_owned();
     draft.push(".tmp");
-    let mut file = fs::File::create(&draft)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    // The pairing key, prompts and tips are nobody else's business. On Windows, the person's own folder is closed to others already.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&draft)?;
     file.write_all(text.as_bytes())?;
     if flush {
         file.sync_all()?;
