@@ -14,10 +14,10 @@ const AGAIN_AFTER: i64 = 2 * MINUTE;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NextStep {
-    /// Nobody else needs the person: gray, and it cannot be pressed.
+    /// Nobody else needs the person: gray and off.
     #[default]
     Nobody,
-    /// Somebody does, but the one in view still needs something, or the person has just seen them all: gray.
+    /// Somebody does, but the one in view still needs something, or the person has just seen them all: gray and off as well.
     Later,
     /// Nobody is in view or that one has what it needs, and somebody else waits: green.
     Go,
@@ -101,7 +101,7 @@ impl Productive {
         if self.next(tables, now).is_some() {
             "Somebody needs you. Click me or \"Next step\"."
         } else if tables.iter().any(|s| s.need(now).is_some_and(|need| need < 6)) {
-            "You have seen everyone who needs you. Press \"Next step\" to start again."
+            "You have seen everyone who needs you. Click one of them to go back."
         } else {
             "Nobody needs you. Good time for a coffee."
         }

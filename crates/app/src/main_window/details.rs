@@ -235,19 +235,22 @@ impl MainWindow {
         }
         // Beside the tip that it answers. Without the switch, there is no tip.
         let is_answer = matches!(writing, Writing::Answer(_) | Writing::Answering | Writing::Answered);
+        let said = (!session.said.is_empty() && !session.waits_for_reply()).then(|| {
+            let words = vec![text("Claude wrote", 15.0, Color::hex("#1B45B0"), Weight::Bold), selectable(&session.said, 15.0, false)];
+            frame(column(3.0, words), Color::hex("#EAF0FF"), Some((1.5, Color::hex("#2457D6"))), 10.0, Edges::both(14.0, 11.0))
+        });
         if self.settings.monitoring {
             let insight = session.insight(now).map(|insight| show_insight(&insight, &session.tip));
             panel.extend(insight);
             if is_answer {
                 self.add_writing(&mut panel, session.key(), &writing);
             }
+            panel.extend(said);
             panel.push(show_steps(&session, &self.opened, now));
+        } else {
+            panel.extend(said);
         }
         self.late = None;
-        if !session.said.is_empty() && !session.waits_for_reply() {
-            let words = vec![text("Claude wrote", 15.0, Color::hex("#1B45B0"), Weight::Bold), selectable(&session.said, 15.0, false)];
-            panel.push(frame(column(3.0, words), Color::hex("#EAF0FF"), Some((1.5, Color::hex("#2457D6"))), 10.0, Edges::both(14.0, 11.0)));
-        }
         if failed {
             add_row(&mut panel, "Error", session.failure().unwrap_or_default());
         }

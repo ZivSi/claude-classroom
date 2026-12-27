@@ -445,7 +445,7 @@ impl Node {
                 let size = child.measure(Size::new((space.w - STEP_LEFT).max(0.0), space.h), s);
                 Size::new(size.w + STEP_LEFT, size.h)
             }
-            Kind::Icon(..) => Size::new(20.0, 20.0),
+            Kind::Icon(..) => Size::new(25.0, 25.0),
             Kind::Switch(_) => Size::new(28.0, 16.0),
             Kind::Preview(_) => Size::new(FigurePreview::WIDTH, FigurePreview::HEIGHT),
             Kind::Timeline(view) => Size::new(space.w, view.height()),
@@ -847,25 +847,36 @@ fn draw_mark(c: &mut Canvas, b: Rect, state: Option<StepState>, is_first: bool, 
     }
 }
 
-/// In a square of 20.
+/// In a square of 25.
 fn draw_icon(c: &mut Canvas, icon: Icon, color: Color) {
     let p = Point::new;
     match icon {
         Icon::Chip => {
-            let pen = Pen::new(color, 1.4);
-            for at in [6.0, 10.0, 14.0] {
-                for (from, to) in [(0.0, 2.2), (17.8, 20.0)] {
-                    c.line(pen, p(at, from), p(at, to));
-                    c.line(pen, p(from, at), p(to, at));
+            // The same shape as on the page in T3 Code (`plugin/page/index.html`), there in a square of 24.
+            c.with_transform(Matrix::scale(25.0 / 24.0, 25.0 / 24.0), |c| {
+                let pen = Pen::new(color, 1.4).round();
+                for at in [8.0, 16.0] {
+                    for (from, to) in [(0.2, 2.2), (21.8, 23.8)] {
+                        c.line(pen, p(at, from), p(at, to));
+                        c.line(pen, p(from, at), p(to, at));
+                    }
                 }
-            }
-            c.rect(Color::TRANSPARENT, Some(pen), Rect::new(2.5, 2.5, 15.0, 15.0), 3.0, 3.0);
-            // The two halves of a brain
-            for side in [-1.0, 1.0] {
-                for (x, y, r) in [(2.3, -3.1, 1.7), (3.6, -0.2, 1.8), (2.4, 2.9, 1.8), (1.8, 0.0, 1.2)] {
-                    c.ellipse(color, None, p(10.0 + side * x, 10.0 + y), r, r);
+                c.rect(Color::TRANSPARENT, Some(pen), Rect::new(2.2, 2.2, 19.6, 19.6), 4.5, 4.5);
+                // A brain from above: the line between its halves, the bumps of each, and two folds.
+                let mut brain = PathBuilder::new();
+                for side in [-1.0, 1.0] {
+                    let p = |x: f64, y: f64| Point::new(12.0 + side * x, y);
+                    brain.begin(p(0.0, 5.95), false);
+                    for [a, b, c, d, x, y] in [[0.45, 4.16, 3.14, 3.94, 3.92, 5.84], [5.94, 5.95, 6.83, 7.97, 5.94, 9.54], [7.84, 10.54, 7.84, 13.23, 6.16, 14.24],
+                        [6.72, 16.37, 5.15, 18.05, 3.36, 17.82], [2.69, 19.84, 0.34, 19.84, 0.0, 18.05]] {
+                        brain.cubic_to(p(a, b), p(c, d), p(x, y));
+                    }
+                    brain.line_to(p(0.0, 5.95)).end(false);
+                    brain.begin(p(2.35, 8.86), false).cubic_to(p(2.91, 9.98), p(4.14, 10.32), p(5.71, 9.65)).end(false);
+                    brain.begin(p(2.46, 14.91), false).cubic_to(p(2.91, 13.79), p(4.26, 13.34), p(5.94, 14.13)).end(false);
                 }
-            }
+                c.geometry(Color::TRANSPARENT, Some(pen), &brain.build());
+            });
         }
     }
 }

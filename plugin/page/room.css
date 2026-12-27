@@ -54,8 +54,8 @@ button.main:active { background: #8E1640 }
 button.switch { display: flex; align-items: center; gap: 6px }
 .switch svg { flex: none; width: 20px; height: 20px; margin: -1px 0; fill: none; stroke: currentColor; stroke-width: 1.7;
   stroke-linecap: round; stroke-linejoin: round }
-.switch svg.chip { width: 24px; height: 24px; margin: -3px 0; stroke-width: 1.5 }
-.chip g { fill: currentColor; stroke: none }
+.switch svg.chip { width: 27px; height: 27px; margin: -5px 0; stroke-width: 1.5 }
+.chip .brain { stroke-width: 1.35 }
 button.switch::after { content: ""; width: 24px; height: 14px; border-radius: 7px; margin-left: 2px;
   background: radial-gradient(circle at 7px 7px, #FFF 4.5px, #0000 5px) #B98AA2 }
 button.switch[aria-pressed=true]::after { background: radial-gradient(circle at 17px 7px, #FFF 4.5px, #0000 5px) #FFF6 }
@@ -141,10 +141,9 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .runs .node::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid #2457D6;
   animation: pulse 2s ease-out var(--begun, 0s) infinite }
 /* "Next step" is gray while there is nobody to go to, or the one in view still needs something. When it is time to go on, it turns green. */
-#next { position: relative; background: #E4DEE3; color: #5F5662; transition: background-color .3s, color .3s }
-#next:hover { background: #D8D0D7 }
-#next[aria-disabled=true] { background: #E4DEE3; color: #766C78; cursor: default }
-#next.inviting { color: #FFF; background: #15803D; box-shadow: 0 0 0 3px #86EFAC; animation: beat 1.6s ease-in-out infinite }
+#next { position: relative; background: #E4DEE3; color: #766C78; cursor: default; transition: background-color .3s, color .3s }
+#next:hover, #next:active { background: #E4DEE3 }
+#next.inviting { color: #FFF; cursor: pointer; background: #15803D; box-shadow: 0 0 0 3px #86EFAC; animation: beat 1.6s ease-in-out infinite }
 #next.inviting:hover { background: #116A32 }
 #next.inviting:active { background: #0D5427 }
 #next.inviting > span::after { content: " \2192" }

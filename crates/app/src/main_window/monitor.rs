@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 const BLUE: Look = Look { fill: Color::hex("#2457D6"), over: Color::hex("#1D48B4"), pressed: Color::hex("#183C98"), border: None };
 
 /// "Next step" while there is nobody to go to, or the one in view still needs something.
-const GRAY: Look = Look { fill: Color::hex("#E4DEE3"), over: Color::hex("#D8D0D7"), pressed: Color::hex("#CCC3CB"), border: None };
+const GRAY: Look = Look { fill: Color::hex("#E4DEE3"), over: Color::hex("#E4DEE3"), pressed: Color::hex("#E4DEE3"), border: None };
 /// "Next step", once the one in view has what it needs.
 const INVITING: Look = Look { fill: Color::hex("#15803D"), over: Color::hex("#116A32"), pressed: Color::hex("#0D5427"), border: Some((2.0, Color::hex("#86EFAC"))) };
 
@@ -50,7 +50,7 @@ impl MainWindow {
         // As high as the buttons beside them.
         let wide = Edges::both(12.0, 7.0);
         let ink = if monitoring { Color::WHITE } else { INK };
-        let mut parts = vec![Node::new(Kind::Icon(Icon::Chip, ink)).upright(Side::Center)];
+        let mut parts = vec![Node::new(Kind::Icon(Icon::Chip, ink)).margin(Edges::both(0.0, -3.0)).upright(Side::Center)];
         if !small {
             parts.push(text("Advanced monitoring", 13.0, ink, Weight::SemiBold));
         }
@@ -68,10 +68,10 @@ impl MainWindow {
             };
             let (ink, look) = match next {
                 NextStep::Go => (Color::WHITE, INVITING),
-                NextStep::Later => (Color::hex("#5F5662"), GRAY),
-                NextStep::Nobody => (Color::hex("#766C78"), Look { over: GRAY.fill, pressed: GRAY.fill, ..GRAY }),
+                // Gray means off.
+                NextStep::Later | NextStep::Nobody => (Color::hex("#766C78"), GRAY),
             };
-            all.push(button_with(text(words, 13.0, ink, Weight::SemiBold), look, wide, Act::NextStep).tip("To the next Claude who needs you").beating(is_time));
+            all.push(button_with(text(words, 13.0, ink, Weight::SemiBold), look, wide, Act::NextStep).tip(if is_time { "To the next Claude who needs you" } else { "It turns green when it is time to go on" }).beating(is_time));
         }
         all.push(if small { switch.tip("Advanced monitoring") } else { switch });
         all
@@ -111,7 +111,7 @@ impl MainWindow {
 
     /// From whoever is on the card to the next one who needs the person.
     pub(super) fn next_step(&mut self) {
-        if self.how_next() == NextStep::Nobody {
+        if self.how_next() != NextStep::Go {
             return;
         }
         let is_free = self.selected.is_none();

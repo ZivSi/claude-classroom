@@ -267,7 +267,7 @@ function control(words, message, name) {
 $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('timeline').onclick = () => command({ do: 'showTimeline' });
 $('themes').onclick = () => command({ do: 'showThemes' });
-$('next').onclick = () => { if (header.next !== 'nobody') command({ do: 'nextStep' }); };
+$('next').onclick = () => { if (header.next === 'go') command({ do: 'nextStep' }); };
 $('monitoring').onclick = () => command({ do: 'monitoring', on: !header.monitoring });
 
 let header = { empty: true }, isKnown = false, hint = '', problem = '';
@@ -278,8 +278,9 @@ function showHeader(news) {
   $('whole').disabled = !header.moved;
   $('next').hidden = !header.monitoring;
   $('next').classList.toggle('inviting', header.next === 'go');
-  // Not `disabled`, which would take the keyboard away from it for good.
-  $('next').setAttribute('aria-disabled', header.next === 'nobody');
+  // Gray means off. Not `disabled`, which would take the keyboard away from it for good.
+  $('next').setAttribute('aria-disabled', header.next !== 'go');
+  $('next').title = header.next === 'go' ? 'To the next Claude who needs you' : 'It turns green when it is time to go on';
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;
@@ -419,12 +420,12 @@ function sessionCard(c) {
   all.push(status);
   if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
   if (c.insight) all.push(howBox(key, c.insight));
-  if (c.way) all.push(wayBox(key, c.way));
   if (c.said) {
     const said = make('div', 'said');
     said.append(make('b', '', 'Claude wrote'), make('p', 'text', c.said));
     all.push(said);
   }
+  if (c.way) all.push(wayBox(key, c.way));
   for (const [name, value] of c.rows) {
     const row = make('div');
     row.append(make('small', 'top', name), make('p', 'text', value));
