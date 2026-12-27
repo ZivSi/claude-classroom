@@ -179,8 +179,14 @@ impl Keeper {
         if self.named.as_ref().is_some_and(|(at, now)| *at == start && now.as_deref().is_none_or(|now| now == title)) {
             return Ok(());
         }
+        let had_key = self.api.is_some();
         let result = self.rename(place, title);
         self.leave_until = None;
+        // The key can have run out while the computer slept. A new one is tried at the next look.
+        if had_key && !matches!(result, Ok(Some(_))) {
+            self.api = None;
+            return Ok(());
+        }
         match &result {
             Ok(Some(named)) => self.named = Some((start, named.clone())),
             // It was closed, or something is wrong. Getting a key costs time, so do not hurry.
@@ -323,13 +329,13 @@ impl Place {
         let in_thread = || ("threadId".into(), Json::string(&room.id));
         let tabs = api.call("preview.list", Json::Object(vec![in_thread()]))?;
         let (any, old) = tabs_in(&tabs, url);
-        // From before the address changed: nobody answers there any more.
-        for tab in old {
-            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
-        }
         if !any {
             // Without a "runtime", the desktop app loads the page only when somebody looks at it.
             api.call("preview.open", Json::Object(vec![in_thread(), ("url".into(), Json::string(url))]))?;
+        }
+        // Only now, because T3 Code closes the panel with its last tab.
+        for tab in old {
+            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
         }
         Ok(Shown::InList)
     }
@@ -340,7 +346,7 @@ impl Place {
         }
         let Some(api) = T3Api::connect(&self.t3_home)? else { return Ok(Vec::new()) };
         let tabs = api.call("preview.list", Json::Object(vec![("threadId".into(), Json::string(thread))]))?;
-        Ok(tabs_where(&tabs, |port| Some(port) == port_of(url)).1)
+        Ok(tabs_where(&tabs, |port, _| Some(port) == port_of(url)).1)
     }
 
     fn uncover(&self, thread: &str, tabs: &[String]) -> Result<(), String> {
@@ -560,18 +566,23 @@ fn has_project(answer: &str, id: &str) -> bool {
     answer.list("projects").is_some_and(|list| list.iter().any(is_it))
 }
 
-/// Whether there is a tab to keep, and those that show the page at an earlier address.
+/// Whether there is a tab to keep, and those that show the page at an earlier address, where nobody answers any more, or that could not
+/// load it because the helper did not run. T3 Code does not try that again by itself.
 fn tabs_in(answer: &str, url: &str) -> (bool, Vec<String>) {
-    let (count, old) = tabs_where(answer, |shown| Some(shown) != port_of(url) && PORTS.contains(&shown));
+    let (count, old) = tabs_where(answer, |shown, failed| PORTS.contains(&shown) && (failed || Some(shown) != port_of(url)));
     (count > old.len(), old)
 }
 
 /// The number of all tabs, and those that show such a port of this computer.
-fn tabs_where(answer: &str, is_wanted: impl Fn(u16) -> bool) -> (usize, Vec<String>) {
+fn tabs_where(answer: &str, is_wanted: impl Fn(u16, bool) -> bool) -> (usize, Vec<String>) {
     let answer = Json::parse(answer).unwrap_or(Json::Null);
     let all = answer.list("sessions").unwrap_or_default();
-    let shown = |tab: &Json| port_of(&tab.get("navStatus")?.text("url")?);
-    let wanted = all.iter().filter(|tab| shown(tab).is_some_and(&is_wanted)).filter_map(|tab| tab.text("tabId").map(Cow::into_owned));
+    let is_it = |tab: &&Json| {
+        let Some(status) = tab.get("navStatus") else { return false };
+        let port = status.text("url").and_then(|url| port_of(&url));
+        port.is_some_and(|port| is_wanted(port, status.text("_tag").as_deref() == Some("LoadFailed")))
+    };
+    let wanted = all.iter().filter(is_it).filter_map(|tab| tab.text("tabId").map(Cow::into_owned));
     (all.len(), wanted.collect())
 }
 
@@ -949,8 +960,12 @@ mod tests {
         assert_eq!((true, vec!["b".to_owned()]), tabs(&others));
         let ours = [tab("a", "http://127.0.0.1:48291/"), tab("b", "http://127.0.0.1:3000/"), tab("c", "http://127.0.0.1:48291.evil.example/")];
         let answer = format!(r#"{{"sessions":[{}]}}"#, ours.join(","));
-        assert_eq!((3, vec!["a".to_owned()]), tabs_where(&answer, |port| Some(port) == port_of(URL)));
+        assert_eq!((3, vec!["a".to_owned()]), tabs_where(&answer, |port, _| Some(port) == port_of(URL)));
         assert_eq!((false, vec![]), tabs_in("nonsense", URL));
+        let failed = |id: &str, url: &str| tab(id, url).replace("Success", "LoadFailed");
+        let dead = [failed("a", "http://127.0.0.1:48291/"), failed("b", "http://127.0.0.1:3000/")];
+        assert_eq!((false, vec!["a".to_owned()]), tabs(&dead[..1]));
+        assert_eq!((true, vec!["a".to_owned()]), tabs(&dead));
     }
 
     #[test]
