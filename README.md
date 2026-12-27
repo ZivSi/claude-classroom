@@ -81,8 +81,7 @@ again as soon as Claude Code or the app has run there.
 
 ## T3 Code
 
-A click on a character at a table opens its session in T3 Code, if it was started there and is not finished. You can turn this
-off in **Settings**. The card of such a session also has the button **Open in T3 Code**.
+Click a character, then **Open in T3 Code** on its card: the chat of that session opens. The button is there for every session that was started in T3 Code.
 Only Claude sessions are shown, not those of other agents such as Codex.
 
 When you settle or archive a thread there, its character leaves within a few seconds. Go on with the thread, and the same character is back.
@@ -187,6 +186,9 @@ Hold the mouse over a character to see its original mission in two words.
 
 Right-click a character to give it a name. It keeps the name for good, also after a restart. **Use its own name** takes it away.
 
+The card of a character says **how it goes**: whether all is well, or what Claude seems to struggle with ("Seems to struggle to find the git repository"), what you can
+do about it, and what Claude wrote last. This changes while it works. It is worked out on your computers and costs no tokens.
+
 Click a character for details, among them the .md files that Claude read with its Read tool, latest first. Click one of its
 agents to see only that agent's files. For sessions on the app's own computer, click a file to read it right there. For other
 computers only the name is shown, because the app never fetches files. Files that Claude Code loads by itself, such as
@@ -195,6 +197,8 @@ computers only the name is shown, because the app never fetches files. Files tha
 | Mouse | Effect |
 | --- | --- |
 | Wheel | Zoom |
+| Click on a character | Comes close to it and opens its card |
+| Click on the floor | Closes the card and shows the whole room again |
 | Drag | Move the room |
 | Right-click on a character | Give it a name |
 | Drag with the right button, or **Ctrl** + drag | Turn the room |

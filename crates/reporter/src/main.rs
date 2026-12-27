@@ -586,6 +586,10 @@ fn add_facts(report: &mut SessionReport, hook: &Json, is_turn: bool, config_dir:
     report.folder = variable("CLAUDE_PROJECT_DIR").or(report.folder.take());
     // A long transcript takes time to read, so then only when a turn starts or ends.
     let transcript = hook.text("transcript_path").unwrap_or_default();
+    let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some();
+    if config.include_text && is_own_step {
+        report.said = local_files::last_words(&transcript).and_then(|said| hook_translator::in_short(&said));
+    }
     if !is_turn && !local_files::is_small(&transcript) {
         return;
     }

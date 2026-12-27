@@ -193,7 +193,7 @@ function listen() {
   if ('card' in news) showCard(news.card);
   const acts = news.acts || [], opening = acts.find(act => act.act === 'open');
   for (const act of acts) if (act !== opening) send(act);
-  if (opening) openInT3(opening, acts.some(act => act.act === 'uncover'));
+  if (opening) openInT3(opening);
 }
 
 // The mouse. The program knows what it is on.
@@ -359,6 +359,14 @@ function sessionCard(c) {
   all.push(status);
   if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
   if (c.hasLink) all.push(control('Open in T3 Code', { do: 'open', key }));
+  if (c.insight) {
+    const box = make('div', 'how'), head = make('small', 'top', 'How it goes');
+    box.style.background = c.insight.back;
+    head.style.color = c.insight.color;
+    box.append(head, make('p', '', c.insight.words));
+    if (c.insight.said) box.append(make('small', '', `Claude: “${c.insight.said}”`));
+    all.push(box);
+  }
   for (const [name, value] of c.rows) {
     const row = make('div');
     row.append(make('small', 'top', name), make('p', 'text', value));
@@ -521,10 +529,10 @@ function send(act) {
 
 /**
  * Shows a chat of T3 Code. Whether it came is only to be seen from here: this page is then no longer shown. So a click is never without an
- * answer. `alone`: the helper also closes this page beside that chat, because the person asked for the chat with a button.
+ * answer. The helper also closes this page beside that chat, so that it does not stand in front of it.
  */
 let going = null, hintTimer = 0;
-async function openInT3(act, alone) {
+async function openInT3(act) {
   const mine = going = {};
   isPassed = false;
   say('Opening in T3 Code…');
@@ -538,10 +546,8 @@ async function openInT3(act, alone) {
   if (!words && await isLeft(mine)) {
     // Whoever comes back finds the whole room again, where it was.
     if (going === mine && card?.key === act.key && !card.naming) command({ do: 'close' });
-    // Our page can also stand in front of that chat, and would look as if nothing had happened.
-    if (!alone && going === mine) await send({ act: 'uncover', key: act.key, late: true });
   } else {
-    words ||= 'Is the chat not there? Click ' + (alone ? 'it in the list on the left of T3 Code.' : '"Open in T3 Code" on the card.');
+    words ||= 'Is the chat not there? Click it in the list on the left of T3 Code.';
   }
   if (going !== mine) return;
   going = null;

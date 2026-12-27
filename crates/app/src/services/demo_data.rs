@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use classroom_core::{
-    time, Ask, AskDesk, Outcome, PromptDesk, Ready, SavedSessions, SavedTimeline, Session, SessionReport, SessionStatus, SessionStore, Span, SpanKind, Time, Timeline, TokenTotals, DAY, HOUR, MINUTE, SECOND,
+    time, Ask, AskDesk, Outcome, PromptDesk, Ready, SavedSessions, SavedTimeline, Session, SessionReport, SessionStatus, SessionStore, Span, SpanKind, Time, Timeline, TokenTotals, Trouble, DAY, HOUR, MINUTE, SECOND,
 };
 
 const ACTIONS: [&str; 10] = ["cd · find", "read Program.cs", "", "git status", "edit Board.cs", "dotnet test", "", "grep", "ls", "search web"];
@@ -210,6 +210,14 @@ pub fn fill(store: &SessionStore, busy: bool) {
             tokens: Some(TokenTotals { input: 1200 + i * 310, output: 8400 + i * 2750, cache_read: 410_000 + i * 96_000, cache_write: 38_000 + i * 5_100 }),
             ..Default::default()
         });
+    }
+    // One that does not find its way.
+    let lost = |after: i64, trouble: Option<Trouble>| SessionReport {
+        sent_at: now + after, machine: "DESKTOP".into(), session_id: "demo-3".into(), status: Some(Working), action: some("git status"), action_done: true, trouble,
+        said: some("This folder is not the repository. Let me look one level higher."), ..Default::default()
+    };
+    for after in 1..=3 {
+        store.apply(&lost(after, Some(Trouble { kind: "gitRepo".into(), about: String::new() })));
     }
     // One with a team.
     for i in 0..4 {

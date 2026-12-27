@@ -4,7 +4,7 @@ use crate::action_name::{file_name, name_for};
 use crate::asks;
 use crate::fingerprint;
 use crate::json::Json;
-use classroom_core::{plain_task, text, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
+use classroom_core::{plain_task, text, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, Trouble};
 
 /// Events registered in settings.json. True means the hook must finish before Claude Code goes on:
 /// SessionEnd and Interrupt, because Claude Code may exit or ignores "async" there.
@@ -99,6 +99,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         "PostToolUse" | "PostToolUseFailure" => {
             say(Working, Some(prefix.to_owned() + "Thinking"), action());
             report.action_done = true;
+            report.trouble = trouble(hook, event == "PostToolUseFailure", include_text);
             let read = hook.get("tool_input").filter(|i| i.is_object() && include_text && tool == "Read" && event == "PostToolUse");
             if let Some(path) = read.and_then(|r| owned(r, "file_path")).filter(|p| ReadDoc::is_doc(p)) {
                 let agent = report.agent.clone().unwrap_or_default();
@@ -137,6 +138,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 count => say(Working, Some(format!("Waiting for {count} agents")), words("")),
             }
             report.running = running;
+            let said = hook.text("last_assistant_message").filter(|_| include_text && !is_agent && !report.reply);
+            report.said = said.and_then(|said| in_short(&said));
         }
         "StopFailure" => {
             let kind = hook.text("error").filter(|e| e != "unknown").map_or("API error".into(), |e| e.replace('_', " "));
@@ -159,6 +162,34 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         _ => return None,
     }
     Some(report)
+}
+
+/// What went wrong in a step. A command such as "git log | head" counts as fine and only its output tells.
+fn trouble(hook: &Json, failed: bool, include_text: bool) -> Option<Trouble> {
+    let found = if failed {
+        Trouble::of_failure(&hook.text("error").unwrap_or_default())
+    } else {
+        let result = hook.get("tool_response").filter(|r| r.is_object())?;
+        // Long output of a command that went well can be about anything.
+        ["stderr", "stdout"].iter().find_map(|part| result.text(part).filter(|t| t.len() < 400).and_then(|t| Trouble::of_success(&t)))
+    }?;
+    Some(if include_text { found } else { Trouble { about: String::new(), ..found } })
+}
+
+/// The first paragraph of what Claude wrote, without the marks of Markdown.
+pub fn in_short(said: &str) -> Option<String> {
+    let lines = said.lines().map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' '])).skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty());
+    let mut all = String::new();
+    for line in lines {
+        if all.len() > 1000 {
+            break;
+        }
+        if !all.is_empty() {
+            all.push(' ');
+        }
+        all.extend(line.chars().filter(|c| !matches!(c, '*' | '`')));
+    }
+    Some(text::clean(&all, 240)).filter(|t| !t.is_empty())
 }
 
 fn goes_on(task: &Json) -> bool {
@@ -345,5 +376,24 @@ mod tests {
         ] {
             assert_eq!(plain_task(prompt), task);
         }
+    }
+
+    #[test]
+    fn a_step_that_failed_says_why() {
+        let failed = r#"{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"jq ."},"error":"Exit code 127\nbash: jq: command not found"}"#;
+        assert_eq!(Some(Trouble { kind: "program".into(), about: "jq".into() }), t(failed).trouble);
+        assert_eq!(Some(Trouble { kind: "program".into(), about: String::new() }), translate_text(failed, false).unwrap().trouble);
+        let piped = r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"git log | head"},"tool_response":{"stdout":"","stderr":"fatal: not a git repository"}}"#;
+        assert_eq!("gitRepo", t(piped).trouble.unwrap().kind);
+        assert_eq!(None, t(&piped.replace("fatal: not a git repository", "")).trouble);
+        assert_eq!(None, t(r#"{"hook_event_name":"PostToolUse","tool_name":"Read","tool_response":"not a git repository"}"#).trouble);
+    }
+
+    #[test]
+    fn the_last_words_are_short_and_plain() {
+        let stop = r###"{"hook_event_name":"Stop","last_assistant_message":"\n## **Done**\nI fixed `a.rs`.\n\nMore about it"}"###;
+        assert_eq!(Some("Done I fixed a.rs."), t(stop).said.as_deref());
+        assert_eq!(None, translate_text(stop, false).unwrap().said);
+        assert_eq!(None, in_short(" \n\n"));
     }
 }

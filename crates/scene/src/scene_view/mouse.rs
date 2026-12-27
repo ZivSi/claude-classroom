@@ -87,6 +87,7 @@ impl SceneView {
                 // The front of the room follows the mouse; the width of a small window is about half a turn.
                 self.camera = Camera::new(half_turn(self.camera.angle() - moved.x * 0.006));
             } else if self.dragging {
+                self.let_view_go();
                 self.set_pan(self.pan + moved);
                 self.zoom_at += moved;
             }

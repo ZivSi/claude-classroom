@@ -8,7 +8,7 @@ use crate::ui::field::Editor;
 use crate::ui::node::*;
 use crate::ui::window::Key;
 use classroom_core::time::{local, now, DateTime, MONTHS, WEEKDAYS};
-use classroom_core::{Ask, Progress, Prompt, ReadDoc, Session, SessionStatus, SessionStore, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_core::{Ask, Insight, Progress, Prompt, ReadDoc, Session, SessionStatus, SessionStore, SubAgent, Time, DAY, HOUR, MINUTE};
 use classroom_gfx::{Color, Weight};
 use classroom_scene::failure::Offer;
 use classroom_scene::label;
@@ -65,6 +65,16 @@ fn writing(session: &Session, done: bool, can_send: bool, progress: Option<Progr
 
 /// What a stopped session is told when the person only presses a button.
 const GO_ON: &str = "Continue";
+
+/// How it goes, in a box with the colour of its mood, and what Claude itself has just written.
+fn show_insight(insight: &Insight, said: &str) -> Node {
+    let (ink, back) = label::mood(insight.mood);
+    let mut lines = vec![text("How it goes", 12.0, ink, Weight::SemiBold), text(&insight.words, 14.0, INK, Weight::Regular)];
+    if !said.is_empty() {
+        lines.push(text(&format!("Claude: “{said}”"), 12.0, MUTED, Weight::Regular));
+    }
+    frame(column(5.0, lines), back, None, 10.0, Edges::both(12.0, 10.0))
+}
 
 impl MainWindow {
     fn writing_of(&self, session: &Session, done: bool) -> Writing {
@@ -159,6 +169,9 @@ impl MainWindow {
         }
         for ask in &asks {
             panel.push(self.ask_box(&session, ask));
+        }
+        if let Some(insight) = session.insight(now) {
+            panel.push(show_insight(&insight, &session.said));
         }
         self.late = None;
         if failed {

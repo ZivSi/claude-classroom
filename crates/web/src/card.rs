@@ -55,6 +55,7 @@ pub struct Details {
     /// It has a name from the person.
     named: bool,
     has_link: bool,
+    insight: Option<How>,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
     docs: Vec<File>,
@@ -66,6 +67,15 @@ pub struct Details {
     to_sofa: bool,
     /// For an agent: the name of its session.
     leader: String,
+}
+
+/// How it goes, and what Claude itself has just written.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct How {
+    words: String,
+    said: String,
+    color: String,
+    back: String,
 }
 
 /// A file that was read. Without a path it only says how many more there are.
@@ -97,6 +107,10 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, now: Time) ->
         key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
         has_link: s.t3_link().is_some(), more: Some(more), ..Details::default()
     };
+    card.insight = s.insight(now).map(|i| {
+        let (color, back) = label::mood(i.mood);
+        How { words: i.words, said: s.said.clone(), color: hex(color), back: hex(back) }
+    });
     if failed {
         card.row("Error", s.failure().unwrap_or_default());
         if !card.has_link {

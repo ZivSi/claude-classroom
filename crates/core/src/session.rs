@@ -1,6 +1,6 @@
 use crate::plain_task;
 use crate::text::{clean, len};
-use crate::{json, time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, DAY, MINUTE, SECOND};
+use crate::{json, time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -96,6 +96,12 @@ pub struct Session {
     /// Markdown files that it and its subagents have read, the latest first.
     #[serde(deserialize_with = "json::list")]
     pub docs: Vec<ReadDoc>,
+    /// What Claude has just written, or empty.
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
+    pub said: String,
+    /// How its steps went. See `insight`.
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "Trail::is_empty")]
+    pub trail: Trail,
 }
 
 const QUIET_AFTER: i64 = 15 * MINUTE;
@@ -153,6 +159,8 @@ impl Default for Session {
             questions: Vec::new(),
             agents: Vec::new(),
             docs: Vec::new(),
+            said: String::new(),
+            trail: Trail::default(),
         }
     }
 }
@@ -348,7 +356,9 @@ impl Session {
         }
         if report.task.is_some() {
             self.task_sent_at = at;
+            self.said.clear();
         }
+        set(&mut self.said, &report.said, 240);
         self.agents = clean_agents(&SubAgent::after(&self.agents, report, at));
         set(&mut self.model, &report.model, 80);
         self.started_at = report.started_at.unwrap_or(self.started_at);

@@ -666,6 +666,10 @@ impl Place for Lounge {
             .map(|g| g.0.session.clone())
     }
 
+    fn middle_of(&self, camera: Camera, key: &str) -> Option<Point> {
+        Some(middle(camera, &SPOTS[self.here().find(|g| g.0.session.key() == key)?.1]))
+    }
+
     fn mission_tip(&self, camera: Camera, key: &str, _: Time) -> Option<Point> {
         let spot = &SPOTS[self.here().find(|g| g.0.session.key() == key)?.1];
         Some(middle(camera, spot) + Point::new(0.0, if spot.head.is_none() { -52.0 } else { -34.0 }))

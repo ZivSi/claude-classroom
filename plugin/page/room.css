@@ -50,6 +50,7 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .task b, .docs b { display: block; font-weight: 600 }
 .tasks { width: 100%; display: grid; gap: 8px }
 .docs { width: 100%; display: grid; gap: 4px }
+.how { width: 100%; display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px }
 .doc { text-align: left; font-weight: 400; padding: 6px 10px }
 .docs small.top { margin-bottom: 3px }
 .read { width: 100%; font-size: 13px; user-select: text }

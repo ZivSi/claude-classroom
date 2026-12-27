@@ -57,7 +57,6 @@ pub enum Act {
     Theme(FigureTheme),
     GhostMinutes(usize),
     Evenings,
-    ClickOpensT3,
     NotifyNeedsYou,
     NotifyFinished,
     SaveName,
@@ -471,10 +470,6 @@ impl MainWindow {
                 self.update_header();
                 self.saved_setting();
             }
-            Act::ClickOpensT3 => {
-                self.settings.open_in_t3 = !self.settings.open_in_t3;
-                self.saved_setting();
-            }
             Act::NotifyNeedsYou => {
                 self.settings.notify_needs_you = !self.settings.notify_needs_you;
                 self.saved_setting();
@@ -560,23 +555,25 @@ impl MainWindow {
                 self.start_naming();
             }
             SceneEvent::SessionClicked(session, agent) => {
-                self.clicked(session, agent);
+                if let Some(session) = &session {
+                    self.notes.close(session.key());
+                }
+                self.select(session.map(|s| s.key().to_owned()), agent);
             }
         }
     }
 
-    /// In the room, or on its note. Returns whether T3 Code shows it now.
-    fn clicked(&mut self, session: Option<Arc<Session>>, agent: Option<String>) -> bool {
-        // Whoever is done or was stopped waits here for a new prompt.
-        let is_done = |s: &Session| self.resting.iter().any(|r| r.key() == s.key()) || matches!(s.status_at(now()), SessionStatus::Finished | SessionStatus::Failed);
-        let link = session.as_ref().filter(|s| self.settings.open_in_t3 && !is_done(s)).and_then(|s| s.t3_link());
+    /// A click on its note. Returns whether T3 Code shows it now.
+    fn note_clicked(&mut self, session: Option<Arc<Session>>) -> bool {
+        // An error is best looked at here, where it can be resumed.
+        let link = session.as_ref().filter(|s| s.status_at(now()) != SessionStatus::Failed).and_then(|s| s.t3_link());
         if let Some(link) = &link {
             links::open_link(link);
         }
         if let Some(session) = &session {
             self.notes.close(session.key());
         }
-        self.select(session.map(|s| s.key().to_owned()), agent);
+        self.select(session.map(|s| s.key().to_owned()), None);
         link.is_some()
     }
 
@@ -791,7 +788,7 @@ impl App for MainWindow {
         let noticed = lock(&self.news.noticed).take();
         if let Some(key) = noticed {
             let session = key.and_then(|key| self.store.look().tables.into_iter().find(|s| s.key() == key));
-            if session.is_none() || !self.clicked(session, None) {
+            if session.is_none() || !self.note_clicked(session) {
                 window.to_front();
             }
         }

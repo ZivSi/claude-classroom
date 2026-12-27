@@ -50,11 +50,14 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - On the sofa, the latest finished sits nearest to the tables and the oldest furthest away. At most 20 rest there.
 - A finished session can get a new prompt from the app and goes on. Only for a computer installed with `--allow-prompts`.
 - Sessions of T3 Code must appear on their own, and everything between the app and T3 Code has to work end to end: test it with the
-  real T3 Code. A click on a working character opens its session there.
+  real T3 Code. The button "Open in T3 Code" on the card opens the chat, every time and for everybody.
+  A click on the character itself does not: it comes close and shows its card.
 - The program stays clean and simple: few controls, few words.
 - Small and light: the installer stays far below 10 MB, and memory use as low as possible.
 - Hovering over a character shows its original mission in two words.
 - Clicking a character, or one of its agents, shows the .md files it has read. Clicking a file shows its text.
+- The card of a character says how it goes, such as "Seems to struggle to find the git repository", with what the person can do about it and what
+  Claude itself wrote last. It changes while Claude works. Rules make it (`insight.rs`, `trouble.rs`), never a model: it must not cost tokens.
 - Everyone works on a tiny computer.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
@@ -67,6 +70,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Ghosts: a session that ends or dies with unfinished work stays as a ghost until its × is pressed, the app restarts, or a timer runs out.
 - Long tables turn corners instead of getting long and boring. They never touch another table, the sofa or their own chairs.
 - The mouse alone is enough: the wheel zooms, dragging moves, no keys and no zoom buttons. The right button turns.
+- A click on a character glides close to it, and a click outside shows the whole room again (`follow_selected`). Whoever moves the view then keeps it.
 - It must run fast on a weak Windows computer. Measure before and after any change to the drawing.
 - A high five happens only when a session has just completed its work, never at random. Neighbours toss things now and
   then. Nothing else: the user had hugs, visits to help and chatting removed, and any words with it. Bubbles only show

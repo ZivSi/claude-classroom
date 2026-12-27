@@ -121,6 +121,19 @@ Names that the person gave are kept by session id in `names`, apart from the ses
 hook reports each file as it is read. `local_files.rs` takes the earlier ones from the transcript. Only paths travel.
 `local_doc.rs` opens a file only if the session runs on the app's own computer, and only a full local path to an .md file.
 
+## How it goes
+
+The card says in one or two sentences how it goes for a session. Rules make them, not a model: no tokens, and nothing leaves the network.
+
+- `trouble.rs`: the reporter looks for well-known words in the output of a failed step and sends only what kind of trouble it was (`trouble`), with the
+  name of a missing program or package. The output itself never travels. A failed step without any output is just a search that found nothing.
+- `insight.rs`: `Trail` counts the steps of the session itself since its latest prompt, not those of its agents. `Session::insight` makes the words, the
+  most important first: trouble that came twice or that only the person can solve, circles, a step that takes long, a full conversation, and so on.
+  Trouble is over when the same step goes well, or after 6 good ones.
+- `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
+
+To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.
+
 ## Actions
 
 `action_name.rs` makes the speech bubble text. For shell commands it takes program names only, never arguments, because those
@@ -266,6 +279,9 @@ rounded corners. It is on in small views and, for speed, while the room turns.
 When other windows hide the app completely, it draws nothing and looks twice per second whether that is still so
 (`window_cover.rs`). When minimised, it draws nothing either, and lets go of its images.
 
+Whoever is selected comes close (`follow_selected`): the view glides until they are in the middle, and follows them if they walk. When nobody is
+selected any more, it goes back to the whole room, but only if it came closer by itself. Dragging or the wheel frees it.
+
 To add a theme: add it to `FigureTheme` with its choices of looks, and write its drawing like `robot.rs`. Its name is what the settings card shows and
 what the settings file holds.
 
@@ -340,7 +356,7 @@ when a session was last seen at a table, and on when it finished on the sofa.
 
 T3 Code starts Claude Code with `T3CODE_THREAD_ID` in the environment, and hooks inherit it. The reporter sends it with the id of
 the T3 Code installation (`<T3 home>/userdata/environment-id`). The app builds `t3code://threads/<environment>/<thread>` from the two
-ids. A click on a character opens it unless the session is finished, and the card has a button for it. Where T3 Code is not
+ids. The button on the card opens it, and so does a click on a note. Where T3 Code is not
 registered, nothing opens: its website could show the thread, but the ids would go to the internet. Both ids come from the network, so nothing but this one form of link is
 ever opened, with everything in the ids percent-encoded.
 

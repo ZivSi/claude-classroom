@@ -3,6 +3,7 @@
 #[cfg(not(target_family = "wasm"))]
 pub mod envelope;
 mod hidden;
+mod insight;
 mod json;
 #[cfg(not(target_family = "wasm"))]
 pub mod links;
@@ -26,7 +27,9 @@ mod sub_agent;
 pub mod text;
 pub mod time;
 mod timeline;
+mod trouble;
 
+pub use insight::{Insight, Mood, Trail};
 pub use permission::{Answer, Ask, AskDesk};
 pub use plain_task::plain_task;
 #[cfg(not(target_family = "wasm"))]
@@ -39,3 +42,4 @@ pub use session_store::{MAX_RESTING, Goodbye, Look, Nickname, SavedSessions, Ses
 pub use sub_agent::SubAgent;
 pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
 pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};
+pub use trouble::Trouble;

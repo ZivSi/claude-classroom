@@ -1,6 +1,7 @@
 mod core;
 mod golden;
 mod hostile;
+mod insight;
 mod permission;
 mod prompt;
 mod random_life;

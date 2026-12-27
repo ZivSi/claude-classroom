@@ -188,8 +188,8 @@ impl Room {
     pub fn act(&self, act: RoomAct) -> Option<&'static str> {
         match act {
             RoomAct::Open { key } => return self.open(&key),
-            RoomAct::Uncover { key, late } => {
-                self.uncover(&key, if late { Covers::Remembered } else { Covers::Now });
+            RoomAct::Uncover { key } => {
+                self.uncover(&key, Covers::Now);
                 return None;
             }
             RoomAct::Dismiss { key } => self.store.dismiss(&key),

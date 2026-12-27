@@ -45,6 +45,8 @@ pub trait Place {
     fn hit(&self, camera: Camera, point: Point, now: Time, labels: bool) -> Option<Arc<Session>>;
     /// Whose × is under a point.
     fn hit_close(&self, camera: Camera, point: Point, now: Time) -> Option<Arc<Session>>;
+    /// The middle of somebody, or of whoever leads that agent. It stands still, whatever they do.
+    fn middle_of(&self, camera: Camera, key: &str) -> Option<Point>;
     /// Where a bubble with the mission of a session points, or none if it is not here.
     fn mission_tip(&self, camera: Camera, key: &str, now: Time) -> Option<Point>;
 }

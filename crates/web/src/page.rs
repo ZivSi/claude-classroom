@@ -272,18 +272,12 @@ impl Page {
         self.refresh();
     }
 
+    /// Shows the chat, also if this page stands in front of it.
     fn open(&mut self, session: &Session) {
         // The page itself never follows a t3code:// link: T3 Code would ask about it every time.
         if session.t3_link().is_some() {
-            self.news.acts.push(RoomAct::Open { key: session.key().to_owned() });
-        }
-    }
-
-    /// For the buttons that say so: the person wants the chat, also if this page stands in front of it.
-    fn open_alone(&mut self, session: &Session) {
-        self.open(session);
-        if session.t3_link().is_some() {
-            self.news.acts.push(RoomAct::Uncover { key: session.key().to_owned(), late: false });
+            let key = session.key();
+            self.news.acts.extend([RoomAct::Open { key: key.to_owned() }, RoomAct::Uncover { key: key.to_owned() }]);
         }
     }
 
@@ -313,7 +307,7 @@ impl Page {
                 }
             }
             SceneEvent::SofaClicked => self.select(if self.look.sofa.is_empty() { Shown::Nothing } else { Shown::Finished }),
-            SceneEvent::OfferClicked(session) => self.open_alone(&session),
+            SceneEvent::OfferClicked(session) => self.open(&session),
             SceneEvent::RenameClicked(session, agent) => {
                 // An agent inside of a session is gone in a moment, so the name is for the session.
                 let agent = agent.filter(|id| self.look.helpers.iter().any(|s| s.key() == id));
@@ -322,14 +316,7 @@ impl Page {
                 self.refresh();
             }
             SceneEvent::SessionClicked(None, _) => self.select(Shown::Nothing),
-            SceneEvent::SessionClicked(Some(session), agent) => {
-                // Whoever is done or was stopped has its card first.
-                let is_done = self.look.sofa.iter().any(|s| s.key() == session.key()) || matches!(session.status_at(now()), SessionStatus::Finished | SessionStatus::Failed);
-                if !is_done {
-                    self.open(&session);
-                }
-                self.select(Shown::Session(session.key().to_owned(), agent));
-            }
+            SceneEvent::SessionClicked(Some(session), agent) => self.select(Shown::Session(session.key().to_owned(), agent)),
         }
     }
 
@@ -344,7 +331,7 @@ impl Page {
             }
             Command::Open { key } => {
                 if let Some(session) = self.find(&key).cloned() {
-                    self.open_alone(&session);
+                    self.open(&session);
                 }
             }
             Command::Dismiss { key } => {
@@ -495,15 +482,17 @@ mod tests {
     }
 
     #[test]
-    fn a_click_opens_a_working_one_in_t3_code() {
+    fn a_click_shows_the_card_and_its_button_opens_the_chat() {
         let at = iso(now());
         let mut state = json!({ "tables": [{ "sessionId": "a", "t3Environment": "e", "t3Thread": "t", "firstSeen": at, "lastSeen": at, "lastSentAt": at }] });
         state["tables"][0]["status"] = serde_json::to_value(SessionStatus::Working).unwrap();
         let mut page = page(&state);
         page.take();
         click_on(&mut page, "a", false);
-        assert_eq!(json!([{ "act": "open", "key": "a" }]), said(&mut page)["acts"]);
-        // Whoever has finished only shows its card, with a button.
+        let news = said(&mut page);
+        assert_eq!((Value::Null, json!(true)), (news["acts"].clone(), news["card"]["hasLink"].clone()));
+        assert_eq!(Some("a"), page.scene.selected_key.as_deref(), "the view comes closer");
+        // Whoever has finished, too.
         state["tables"][0]["status"] = serde_json::to_value(SessionStatus::Finished).unwrap();
         state["tables"][0]["completedAt"] = json!(at);
         assert!(page.set_state(state.to_string().as_bytes()));

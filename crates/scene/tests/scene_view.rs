@@ -501,3 +501,49 @@ fn after_a_week_everybody_is_still_where_they_belong() {
     wait(&mut screen, 5000);
     assert_eq!(all, everybody(&mut screen));
 }
+
+/// Selects somebody like the windows do after a click.
+fn choose(screen: &mut Screen, key: Option<&str>) {
+    screen.view.selected_key = key.map(str::to_owned);
+    wait(screen, 3000);
+}
+
+#[test]
+fn whoever_is_clicked_comes_close_and_the_floor_shows_the_whole_room_again() {
+    let people = demo();
+    let mut screen = open(&people);
+    let middle = Point::new(640.0, 436.0);
+    for s in people.tables.iter().chain(&people.sofa) {
+        screen.later(500);
+        choose(&mut screen, Some(s.key()));
+        assert!(screen.view.is_moved());
+        let hit = click(&mut screen, middle);
+        // The × of a ghost or a label can be in front of it.
+        assert!(matches!(&hit, Some(SceneEvent::SessionClicked(Some(found), _)) if found.key() == s.key()), "{}: {hit:?}", s.key());
+        assert!(!screen.view.is_anybody_moving(), "it has arrived");
+    }
+    choose(&mut screen, None);
+    assert!(!screen.view.is_moved());
+}
+
+#[test]
+fn the_view_belongs_to_the_person_who_moves_it() {
+    let mut screen = open(&demo());
+    choose(&mut screen, Some("demo-3"));
+    let at = Point::new(640.0, 436.0);
+    drag(&mut screen, at, Point::new(200.0, 0.0), false);
+    screen.view.pointer_released(at, false);
+    screen.later(500);
+    wait(&mut screen, 2000);
+    assert!(!matches!(click(&mut screen, at), Some(SceneEvent::SessionClicked(Some(s), _)) if s.key() == "demo-3"), "it was pulled back");
+    // The floor still brings back the whole room.
+    choose(&mut screen, None);
+    assert!(!screen.view.is_moved());
+    // Nobody was chosen, so the zoom of the person stays.
+    screen.view.wheel(at, 3.0);
+    choose(&mut screen, None);
+    assert!(screen.view.is_moved());
+    choose(&mut screen, Some("nobody"));
+    choose(&mut screen, None);
+    assert!(screen.view.is_moved());
+}

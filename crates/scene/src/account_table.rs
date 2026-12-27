@@ -723,6 +723,12 @@ impl Place for AccountTable {
         self.seats.iter().find(on).map(|s| s.session.clone())
     }
 
+    fn middle_of(&self, camera: Camera, key: &str) -> Option<Point> {
+        let leads = |s: &Session| s.agents.iter().any(|a| a.id == key);
+        let seat = self.seats.iter().find(|s| s.session.key() == key).or_else(|| self.seats.iter().find(|s| leads(&s.session)))?;
+        Some(camera.project(seat.position) + Point::new(0.0, -70.0))
+    }
+
     fn mission_tip(&self, camera: Camera, key: &str, now: Time) -> Option<Point> {
         let seat = self.seats.iter().find(|s| s.session.key() == key)?;
         let label = label::area(self.shown_label(camera, seat, now));

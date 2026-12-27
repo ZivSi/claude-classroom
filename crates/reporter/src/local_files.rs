@@ -5,7 +5,7 @@ use crate::json::Json;
 use classroom_core::{time, ReadDoc, Time, TokenTotals};
 use memchr::memmem;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -134,6 +134,39 @@ fn add_usage(root: &Json, usage: &mut BTreeMap<String, TokenTotals>, facts: &mut
     }
 }
 
+/// What Claude has written last in this turn. Only the end of the transcript is read, because this happens at every step.
+pub fn last_words(path: &str) -> Option<String> {
+    const END: u64 = 96 * 1024;
+    let mut file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok().filter(|m| m.is_file())?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(END))).ok()?;
+    let mut end = Vec::new();
+    file.take(END).read_to_end(&mut end).ok()?;
+    for line in end.rsplit(|b| *b == b'\n') {
+        let is_reply = has(line, "\"assistant\"") && has(line, "\"text\"");
+        let is_prompt = has(line, "\"user\"") && !has(line, "\"tool_result\"");
+        if !is_reply && !is_prompt {
+            continue;
+        }
+        let text = String::from_utf8_lossy(line);
+        let Ok(root) = Json::parse(&text) else { continue };
+        if root.is_true("isSidechain") || root.is_true("isMeta") {
+            continue;
+        }
+        match root.text("type").as_deref() {
+            Some("user") => return None,
+            Some("assistant") => {}
+            _ => continue,
+        }
+        let parts = root.get("message").and_then(|m| m.list("content")).unwrap_or_default();
+        let said = parts.iter().rev().filter(|p| p.text("type").as_deref() == Some("text")).find_map(|p| p.text("text"));
+        if let Some(said) = said.filter(|s| !s.trim().is_empty()) {
+            return Some(said.into_owned());
+        }
+    }
+    None
+}
+
 /// A cheap look, because lines can be long.
 fn may_read_doc(line: &[u8]) -> bool {
     has(line, "\"Read\"")
@@ -210,6 +243,29 @@ mod tests {
         assert_eq!(time::parse("2026-01-01T10:00:00Z"), facts.started_at);
         assert!(read_transcript(&temp.path("missing")).is_none());
         assert!(is_small(&path) && !is_small(&temp.path("missing")) && !is_small(""));
+    }
+
+    #[test]
+    fn the_last_words_are_those_of_this_turn() {
+        let temp = TempDir::new();
+        let path = temp.path("t.jsonl");
+        let mut text = String::from(r#"{"type":"user","message":{"content":"Fix it"}}"#);
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(None, last_words(&path));
+        text += r#"
+{"type":"assistant","message":{"content":[{"type":"text","text":"I cannot find the repository."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"text"}]}}
+{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"An agent"}]}}
+{"type":"assistant","message":{"content":[{"type":"te"#;
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(Some("I cannot find the repository."), last_words(&path).as_deref());
+        // Only the end of a long one is read.
+        std::fs::write(&path, "x".repeat(200_000) + "\n" + &text).unwrap();
+        assert_eq!(Some("I cannot find the repository."), last_words(&path).as_deref());
+        std::fs::write(&path, text + "\n{\"type\":\"user\",\"message\":{\"content\":\"Now the menu\"}}").unwrap();
+        assert_eq!(None, last_words(&path), "from before the new prompt");
+        assert_eq!(None, last_words(&temp.path("missing")));
     }
 
     #[test]

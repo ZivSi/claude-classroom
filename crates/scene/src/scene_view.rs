@@ -1,5 +1,5 @@
 //! The pink room with one table per account. The wheel zooms, dragging moves, dragging with the right button (or Ctrl)
-//! turns, a double-click on the floor resets.
+//! turns, a double-click on the floor resets. Whoever is selected comes close, and a click on the floor shows the whole room again.
 
 mod mouse;
 mod walking;
@@ -48,6 +48,9 @@ pub enum SceneCursor {
 const MAX_SCALE: f64 = 1.25;
 const MIN_ZOOM: f64 = 0.4;
 const MAX_ZOOM: f64 = 5.0;
+/// So much of the room is above and below somebody who was clicked, in its units.
+const CLOSE_HEIGHT: f64 = 390.0;
+const CLOSE_SCALE: f64 = 2.2;
 /// Between two pictures while something glides, in milliseconds.
 const GLIDE: u64 = 16;
 
@@ -79,6 +82,20 @@ struct Click {
 }
 
 type Sessions = Vec<Arc<Session>>;
+
+/// The view stays close to whoever is selected.
+#[derive(Default)]
+struct Focus {
+    key: Option<String>,
+    /// It glides there. Later it only follows whoever moves.
+    glides: bool,
+    /// The person moved the view since then.
+    is_free: bool,
+    /// The view came closer by itself, so it also goes back by itself.
+    came: bool,
+    /// It is on its way back, slower than the wheel.
+    goes_back: bool,
+}
 
 pub struct SceneView {
     pub selected_key: Option<String>,
@@ -115,6 +132,7 @@ pub struct SceneView {
     zoom_at: Point,
     pan: Point,
     anchor: Option<Anchor>,
+    focus: Focus,
     /// Where everything stands. Worked out anew when something changes.
     plan: Vec<(Which, P3)>,
     /// The window size for which the arrangement was chosen, or none if something changed since.
@@ -188,6 +206,7 @@ impl SceneView {
             zoom_at: Point::default(),
             pan: Point::default(),
             anchor: None,
+            focus: Focus::default(),
             plan: Vec::new(),
             chosen_for: None,
             layout: Layout::default(),
@@ -421,6 +440,7 @@ impl SceneView {
         let (time, now) = (self.seconds(), self.now());
         self.update_frame();
         self.keep_place();
+        self.follow_selected();
         self.update_zoom();
         self.finish_walks(time);
         if let Some(sofa) = &mut self.sofa {
@@ -719,6 +739,52 @@ impl SceneView {
         };
     }
 
+    /// Comes close to whoever is selected, and shows the whole room again when nobody is.
+    fn follow_selected(&mut self) {
+        if self.focus.key != self.selected_key {
+            let came = self.focus.came;
+            self.focus = Focus { key: self.selected_key.clone(), glides: self.selected_key.is_some(), came, ..Focus::default() };
+            if came && self.selected_key.is_none() {
+                self.focus = Focus { goes_back: true, ..Focus::default() };
+                self.zoom_goal = 1.0;
+                if self.zoom == 1.0 {
+                    self.set_pan(Point::default());
+                }
+            }
+        }
+        let now = self.ticks();
+        let seconds = 0.05f64.min((now - self.zoom_time) as f64 / 1000.0);
+        let (Some(key), Some(frame), false) = (&self.focus.key, self.frame, self.focus.is_free) else { return };
+        let time = self.seconds();
+        let walker = self.walks.iter().find(|w| w.session.key() == key).map(|w| self.camera.project(w.position(time).0) + Point::new(0.0, -70.0));
+        let seated = || self.places().find_map(|(_, place, floor)| Some(place.middle_of(self.camera, key)? + self.offset(place, floor)));
+        let Some(at) = walker.or_else(seated) else { return };
+        let close = CLOSE_SCALE.min(self.space().h / CLOSE_HEIGHT);
+        let goal = (close / frame.scale).clamp(1.3, MAX_ZOOM);
+        let old = frame.scale * self.zoom;
+        let away = (at - frame.center) * old + self.pan;
+        let arrived = (self.zoom / goal - 1.0).abs() < 0.003 && away.distance(Point::default()) < 0.5;
+        if arrived && !self.focus.glides {
+            return;
+        }
+        self.focus.came = true;
+        let step = if arrived { 1.0 } else { 1.0 - (-seconds * 7.0).exp() };
+        self.zoom *= (goal / self.zoom).powf(step);
+        self.zoom_goal = self.zoom;
+        // They come to the middle on a straight line.
+        self.set_pan(away * (1.0 - step) - (at - frame.center) * (frame.scale * self.zoom));
+        self.glides |= !arrived;
+        if arrived {
+            self.focus.glides = false;
+            self.look_under_pointer();
+        }
+    }
+
+    /// The person moves the view: from now on it stays where they want it.
+    fn let_view_go(&mut self) {
+        (self.focus.is_free, self.focus.goes_back) = (true, false);
+    }
+
     /// Moves the zoom a step towards its goal.
     fn update_zoom(&mut self) {
         let now = self.ticks();
@@ -730,7 +796,7 @@ impl SceneView {
         let zoom = if (self.zoom / self.zoom_goal - 1.0).abs() < 0.003 {
             self.zoom_goal
         } else {
-            self.zoom * (self.zoom_goal / self.zoom).powf(1.0 - (-seconds * 16.0).exp())
+            self.zoom * (self.zoom_goal / self.zoom).powf(1.0 - (-seconds * if self.focus.goes_back { 7.0 } else { 16.0 }).exp())
         };
         let pan = if self.zoom_goal == 1.0 {
             // Ends with the whole room in the middle, so that it also stays in sight when somebody comes or goes.
@@ -758,6 +824,7 @@ impl SceneView {
         if goal == self.zoom_goal || goal.is_nan() {
             return;
         }
+        self.let_view_go();
         (self.zoom_goal, self.zoom_at) = (goal, at);
         self.is_stale = true;
     }
@@ -765,6 +832,7 @@ impl SceneView {
     /// The whole room again, from its usual side.
     pub fn show_all(&mut self) {
         (self.zoom, self.zoom_goal, self.pan, self.anchor, self.camera) = (1.0, 1.0, Point::default(), None, Camera::new(0.0));
+        self.let_view_go();
         self.is_stale = true;
     }
 

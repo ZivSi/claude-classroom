@@ -194,6 +194,10 @@ impl SessionStore {
                     applied = true;
                 }
             }
+            // Many steps end at the same moment, and each of them counts.
+            if let Some(session) = room.sessions.get_mut(&key).filter(|s| !report.ended && report.sent_at >= s.task_sent_at) {
+                applied |= (applied || report.action_done) && Arc::make_mut(session).trail.follow(report);
+            }
             if !applied {
                 return false;
             }

@@ -97,7 +97,6 @@ impl MainWindow {
             dock(ghosts, text("Ghosts of ended sessions leave", 13.0, INK, Weight::Regular)),
             column(0.0, vec![
                 check("Dark in the evening", self.settings.evenings, Act::Evenings),
-                check("A click opens the session in T3 Code", self.settings.open_in_t3, Act::ClickOpensT3),
                 check("Notify me when a session needs me", self.settings.notify_needs_you, Act::NotifyNeedsYou),
                 check("Notify me when a session is finished", self.settings.notify_finished, Act::NotifyFinished),
             ]),

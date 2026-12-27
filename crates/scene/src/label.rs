@@ -1,7 +1,7 @@
 //! The pill next to a robot: project name and status, in words as well as colour.
 
 use crate::paint::{self, WHITE};
-use classroom_core::{Session, SessionStatus, Time};
+use classroom_core::{Mood, Session, SessionStatus, Time};
 use classroom_gfx::{Canvas, Color, Pen, Point, Rect, Text, Weight};
 
 const WIDTH: f64 = 128.0;
@@ -16,6 +16,15 @@ pub fn describe(status: SessionStatus) -> (&'static str, Color) {
         SessionStatus::Quiet => ("No signal", Color::hex("#6B5B68")),
         SessionStatus::Gone => ("Gone", Color::hex("#6B5B68")),
         _ => ("Idle", Color::hex("#6B5B68")),
+    }
+}
+
+/// The colours for how it goes: of the title, and behind it.
+pub fn mood(mood: Mood) -> (Color, Color) {
+    match mood {
+        Mood::Good => (Color::hex("#15803D"), Color::hex("#EDF8F0")),
+        Mood::Calm => (Color::hex("#2457D6"), Color::hex("#EEF3FE")),
+        Mood::Stuck => (Color::hex("#B4400A"), Color::hex("#FFF3E2")),
     }
 }
 

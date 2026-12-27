@@ -367,6 +367,8 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         context_size: report.context_size.or(old.context_size),
         action,
         action_done: false,
+        trouble: None,
+        said: report.said.or(old.said),
         // Both are in the questions.
         error: None,
         reply: false,

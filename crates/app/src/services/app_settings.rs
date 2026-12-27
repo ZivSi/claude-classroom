@@ -25,9 +25,6 @@ pub struct AppSettings {
     pub evenings: bool,
     pub notify_needs_you: bool,
     pub notify_finished: bool,
-    /// A click on a character opens its session in T3 Code.
-    #[serde(rename = "OpenInT3")]
-    pub open_in_t3: bool,
 
     #[serde(skip)]
     problem: String,
@@ -73,7 +70,6 @@ impl AppSettings {
             evenings: true,
             notify_needs_you: true,
             notify_finished: true,
-            open_in_t3: true,
             problem: String::new(),
             may_not_save: false,
             folder,
@@ -140,7 +136,6 @@ impl AppSettings {
         self.evenings = get(&values, "Evenings", true);
         self.notify_needs_you = get(&values, "NotifyNeedsYou", true);
         self.notify_finished = get(&values, "NotifyFinished", true);
-        self.open_in_t3 = get(&values, "OpenInT3", true);
     }
 
     pub fn save(&self) {

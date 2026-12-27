@@ -47,12 +47,7 @@ pub enum RoomAct {
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
     /// Closes this page where it stands beside that thread in T3 Code: a maximized page hides the chat.
-    /// `late`: only what stood there at the last `Open`, because the person may have opened the page there again since then.
-    Uncover {
-        key: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        late: bool,
-    },
+    Uncover { key: String },
 }
 
 impl RoomState {
@@ -98,8 +93,8 @@ mod tests {
         assert_eq!(RoomState::default(), serde_json::from_str("{}").unwrap());
         let act = serde_json::to_string(&RoomAct::Rename { key: "a".into(), name: "Bo".into() }).unwrap();
         assert_eq!(r#"{"act":"rename","key":"a","name":"Bo"}"#, act);
-        // A page from before an update does not say `late`.
-        let early = RoomAct::Uncover { key: "a".into(), late: false };
-        assert_eq!(early, serde_json::from_str(r#"{"act":"uncover","key":"a"}"#).unwrap());
+        // A page from before an update says more.
+        let uncover = RoomAct::Uncover { key: "a".into() };
+        assert_eq!(uncover, serde_json::from_str(r#"{"act":"uncover","key":"a","late":true}"#).unwrap());
     }
 }

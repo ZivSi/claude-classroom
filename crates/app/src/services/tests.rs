@@ -48,11 +48,11 @@ fn settings_of_the_first_version_are_kept() {
     let folder = Folder::new();
     let text = format!("{{\r\n  \"Key\": \"{KEY}\",\r\n  \"Port\": 48000,\r\n  \"Theme\": \"Ninjas\",\r\n  \"GhostMinutes\": 0,\r\n  \"Evenings\": false,\r\n  \"NotifyNeedsYou\": false,\r\n  \"NotifyFinished\": true\r\n}}");
     let s = folder.load(&text);
-    assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_needs_you, s.notify_finished, s.open_in_t3), (KEY, 48000, "Ninjas", 0, false, false, true, true));
+    assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_needs_you, s.notify_finished), (KEY, 48000, "Ninjas", 0, false, false, true));
     assert_eq!(s.problem(), "");
     assert_eq!(folder.text("settings.json"), text, "reading changes nothing");
     s.save();
-    assert_eq!(folder.text("settings.json"), text.replace("\r\n", "\n").replace("\n}", ",\n  \"OpenInT3\": true\n}"));
+    assert_eq!(folder.text("settings.json"), text.replace("\r\n", "\n"));
     assert!(!folder.0.join("settings.json.tmp").exists());
 }
 
@@ -60,7 +60,7 @@ fn settings_of_the_first_version_are_kept() {
 fn one_wrong_value_does_not_cost_the_pairing_key() {
     let folder = Folder::new();
     let same = [
-        format!(r#"{{"Key":"{KEY}","Port":"x","Theme":5,"GhostMinutes":1.5,"Evenings":null,"NotifyFinished":"yes","OpenInT3":7}}"#),
+        format!(r#"{{"Key":"{KEY}","Port":"x","Theme":5,"GhostMinutes":1.5,"Evenings":null,"NotifyFinished":"yes","OpenInT3":true}}"#),
         format!(r#"{{"Port":99999999999999,"More":{{"a":[1,"}}]",{{}}]}},"Key":"{KEY}","Theme":"\ud800"}}"#),
         format!(r#"{{"Port":1e999,"GhostMinutes":tru,"Key":"{KEY}",}}"#),
         format!("\u{feff}// mine\n{{ /* }} */ \"Key\" /**/ : \"{KEY}\" // , \n , \"Port\": 0 }} // end"),
@@ -68,7 +68,7 @@ fn one_wrong_value_does_not_cost_the_pairing_key() {
     ];
     for text in same {
         let s = folder.load(&text);
-        assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_finished, s.open_in_t3, s.problem()), (KEY, 47800, "", 10, true, true, true, ""), "{text}");
+        assert_eq!((s.key.as_str(), s.port, s.theme.as_str(), s.ghost_minutes, s.evenings, s.notify_finished, s.problem()), (KEY, 47800, "", 10, true, true, ""), "{text}");
     }
     let wide: Vec<u8> = "\u{feff}".encode_utf16().chain(format!(r#"{{"Key":"{KEY}"}}"#).encode_utf16()).flat_map(u16::to_le_bytes).collect();
     assert_eq!(folder.load(wide).key, KEY);
