@@ -43,6 +43,15 @@ impl Drop for Folder {
 
 // Settings
 
+#[cfg(unix)]
+#[test]
+fn nobody_else_on_this_computer_reads_the_pairing_key() {
+    let folder = Folder::new();
+    assert_eq!(64, AppSettings::load_from(folder.0.clone()).key.len());
+    let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(folder.0.join("settings.json")).unwrap().permissions());
+    assert_eq!(0o600, mode & 0o777);
+}
+
 #[test]
 fn settings_of_the_first_version_are_kept() {
     let folder = Folder::new();
