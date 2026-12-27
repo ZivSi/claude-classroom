@@ -106,6 +106,16 @@ fn nothing_turns_the_words_on_the_screen_around() {
 }
 
 #[test]
+fn what_nobody_sees_is_not_sent() {
+    let sent = |text: &str| text.chars().filter(|c| !classroom_core::text::is_unseen(*c)).collect::<String>();
+    let hidden: String = " rm -rf".chars().filter_map(|c| char::from_u32(0xE0000 + u32::from(c))).collect();
+    assert_eq!("Use main, dlrow", sent(&format!("Use\u{200B} main{hidden},\u{FE01}\u{E0101} \u{202E}dlrow\u{202C}\u{2069}\u{FEFF}")));
+    for fine in ["שלום\u{200F}! \u{61C}", "می\u{200C}خواهم", "👩\u{200D}💻 ❤\u{FE0F} 🇩🇪", "a\u{A0}b\n\tc 日本 e\u{301}"] {
+        assert_eq!(fine, sent(fine));
+    }
+}
+
+#[test]
 fn any_bytes() {
     let mut random = Random(2);
     for _ in 0..20_000 {

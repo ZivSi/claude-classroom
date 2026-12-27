@@ -473,6 +473,8 @@ function howBox(key, how) {
  * else meanwhile or the person looks at another card.
  */
 const replies = new Map();
+/** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
+const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 const isWriting = () => [...replies.values()].some(({ input }) => input.value && cardBox.contains(input));
 function replyBox(key, tip) {
   const old = replies.get(key);
@@ -496,6 +498,14 @@ function replyBox(key, tip) {
   button.title = 'Send';
   words.setAttribute('role', 'status');
   words.hidden = true;
+  // At once, so that what is sent is what is seen.
+  input.oninput = e => {
+    const seen = input.value.replace(UNSEEN, '');
+    if (e.isComposing || seen === input.value) return;
+    const at = input.value.slice(0, input.selectionStart).replace(UNSEEN, '').length;
+    input.value = seen;
+    input.setSelectionRange(at, at);
+  };
   input.onkeydown = e => {
     if (e.key !== 'Escape') return;
     e.stopPropagation(); // Only the choice of letters, or only the writing ends
