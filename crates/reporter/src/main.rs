@@ -454,9 +454,12 @@ impl Program {
     fn tip(&self, args: &[String]) -> Res<()> {
         // Claude Code waits until all of it is read.
         let input = read_input()?;
-        let is_own_news = parse_input(&input)?.text("prompt").is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
+        let hook = parse_input(&input)?;
+        // A script that such a session starts has the variable too, but another number.
+        let is_from_app = variable(restart::FROM_APP).is_some_and(|id| hook.text("session_id").is_some_and(|mine| mine == id));
+        let is_own_news = hook.text("prompt").is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
         let is_script = variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk"));
-        if is_own_news || is_script && variable(restart::FROM_APP).is_none() && local_files::t3_place().is_none() {
+        if is_own_news || is_script && !is_from_app && local_files::t3_place().is_none() {
             return Ok(());
         }
         if Running::find(&Options::read(args)?)?.config.include_text {

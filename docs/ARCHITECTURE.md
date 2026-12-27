@@ -123,14 +123,21 @@ hook reports each file as it is read. `local_files.rs` takes the earlier ones fr
 
 ## How it goes
 
-The card says in one or two sentences how it goes for a session. Rules make them, not a model: no tokens, and nothing leaves the network.
+With "Advanced monitoring" on, the card says in a few words how it goes, what to do about it, and which steps come. Rules make this, not a
+model: no tokens, and nothing leaves the network. Only the tip comes from Claude itself.
 
-- `trouble.rs`: the reporter looks for well-known words in the output of a failed step and sends only what kind of trouble it was (`trouble`), with the
-  name of a missing program or package. The output itself never travels. A failed step without any output is just a search that found nothing.
-- `insight.rs`: `Trail` counts the steps of the session itself since its latest prompt, not those of its agents. `Session::insight` makes the words, the
-  most important first: trouble that came twice or that only the person can solve, circles, a step that takes long, a full conversation, and so on.
-  Trouble is over when the same step goes well, or after 6 good ones.
+- `trouble.rs`: the reporter looks for well-known words in the output of a step and sends only what kind of trouble it was (`trouble`), with the
+  name of a missing program or package. The output itself never travels.
+- `insight.rs`: `Trail` counts the steps of the session itself since its latest prompt, not those of its agents. `Session::insight` makes a mood,
+  a few words, one short line and the latest 8 steps as marks. Trouble is over when the same step goes well, or after some good ones.
+- `plan.rs`: `Session::steps` are the steps of the to-do list that Claude keeps itself (`todo`: `TodoWrite`, `TaskCreate`, `TaskUpdate`), in at
+  most three words, with the reason and the time. Without a list they are the kinds of work it did, and what usually comes next is a `Guess`.
+  Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning.
+- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 110 tokens. It may
+  answer "nothing, I'm good", or not at all. `without_tip` takes the line "TIP: ..." out of its message. We never make one up. Not for scripts
+  (`claude -p`), not with `--no-text`.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
+- `productive.rs`: "Productive mode". `Productive::next` is the session that needs the person most, and `Session::advice` what they can do.
 
 To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.
 

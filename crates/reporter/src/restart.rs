@@ -286,7 +286,7 @@ fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
     places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
     let program = find("claude", &places).ok_or("Claude Code was not found on that computer.")?;
     let mut command = quiet(&program);
-    command.args(["--resume", &known.session_id, "--print"]).env(FROM_APP, "1").current_dir(&known.folder);
+    command.args(["--resume", &known.session_id, "--print"]).env(FROM_APP, &known.session_id).current_dir(&known.folder);
     match &known.claude_dir {
         Some(dir) => command.env("CLAUDE_CONFIG_DIR", dir),
         None => command.env_remove("CLAUDE_CONFIG_DIR"),
