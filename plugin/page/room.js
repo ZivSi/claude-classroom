@@ -201,7 +201,7 @@ function listen() {
 // The mouse. The program knows what it is on.
 
 const CURSORS = ['', 'pointer', 'move', 'ew-resize'];
-let button = -1; // The one that is down
+let button = -1, finger = 0; // The one that is down, and whose: a second finger does nothing
 function mouse(run) {
   safely(() => {
     run();
@@ -212,19 +212,20 @@ function mouse(run) {
 }
 canvas.addEventListener('pointerdown', e => {
   if (button >= 0 || e.button === 1) return;
-  button = e.button;
+  [button, finger] = [e.button, e.pointerId];
   canvas.setPointerCapture(e.pointerId);
   document.activeElement?.blur();
   mouse(() => room.pressed(e.offsetX, e.offsetY, button === 2, e.ctrlKey));
 });
-canvas.addEventListener('pointermove', e => mouse(() => room.moved(e.offsetX, e.offsetY)));
+canvas.addEventListener('pointermove', e => { if (button < 0 || e.pointerId === finger) mouse(() => room.moved(e.offsetX, e.offsetY)); });
 canvas.addEventListener('pointerup', e => {
-  if (button < 0) return;
+  if (button < 0 || e.pointerId !== finger) return;
   const right = button === 2;
   button = -1;
   mouse(() => room.released(e.offsetX, e.offsetY, right));
 });
-canvas.addEventListener('lostpointercapture', () => {
+canvas.addEventListener('lostpointercapture', e => {
+  if (e.pointerId !== finger) return;
   if (button >= 0) mouse(() => room.lost());
   button = -1;
 });
@@ -261,7 +262,7 @@ function control(words, message, name) {
 $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('timeline').onclick = () => command({ do: 'showTimeline' });
 $('themes').onclick = () => command({ do: 'showThemes' });
-$('next').onclick = () => command({ do: 'nextStep' });
+$('next').onclick = () => { if (header.next !== 'nobody') command({ do: 'nextStep' }); };
 $('monitoring').onclick = () => command({ do: 'monitoring', on: !header.monitoring });
 
 let header = { empty: true }, isKnown = false, hint = '', problem = '';
@@ -271,7 +272,8 @@ function showHeader(news) {
   $('whole').disabled = !header.moved;
   $('next').hidden = !header.monitoring;
   $('next').classList.toggle('inviting', header.next === 'go');
-  $('next').disabled = header.next === 'nobody';
+  // Not `disabled`, which would take the keyboard away from it for good.
+  $('next').setAttribute('aria-disabled', header.next === 'nobody');
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;
@@ -288,10 +290,11 @@ let isPressing = false, isComposing = false;
 cardBox.addEventListener('compositionstart', () => { isComposing = true; });
 cardBox.addEventListener('compositionend', () => { isComposing = false; setTimeout(showWaiting); });
 cardBox.addEventListener('pointerdown', () => { isPressing = true; });
+cardBox.addEventListener('keydown', e => { if (e.key === ' ' && e.target.tagName === 'BUTTON') isPressing = true; });
 // The card may be gone since the button went down, and the click is not meant for the next one.
 cardBox.addEventListener('click', e => { if (waiting !== undefined && id(waiting) !== id(card)) e.stopPropagation(); }, true);
-// Dragging chosen text and scrolling with a finger end with a cancel.
-for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => {
+// Dragging chosen text and scrolling with a finger end with a cancel, and nothing says so once another window has the keys.
+for (const end of ['pointerup', 'pointercancel', 'keyup', 'blur']) addEventListener(end, () => {
   isPressing = false;
   // The click comes right after this.
   setTimeout(showWaiting);
@@ -303,7 +306,7 @@ function showWaiting() {
   showCard(next);
 }
 addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || e.isComposing) return;
   if (card) command({ do: 'close' });
 });
 
@@ -312,6 +315,22 @@ const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' '
 const nameOf = button => button.dataset.name || button.textContent;
 function focusAgain(name) {
   if (name) [...cardBox.querySelectorAll('button, input')].find(b => nameOf(b) === name)?.focus({ preventScroll: true });
+}
+/** The words that somebody has chosen, to copy them, are chosen again on a card that was made anew. */
+function cardTexts() {
+  const all = [], walk = document.createTreeWalker(cardBox, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) all.push(walk.currentNode);
+  return all;
+}
+function chosenWords() {
+  const { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed } = getSelection();
+  if (isCollapsed) return null;
+  const all = cardTexts(), ends = [[anchorNode, anchorOffset], [focusNode, focusOffset]].map(([node, at]) => [all.indexOf(node), node.data, at]);
+  return ends.every(([n]) => n >= 0) ? ends : null;
+}
+function chooseAgain(ends) {
+  const all = cardTexts(), [from, to] = ends.map(([n, words]) => all[n]?.data === words ? all[n] : all.find(t => t.data === words));
+  if (from && to) getSelection().setBaseAndExtent(from, ends[0][2], to, ends[1][2]);
 }
 function showCard(news) {
   if (isPressing || isComposing) {
@@ -331,6 +350,7 @@ function showCard(news) {
   clearTimeout(counting);
   const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
   const active = document.activeElement, focused = same && !old && cardBox.contains(active) ? nameOf(active) : '';
+  const chosen = same && news ? chosenWords() : null;
   card = news;
   cardBox.hidden = !news;
   cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
@@ -344,6 +364,7 @@ function showCard(news) {
     else input.select();
   }
   focusAgain(focused);
+  if (chosen) chooseAgain(chosen);
   cardBox.scrollTop = top;
   cover();
 }
