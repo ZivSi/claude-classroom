@@ -156,6 +156,8 @@ pub struct Keeper {
     names_until: Option<Instant>,
     /// With a key, and since when.
     api: Option<(T3Api, Instant)>,
+    /// Somebody has looked at the page since the last check of its tab.
+    was_open: bool,
 }
 
 /// T3 Code's key is good for five minutes. Getting one starts a program of T3 Code, so it is used again.
@@ -181,9 +183,52 @@ impl Keeper {
         here().map_or(Ok(()), |place| self.name_at(&place, title))
     }
 
+    /// Whoever closes the tab with its little X would have an empty panel until T3 Code starts again. So when nobody looks any more,
+    /// this makes sure that the tab is there.
+    pub fn keep_tab(&mut self, url: &str, viewers: usize) -> Result<(), String> {
+        self.was_open |= viewers > 0;
+        if viewers > 0 || !self.was_open {
+            return Ok(());
+        }
+        here().map_or(Ok(()), |place| self.keep_tab_at(&place, url))
+    }
+
+    fn keep_tab_at(&mut self, place: &Place, url: &str) -> Result<(), String> {
+        if !self.may_ask(place) {
+            return Ok(());
+        }
+        let result = self.with_key(place, |api| place.show_with(api, url).map(drop));
+        self.was_open = !self.done(&result);
+        result.map(drop)
+    }
+
+    /// T3 Code runs, has our thread, and did not fail just now.
+    fn may_ask(&self, place: &Place) -> bool {
+        let start = t3_api::last_start(&place.t3_home);
+        start.is_some() && start == self.seen && self.leave_until.is_none_or(|until| Instant::now() >= until)
+    }
+
+    /// Whether it worked. If not, T3 Code was closed, or something is wrong. Getting a key costs time, so do not hurry.
+    fn done(&mut self, result: &Result<bool, String>) -> bool {
+        let done = matches!(result, Ok(true));
+        self.leave_until = None;
+        if !done {
+            (self.api, self.leave_until) = (None, Some(Instant::now() + LEAVE_ALONE));
+        }
+        done
+    }
+
+    /// False if T3 Code does not answer.
+    fn with_key(&mut self, place: &Place, work: impl FnOnce(&T3Api) -> Result<(), String>) -> Result<bool, String> {
+        if self.api.as_ref().is_none_or(|(_, since)| since.elapsed() >= KEEP_KEY) {
+            self.api = T3Api::connect(&place.t3_home)?.map(|api| (api, Instant::now()));
+        }
+        self.api.as_ref().map_or(Ok(false), |(api, _)| work(api).map(|()| true))
+    }
+
     fn name_at(&mut self, place: &Place, title: &str) -> Result<(), String> {
-        let (start, now) = (t3_api::last_start(&place.t3_home), Instant::now());
-        if start.is_none() || start != self.seen || self.leave_until.is_some_and(|until| now < until) {
+        let now = Instant::now();
+        if !self.may_ask(place) {
             return Ok(());
         }
         if self.named.as_ref().is_some_and(|(named, at)| named == title && (title == TITLE || at.elapsed() < LOOK_AT_NAME)) {
@@ -195,12 +240,8 @@ impl Keeper {
         }
         self.names_until = Some(names_until + NAME_EVERY);
         let result = self.rename(place, title);
-        self.leave_until = None;
-        if let Ok(true) = result {
+        if self.done(&result) {
             self.named = Some((title.to_owned(), Instant::now()));
-        } else {
-            // It was closed, or something is wrong. Getting a key costs time, so do not hurry.
-            (self.api, self.leave_until) = (None, Some(Instant::now() + LEAVE_ALONE));
         }
         result.map(drop)
     }
@@ -208,18 +249,16 @@ impl Keeper {
     /// False if T3 Code does not answer. A name of the person stays, but they can change it back, so the next news looks again.
     fn rename(&mut self, place: &Place, title: &str) -> Result<bool, String> {
         let Some(room) = place.room().filter(|room| room.is_made) else { return Ok(true) };
-        if self.api.as_ref().is_none_or(|(_, since)| since.elapsed() >= KEEP_KEY) {
-            self.api = T3Api::connect(&place.t3_home)?.map(|api| (api, Instant::now()));
-        }
-        let Some((api, _)) = &self.api else { return Ok(false) };
-        let (status, thread) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
-        if !matches!(status, 200 | 404) {
-            return Err(format!("T3 Code could not show the thread ({status})."));
-        }
-        if title_in(&thread).is_some_and(|now| now != title && is_our_title(&now)) {
-            api.command(&room, RENAME, vec![("title", Json::string(title))])?;
-        }
-        Ok(true)
+        self.with_key(place, |api| {
+            let (status, thread) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
+            if !matches!(status, 200 | 404) {
+                return Err(format!("T3 Code could not show the thread ({status})."));
+            }
+            if title_in(&thread).is_some_and(|now| now != title && is_our_title(&now)) {
+                api.command(&room, RENAME, vec![("title", Json::string(title))])?;
+            }
+            Ok(())
+        })
     }
 
     fn tend_at(&mut self, place: &Place, url: &str) -> Result<(), String> {
@@ -322,11 +361,17 @@ impl Place {
     /// Makes the thread if that was not done yet, and puts its tab back.
     fn show(&self, url: &str) -> Result<Shown, String> {
         check(url)?;
+        if self.room().is_none() {
+            return Ok(Shown::PutAway);
+        }
+        T3Api::connect(&self.t3_home)?.map_or(Ok(Shown::Later), |api| self.show_with(&api, url))
+    }
+
+    fn show_with(&self, api: &T3Api, url: &str) -> Result<Shown, String> {
         let Some(room) = self.room() else { return Ok(Shown::PutAway) };
-        let Some(api) = T3Api::connect(&self.t3_home)? else { return Ok(Shown::Later) };
         if !room.is_made {
             self.remember(&Room { is_begun: true, ..room.clone() })?;
-            self.make(&api, &room)?;
+            self.make(api, &room)?;
             self.remember(&Room { is_begun: true, is_made: true, ..room.clone() })?;
         }
         let (status, thread) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
@@ -889,6 +934,12 @@ mod tests {
         keeper.names_until = keeper.names_until.and_then(|until| until.checked_sub(NAME_EVERY));
         keeper.name_at(&place, &title(50, 0, 0)).unwrap();
         assert_eq!(Some(title(50, 0, 0)), name(&keeper), "the newest one, once it is time");
+        // The tab is only looked for when somebody has seen it and nobody does now. Without an answer, that is tried again later.
+        assert!(!keeper.was_open && keeper.keep_tab(URL, 0).is_ok() && !keeper.was_open);
+        keeper.keep_tab(URL, 1).unwrap();
+        keeper.leave_until = None;
+        keeper.keep_tab_at(&place, URL).unwrap();
+        assert!(keeper.was_open && keeper.leave_until.is_some());
         // T3 Code starts again: its key and what was known are old.
         (keeper.seen, keeper.failures, keeper.leave_until) = (None, MAX_SILENCE, Some(Instant::now() + LEAVE_ALONE));
         keeper.tend_at(&place, URL).unwrap();

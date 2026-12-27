@@ -151,7 +151,7 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
     let work = move || {
         let (mut keeper, mut last_problem) = (Keeper::default(), String::new());
         loop {
-            if let Err(problem) = keeper.tend(&url).and_then(|()| keeper.name(&room.title())) {
+            if let Err(problem) = keeper.tend(&url).and(keeper.keep_tab(&url, room.viewers())).and(keeper.name(&room.title())) {
                 if problem != last_problem {
                     log(&state_dir, &format!("plugin: {problem}"));
                     last_problem = problem;
