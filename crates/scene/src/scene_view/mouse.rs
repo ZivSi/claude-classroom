@@ -101,7 +101,7 @@ impl SceneView {
         self.last_pointer = at;
         if !self.dragging && self.is_on_coach(at) {
             self.is_stale |= self.hovered.take().is_some();
-            self.cursor = SceneCursor::Default;
+            self.cursor = if self.coach_leads { SceneCursor::Hand } else { SceneCursor::Default };
             return;
         }
         // The card belongs to the one below it, so that the mouse can get to its button.
@@ -144,9 +144,12 @@ impl SceneView {
         }
         let event = match self.pressed_at {
             Some(_) if self.dragging => None,
-            Some(_) if self.is_on_coach(at) => {
-                self.click = None;
-                None
+            Some(start) if self.is_on_coach(at) => {
+                let ticks = self.ticks();
+                // The second click of a double-click is not for the one after the next.
+                let is_second = self.click.take().is_some_and(|c| ticks - c.time < 450 && c.at.distance(at) < 8.0);
+                self.click = Some(Click { time: ticks, at, on_floor: false });
+                (self.coach_leads && !right && !is_second && self.is_on_coach(start)).then_some(SceneEvent::CoachClicked)
             }
             Some(_) if right => self.hit(at).map(|session| {
                 self.look_at_walker(at);

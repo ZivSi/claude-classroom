@@ -37,8 +37,8 @@ pub struct Coach {
     time: f64,
     /// Only while it is there.
     figure: Option<Figure>,
-    /// One for each of `SHAPES`, with the width and the number of lines for which it was made.
-    texts: [Option<(Text, f64, usize)>; SHAPES.len()],
+    /// One for each of `SHAPES`, with the width and the number of lines for which it was made, and whether its end is missing.
+    texts: [Option<(Text, f64, usize, bool)>; SHAPES.len()],
     /// None: it waits for a place.
     spot: Option<Spot>,
     /// How much of it is there while it changes its place: 0 to 1.
@@ -120,8 +120,8 @@ impl Coach {
     }
 
     /// Chooses where it stands in `space`, the part of the window that nothing covers, so that it is in front of nobody. `taken`: where
-    /// everybody is. `still`: the room does not glide and nobody drags it. Returns false if there is no place for it.
-    pub fn place(&mut self, space: Rect, taken: &[Rect], still: bool, seconds: f64) -> bool {
+    /// everybody is. `names`: those of the tables, which it only covers if there is no other place. `still`: the room does not glide and nobody drags it. Returns false if there is no place for it.
+    pub fn place(&mut self, space: Rect, taken: &[Rect], names: &[Rect], still: bool, seconds: f64) -> bool {
         self.shown = (self.shown + if self.leaves { -seconds } else { seconds } / MOVE).clamp(0.0, 1.0);
         if self.leaves && self.shown <= 0.0 {
             (self.spot, self.leaves, self.unhappy) = (None, false, None);
@@ -131,15 +131,15 @@ impl Coach {
         let Some(spot) = self.spot else {
             self.areas = [Rect::default(); 2];
             if still {
-                self.spot = self.find(space, taken);
+                self.spot = self.find(space, taken, names).map(|found| found.1);
                 (self.shown, self.leaves, self.unhappy, self.age) = (0.0, false, None, 0.0);
             }
             return !still || self.spot.is_some();
         };
         self.areas = self.areas_at(space, spot).unwrap_or_default();
-        let is_free = self.areas.iter().all(|a| is_free(*a, taken, 0.0));
-        // Without words it is of little use.
-        if is_free && (spot.shape.is_some() || self.find(space, taken).is_none_or(|better| better.shape.is_none())) {
+        let covers = |what: &[Rect]| !self.areas.iter().all(|a| is_free(*a, what, 0.0));
+        let (hides_somebody, rank) = (covers(taken), self.rank(spot, covers(names)));
+        if !hides_somebody && (rank == 0 || self.find(space, taken, names).is_none_or(|better| better.0 >= rank)) {
             (self.unhappy, self.leaves) = (None, false);
             return true;
         }
@@ -151,10 +151,28 @@ impl Coach {
         true
     }
 
-    fn find(&mut self, space: Rect, taken: &[Rect]) -> Option<Spot> {
+    /// 0 is best. Without words it is of little use, and to be read to the end is more than the name of a table.
+    fn rank(&self, spot: Spot, hides_name: bool) -> u8 {
+        let is_cut = |shape| self.texts.get(shape).is_some_and(|t: &Option<(Text, f64, usize, bool)>| t.as_ref().is_some_and(|t| t.3));
+        spot.shape.map_or(4, |shape| u8::from(is_cut(shape)) * 2) + u8::from(hides_name)
+    }
+
+    /// The best place, and its rank.
+    fn find(&mut self, space: Rect, taken: &[Rect], names: &[Rect]) -> Option<(u8, Spot)> {
         let shapes = (0..SHAPES.len()).map(Some).chain([None]);
-        let mut spots = shapes.flat_map(|shape| Corner::ALL.map(|corner| Spot { corner, shape }));
-        spots.find(|spot| self.areas_at(space, *spot).is_some_and(|areas| areas.iter().all(|a| is_free(*a, taken, APART))))
+        let spots = shapes.flat_map(|shape| Corner::ALL.map(|corner| Spot { corner, shape }));
+        let mut best: Option<(u8, Spot)> = None;
+        for spot in spots {
+            let Some(areas) = self.areas_at(space, spot).filter(|areas| areas.iter().all(|a| is_free(*a, taken, APART))) else { continue };
+            let rank = self.rank(spot, !areas.iter().all(|a| is_free(*a, names, APART)));
+            if best.as_ref().is_none_or(|b| rank < b.0) {
+                best = Some((rank, spot));
+            }
+            if rank == 0 {
+                break;
+            }
+        }
+        best
     }
 
     /// How far everybody should move, so that there is a place in the corner at the bottom left. None: a little is not enough.
@@ -196,7 +214,8 @@ impl Coach {
         }
         let known = self.texts.get_mut(shape)?;
         if known.as_ref().is_none_or(|t| (t.1, t.2) != (width, lines)) {
-            *known = Some((wrap(&self.words, width, lines), width, lines));
+            let (text, is_cut) = wrap(&self.words, width, lines);
+            *known = Some((text, width, lines, is_cut));
         }
         known.as_ref().map(|t| &t.0)
     }
@@ -238,14 +257,14 @@ fn draw_box(c: &mut Canvas, area: Rect, tail: Point, way: f64, color: Color) {
     c.polygon(color, None, &[tail + Point::new(0.0, -7.0), tail + Point::new(9.0 * way, 2.0), tail + Point::new(0.0, 7.0)]);
 }
 
-/// What does not fit into so many lines is cut off with an ellipsis.
-fn wrap(words: &str, width: f64, lines: usize) -> Text {
+/// What does not fit into so many lines is cut off with an ellipsis. Returns whether it was.
+fn wrap(words: &str, width: f64, lines: usize) -> (Text, bool) {
     let of = |words: &str| Text::wrapped(words, LETTERS, Color::hex("#3A0F2B"), Weight::Medium, width);
     let mut words: String = words.chars().take(1000).map(|c| if c.is_control() { ' ' } else { c }).collect();
     words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     let whole = of(&words);
     if whole.line_count() <= lines {
-        return whole;
+        return (whole, false);
     }
     let ends: Vec<usize> = words.char_indices().map(|(i, _)| i).collect();
     let short = |end: usize| format!("{}\u{2026}", words.get(..end).unwrap_or_default().trim_end_matches([' ', ',', '.', ';', ':']));
@@ -253,5 +272,5 @@ fn wrap(words: &str, width: f64, lines: usize) -> Text {
     let end = ends.get(fits.saturating_sub(1)).copied().unwrap_or(0);
     // Whole words, if there are any.
     let end = words.get(..end).and_then(|w| w.rfind(' ')).filter(|space| end - space < 24).unwrap_or(end);
-    of(&short(end))
+    (of(&short(end)), true)
 }

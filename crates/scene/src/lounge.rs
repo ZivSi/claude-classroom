@@ -657,6 +657,10 @@ impl Place for Lounge {
     /// They sleep in the dark.
     fn draw_light(&self, _: &mut Canvas, _: &Scene) {}
 
+    fn plate_area(&self, camera: Camera) -> Rect {
+        self.plate(camera)
+    }
+
     fn taken(&self, camera: Camera, _: Time, out: &mut Vec<Rect>) {
         for (_, spot) in self.here() {
             let spot = &SPOTS[spot];
