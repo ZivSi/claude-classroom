@@ -698,6 +698,11 @@ impl SceneView {
         Some((session.clone(), Card::new(tip, session.failure()?, &offer, room)))
     }
 
+    /// Whether this session is in the room.
+    pub fn has(&self, key: &str) -> bool {
+        self.find_session(key).is_some()
+    }
+
     fn find_session(&self, key: &str) -> Option<&Arc<Session>> {
         let mut seated = self.tables.iter().flat_map(|t| t.seats()).map(|s| &s.session);
         seated.find(|s| s.key() == key).or_else(|| self.sofa.as_ref()?.guest(key))

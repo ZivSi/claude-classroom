@@ -21,12 +21,15 @@ const RIGHT: f64 = 130.0;
 #[derive(Default)]
 pub struct TimelineView {
     rows: Vec<(Share, FigurePreview)>,
+    /// For each row: whether it is still in the room, and has a card.
+    here: Vec<bool>,
     pointer: Option<Point>,
     pub width: f64,
 }
 
 impl TimelineView {
-    pub fn show(&mut self, shares: Vec<Share>, theme: FigureTheme) {
+    pub fn show(&mut self, shares: Vec<Share>, theme: FigureTheme, is_here: impl Fn(&str) -> bool) {
+        self.here = shares.iter().map(|s| is_here(&s.key)).collect();
         self.rows = shares.into_iter().map(|s| (FigurePreview::of(theme, &s.key), s)).map(|(face, s)| (s, face)).collect();
     }
 
@@ -49,7 +52,7 @@ impl TimelineView {
             if top > seen.bottom() || top + ROW < seen.y {
                 continue;
             }
-            if self.row_at(self.pointer) == Some(i) {
+            if self.row_at(self.pointer) == Some(i) && self.here[i] {
                 c.rect(Color::hex("#60FFE9EE"), None, Rect::new(0.0, top, width, ROW), 10.0, 10.0);
             }
             c.with_transform(Matrix::translate(8.0, top + (ROW - FigurePreview::FACE) / 2.0), |c| face.draw_face(c));
@@ -76,9 +79,9 @@ impl TimelineView {
         p.filter(|p| p.y >= 0.0).map(|p| (p.y / ROW) as usize).filter(|i| *i < self.rows.len())
     }
 
-    /// Whose row this is.
+    /// Whose row this is. None also for somebody who has left.
     pub fn key_at(&self, p: Point) -> Option<Arc<str>> {
-        self.row_at(Some(p)).and_then(|i| self.rows.get(i)).map(|(s, _)| s.key.clone())
+        self.row_at(Some(p)).filter(|i| self.here[*i]).and_then(|i| self.rows.get(i)).map(|(s, _)| s.key.clone())
     }
 
     /// Returns whether it moved to somewhere else.
@@ -88,8 +91,10 @@ impl TimelineView {
 
     /// Who is under the mouse, or None.
     pub fn describe(&self) -> Option<String> {
-        let (share, _) = self.rows.get(self.row_at(self.pointer)?)?;
-        Some(format!("{}: worked {}, waited {} for you. Click for details.", share.name, duration(share.worked), duration(share.waited)))
+        let i = self.row_at(self.pointer)?;
+        let (share, _) = self.rows.get(i)?;
+        let more = if self.here[i] { "Click for details." } else { "It has left the room." };
+        Some(format!("{}: worked {}, waited {} for you. {more}", share.name, duration(share.worked), duration(share.waited)))
     }
 }
 
@@ -109,12 +114,16 @@ mod tests {
         let mut view = TimelineView { width: 560.0, ..Default::default() };
         assert_eq!((view.height(), view.key_at(Point::new(1.0, 1.0))), (58.0, None));
         let share = |key: &str, worked| Share { key: key.into(), name: "blog".into(), worked: worked * MINUTE, waited: MINUTE };
-        view.show(vec![share("a", 65), share("b", 3)], FigureTheme::Pips);
-        assert_eq!((view.height(), view.describe()), (116.0, None));
+        view.show(vec![share("a", 65), share("b", 3), share("c", 2)], FigureTheme::Pips, |key| key != "c");
+        assert_eq!((view.height(), view.describe()), (174.0, None));
         view.point(Some(Point::new(10.0, 30.0)));
         assert_eq!(view.describe().unwrap(), "blog: worked 1 h 5 min, waited 1 min for you. Click for details.");
         assert_eq!(view.key_at(Point::new(1.0, 60.0)).as_deref(), Some("b"));
+        // Somebody who has left has no card to show.
         view.point(Some(Point::new(10.0, 130.0)));
+        assert_eq!(view.describe().unwrap(), "blog: worked 2 min, waited 1 min for you. It has left the room.");
+        assert_eq!(view.key_at(Point::new(10.0, 130.0)), None);
+        view.point(Some(Point::new(10.0, 190.0)));
         assert_eq!(view.describe(), None);
     }
 }

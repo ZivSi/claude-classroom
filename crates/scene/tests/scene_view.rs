@@ -527,6 +527,27 @@ fn whoever_is_clicked_comes_close_and_the_floor_shows_the_whole_room_again() {
 }
 
 #[test]
+fn another_click_after_the_whole_room_comes_close_again() {
+    let mut screen = open(&demo());
+    let middle = Point::new(640.0, 436.0);
+    choose(&mut screen, Some("demo-3"));
+    screen.view.show_all();
+    wait(&mut screen, 3000);
+    assert!(!screen.view.is_moved());
+    // Where it is in the whole room.
+    let places = (100..780).step_by(10).flat_map(|y| (20..1260).step_by(10).map(move |x| Point::new(f64::from(x), f64::from(y))));
+    for at in places {
+        screen.later(500);
+        if matches!(click(&mut screen, at), Some(SceneEvent::SessionClicked(Some(s), _)) if s.key() == "demo-3") {
+            break;
+        }
+    }
+    wait(&mut screen, 3000);
+    assert!(screen.view.is_moved(), "it is still far away");
+    assert!(matches!(click(&mut screen, middle), Some(SceneEvent::SessionClicked(Some(s), _)) if s.key() == "demo-3"));
+}
+
+#[test]
 fn the_view_belongs_to_the_person_who_moves_it() {
     let mut screen = open(&demo());
     choose(&mut screen, Some("demo-3"));

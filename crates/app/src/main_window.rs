@@ -104,6 +104,7 @@ struct HeaderText {
     dark: bool,
     /// Around a spotlight, by day.
     dim: bool,
+    floor: Color,
 }
 
 pub struct MainWindow {
@@ -401,7 +402,7 @@ impl MainWindow {
         let new = HeaderText {
             summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(),
             narrow: self.size.w < 860.0, small: self.size.w < 1180.0, tiny: self.size.w < 690.0 + words, nameless: self.size.w < 600.0 + words,
-            monitoring: self.settings.monitoring, next: self.how_next(), dark: night::is_dark(), dim: night::is_dim(),
+            monitoring: self.settings.monitoring, next: self.how_next(), dark: night::is_dark(), dim: night::is_dim(), floor: night::floor(),
         };
         if new == self.header && self.cards.is_open(Layer::Header) {
             return;
@@ -419,10 +420,12 @@ impl MainWindow {
         let name = if new.nameless { "" } else if new.tiny { "Classroom" } else { "Claude Classroom" };
         let height = if new.narrow { 17.0 } else { 24.0 };
         let title = text(name, height, on_floor(INK, INK, "#FFFFFF"), Weight::Bold);
-        let texts = vec![
-            text(&new.summary, 14.0, on_floor(MUTED, INK, "#F6DCE8"), Weight::Regular),
-            text(&new.problem, 13.0, on_floor(PROBLEM, Color::hex("#8C1712"), "#FFB9AE"), Weight::SemiBold),
-        ];
+        let mut texts = vec![text(&new.summary, 14.0, on_floor(MUTED, INK, "#F6DCE8"), Weight::Regular)];
+        if !new.problem.is_empty() {
+            // The room is behind it, so it brings its own ground.
+            let words = text(&new.problem, 13.0, on_floor(PROBLEM, Color::hex("#8C1712"), "#FFB9AE"), Weight::SemiBold);
+            texts.push(frame(words, new.floor, None, 8.0, Edges::both(8.0, 2.0)).margin(Edges::new(-8.0, 0.0, 0.0, 0.0)).side(Side::Left));
+        }
         let dark_changed = new.dark != self.header.dark;
         self.header = new;
         let buttons = |gap| row(gap, buttons).upright(Side::Left);

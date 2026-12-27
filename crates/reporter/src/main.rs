@@ -301,7 +301,7 @@ impl Program {
 
     fn install(&self, options: &Options, dir: &str) -> Res<i32> {
         let (Some(hub), Some(key)) = (&options.hub, &options.key) else {
-            return Err("install needs --hub and --key. Copy the whole command from \"Connect a computer\" in the app.".into());
+            return Err("install needs --hub and --key. Copy the whole command from \"Connect\" in the app.".into());
         };
         envelope::parse_key(key)?;
         if options.text && options.no_text {
@@ -391,7 +391,9 @@ impl Program {
         if ReporterConfig::place_of(&config.hub).is_ok_and(|(host, _)| host.parse::<std::net::IpAddr>().is_err()) {
             eprint_line("If this computer cannot find the other one by its name, install again with its address instead, for example --hub 192.168.1.5:47800.");
         }
-        eprint_line("Check that Claude Classroom is running and that Windows Firewall allows it on private networks, then run: claude-reporter test");
+        // As the command of the app begins: without the folder, neither PowerShell nor a Mac finds it.
+        let me = if cfg!(windows) { ".\\claude-reporter.exe" } else { "./claude-reporter" };
+        eprint_line(&format!("Check that Claude Classroom is running and that Windows Firewall allows it on private networks, then run: {me} test"));
         1
     }
 

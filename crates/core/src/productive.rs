@@ -114,6 +114,11 @@ impl Productive {
 }
 
 impl Session {
+    /// What to write in its terminal after an error. "continue" does not help a chat without room.
+    pub fn word_to_go_on(&self) -> &'static str {
+        if self.failure().is_some_and(is_full) { "/compact" } else { "continue" }
+    }
+
     /// What Claude asked for in its own words. None: it needs nothing, or has not said.
     pub fn wish(&self) -> Option<&str> {
         Some(self.tip.as_str()).filter(|tip| !tip.is_empty() && !self.is_fine())
@@ -181,19 +186,7 @@ impl Session {
         let is_full = self.fullness().is_some_and(|full| full >= 0.85);
         match self.status_at(now) {
             SessionStatus::NeedsYou => self.advice_for_question(),
-            _ if self.failure().is_some() => {
-                let why = self.failure().unwrap_or_default().to_lowercase();
-                let has = |words: &[&str]| words.iter().any(|word| why.contains(word));
-                if has(&["limit"]) {
-                    "Its limit is used up. Resume it when the limit starts anew, and take another one until then.".into()
-                } else if has(&["overloaded", "529", "500", "connection", "timed out", "timeout"]) {
-                    "The connection to Claude broke, not its work. Just resume it.".into()
-                } else if has(&["login", "auth", "api key", "401"]) {
-                    "It is signed out. Sign in on its computer, then resume it.".into()
-                } else {
-                    "It stopped with an error. Resume it, and it goes on where it was.".into()
-                }
-            }
+            _ if self.failure().is_some() => advice_for_error(self.failure().unwrap_or_default()).into(),
             SessionStatus::Quiet => "It has been silent for long. Open its chat and see whether a command hangs there.".into(),
             SessionStatus::Finished => self.advice_at_end(now, is_full),
             SessionStatus::Working => self.advice_at_work(now, is_full),
@@ -277,6 +270,98 @@ impl Session {
                 "It is done. Read its answer, then give it the next task or dismiss it.",
                 "It is done. If the answer helps, give it the next step. If not, say what is missing.",
             ]),
+        }
+    }
+}
+
+/// Its chat has no room left.
+fn is_full(error: &str) -> bool {
+    let why = error.to_lowercase();
+    ["context limit", "context window", "context length", "prompt is too long", "conversation too long", "conversation is too long"].iter().any(|w| why.contains(w))
+}
+
+/// What helps after an error, from what Claude Code says about it. Its longer sentences come before single words: a "limit" can be the one of the
+/// account, of the conversation or of one answer.
+fn advice_for_error(error: &str) -> &'static str {
+    let why = error.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| why.contains(word));
+    // "API Error: 529 Overloaded", but not a line with 500 files in it.
+    let has_code = |codes: &[&str]| codes.iter().any(|code| ["error: ", "error ", "status code ", "("].iter().any(|before| why.contains(&format!("{before}{code}"))));
+    const BROKE: &str = "The connection to Claude broke, not its work. Just resume it.";
+    if has(&["not your usage limit"]) {
+        BROKE
+    } else if is_full(error) {
+        "Its chat is full. Write \"/compact\" in it, or start a new one."
+    } else if has(&["output token maximum", "max output tokens", "max_output_tokens"]) {
+        "Its answer got too long. Resume it, and ask for smaller steps."
+    } else if has(&["too large", "exceeds the maximum", "exceeds maximum", "too many pages"]) {
+        "Something in its chat is too large, perhaps a picture or a file. Start a new chat without it."
+    } else if has(&["credit balance", "billing"]) {
+        "Its account has no credit left. Add some, then resume it."
+    } else if has(&["usage limit", "rate limit", "rate_limit", "limit reached", "hit your", "session limit", "weekly limit", "spend limit", "extra usage"]) || has_code(&["429"]) {
+        "Its limit is used up. Resume it when the limit starts anew, and take another one until then."
+    } else if has(&["usage policy"]) {
+        "Claude does not answer this. Say it in other words, or start a new chat."
+    } else if has(&["selected model", "model not found", "model_not_found", "claude pro plan"]) {
+        "It cannot use this model. Choose another one in its chat, then resume it."
+    } else if has(&["overloaded", "high load", "server error", "connection", "unable to connect", "timed out", "timeout", "stalled", "fetch failed", "unavailable", "bad gateway"])
+        || has_code(&["500", "502", "503", "504", "529"])
+    {
+        BROKE
+    } else if has(&["login", "logged in", "authenticat", "oauth", "api key"]) || has_code(&["401"]) {
+        "It is signed out. Sign in on its computer, then resume it."
+    } else if has(&["invalid request", "invalid_request"]) || has_code(&["400"]) {
+        "It stopped with an error. Resume it. If it stops again, start a new chat."
+    } else {
+        "It stopped with an error. Resume it, and it goes on where it was."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{advice_for_error, is_full};
+
+    #[test]
+    fn only_a_full_chat_needs_another_word_than_continue() {
+        assert!(is_full("Context limit reached \u{b7} /compact or /clear to continue") && is_full("Prompt is too long"));
+        assert!(!is_full("5-hour limit reached") && !is_full("API Error: 529 Overloaded"));
+    }
+
+    #[test]
+    fn every_error_of_claude_code_has_its_own_advice() {
+        for (said, advice) in [
+            ("Context limit reached \u{b7} /compact or /clear to continue", "chat is full"),
+            ("API Error: 400 input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000", "chat is full"),
+            ("Prompt is too long", "chat is full"),
+            ("max output tokens", "answer got too long"),
+            ("API Error: Claude's response exceeded the 32000 output token maximum.", "answer got too long"),
+            ("Request too large (max 32MB).", "too large"),
+            ("Credit balance is too low", "no credit"),
+            ("billing error", "no credit"),
+            ("rate limit", "limit is used up"),
+            ("You've hit your session limit \u{b7} resets 3:45pm", "limit is used up"),
+            ("Claude usage limit reached. Your limit will reset at 3pm.", "limit is used up"),
+            ("This request would exceed your organization's rate limit of 8,000 output tokens per minute", "limit is used up"),
+            ("API Error: Request rejected (429)", "limit is used up"),
+            ("API Error: Server is temporarily limiting requests (not your usage limit)", "connection"),
+            ("API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy", "does not answer"),
+            ("There's an issue with the selected model (x). It may not exist or you may not have access to it.", "this model"),
+            ("model not found", "this model"),
+            ("API Error: 529 Overloaded.", "connection"),
+            ("API Error: 500 Internal server error", "connection"),
+            ("server error", "connection"),
+            ("Unable to connect to API (ECONNREFUSED)", "connection"),
+            ("Request timed out", "connection"),
+            ("Not logged in \u{b7} Please run /login", "signed out"),
+            ("authentication failed", "signed out"),
+            ("oauth org not allowed", "signed out"),
+            ("API Error: 401 Unauthorized", "signed out"),
+            ("invalid request", "stops again"),
+            ("API Error: 400 tool use concurrency issues", "stops again"),
+            ("API error", "where it was"),
+            ("The author of 500 files hit a wall", "where it was"),
+        ] {
+            assert!(advice_for_error(said).contains(advice), "{said}: {}", advice_for_error(said));
         }
     }
 }

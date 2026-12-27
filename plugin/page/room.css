@@ -11,7 +11,9 @@ header { position: absolute; inset: 0 0 auto; padding: 20px 28px 0; display: gri
   column-gap: 10px; align-items: start; pointer-events: none }
 h1 { grid-column: 1; font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 header p { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: pre }
-#note { font-size: 13px; font-weight: 600; white-space: normal }
+/* The room is behind it, so it brings its own ground. */
+#note { font-size: 13px; font-weight: 600; white-space: normal; justify-self: start }
+#note:not(:empty) { background: var(--floor); border-radius: 8px; padding: 2px 8px 3px; margin-left: -8px }
 #tools { grid-column: 3; display: flex; flex-wrap: wrap; gap: 6px 10px }
 .short { display: none }
 /* Always at the far right, also where the buttons have a row of their own. */
@@ -30,6 +32,7 @@ header p { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-over
 }
 /* The room is darker around a spotlight. */
 .dim header p { color: var(--ink) }
+.dim header #note { color: #8C1712 }
 .dark { background: #856E91 }
 .dark h1, .dark h2 { color: #FFF }
 .dark header p, .dark main p { color: #F6DCE8 }

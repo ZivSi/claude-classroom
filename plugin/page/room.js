@@ -179,7 +179,10 @@ function draw() {
   }
   // While the window grows, the page behind the picture is seen for a moment. It gets the colour of the wall, which is another one at night.
   const now = new Uint8Array(memory, room.pixels(), 3).join();
-  if (wall !== now) document.documentElement.style.background = document.body.style.background = `rgb(${wall = now})`;
+  if (wall !== now) {
+    document.documentElement.style.background = document.body.style.background = `rgb(${wall = now})`;
+    document.body.style.setProperty('--floor', `rgb(${now})`); // For the note
+  }
   const areas = new Uint32Array(memory, room.areas(), room.area_count() * 4);
   for (let i = 0; i < areas.length; i += 4) screen2d.putImageData(image, 0, 0, areas[i], areas[i + 1], areas[i + 2], areas[i + 3]);
   listen();
@@ -194,6 +197,8 @@ function listen() {
   if (news.header) showHeader(news.header);
   if ('card' in news) showCard(news.card);
   const acts = news.acts || [], opening = acts.find(act => act.act === 'open');
+  // The second half of a double-click.
+  if (opening && going?.key === opening.key && performance.now() - going.at < 1000) return;
   for (const act of acts) if (act !== opening) send(act);
   if (opening) openInT3(opening);
 }
@@ -783,7 +788,7 @@ function send(act) {
  */
 let going = null, hintTimer = 0;
 async function openInT3(act) {
-  const mine = going = {};
+  const mine = going = { key: act.key, at: performance.now() };
   isPassed = false;
   say('Opening in T3 Code…');
   let words;

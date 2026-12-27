@@ -1,7 +1,8 @@
 //! Opens a session in T3 Code, for the app and for the helper of the plugin. The ids in the link come from the network, so nothing but this one form of link is ever opened.
 
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 const APP: &str = "t3code://threads/";
 
@@ -17,9 +18,18 @@ pub enum Opened {
     Nobody,
 }
 
-/// Opens what `Session::t3_link` gives, and returns at once.
+/// Opens what `Session::t3_link` gives, and returns at once. The second half of a double-click does nothing.
 pub fn open_link(link: &str) {
-    let _ = start(link);
+    static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if !is_again(last.as_ref(), link) {
+        *last = Some((link.to_owned(), Instant::now()));
+        let _ = start(link);
+    }
+}
+
+fn is_again(last: Option<&(String, Instant)>, link: &str) -> bool {
+    last.is_some_and(|(before, at)| before == link && at.elapsed() < Duration::from_secs(1))
 }
 
 /// The same, but waits for the answer of the system.
@@ -165,6 +175,15 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_click_opens_a_chat_once() {
+        let now = Some(("t3code://threads/a/b".to_owned(), Instant::now()));
+        assert!(is_again(now.as_ref(), "t3code://threads/a/b"));
+        assert!(!is_again(now.as_ref(), "t3code://threads/a/c") && !is_again(None, "t3code://threads/a/b"));
+        let before = now.and_then(|(link, at)| Some((link, at.checked_sub(Duration::from_secs(2))?)));
+        assert!(!is_again(before.as_ref(), "t3code://threads/a/b"));
+    }
 
     #[test]
     fn only_links_to_threads_are_opened() {

@@ -195,6 +195,10 @@ impl SceneView {
             SceneEvent::RemoveClicked(ghost)
         } else if let Some(session) = session {
             let agent = self.hit_helper(at, &session);
+            // Whoever is on the card already comes close again after "Whole room" or a drag.
+            if self.focus.is_free && self.focus.key.as_deref() == Some(session.key()) {
+                (self.focus.is_free, self.focus.glides) = (false, true);
+            }
             SceneEvent::SessionClicked(Some(session), agent)
         } else if on_sofa {
             SceneEvent::SofaClicked
