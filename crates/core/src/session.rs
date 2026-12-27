@@ -231,6 +231,11 @@ impl Session {
                 return project;
             }
         }
+        // Claude Code itself makes "shop/.claude/worktrees/new-door".
+        let mut above = self.folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).skip(1);
+        if let (Some("worktrees"), Some(".claude"), Some(project)) = (above.next(), above.next(), above.next().filter(|p| !p.is_empty())) {
+            return project;
+        }
         match name {
             "" if last.is_empty() => "session",
             "" => "New chat",
@@ -558,6 +563,9 @@ mod tests {
             ("/home/me/.t3/worktrees/shop/t3-1a2b3c4d", "shop"),
             ("/home/me/.t3/worktrees/shop/t3code-new-door", "t3code-new-door"),
             ("/home/me/.t3/worktrees/shop/t3-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed", "shop"),
+            ("/home/me/shop/.claude/worktrees/new-door", "shop"),
+            ("C:\\shop\\.claude\\worktrees\\agent-a1b2c3d4", "shop"),
+            ("/.claude/worktrees/new-door", "new-door"),
             ("/home/me/backup_2026-12-27", "backup"),
             ("/home/me/2026-12-27", "New chat"),
             ("/home/me/1a2b3c4d", "New chat"),
