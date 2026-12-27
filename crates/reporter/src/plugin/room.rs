@@ -9,7 +9,7 @@ use classroom_core::{local_doc, text, time, Session, SessionReport, SessionStatu
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -59,8 +59,6 @@ pub struct Room {
     unsaved: AtomicBool,
     /// A hash of what the file holds, and when it was compared last.
     saved: Mutex<(u64, Instant)>,
-    /// When the helper has last looked after the sessions, on the clock of the computer.
-    looked: AtomicI64,
     /// The link that was opened last, and when.
     opened: Mutex<Option<(String, Instant)>>,
     open: fn(&str) -> Opened,
@@ -76,8 +74,6 @@ pub const COPY: &str = "sessions.json.before";
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 /// Heartbeats alone are not worth more than this.
 const SAVE_EVERY: Duration = Duration::from_secs(60);
-/// The helper looks every few seconds. If it did not for so long, the computer has slept, or its clock was changed. Nobody is lost yet then.
-const SLEPT: i64 = 90 * time::SECOND;
 const MAX_VIEWERS: usize = 16;
 const MAX_THEME: usize = 40;
 /// Whatever the page does, it cannot open one window after the other.
@@ -122,7 +118,7 @@ impl Room {
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
         Room {
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), unsaved: AtomicBool::new(false),
-            saved: Mutex::new((0, Instant::now())), looked: AtomicI64::new(time::now()), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait,
+            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait,
         }
     }
 
@@ -252,26 +248,9 @@ impl Room {
         Ok(())
     }
 
-    /// The helper has just looked after all sessions.
-    pub fn looked(&self) {
-        self.looked.store(time::now(), Ordering::Relaxed);
-    }
-
-    /// Whether the computer has just woken up. All heartbeats are old then, and everybody would be a ghost until the helper has looked, which it does now.
-    fn has_slept(&self) -> bool {
-        let has_slept = time::now() - self.looked.load(Ordering::Relaxed) > SLEPT;
-        if has_slept {
-            self.nudge();
-        }
-        has_slept
-    }
-
     /// The whole room as JSON, with a number that changes when the text does.
     pub fn latest(&self) -> (u64, Arc<str>) {
         let mut told = lock(&self.told);
-        if told.number != 0 && self.has_slept() {
-            return (told.number, told.text.clone());
-        }
         let news = lock(&self.bell.state).news;
         if told.number == 0 || told.news != news || told.made.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
             let theme = lock(&self.theme).clone();
@@ -289,16 +268,12 @@ impl Room {
     }
 
     /// What the entry in T3 Code says: who waits for the person, or else who has finished and was not sent to the sofa yet.
-    /// None if nobody knows right now.
-    pub fn title(&self) -> Option<String> {
-        if self.has_slept() {
-            return None;
-        }
+    pub fn title(&self) -> String {
         let now = time::now();
         let sessions = self.store.look().tables;
         let count = |status| sessions.iter().filter(|s| s.gone_since(now).is_none() && s.status_at(now) == status).count();
         let (waiting, stopped) = (count(SessionStatus::NeedsYou), count(SessionStatus::Failed));
-        Some(plugin_t3::title(waiting, stopped, count(SessionStatus::Finished)))
+        plugin_t3::title(waiting, stopped, count(SessionStatus::Finished))
     }
 
     fn ring(&self, change: impl FnOnce(&mut Bells)) {
@@ -460,17 +435,16 @@ mod tests {
         let temp = TempDir::new();
         let room = Room::load(Path::new(&temp.path("")));
         let now = |id: &str, status| room.apply(&SessionReport { sent_at: time::now(), session_id: id.into(), status: Some(status), ..Default::default() });
-        let title = || room.title().unwrap();
-        assert_eq!("Classroom", title());
+        assert_eq!("Classroom", room.title());
         now("a", SessionStatus::Working);
-        assert_eq!("Classroom", title());
+        assert_eq!("Classroom", room.title());
         now("b", SessionStatus::Finished);
-        assert_eq!("Classroom · 1 finished", title());
+        assert_eq!("Classroom · 1 finished", room.title());
         now("a", SessionStatus::NeedsYou);
-        assert_eq!("Classroom · 1 needs you", title());
+        assert_eq!("Classroom · 1 needs you", room.title());
         now("a", SessionStatus::Working);
         room.act(RoomAct::Dismiss { key: "b".into() });
-        assert_eq!("Classroom", title(), "on the sofa, nobody waits");
+        assert_eq!("Classroom", room.title(), "on the sofa, nobody waits");
     }
 
     #[test]
@@ -515,24 +489,6 @@ mod tests {
         let second = room.latest();
         assert_eq!(first.0, second.0);
         assert_ne!(first.1, second.1);
-    }
-
-    #[test]
-    fn nobody_is_a_ghost_after_the_computer_has_slept() {
-        let temp = TempDir::new();
-        let room = Room::load(Path::new(&temp.path("")));
-        let start = report("a", SessionStatus::NeedsYou);
-        let beat = |sent_at| SessionReport { beat: true, happened_at: Some(start.sent_at), sent_at, ..report("a", SessionStatus::NeedsYou) };
-        room.apply(&start);
-        room.apply(&beat(start.sent_at));
-        let before = room.latest();
-        room.looked.store(time::now() - classroom_core::HOUR, Ordering::Relaxed);
-        room.ring(|state| state.news += 1);
-        assert_eq!(before, room.latest());
-        assert_eq!(None, room.title());
-        assert!(room.wait_for_nudge(Duration::ZERO, false), "the helper looks at once");
-        room.looked();
-        assert_eq!(Some("Classroom · 1 needs you"), room.title().as_deref());
     }
 
     #[test]
