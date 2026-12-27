@@ -263,7 +263,7 @@ Everything is code, with no image files.
   guest on there is a second, lilac corner with more beanbags (20 places together), until 7 or fewer are left. When all places are
   taken, the oldest leaves and the others move up. A sleeper is the normal upright picture, tipped over. The floor plan puts
   the sofa behind or beside the tables, wherever everything stays largest.
-- `drinks.rs`: how full a conversation is. Half of the characters, chosen by their session, drink tall cans with a claw mark.
+- `drinks.rs`: a mug beside whoever has a young conversation, and one can for the whole table. `TableState::give_can` says whose it is.
 - `walk.rs`: the way from a seat to the sofa: stand up, walk, jump. `path_finder.rs` finds a way around the furniture, and
   `stride.rs` is the waddle on tiny legs. A walk that is held has a clock that stands still.
 - `scene_view.rs`: arranges tables to be as large as possible, handles the mouse, and says when the next picture is due: 30 per

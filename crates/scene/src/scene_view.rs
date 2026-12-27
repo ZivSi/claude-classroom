@@ -97,6 +97,8 @@ struct Focus {
     came: bool,
     /// It is on its way back, slower than the wheel.
     goes_back: bool,
+    /// So far from the middle, in the window, because the small Claude needs the space.
+    aside: Point,
 }
 
 pub struct SceneView {
@@ -140,6 +142,8 @@ pub struct SceneView {
     angels: Angels,
     adviser: Coach,
     drawn_at: i64,
+    /// Seconds since the picture before, but not more than fades can use.
+    passed: f64,
     /// Where everything stands. Worked out anew when something changes.
     plan: Vec<(Which, P3)>,
     /// The window size for which the arrangement was chosen, or none if something changed since.
@@ -218,6 +222,7 @@ impl SceneView {
             angels: Angels::default(),
             adviser: Coach::default(),
             drawn_at: 0,
+            passed: 0.0,
             plan: Vec::new(),
             chosen_for: None,
             layout: Layout::default(),
@@ -270,6 +275,11 @@ impl SceneView {
         let scale = if scale > 0.0 { scale } else { 1.0 };
         self.is_stale |= self.size != size || self.pixels != scale;
         (self.size, self.pixels) = (size, scale);
+    }
+
+    /// Where the small Claude and its bubble are in the window. Empty while they are not there.
+    pub fn coach_areas(&self) -> [Rect; 2] {
+        self.adviser.areas()
     }
 
     /// Whether the view is not the usual one: moved, zoomed or turned.
@@ -476,7 +486,8 @@ impl SceneView {
         }
         Picture::end();
         if self.adviser.is_here() {
-            self.adviser.draw(c, self.space());
+            self.place_adviser();
+            self.adviser.draw(c);
         }
         self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(Lounge::is_moving) {
             33
@@ -499,10 +510,42 @@ impl SceneView {
         let now = self.ticks();
         // After a long time without pictures, they still fade.
         let seconds = 0.05f64.min((now - self.drawn_at) as f64 / 1000.0).max(0.0);
-        self.drawn_at = now;
+        (self.drawn_at, self.passed) = (now, seconds);
         let chosen = self.selected_key.as_deref().filter(|_| self.coach.is_some());
         self.angels.update(chosen, seconds);
         self.adviser.update(self.coach.as_deref(), seconds, now as f64 / 1000.0);
+    }
+
+    /// Finds a place for the small Claude where it is in front of nobody.
+    fn place_adviser(&mut self) {
+        let (space, time) = (self.space(), self.seconds());
+        let mut taken = Vec::new();
+        for (which, matrix) in self.arrange() {
+            let first = taken.len();
+            if let Some(place) = self.place(which) {
+                place.taken(self.camera, self.now(), &mut taken);
+            }
+            taken[first..].iter_mut().for_each(|r| *r = r.transform(matrix));
+        }
+        let view = self.view();
+        for walk in &self.walks {
+            let (at, size, _) = walk.position(time);
+            let foot = self.camera.project(at);
+            taken.push(Rect::new(foot.x - 50.0 * size, foot.y - 160.0 * size, 100.0 * size, 165.0 * size).transform(view));
+            if !walk.back {
+                taken.push(self.walker_tag(at).transform(view));
+            }
+        }
+        let still = !self.glides && !self.dragging;
+        if self.adviser.place(space, &taken, still, self.passed) || self.focus.key.is_none() || self.focus.is_free {
+            return;
+        }
+        // There is nowhere else to go, so whoever is close makes room, but only once.
+        if self.focus.aside == Point::default() {
+            if let Some(way) = self.adviser.way_out(space, &taken) {
+                (self.focus.aside, self.focus.glides, self.glides) = (way, true, true);
+            }
+        }
     }
 
     fn draw_room(&self, c: &mut Canvas, window: Rect, places: &[(Which, Matrix)], time: f64, now: Time) {
@@ -794,7 +837,8 @@ impl SceneView {
         let close = CLOSE_SCALE.min(self.space().h / CLOSE_HEIGHT);
         let goal = (close / frame.scale).clamp(1.3, MAX_ZOOM);
         let old = frame.scale * self.zoom;
-        let away = (at - frame.center) * old + self.pan;
+        let aside = self.focus.aside;
+        let away = (at - frame.center) * old + self.pan - aside;
         let arrived = (self.zoom / goal - 1.0).abs() < 0.003 && away.distance(Point::default()) < 0.5;
         if arrived && !self.focus.glides {
             return;
@@ -804,7 +848,7 @@ impl SceneView {
         self.zoom *= (goal / self.zoom).powf(step);
         self.zoom_goal = self.zoom;
         // They come to the middle on a straight line.
-        self.set_pan(away * (1.0 - step) - (at - frame.center) * (frame.scale * self.zoom));
+        self.set_pan(aside + away * (1.0 - step) - (at - frame.center) * (frame.scale * self.zoom));
         self.glides |= !arrived;
         if arrived {
             self.focus.glides = false;

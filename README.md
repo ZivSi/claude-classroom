@@ -115,10 +115,10 @@ A click on **?** says why a step is on the list, and how long it took. If Claude
 
 With it comes **Productive mode**: it goes to the character that needs you most, and to the next one when you close the card. **Escape** ends it.
 
-## Energy cans, evenings and dust
+## An energy can, evenings and dust
 
-- The drinks next to a character show how full its conversation is: a mug below 25 %, then one to five energy cans, the fifth
-  at 85 %. For the exact number, click the character, then **More**. Some characters drink tall cans with a claw mark, in many flavours.
+- A mug next to a character shows that its conversation is less than 25 % full. Of those with more, the one who has been there longest gets
+  an energy can, the only one on the table. For the exact number, click the character, then **More**.
 - From six in the evening it gets dark in the room, and the lamps on the tables go on. At half past seven in the morning it is
   light again. You can turn this off in **Settings**.
 - Where nothing happens for more than a day, dust collects. Cobwebs follow.

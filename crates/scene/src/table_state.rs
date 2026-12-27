@@ -3,6 +3,7 @@
 use crate::account_table::Furniture;
 use crate::computer::Computer;
 use crate::crew::Crew;
+use crate::drinks;
 use crate::figure::Figure;
 use crate::shared_screen::DeskKit;
 use crate::together::Together;
@@ -43,6 +44,8 @@ pub struct TableState {
     pub(crate) target_columns: usize,
     pub(crate) together: RefCell<Together>,
     pub(crate) furniture: Option<Furniture>,
+    /// Whoever has the only can on the table.
+    can: Option<String>,
     /// When the shifts of the labels were last worked out, in seconds.
     pub(crate) labels_at: Cell<f64>,
 }
@@ -57,6 +60,7 @@ impl TableState {
             target_columns: MIN_COLUMNS,
             together: RefCell::default(),
             furniture: None,
+            can: None,
             labels_at: Cell::new(0.0),
         }
     }
@@ -132,6 +136,19 @@ impl TableState {
             chair.desk = Some(Desk { owner: owner.clone(), computer: Computer::new(owner.color(), chair.number as f64), kit: DeskKit::new(owner.color(), 1.0) });
         }
         Some(chair.number)
+    }
+
+    /// Gives the only can to whoever is here longest, of those who have earned one. They keep it for as long as they deserve it, so that
+    /// it does not wander about.
+    pub fn give_can<'a>(&mut self, here: impl Iterator<Item = &'a Session> + Clone) {
+        let mut earned = here.filter(|s| s.fullness().is_some_and(drinks::earns_can));
+        if !earned.clone().any(|s| self.has_can(s.key())) {
+            self.can = earned.by_ref().min_by_key(|s| (s.first_seen, s.key())).map(|s| s.key().to_owned());
+        }
+    }
+
+    pub fn has_can(&self, key: &str) -> bool {
+        self.can.as_deref() == Some(key)
     }
 
     /// How wide a seat is, compared to that of someone alone, and how far it is kept apart from teams on the other side.

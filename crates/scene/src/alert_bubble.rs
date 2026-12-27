@@ -1,7 +1,7 @@
 //! The big see-through bubble around a robot that needs the person. It beats like a heart.
 
 use crate::paint;
-use classroom_gfx::{Brush, Canvas, Color, PathBuilder, Point};
+use classroom_gfx::{Brush, Canvas, Color, PathBuilder, Point, Rect};
 
 const RADIUS: f64 = 90.0;
 const BEAT_SECONDS: f64 = 1.2;
@@ -28,6 +28,11 @@ pub fn draw(c: &mut Canvas, foot: Point, time: f64) {
     shine.arc_to(on_circle(232.0), r * 0.86, r * 0.86, 0.0, false, true);
     shine.end(false);
     c.geometry(Brush::None, Some(paint::round_pen(Color::hex("#D0FFFFFF"), 6.0)), &shine.build());
+}
+
+/// The bubble itself, without the ring that leaves it.
+pub fn area(foot: Point) -> Rect {
+    Rect::new(foot.x - 6.0 - RADIUS, foot.y - 100.0 - RADIUS, RADIUS * 2.0, RADIUS * 2.0).inflate(8.0)
 }
 
 fn bump(x: f64, at: f64) -> f64 {
