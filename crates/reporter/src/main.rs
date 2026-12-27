@@ -252,20 +252,29 @@ impl Program {
     fn update(&self) -> Res<()> {
         let copy = process::program_in(&self.state_dir);
         let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
-        if !copy.is_file() || read(&copy)? == read(&process::program().map_err(|e| e.to_string())?)? {
+        if !copy.is_file() {
             return Ok(());
         }
-        copy_to_stable_place(&self.state_dir).map_err(|e| e.to_string())?;
-        // This version can have other hooks.
+        // This version can have other hooks. Also if the copy is new already: last time, a file could be damaged.
         let mut folders = vec![local_files::default_config_dir()];
         folders.extend(variable("CLAUDE_CONFIG_DIR").filter(|dir| !paths_equal(dir, &folders[0])));
+        folders.extend(self.t3_folders(&folders[0]));
+        let mut problems = Vec::new();
         for dir in folders {
             if let Some(config) = ReporterConfig::load(&dir).ok().filter(|_| Path::new(&dir).join("settings.json").is_file() && hook_installer::is_installed(&dir)) {
-                hook_installer::install(&dir, &copy.to_string_lossy(), config.allow_answers).map_err(|e| e.to_string())?;
+                if let Err(e) = hook_installer::install(&dir, &copy.to_string_lossy(), config.allow_answers) {
+                    problems.push(e.to_string()); // One damaged folder must not stop the rest.
+                }
             }
         }
+        let done = if problems.is_empty() { Ok(()) } else { Err(problems.join(" ")) };
+        if read(&copy)? == read(&process::program().map_err(|e| e.to_string())?)? {
+            return done;
+        }
+        copy_to_stable_place(&self.state_dir).map_err(|e| e.to_string())?;
         plugin::nudge(self); // If it rests, it would notice only after a while.
-        Watcher::new(&self.state_dir).replace().map_err(|e| e.to_string())
+        Watcher::new(&self.state_dir).replace().map_err(|e| e.to_string())?;
+        done
     }
 
     fn uninstall(&self, dir: &str) -> Res<bool> {
