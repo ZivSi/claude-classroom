@@ -64,8 +64,10 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .worker:disabled:hover { background: none }
 .worker canvas { display: block; width: 44px; height: 44px }
 .worker b { display: block; font-size: 16px; font-weight: 600 }
+.worker .who { min-width: 0; display: grid; gap: 4px }
+.worker .who b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .worker small { font-weight: 400 }
-.bar { display: flex; gap: 2px; height: 20px }
+.bar { display: flex; gap: 2px; height: 16px }
 /* A short wait stays visible. */
 .bar i { min-width: 4px; border-radius: 5px }
 .choice { display: flex; flex-wrap: wrap; gap: 10px }

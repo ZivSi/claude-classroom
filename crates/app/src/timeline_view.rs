@@ -1,4 +1,4 @@
-//! Who worked how long: the face of each character, and one bar with the time it worked and the time it waited for the person.
+//! Who worked how long: the face and the name of each character, and one bar with the time it worked and the time it waited for the person.
 
 use crate::ui::node::{INK, MUTED};
 use classroom_core::time::local;
@@ -11,7 +11,9 @@ use std::sync::Arc;
 pub const WORKED: Color = Color::hex("#5B84EE");
 pub const WAITED: Color = Color::hex("#EE7B30");
 const ROW: f64 = 58.0;
-const BAR: f64 = 20.0;
+const BAR: f64 = 16.0;
+/// Below the name.
+const BAR_TOP: f64 = 31.0;
 /// Where the bars begin, and what stays free for the numbers after them.
 const LEFT: f64 = 66.0;
 const RIGHT: f64 = 130.0;
@@ -51,12 +53,13 @@ impl TimelineView {
                 c.rect(Color::hex("#60FFE9EE"), None, Rect::new(0.0, top, width, ROW), 10.0, 10.0);
             }
             c.with_transform(Matrix::translate(8.0, top + (ROW - FigurePreview::FACE) / 2.0), |c| face.draw_face(c));
+            c.text(&Text::new(&share.name, 13.5, INK, Weight::SemiBold, space), Point::new(LEFT, top + 8.0));
             let mut x = LEFT;
             for (time, color) in [(share.worked, WORKED), (share.waited, WAITED)] {
                 // A short wait stays visible.
                 if time >= SECOND {
                     let wide = f64::max(4.0, time as f64 / longest * space);
-                    c.rect(color, None, Rect::new(x, top + (ROW - BAR) / 2.0, wide, BAR), f64::min(5.0, wide / 2.0), f64::min(5.0, wide / 2.0));
+                    c.rect(color, None, Rect::new(x, top + BAR_TOP, wide, BAR), f64::min(5.0, wide / 2.0), f64::min(5.0, wide / 2.0));
                     x += wide + 2.0;
                 }
             }

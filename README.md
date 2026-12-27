@@ -105,7 +105,7 @@ Questions and new prompts are answered in T3 Code itself. The app and this can r
 
 ## Timeline
 
-Click **Timeline** to see who worked how long: the face of each character with its time, and one bar that is split into the time it
+Click **Timeline** to see who worked how long: the face and name of each character with its time, and one bar that is split into the time it
 worked (blue) and the time it waited for you (orange). Who worked longest is at the top. It covers the last 1, 4 or 12 hours, and only
 time in which the app, or T3 Code's classroom, was running.
 

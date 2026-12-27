@@ -12,7 +12,7 @@ use classroom_scene::figure::FigureTheme;
 use classroom_scene::figure_preview::FigurePreview;
 use classroom_scene::night;
 
-const TIMELINE_HELP: &str = "Point at a face to see its name, or click it for details.";
+const TIMELINE_HELP: &str = "Click somebody for details.";
 
 impl MainWindow {
     /// Only one of them is open.

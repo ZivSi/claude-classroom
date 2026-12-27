@@ -486,7 +486,7 @@ async function count(c, all, before) {
   counting = setTimeout(count, 5000, c, all, before);
 }
 function worker(r, longest) {
-  const b = control(undefined, { do: 'select', key: r.key }, 'worker'), picture = make('canvas'), bar = make('span', 'bar'), said = make('span');
+  const b = control(undefined, { do: 'select', key: r.key }, 'worker'), picture = make('canvas'), bar = make('span', 'bar'), said = make('span'), who = make('span', 'who');
   const scale = devicePixelRatio || 1, width = picture.width = picture.height = Math.round(44 * scale);
   const pixels = new Uint8ClampedArray(bytes(tell('face', r.key, width, scale), width * width * 4));
   picture.getContext('2d').putImageData(new ImageData(pixels, width, width), 0, 0);
@@ -498,7 +498,8 @@ function worker(r, longest) {
   }
   said.append(make('b', '', r.workedFor));
   if (r.waitedFor) said.append(make('small', '', 'waited ' + r.waitedFor));
-  b.append(picture, bar, said);
+  who.append(make('b', '', r.name), bar);
+  b.append(picture, who, said);
   b.title = `${r.name}: worked ${r.workedFor}, waited ${r.waitedFor || '0 s'} for you`;
   b.setAttribute('aria-label', b.title);
   b.disabled = !r.here; // It has left the room, and has no card any more.
