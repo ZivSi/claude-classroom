@@ -147,6 +147,7 @@ impl Trail {
             let open = self.open.remove(at);
             if open.times > 1 {
                 (self.solved, self.solved_at) = (open.trouble.words(&open.action), self.steps);
+                self.recent = 0; // What went wrong on the way there is over.
             }
         }
         self.open.retain(|o| o.since < FORGOTTEN_AFTER);
@@ -225,7 +226,7 @@ impl Session {
         if (self.action_done || self.action.is_empty()) && now - self.last_seen >= LONG && !has_agents {
             return say(Mood::Calm, format!("Has been thinking for {}.", minutes(now - self.last_seen)));
         }
-        if trail.looks >= 8 && trail.changes == 0 {
+        if trail.looks >= 8 && trail.changes == 0 && trail.looks >= trail.steps / 4 * 3 {
             return say(Mood::Calm, format!("Still finding its way around: {} so far, nothing changed yet.", count(trail.looks, "look")));
         }
         match trail.steps {

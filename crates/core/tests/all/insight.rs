@@ -32,9 +32,10 @@ fn a_session_that_does_not_find_the_repository() {
     assert_eq!("Just getting started.", words(&t));
     step(&t, "git status", Some(NO_REPO));
     assert_eq!((Mood::Calm, "Struggled a little to find the git repository, and goes on."), (mood(&t), &*words(&t)));
+    step(&t, "git log", Some(NO_REPO));
     step(&t, "ls", None);
     step(&t, "git log", Some(NO_REPO));
-    assert_eq!("Seems to struggle to find the git repository. It went wrong 2 times. Tell it which folder the project is in.", words(&t));
+    assert_eq!("Seems to struggle to find the git repository. It went wrong 3 times. Tell it which folder the project is in.", words(&t));
     // The same after a restart of the app
     let other = t.another();
     other.load(&t.store.save());
@@ -135,4 +136,18 @@ fn what_went_wrong() {
             let _ = Trouble::of_failure(&text.repeat(n));
         }
     }
+}
+
+#[test]
+fn only_looking_around() {
+    let t = test();
+    prompt(&t);
+    for _ in 0..9 {
+        step(&t, "grep", None);
+    }
+    assert!(words(&t).starts_with("Still finding its way around: 9 looks"));
+    for _ in 0..9 {
+        step(&t, "npm test", None);
+    }
+    assert!(words(&t).starts_with("Going well: 18 steps"));
 }
