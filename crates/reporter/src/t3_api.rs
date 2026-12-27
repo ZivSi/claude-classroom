@@ -12,6 +12,8 @@ use std::time::{Duration, Instant, SystemTime};
 /// The version of T3 Code's protocol that this was written for. With any other one we keep out.
 const PROTOCOL: &str = "2";
 const SCOPES: [&str; 3] = ["orchestration:read", "orchestration:operate", "preview:operate"];
+/// How a problem begins when T3 Code has the call, but nobody knows whether it did it.
+pub const NO_ANSWER: &str = "T3 Code did not answer";
 /// How long an answer may take, and how large it may be.
 const PATIENCE: Duration = Duration::from_secs(10);
 const MAX_ANSWER: u64 = 8 << 20;
@@ -92,15 +94,16 @@ impl T3Api {
             ("payload".into(), payload),
             ("headers".into(), Json::List(Vec::new())),
         ]);
-        stream.get_mut().write_all(&frame(1, request.compact().as_bytes())).map_err(explain)?;
+        let no_answer = |e: io::Error| format!("{NO_ANSWER}: {method}: {e}");
+        stream.get_mut().write_all(&frame(1, request.compact().as_bytes())).map_err(no_answer)?;
         let start = Instant::now();
         let mut message = Vec::new();
         while start.elapsed() < PATIENCE {
-            let (kind, is_last, part) = read_frame(&mut stream).map_err(explain)?;
+            let (kind, is_last, part) = read_frame(&mut stream).map_err(no_answer)?;
             match kind {
                 0 | 1 => message.extend_from_slice(&part),
                 8 => break,
-                9 => stream.get_mut().write_all(&frame(10, &part)).map_err(explain)?,
+                9 => stream.get_mut().write_all(&frame(10, &part)).map_err(no_answer)?,
                 _ => continue,
             }
             if message.len() as u64 > MAX_ANSWER {
@@ -113,7 +116,7 @@ impl T3Api {
                 return answer.map_err(|why| format!("{method}: {why}"));
             }
         }
-        Err(format!("{method}: T3 Code did not answer."))
+        Err(format!("{NO_ANSWER}: {method}"))
     }
 
     fn authorization(&self) -> String {

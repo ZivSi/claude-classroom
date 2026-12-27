@@ -11,7 +11,7 @@ use classroom_scene::figure_preview::FigurePreview;
 use classroom_scene::night;
 use classroom_scene::scene_view::{SceneEvent, SceneView};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Durations and the light change without any news.
@@ -44,8 +44,8 @@ pub enum Command {
     Monitoring { on: bool },
     /// To the next one who needs the person.
     NextStep,
-    /// The answer to the tip of the session in view has arrived in its chat.
-    Answered { key: String },
+    /// The answer to this tip has arrived in the chat of its session.
+    Answered { key: String, tip: String },
     WholeRoom,
 }
 
@@ -109,8 +109,8 @@ pub struct Page {
     monitoring: bool,
     /// Goes from one who needs the person to the next. None: the person goes where they want.
     productive: Option<Productive>,
-    /// Whose tip was answered here, and which.
-    answered: (String, String),
+    /// Whose tip was answered here, which, and after which prompt Claude had asked for that.
+    answered: HashMap<String, (String, Time)>,
     /// The switch as the helper told it last, and when the person pressed it here.
     told: bool,
     switched: Time,
@@ -142,6 +142,10 @@ impl Page {
             }
         }
         self.look = state.look();
+        // The same words after another prompt are a new wish.
+        let mut answered = std::mem::take(&mut self.answered);
+        answered.retain(|key, (tip, asked)| self.find(key).is_some_and(|s| s.tip == *tip && s.task_sent_at == *asked));
+        self.answered = answered;
         self.scene.table_order = state.order;
         self.notes = state.notes;
         self.told = state.monitoring;
@@ -288,7 +292,7 @@ impl Page {
     /// Whether it is time for the next step.
     fn next_step(&self, now: Time) -> NextStep {
         let Some(mode) = &self.productive else { return NextStep::Nobody };
-        let is_answered = |s: &Session| !s.tip.is_empty() && self.answered.0 == s.key() && self.answered.1 == s.tip;
+        let is_answered = |s: &Session| self.answered.contains_key(s.key());
         match &self.shown {
             Shown::Session(key, _) => self.find(key).map_or(NextStep::Nobody, |s| mode.next_step(Some(s), is_answered(s), &self.look.tables, now)),
             _ => mode.next_step(None, false, &self.look.tables, now),
@@ -334,7 +338,8 @@ impl Page {
                 }
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
-                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, self.monitoring, now), |a| card::agent(s, a))
+                let answered = self.answered.contains_key(s.key());
+                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, self.monitoring, now).answered(answered), |a| card::agent(s, a))
             }),
         };
         if card != self.card {
@@ -486,9 +491,9 @@ impl Page {
                 self.news.acts.push(RoomAct::Monitoring { on });
                 self.refresh();
             }
-            Command::Answered { key } => {
-                if let Some(tip) = self.find(&key).map(|s| s.tip.clone()) {
-                    self.answered = (key, tip);
+            Command::Answered { key, tip } => {
+                if let Some(asked) = self.find(&key).filter(|s| !tip.is_empty() && s.tip == tip).map(|s| s.task_sent_at) {
+                    self.answered.insert(key, (tip, asked));
                     self.refresh();
                 }
             }
@@ -749,7 +754,9 @@ mod tests {
         assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
         page.command(br#"{"do":"select","key":"a"}"#);
         assert_eq!(json!("later"), invites(&mut page));
-        page.command(br#"{"do":"answered","key":"a"}"#);
+        page.command(br#"{"do":"answered","key":"a","tip":"What it asked before"}"#);
+        assert!(page.header.next == NextStep::Later, "it has asked for something else since then");
+        page.command(br#"{"do":"answered","key":"a","tip":"Give me a card"}"#);
         assert_eq!(json!("go"), invites(&mut page));
         assert!(page.set_state(state(one("a", "Now a second card")).as_bytes()));
         assert_eq!(json!("later"), invites(&mut page), "it asks for something else");
@@ -763,6 +770,27 @@ mod tests {
         assert!(page.header.next == NextStep::Nobody);
         assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
         assert!(page.header.next == NextStep::Go, "also when nobody is in view");
+    }
+
+    #[test]
+    fn an_answer_counts_until_claude_asks_after_another_prompt() {
+        let at = |minutes: i64| iso(now() / MINUTE * MINUTE - minutes * MINUTE);
+        let one = |id: &str, asked: i64| json!({ "sessionId": id, "status": "Working", "lastSeen": iso(now()), "taskSentAt": at(asked),
+            "tip": "Shall I go on?", "trail": { "steps": 3 }, "t3Environment": "e", "t3Thread": id });
+        let state = |asked: i64| json!({ "monitoring": true, "tables": [one("a", asked), one("b", 5)] }).to_string();
+        let mut page = Page::new();
+        assert!(page.set_state(state(5).as_bytes()));
+        let look_at = |page: &mut Page, key: &str| {
+            page.command(json!({ "do": "select", "key": key }).to_string().as_bytes());
+            serde_json::to_value(&page.card).unwrap()["insight"]["answered"].clone()
+        };
+        assert_eq!(json!(false), look_at(&mut page, "a"));
+        for key in ["a", "b"] {
+            page.command(json!({ "do": "answered", "key": key, "tip": "Shall I go on?" }).to_string().as_bytes());
+        }
+        assert_eq!((json!(true), json!(true)), (look_at(&mut page, "b"), look_at(&mut page, "a")), "also after another one was answered");
+        assert!(page.set_state(state(1).as_bytes()));
+        assert_eq!((json!(true), json!(false)), (look_at(&mut page, "b"), look_at(&mut page, "a")), "the same words, but a new wish");
     }
 
     /// Some sessions of every kind. `at` decides which are there.

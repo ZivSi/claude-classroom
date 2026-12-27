@@ -2,7 +2,7 @@
 
 use super::settings::{folder, Settings};
 use crate::files::write_file;
-use crate::{local_files, log, plugin_t3, process, t3_threads};
+use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::links::{self, Opened};
 use classroom_core::{duration, local_doc, text, time, Session, SessionReport, SessionStatus, SessionStore, Share, SystemClock, Time, Timeline, HOUR, SECOND};
@@ -73,7 +73,7 @@ pub struct Room {
     /// The link that was opened last, and when.
     opened: Mutex<Option<(String, Instant)>>,
     open: fn(&str) -> Opened,
-    say: fn(&str, &str) -> Result<(), String>,
+    say: fn(&str, &str, &str) -> Result<(), String>,
     /// One at a time: each asks T3 Code for a key.
     uncovering: Arc<AtomicBool>,
     /// The thread that was opened last, and the page's tabs that stood beside it then.
@@ -109,6 +109,7 @@ enum Covers {
 /// As long as the line on the page takes.
 const MAX_SAID: usize = 2000;
 const NOT_SENT: &str = "T3 Code did not take it. Open the chat and write there.";
+const NOT_SURE: &str = "T3 Code does not answer. Send it once more: it cannot arrive twice.";
 const GONE: &str = "This session is no longer here.";
 const NOT_FROM_T3: &str = "This session was not started in T3 Code. Look for it in its own window.";
 const TOO_FAST: &str = "That was too fast. Click again.";
@@ -211,7 +212,7 @@ impl Room {
                 self.uncover(&key, Covers::Now);
                 return None;
             }
-            RoomAct::Say { key, text } => return self.say(&key, &text),
+            RoomAct::Say { key, text, id } => return self.say(&key, &text, &id),
             RoomAct::Dismiss { key } => self.store.dismiss(&key),
             RoomAct::Remove { key } => self.store.remove(&key),
             RoomAct::ClearSofa => self.store.clear_sofa(),
@@ -278,8 +279,8 @@ impl Room {
     }
 
     /// Only what the person wrote on the page, into the chat that belongs to the session. The answer is for the person.
-    fn say(&self, key: &str, words: &str) -> Option<&'static str> {
-        let words: String = words.chars().filter(|c| *c == '\n' || !c.is_control()).take(MAX_SAID).collect();
+    fn say(&self, key: &str, words: &str, id: &str) -> Option<&'static str> {
+        let words: String = words.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| *c == '\n' || !c.is_control()).take(MAX_SAID).collect();
         let Some(session) = self.find(key) else { return Some(GONE) };
         let Some(thread) = session.t3_thread.as_deref().filter(|_| session.t3_link().is_some() && session.machine == process::machine_name()) else {
             return Some(NOT_FROM_T3);
@@ -287,12 +288,12 @@ impl Room {
         if words.trim().is_empty() {
             return None;
         }
-        match (self.say)(thread, words.trim()) {
+        match (self.say)(thread, words.trim(), id) {
             Ok(()) => None,
             Err(problem) => {
                 // Its words can repeat what the person wrote, and that is nobody else's business.
                 log(self.state_dir(), &format!("plugin: {}", problem.to_string().replace(words.trim(), "...")));
-                Some(NOT_SENT)
+                Some(if problem.starts_with(t3_api::NO_ANSWER) { NOT_SURE } else { NOT_SENT })
             }
         }
     }
@@ -565,13 +566,18 @@ mod tests {
         let dir = PathBuf::from(temp.path(""));
         std::fs::create_dir(folder(&dir)).unwrap();
         let mut room = Room::load(&dir, Weak::new());
-        room.say = |thread, words| if (thread, words) == ("t-1", "Use 4242\n<b>") { Ok(()) } else { Err(format!("{thread} {words}")) };
+        room.say = |thread, words, id| match (thread, words, id) {
+            ("t-1", "Use 4242\n<b> x", "7") => Ok(()),
+            ("t-1", "Slow", _) => Err(format!("{}: x", t3_api::NO_ANSWER)),
+            _ => Err(format!("{thread} {words}")),
+        };
         let mine = SessionReport { t3_environment: Some("e".into()), t3_thread: Some("t-1".into()), machine: process::machine_name(), ..report("a", SessionStatus::Working) };
         room.apply(&mine);
         room.apply(&SessionReport { machine: process::machine_name(), ..report("b", SessionStatus::Working) });
         room.apply(&SessionReport { session_id: "c".into(), machine: "other".into(), ..mine });
-        let say = |key: &str, text: &str| room.act(RoomAct::Say { key: key.into(), text: text.into() });
-        assert_eq!([None, None, Some(NOT_SENT)], [say("a", " Use 4242\n\u{1b}<b> "), say("a", " \n"), say("a", "Else")]);
+        let say = |key: &str, text: &str| room.act(RoomAct::Say { key: key.into(), text: text.into(), id: "7".into() });
+        assert_eq!([None, None, Some(NOT_SENT)], [say("a", " Use 4242\n\u{1b}<b>\tx "), say("a", " \n"), say("a", "Else")]);
+        assert_eq!(Some(NOT_SURE), say("a", "Slow"));
         assert_eq!([Some(NOT_FROM_T3), Some(NOT_FROM_T3), Some(GONE)], [say("b", "x"), say("c", "x"), say("d", "x")]);
     }
 

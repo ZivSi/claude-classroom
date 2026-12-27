@@ -283,7 +283,10 @@ function showHeader(news) {
 }
 
 let card = null, waiting; // The card that has to wait until the mouse button is let go
-let isPressing = false;
+let isPressing = false, isComposing = false;
+// Japanese, accents and the like are put together letter by letter, and a card made anew would break that off.
+cardBox.addEventListener('compositionstart', () => { isComposing = true; });
+cardBox.addEventListener('compositionend', () => { isComposing = false; setTimeout(showWaiting); });
 cardBox.addEventListener('pointerdown', () => { isPressing = true; });
 // The card may be gone since the button went down, and the click is not meant for the next one.
 cardBox.addEventListener('click', e => { if (waiting !== undefined && id(waiting) !== id(card)) e.stopPropagation(); }, true);
@@ -291,18 +294,17 @@ cardBox.addEventListener('click', e => { if (waiting !== undefined && id(waiting
 for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => {
   isPressing = false;
   // The click comes right after this.
-  setTimeout(() => {
-    if (waiting === undefined) return;
-    const next = waiting;
-    waiting = undefined;
-    showCard(next);
-  });
+  setTimeout(showWaiting);
 });
+function showWaiting() {
+  if (waiting === undefined) return;
+  const next = waiting;
+  waiting = undefined;
+  showCard(next);
+}
 addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  // The mode ends first, and the card stays.
-  if (header.productive) command({ do: 'productive', on: false });
-  else if (card) command({ do: 'close' });
+  if (card) command({ do: 'close' });
 });
 
 const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' ' + (c.path || '');
@@ -312,7 +314,7 @@ function focusAgain(name) {
   if (name) [...cardBox.querySelectorAll('button, input')].find(b => nameOf(b) === name)?.focus({ preventScroll: true });
 }
 function showCard(news) {
-  if (isPressing) {
+  if (isPressing || isComposing) {
     waiting = news;
     return;
   }
@@ -332,7 +334,8 @@ function showCard(news) {
   card = news;
   cardBox.hidden = !news;
   cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
-  if (reply && reply.input === active && cardBox.contains(active)) active.focus({ preventScroll: true });
+  // The line for the answer is the same one as before.
+  if (active !== cardBox && cardBox.contains(active)) active.focus({ preventScroll: true });
   const input = cardBox.querySelector('.naming input');
   if (input) {
     if (old) input.value = old.value;
@@ -435,18 +438,36 @@ function howBox(key, how) {
     const tip = make('p', 'tip');
     tip.append(make('b', '', 'TIP from Claude'), how.tip);
     box.append(tip);
-    if (how.answer) box.append(replyBox(key, how.tip));
+    if (how.answer && how.answered) {
+      const line = make('div', 'reply');
+      line.append(make('small', '', 'Sent to Claude'));
+      box.append(line);
+    } else if (how.answer) box.append(replyBox(key, how.tip));
   }
   return box;
 }
 
-/** One line to answer the tip. It stays the same while the card is made anew, with everything written in it. */
-let reply = null;
-const isWriting = () => !!reply?.input.value && cardBox.contains(reply.input);
+/**
+ * One line to answer the tip. It stays the same while the card is made anew, with everything written in it, also when Claude asks for something
+ * else meanwhile or the person looks at another card.
+ */
+const replies = new Map();
+const isWriting = () => [...replies.values()].some(({ input }) => input.value && cardBox.contains(input));
 function replyBox(key, tip) {
-  if (reply?.key === key && reply.tip === tip) return reply.box;
+  const old = replies.get(key);
+  if (old) {
+    if (old.tip !== tip) old.words.hidden = true;
+    old.tip = tip;
+    return old.box;
+  }
+  // Only what somebody has written is worth keeping.
+  for (const [other, { input }] of replies) if (!input.value || replies.size > 50) replies.delete(other);
   const box = make('form', 'reply'), input = make('input'), button = make('button', 'main'), words = make('small');
-  const mine = reply = { key, tip, box, input };
+  const mine = { tip, box, input, words };
+  // T3 Code takes the same one only once, however often it is sent.
+  const newId = () => `${Date.now()} ${Math.random()}`;
+  let id = newId();
+  replies.set(key, mine);
   input.maxLength = 2000;
   input.placeholder = 'Answer Claude…';
   input.setAttribute('aria-label', 'Answer Claude');
@@ -456,16 +477,18 @@ function replyBox(key, tip) {
   words.hidden = true;
   input.onkeydown = e => {
     if (e.key !== 'Escape') return;
-    e.stopPropagation(); // Only the writing ends
-    input.blur();
+    e.stopPropagation(); // Only the choice of letters, or only the writing ends
+    if (!e.isComposing) input.blur();
   };
   box.onsubmit = async e => {
     e.preventDefault();
     if (!input.value.trim() || button.disabled) return;
     button.disabled = input.readOnly = true;
+    const tip = mine.tip;
     let problem = 'The classroom does not answer. Try again.';
     try {
-      const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ act: 'say', key, text: input.value }) });
+      const body = JSON.stringify({ act: 'say', key, text: input.value, id });
+      const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       problem = answer.ok ? await answer.text() : 'This did not work. Try again.';
     } catch {}
     button.disabled = input.readOnly = false;
@@ -474,8 +497,10 @@ function replyBox(key, tip) {
     words.className = problem ? 'wrong' : '';
     if (!problem) {
       input.value = '';
-      if (mine === reply) box.replaceChildren(words);
-      command({ do: 'answered', key });
+      id = newId();
+      // Claude can have asked for something else since then.
+      if (mine.tip === tip) replies.delete(key);
+      command({ do: 'answered', key, tip });
     }
   };
   box.append(input, button, words);

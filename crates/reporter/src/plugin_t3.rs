@@ -128,9 +128,25 @@ pub fn home_link(state_dir: &Path) -> Option<String> {
 }
 
 /// Writes into a chat for the person, as the windows of T3 Code do. Who works gets it at once, and who has finished begins again.
-pub fn say(thread: &str, words: &str) -> Result<(), String> {
-    let api = T3Api::connect(&local_files::t3_home())?.ok_or("T3 Code is not open.")?;
-    api.call("orchestration.dispatchCommand", message(thread, words, &new_id())).map(drop)
+/// `mark`: the same one when the same answer is sent again, because the first attempt can have arrived without our knowing it.
+pub fn say(thread: &str, words: &str, mark: &str) -> Result<(), String> {
+    say_at(&local_files::t3_home(), thread, words, mark)
+}
+
+fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
+    let api = T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?;
+    let mark = if mark.is_empty() { new_id() } else { mark.to_owned() };
+    let mut result = Ok(());
+    // T3 Code does the same command only once, and then answers as it did the first time. It also remembers what it refused, for example while
+    // the chat was in the archive. That one has never arrived, so the next one is tried, and always in the same order.
+    for attempt in 0..10 {
+        let id = format!("classroom-{}", fingerprint::of(&format!("{attempt}\n{mark}\n{thread}\n{words}"), 16).to_lowercase());
+        result = api.call("orchestration.dispatchCommand", message(thread, words, &id)).map(drop);
+        if !result.as_ref().is_err_and(|why| why.contains("was previously rejected")) {
+            break;
+        }
+    }
+    result
 }
 
 fn message<'a>(thread: &'a str, words: &'a str, id: &str) -> Json<'a> {
@@ -844,6 +860,83 @@ mod tests {
             "creationSource": "web", "attachments": [], "deliveryIntent": "auto", "dispatchMode": { "type": "start_immediately" },
         });
         assert_eq!(wanted, made);
+    }
+
+    /// A made-up T3 Code that remembers commands as the real one does. `how`: what it does with each of them.
+    #[cfg(unix)]
+    fn chat(listener: std::net::TcpListener, how: &[&str]) -> Vec<String> {
+        use std::io::{Read, Write};
+        let (mut chat, mut refused, mut how) = (Vec::new(), Vec::new(), how.iter());
+        let mut known: Vec<String> = Vec::new();
+        while !how.as_slice().is_empty() {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            if !head.starts_with(b"GET /ws") {
+                let about = r#"{"environmentId":"e","orchestrationProtocolVersion":2,"auth":{"bootstrapMethods":["desktop-bootstrap"]}}"#;
+                write!(stream, "HTTP/1.0 200 OK\r\n\r\n{about}").unwrap();
+                continue;
+            }
+            write!(stream, "HTTP/1.1 101 Switching Protocols\r\n\r\n").unwrap();
+            let mut start = [0; 8];
+            stream.read_exact(&mut start).unwrap();
+            let mut content = vec![0; usize::from(u16::from_be_bytes([start[2], start[3]]))];
+            stream.read_exact(&mut content).unwrap();
+            let call: serde_json::Value = serde_json::from_slice(&content).unwrap();
+            let (id, text) = (call["payload"]["commandId"].to_string(), call["payload"]["text"].as_str().unwrap().to_owned());
+            let fail = |why: &str| format!(r#"{{"_tag":"Failure","cause":[{{"_tag":"Fail","error":{{"message":"{why}"}}}}]}}"#);
+            let exit = if refused.contains(&id) {
+                fail("Command x was previously rejected: archived")
+            } else if known.contains(&id) {
+                r#"{"_tag":"Success"}"#.into()
+            } else {
+                let what = *how.next().unwrap();
+                if what == "refuse" {
+                    refused.push(id);
+                    fail("Failed to dispatch.")
+                } else {
+                    known.push(id);
+                    chat.push(text);
+                    if what == "break" {
+                        continue; // It has the message, and ends before it says so.
+                    }
+                    r#"{"_tag":"Success"}"#.into()
+                }
+            };
+            let answer = format!(r#"{{"_tag":"Exit","requestId":"1","exit":{exit}}}"#);
+            stream.write_all(&[0x81, 126]).unwrap();
+            stream.write_all(&(answer.len() as u16).to_be_bytes()).unwrap();
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+        chat
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_that_is_sent_again_arrives_only_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_temp, place) = rig(None);
+        let home = &place.t3_home;
+        let say = |words: &str, mark: &str| say_at(home, "t", words, mark);
+        assert_eq!(Err("T3 Code is not open.".into()), say("x", "1"));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::fs::write(home.join("userdata/environment-id"), "e").unwrap();
+        std::fs::write(home.join("userdata/server-runtime.json"), format!(r#"{{"port":{}}}"#, listener.local_addr().unwrap().port())).unwrap();
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::write(home.join("bin/t3"), "#!/bin/sh\necho abcdefghijklmnopqrstuvwxyz\n").unwrap();
+        std::fs::set_permissions(home.join("bin/t3"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let server = std::thread::spawn(move || chat(listener, &["break", "refuse", "break", "take", "take"]));
+        assert!(say("one", "1").unwrap_err().starts_with(t3_api::NO_ANSWER));
+        assert_eq!(Ok(()), say("one", "1"), "it was there already");
+        assert_eq!(Err("orchestration.dispatchCommand: Failed to dispatch.".into()), say("two", "2"));
+        assert!(say("two", "2").unwrap_err().starts_with(t3_api::NO_ANSWER), "not refused for ever");
+        assert_eq!(Ok(()), say("two", "2"));
+        assert_eq!((Ok(()), Ok(())), (say("one", "3"), say("one", "")), "the same words as another answer");
+        assert_eq!(vec!["one", "two", "one", "one"], server.join().unwrap());
     }
 
     fn rig(settings: Option<&str>) -> (TempDir, Place) {
