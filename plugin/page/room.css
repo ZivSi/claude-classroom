@@ -14,6 +14,8 @@ header p { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-over
 #note { font-size: 13px; font-weight: 600; white-space: normal }
 #tools { grid-column: 3; display: flex; flex-wrap: wrap; gap: 6px 10px }
 .short { display: none }
+/* Always at the far right, also where the buttons have a row of their own. */
+#whole { margin-left: auto }
 /* With all buttons there is no room beside the title. */
 @media (max-width: 919px) {
   header { padding-top: 10px; row-gap: 4px } #tools { grid-row: 3; grid-column: 1 / -1 }

@@ -14,10 +14,22 @@ use classroom_scene::night;
 
 const TIMELINE_HELP: &str = "Click somebody for details.";
 
+const MIDDLE: [Layer; 3] = [Layer::Connect, Layer::Settings, Layer::Timeline];
+
 impl MainWindow {
+    pub(super) fn is_middle_open(&self) -> bool {
+        MIDDLE.iter().any(|layer| self.cards.is_open(*layer))
+    }
+
+    pub(super) fn close_middle(&mut self) {
+        for layer in MIDDLE {
+            self.cards.set(layer, None, false);
+        }
+    }
+
     /// Only one of them is open.
     fn show_only(&mut self, layer: Layer) {
-        for other in [Layer::Connect, Layer::Settings, Layer::Timeline] {
+        for other in MIDDLE {
             if other != layer && self.cards.is_open(other) {
                 self.cards.set(other, None, false);
             }

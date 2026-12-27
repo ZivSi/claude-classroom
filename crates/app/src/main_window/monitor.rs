@@ -39,7 +39,8 @@ impl Opened {
 }
 
 impl MainWindow {
-    /// The two switches of the header. In a small window they have fewer words.
+    /// The two switches of the header. In a small window they have fewer words. "Productive mode" comes and goes at the left of the other one:
+    /// what is right of it stays in place, so the second click of a double-click hits the same switch.
     pub(super) fn monitor_buttons(monitoring: bool, productive: bool, small: bool) -> Vec<Node> {
         // As high as the buttons beside them.
         let wide = Edges::both(12.0, 7.0);
@@ -51,11 +52,12 @@ impl MainWindow {
         parts.push(Node::new(Kind::Switch(monitoring)).upright(Side::Center));
         let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
         let switch = button_with(content, if monitoring { BLUE } else { PLAIN }, wide, Act::Monitoring);
-        let mut all = vec![if small { switch.tip("Advanced monitoring") } else { switch }];
+        let mut all = Vec::new();
         if monitoring {
             let words = text(if small { "Productive" } else { "Productive mode" }, 13.0, INK, Weight::SemiBold);
             all.push(button_with(words, if productive { YELLOW } else { PLAIN }, wide, Act::Productive).tip("Productive mode"));
         }
+        all.push(if small { switch.tip("Advanced monitoring") } else { switch });
         all
     }
 
@@ -87,6 +89,12 @@ impl MainWindow {
 
     pub(super) fn turn_productive(&mut self) {
         self.want_productive(self.productive.is_none());
+        if self.productive.is_some() {
+            // The person asked to be taken there, so nothing else stays open.
+            self.close_middle();
+            self.lists_finished = false;
+            self.go_free();
+        }
         self.refresh();
     }
 
@@ -105,10 +113,17 @@ impl MainWindow {
             (self.productive, self.scene.coach) = (None, None);
         } else if self.productive.is_none() {
             self.productive = Some(Productive::default());
-            // It goes to whoever needs the person most, whoever is on the card now.
-            self.selected = None;
-            self.scene.selected_key = None;
+            // It goes to whoever needs the person most, whoever is on the card now. Not while the person reads or writes there.
+            let has_draft = self.selected.as_ref().and_then(|key| self.drafts.get(key)).is_some_and(|draft| !draft.borrow().text().is_empty());
+            if self.doc.is_none() && self.naming.is_none() && !has_draft {
+                self.go_free();
+            }
         }
+    }
+
+    /// Nobody is looked at any more.
+    fn go_free(&mut self) {
+        (self.selected, self.scene.selected_key, self.agent, self.doc, self.naming) = (None, None, None, None, None);
     }
 
     /// The person turned away from whoever is on the card.
@@ -118,9 +133,9 @@ impl MainWindow {
         }
     }
 
-    /// Goes to whoever needs the person most, but never away from somebody. Not while the mouse is held down.
+    /// Goes to whoever needs the person most, but never away from somebody or from an open card. Not while the mouse is held down.
     pub(super) fn find_next(&mut self, tables: &[Arc<Session>], now: Time) {
-        let is_free = self.selected.is_none() && !self.lists_finished && !self.holds_room && !self.cards.pressing;
+        let is_free = self.selected.is_none() && !self.lists_finished && !self.is_middle_open() && !self.holds_room && !self.cards.pressing;
         let Some(mode) = self.productive.as_mut().filter(|_| is_free) else { return };
         if let Some(key) = mode.next(tables, now) {
             (self.agent, self.doc, self.more, self.naming, self.opened) = (None, None, false, None, Opened::default());

@@ -74,6 +74,8 @@ async function start() {
     return;
   }
   isNew = state !== null;
+  // A program that starts again knows nothing of the card that was open.
+  if (card) showCard(null);
   size = '';
   fit();
 }
@@ -280,7 +282,10 @@ function showHeader(news) {
 let card = null, waiting; // The card that has to wait until the mouse button is let go
 let isPressing = false;
 cardBox.addEventListener('pointerdown', () => { isPressing = true; });
-addEventListener('pointerup', () => {
+// The card may be gone since the button went down, and the click is not meant for the next one.
+cardBox.addEventListener('click', e => { if (waiting !== undefined && id(waiting) !== id(card)) e.stopPropagation(); }, true);
+// Dragging chosen text and scrolling with a finger end with a cancel.
+for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => {
   isPressing = false;
   // The click comes right after this.
   setTimeout(() => {
@@ -300,6 +305,9 @@ addEventListener('keydown', e => {
 const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' ' + (c.path || '');
 /** Finds the same button again on a card that was made anew. */
 const nameOf = button => button.dataset.name || button.textContent;
+function focusAgain(name) {
+  if (name) [...cardBox.querySelectorAll('button, input')].find(b => nameOf(b) === name)?.focus({ preventScroll: true });
+}
 function showCard(news) {
   if (isPressing) {
     waiting = news;
@@ -328,7 +336,7 @@ function showCard(news) {
     if (old) input.setSelectionRange(old.selectionStart, old.selectionEnd);
     else input.select();
   }
-  if (focused) [...cardBox.querySelectorAll('button')].find(b => nameOf(b) === focused)?.focus({ preventScroll: true });
+  focusAgain(focused);
   cardBox.scrollTop = top;
   cover();
 }
@@ -395,7 +403,11 @@ function sessionCard(c) {
     all.push(docs);
   }
   const line = make('div', 'line');
-  if (c.more !== null) line.append(control(c.more ? 'Less' : 'More', { do: 'more' }));
+  if (c.more !== null) {
+    const more = control(c.more ? 'Less' : 'More', { do: 'more' });
+    more.dataset.name = 'more';
+    line.append(more);
+  }
   if (c.leave) line.append(control(c.leave, { do: c.toSofa ? 'dismiss' : 'remove', key }));
   if (c.leader) line.append(control('Show ' + c.leader, { do: 'select', key }));
   all.push(line);
@@ -582,6 +594,7 @@ function themesCard(c) {
   if (c.notes === null) return [title('Settings'), choice];
   const line = make('label', 'switch'), box = make('input');
   [box.type, box.checked] = ['checkbox', c.notes];
+  box.dataset.name = 'notes';
   box.onchange = () => command({ do: 'notes', on: box.checked });
   line.append(box, 'Show a note on the screen until I answer');
   return [title('Settings'), choice, line];
@@ -612,7 +625,9 @@ async function count(c, all, before) {
   // Not under a finger that is just pressing.
   if (words !== before && !isPressing) {
     const rows = JSON.parse(words), longest = Math.max(...rows.map(r => r.worked + r.waited));
+    const active = document.activeElement, focused = all.contains(active) ? nameOf(active) : '';
     all.replaceChildren(...(rows.length ? rows.map(r => worker(r, longest)) : [make('p', '', 'Nobody has worked in this time.')]));
+    focusAgain(focused);
     before = words;
     cover();
   }
@@ -634,6 +649,7 @@ function worker(r, longest) {
   if (r.waitedFor) said.append(make('small', '', 'waited ' + r.waitedFor));
   who.append(make('b', '', r.name), bar);
   b.append(picture, who, said);
+  b.dataset.name = r.key;
   b.title = `${r.name}: worked ${r.workedFor}, waited ${r.waitedFor || '0 s'} for you`;
   b.setAttribute('aria-label', b.title);
   b.disabled = !r.here; // It has left the room, and has no card any more.
@@ -642,8 +658,11 @@ function worker(r, longest) {
 
 // The helper.
 
+/** One after the other: a switch that is pressed twice would otherwise end as the slower of the two says. */
+let sent = Promise.resolve();
 function send(act) {
-  return fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) }).catch(() => {});
+  const message = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) };
+  sent = sent.then(() => fetch('do', { ...message, signal: AbortSignal.timeout(5000) })).catch(() => {});
 }
 
 /**
