@@ -8,7 +8,7 @@ use crate::figure::Figure;
 use crate::iso::{p3, Camera, Outline, Sprite, P3};
 use crate::place::{Place, Scene};
 use crate::walk::{half_turn, smooth};
-use crate::{dust, label, night, paint};
+use crate::{angel, dust, label, night, paint, stride};
 use classroom_core::{time, Session, SessionStatus, Time};
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, PathBuilder, Point, Rect, Text, Weight};
 use std::f64::consts::PI;
@@ -481,7 +481,7 @@ impl Lounge {
         // They hop over everything else.
         for guest in self.guests.iter().filter(|g| !g.walking) {
             if let Some(hop) = guest.hops.first().filter(|h| h.start <= self.time && is_second(h.to) == (corner == 1)) {
-                hop.draw(c, camera, &guest.figure, time);
+                hop.draw(c, camera, guest, time);
             }
         }
     }
@@ -523,8 +523,10 @@ impl Lounge {
         let bounce = 1.0 + (-since * 5.0).exp() * (since * 22.0).sin() * 0.12;
         let lying = Matrix::scale(SIZE * breath * bounce, SIZE * stretch) * Matrix::rotate(landing(camera, spot).0) * Matrix::translate(feet.x, feet.y);
         c.with_transform(lying, |c| {
-            c.rect(Color::hex("#FFF6FA"), None, Rect::new(-42.0, -160.0, 84.0, 58.0), 20.0, 20.0); // Pillow
-            guest.figure.draw(c, Camera::new(0.0), SessionStatus::Idle, time);
+            angel::draw(c, &guest.session, time, 0.0, true, |c| {
+                c.rect(Color::hex("#FFF6FA"), None, Rect::new(-42.0, -160.0, 84.0, 58.0), 20.0, 20.0); // Pillow
+                guest.figure.draw(c, Camera::new(0.0), SessionStatus::Idle, time);
+            });
             c.with_opacity(((since - 0.5) * 1.6).clamp(0.0, 1.0), |c| {
                 let color = guest.figure.accent();
                 c.rect(paint::shade(color, 0.1), None, Rect::new(-37.0, -86.0, 74.0, 86.0), 20.0, 20.0); // Blanket
@@ -564,7 +566,9 @@ impl Lounge {
             let (tilt, shift) = landing(camera, spot);
             let breath = 1.0 + (time * 1.3 + spot.at.x).sin() * 0.015;
             let sitting = Matrix::scale(SIZE, SIZE * breath) * Matrix::rotate(tilt) * Matrix::translate(shift.x, shift.y);
-            c.with_transform(sitting, |c| guest.figure.draw(c, camera, SessionStatus::Idle, time));
+            c.with_transform(sitting, |c| {
+                angel::draw(c, &guest.session, time, 0.0, true, |c| guest.figure.draw(c, camera, SessionStatus::Idle, time))
+            });
             let dust = dust_on(&guest.session, now);
             c.with_transform(Matrix::translate(-46.0, -52.0), |c| dust::draw_web(c, dust, 46.0));
             // The front of the bag, into which they have sunk, and their feet on it
@@ -688,7 +692,7 @@ impl Guest {
 
 impl Hop {
     /// Gets up, flies over to the other place and lies or sits down there.
-    fn draw(&self, c: &mut Canvas, camera: Camera, figure: &Figure, time: f64) {
+    fn draw(&self, c: &mut Canvas, camera: Camera, guest: &Guest, time: f64) {
         let k = ((time - self.start) / HOP_TIME).clamp(0.0, 1.0);
         let pose = |spot: usize| {
             let (tilt, shift) = landing(camera, &SPOTS[spot]);
@@ -698,7 +702,8 @@ impl Hop {
         let tilt = if k < 0.5 { up * (1.0 - smooth(k * 2.0)) } else { down * smooth(k * 2.0 - 1.0) };
         let at = from + (to - from) * smooth(k) - Point::new(0.0, 60.0 * 4.0 * k * (1.0 - k));
         c.with_transform(Matrix::scale(SIZE, SIZE) * Matrix::rotate(tilt) * Matrix::translate(at.x, at.y), |c| {
-            figure.draw_walking(c, camera, 0.0, 0.0, time, (k * PI).sin(), false)
+            let legs = (k * PI).sin();
+            angel::draw(c, &guest.session, time, stride::DROP * legs, true, |c| guest.figure.draw_walking(c, camera, 0.0, 0.0, time, legs, false))
         });
     }
 }

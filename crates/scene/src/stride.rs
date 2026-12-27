@@ -11,6 +11,8 @@ const LENGTH: f64 = 46.0;
 const SEAT: f64 = 46.0;
 const HIP: f64 = 15.0;
 const FOOT: f64 = 5.0;
+/// How much lower somebody is on their feet than on a chair.
+pub const DROP: f64 = SEAT - HIP;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Step {

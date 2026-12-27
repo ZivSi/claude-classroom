@@ -3,8 +3,10 @@
 
 pub mod account_table;
 pub mod alert_bubble;
+mod angel;
 pub mod bubble;
 mod cast;
+mod coach;
 pub mod computer;
 mod crew;
 mod critters;

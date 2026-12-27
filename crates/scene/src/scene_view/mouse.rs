@@ -32,6 +32,11 @@ impl SceneView {
         self.find_in(point, |place, p| place.hit_close(self.camera, p, now))
     }
 
+    /// The small Claude is in front of everything, and a click on it does nothing.
+    fn is_on_coach(&self, point: Point) -> bool {
+        self.coach.is_some() && self.adviser.contains(point)
+    }
+
     fn is_on_sofa(&self, point: Point) -> bool {
         let Some(sofa) = &self.sofa else { return false };
         !is_under_header(point)
@@ -94,6 +99,11 @@ impl SceneView {
             self.is_stale |= self.dragging;
         }
         self.last_pointer = at;
+        if !self.dragging && self.is_on_coach(at) {
+            self.is_stale |= self.hovered.take().is_some();
+            self.cursor = SceneCursor::Default;
+            return;
+        }
         // The card belongs to the one below it, so that the mouse can get to its button.
         if !self.dragging {
             if let Some((_, card)) = self.failure_card(&self.arrange()).filter(|(_, card)| card.holds(at) || card.is_on_the_way(self.hovered_at, at)) {
@@ -134,6 +144,10 @@ impl SceneView {
         }
         let event = match self.pressed_at {
             Some(_) if self.dragging => None,
+            Some(_) if self.is_on_coach(at) => {
+                self.click = None;
+                None
+            }
             Some(_) if right => self.hit(at).map(|session| {
                 self.look_at_walker(at);
                 let agent = self.hit_helper(at, &session);

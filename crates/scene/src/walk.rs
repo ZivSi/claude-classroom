@@ -2,7 +2,7 @@
 
 use crate::figure::Figure;
 use crate::iso::{Camera, P3};
-use crate::lounge;
+use crate::{angel, lounge, stride};
 use classroom_core::Session;
 use classroom_gfx::{Canvas, Color, Matrix, Point};
 use std::f64::consts::{PI, TAU};
@@ -253,7 +253,9 @@ impl Walk {
             let place = over - Point::new(0.0, 70.0 * 4.0 * jump * (1.0 - jump));
             shadow(c, over, size, 0.6);
             c.with_transform(Matrix::scale(size, size) * Matrix::rotate(tilt * k) * Matrix::translate(place.x, place.y), |c| {
-                self.figure.draw_walking(c, if jump > 0.55 { camera } else { own }, walked, 0.4 * (1.0 - jump), time, 1.0 - k, false)
+                angel::draw(c, &self.session, time, stride::DROP * (1.0 - k), true, |c| {
+                    self.figure.draw_walking(c, if jump > 0.55 { camera } else { own }, walked, 0.4 * (1.0 - jump), time, 1.0 - k, false)
+                })
             });
             return;
         }
@@ -261,7 +263,9 @@ impl Walk {
         // Stands up from the chair
         let rise = if self.back || self.before.is_some() { 1.0 } else { ((time - self.start) / RISE_TIME).clamp(0.0, 1.0) };
         c.with_transform(Matrix::scale(size, size) * Matrix::translate(foot.x, foot.y - (rise * PI).sin() * 9.0), |c| {
-            self.figure.draw_walking(c, own, walked, swing, time, rise, turned > 0.5)
+            angel::draw(c, &self.session, time, stride::DROP * rise, true, |c| {
+                self.figure.draw_walking(c, own, walked, swing, time, rise, turned > 0.5)
+            })
         });
     }
 }
