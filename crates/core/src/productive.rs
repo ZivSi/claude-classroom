@@ -118,13 +118,19 @@ impl Productive {
     }
 
     fn first(&self, tables: &[Arc<Session>], now: Time, except: &str) -> Option<String> {
-        let is_seen = |s: &Session| {
-            let Some(Left { how, at, .. }) = self.left.get(s.key()) else { return false };
-            *how == s.how_it_is() && (s.status_at(now) == SessionStatus::Finished || at.get().is_some_and(|at| (0..AGAIN_AFTER).contains(&(now - at))))
-        };
-        let wanting = tables.iter().filter(|s| !s.is_all_about(except) && !is_seen(s)).filter_map(|s| Some((s.need(now)?, s.waits_since(), s)));
-        // Whoever waits longest comes first.
-        wanting.min_by(|a, b| (a.0, a.1, a.2.key()).cmp(&(b.0, b.1, b.2.key()))).map(|(_, _, s)| s.key().to_owned())
+        let wanting = tables.iter().filter(|s| !s.is_all_about(except)).filter_map(|s| {
+            let need = s.need(now)?;
+            let turn = match self.left.get(s.key()).filter(|left| left.how == s.how_it_is()) {
+                // News: whoever needs the person most, and then whoever waits longest.
+                None if need < DONE => (0, need, s.waits_since()),
+                // Those without help come again, but not always before everybody else, or somebody would never have their turn.
+                None => (1, 0, s.waits_since()),
+                Some(_) if need >= DONE => return None,
+                Some(left) => (1, 0, left.at.get().filter(|at| !(0..AGAIN_AFTER).contains(&(now - at)))?),
+            };
+            Some((turn, s.key()))
+        });
+        wanting.min().map(|(_, key)| key.to_owned())
     }
 
     /// What to say while nobody is looked at.
@@ -133,6 +139,13 @@ impl Productive {
             "Somebody needs you. Click me or \"Next step\"."
         } else {
             "Nobody needs you. Good time for a coffee."
+        }
+    }
+
+    /// An answer can arrive or fail after the person has gone on. `is_answered`: whether this session has one, and whether it had one until now.
+    pub fn answers(&mut self, is_answered: impl Fn(&str, bool) -> bool) {
+        for (key, left) in &mut self.left {
+            left.is_answered = is_answered(key, left.is_answered);
         }
     }
 

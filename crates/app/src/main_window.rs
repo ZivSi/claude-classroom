@@ -323,6 +323,7 @@ impl MainWindow {
             self.selected = None;
             self.scene.selected_key = None;
         }
+        self.match_answers();
         self.find_next(&look.tables, now);
         // Before the saved sessions are there, nobody waits, and it would forget what was put away.
         if self.demo || self.hub.is_some() {
@@ -348,7 +349,8 @@ impl MainWindow {
         self.summary = parts.collect::<Vec<_>>().join("  ·  ");
         self.update_header();
         if self.lists_finished {
-            self.scene.coach = None;
+            self.scene.set_has_coach(self.productive.is_some());
+            self.scene.coach = self.coach(&look.tables, None, now);
             self.show_finished();
         } else {
             let mut session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();

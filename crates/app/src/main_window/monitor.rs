@@ -145,13 +145,27 @@ impl MainWindow {
             (self.productive, self.scene.coach) = (None, None);
         } else if self.productive.is_none() {
             let mut mode = Productive::default();
-            let is_wanted = mode.next(&self.store.look().tables, now()).is_some();
+            let tables = self.store.look().tables;
+            for session in tables.iter().filter(|s| self.is_answered(s.key())) {
+                mode.left(session, true);
+            }
+            let is_wanted = mode.next(&tables, now()).is_some();
             self.productive = Some(mode);
             // It goes to whoever needs the person most, whoever is on the card now. Not while the person reads or writes there.
             let has_draft = self.selected.as_ref().and_then(|key| self.drafts.get(key)).is_some_and(|draft| !draft.borrow().text().is_empty());
             if is_wanted && self.doc.is_none() && self.naming.is_none() && !has_draft {
                 self.go_free();
+            } else if let (Some(mode), Some(_)) = (&mut self.productive, &self.selected) {
+                mode.stay(); // It does not jump later, when that one leaves.
             }
+        }
+    }
+
+    /// An answer can fail after the person has gone on, and then its session still waits.
+    pub(super) fn match_answers(&mut self) {
+        let prompts = &self.prompts;
+        if let Some(mode) = &mut self.productive {
+            mode.answers(|key, was| was && !matches!(prompts.progress(key), Some(Progress::Failed(_))));
         }
     }
 
@@ -187,7 +201,6 @@ impl MainWindow {
         match session {
             Some(_) if invites => Some(Productive::GO_ON.to_owned()),
             Some(session) => Some(session.advice(now)),
-            None if self.lists_finished => None,
             None => Some(mode.nobody(tables, now).to_owned()),
         }
     }

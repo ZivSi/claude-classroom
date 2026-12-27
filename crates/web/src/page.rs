@@ -228,6 +228,9 @@ impl Page {
             self.monitoring = self.told;
         }
         self.turn_productive(now);
+        if let Some(mode) = &mut self.productive {
+            mode.answers(|key, _| self.answered.contains_key(key));
+        }
         self.scene.update_light();
         self.scene.set_sessions(&self.look.tables, &self.look.sofa, &self.look.kept);
         let stopped = self.look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Failed);
@@ -265,9 +268,14 @@ impl Page {
         } else if self.productive.is_none() {
             // It goes to whoever needs the person most, whoever is on the card now. Not while the person reads or writes there.
             let mut mode = Productive::default();
+            for session in self.look.tables.iter().filter(|s| self.answered.contains_key(s.key())) {
+                mode.left(session, true);
+            }
             let is_wanted = mode.next(&self.look.tables, now).is_some();
             if is_wanted && matches!(self.shown, Shown::Session(..)) && self.doc.is_none() && !self.naming {
                 self.show(Shown::Nothing);
+            } else if matches!(self.shown, Shown::Session(..)) {
+                mode.stay(); // It does not jump later, when that one leaves.
             }
             self.productive = Some(mode);
         }
@@ -290,8 +298,7 @@ impl Page {
         self.scene.coach = match &self.shown {
             Shown::Session(..) if invites => Some(Productive::GO_ON.to_owned()),
             Shown::Session(key, _) => self.find(key).map(|s| s.advice(now)),
-            Shown::Nothing => Some(mode.nobody(&self.look.tables, now).to_owned()),
-            _ => None,
+            _ => Some(mode.nobody(&self.look.tables, now).to_owned()),
         };
     }
 
@@ -756,7 +763,7 @@ mod tests {
         assert!(page.set_state(state(true, waiting).as_bytes()));
         assert_eq!("c", chosen(&page));
         page.command(br#"{"do":"showThemes"}"#);
-        assert!(page.shown == Shown::Themes && page.scene.coach.is_none());
+        assert!(page.shown == Shown::Themes && page.scene.coach.as_ref().is_some_and(|c| c.starts_with("Somebody")), "it is always there");
         // Not while a button is down.
         page.shown = Shown::Nothing;
         page.pressed(Point::new(1.0, 1.0), false, false);
@@ -820,6 +827,37 @@ mod tests {
         assert_eq!((json!(true), json!(false)), (look_at(&mut page, "b"), look_at(&mut page, "a")), "the same words, but a new wish");
     }
 
+    #[test]
+    fn next_step_knows_of_an_answer_that_arrives_after_the_person_left() {
+        let one = |id: &str| json!({ "sessionId": id, "status": "Working", "lastSeen": iso(now()), "tip": "Give me a card" });
+        let state = json!({ "monitoring": true, "tables": [one("a")] }).to_string();
+        let mut page = Page::new();
+        assert!(page.set_state(state.as_bytes()));
+        page.command(br#"{"do":"close"}"#);
+        assert!(page.header.next == NextStep::Go);
+        page.command(br#"{"do":"answered","key":"a","tip":"Give me a card"}"#);
+        assert!(page.header.next == NextStep::Later && page.shown == Shown::Nothing, "it has what it needs");
+        // Switched off and on again, it is not taken for somebody who waits.
+        for on in [false, true] {
+            page.command(json!({ "do": "monitoring", "on": on }).to_string().as_bytes());
+        }
+        assert!(page.header.next == NextStep::Later && page.shown == Shown::Nothing);
+    }
+
+    #[test]
+    fn nothing_jumps_when_the_one_in_view_leaves() {
+        let one = |id: &str, status: &str| json!({ "sessionId": id, "status": status, "lastSeen": iso(now()) });
+        let state = |on: bool, tables: Value| json!({ "monitoring": on, "tables": tables }).to_string();
+        let mut page = Page::new();
+        assert!(page.set_state(state(false, json!([one("a", "Working")])).as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.command(br#"{"do":"monitoring","on":true}"#);
+        assert_eq!(Some("a"), page.scene.selected_key.as_deref());
+        assert!(page.set_state(state(true, json!([one("a", "Working"), one("b", "NeedsYou")])).as_bytes()));
+        assert!(page.set_state(state(true, json!([one("b", "NeedsYou")])).as_bytes()));
+        assert!(page.shown == Shown::Nothing && page.header.next == NextStep::Go, "it waits for a click");
+    }
+
     /// Some sessions of every kind. `at` decides which are there.
     fn anybody(mut at: u32) -> Value {
         let (now, mut tables, mut sofa) = (iso(now()), Vec::new(), Vec::new());
@@ -852,6 +890,7 @@ mod tests {
             let (mut state, mut helper, mut card, mut header) = (anybody(1), false, Value::Null, Value::Null);
             for step in 0..1500 {
                 let was = (page.shown.clone(), page.doc.is_some() || page.naming);
+                let was_next = if page.header.next == NextStep::Go { "go" } else { "" };
                 let key = ["a", "b", "c", "d", "nobody"][roll(5) as usize];
                 let at = Point::new(roll(700) as f64, roll(900) as f64);
                 let is_on = roll(2) == 0;
@@ -901,6 +940,16 @@ mod tests {
                     header = news["header"].clone();
                 }
                 let said = format!("seed {seed}, step {step}, {what}: {card} {header}");
+                if let (15 | 16, "go", false, true) = (what, was_next, page.is_pressed, page.monitoring) {
+                    let to = page.scene.selected_key.as_deref();
+                    assert!(to.is_some_and(|to| !matches!(&was.0, Shown::Session(key, _) if key == to)), "green, but it went nowhere: {said}");
+                }
+                // With nobody in view, whoever needs help makes it green, also right after the person has left them.
+                if page.productive.is_some() && !matches!(page.shown, Shown::Session(..)) {
+                    let needy = page.look.tables.iter().any(|s| s.status_at(now()) == SessionStatus::NeedsYou || s.failure().is_some());
+                    assert!(!needy || header["next"] == "go", "{said}");
+                    assert!(page.scene.coach.is_some(), "{said}");
+                }
                 assert_eq!(serde_json::to_value(&page.card).unwrap(), card, "{said}");
                 assert_eq!(json!(page.monitoring), header["monitoring"], "{said}");
                 assert_eq!(page.productive.is_some(), page.monitoring, "{said}");

@@ -48,9 +48,9 @@ fn whoever_needs_the_person_most_comes_first() {
         leave(&t, &mut mode, id);
         mode.next(&all, t.now());
     }
-    // Who still waits comes back after a while, a finished one does not.
+    // Who still waits comes back after a while, whoever was left first before the others. A finished one does not.
     t.clock.add(2 * MINUTE + SECOND);
-    assert_eq!("ask", next(&t, &mut mode));
+    assert_eq!("ask2", next(&t, &mut mode));
     session(&t, "done", Working, None);
     session(&t, "done", NeedsYou, None);
     leave(&t, &mut mode, "ask");
@@ -266,4 +266,45 @@ fn nobody_is_sent_to_a_ghost() {
     assert_eq!((Gone, ""), (ghost.status_at(t.now()), &*next(&t, &mut mode)));
     assert_eq!(NextStep::Nobody, mode.next_step(None, false, &t.store.look().tables, t.now()));
     assert!(ghost.advice(t.now()).contains("its computer is off"), "{}", ghost.advice(t.now()));
+}
+
+/// Two who are looked at for long and get no help are not always before the others.
+#[test]
+fn everybody_gets_a_turn_however_long_the_person_looks() {
+    let t = test();
+    session(&t, "ask", NeedsYou, None);
+    session(&t, "ask2", NeedsYou, None);
+    session(&t, "wish", Working, Some("Give me the login"));
+    session(&t, "done", Finished, None);
+    let (mut mode, mut seen, mut from) = (Productive::default(), Vec::new(), String::new());
+    let all = t.store.look().tables;
+    for _ in 0..12 {
+        mode.step(&from);
+        from = mode.go(&all, t.now()).unwrap();
+        t.clock.add(3 * MINUTE);
+        let session = all.iter().find(|s| s.key() == from).unwrap();
+        seen.push(session.session_id.clone());
+        mode.left(session, false);
+        assert_eq!(NextStep::Go, mode.next_step(None, false, &all, t.now()));
+    }
+    assert_eq!(["ask", "ask2", "wish", "done", "ask", "ask2", "wish", "ask"], seen[..8]);
+}
+
+#[test]
+fn an_answer_counts_also_when_it_arrives_or_fails_later() {
+    let t = test();
+    let mut mode = Productive::default();
+    session(&t, "wish", Working, Some("Give me the login"));
+    leave(&t, &mut mode, "wish");
+    let all = t.store.look().tables;
+    let how = |mode: &Productive| mode.next_step(None, false, &all, t.now());
+    assert_eq!(NextStep::Go, how(&mode));
+    mode.answers(|_, _| true);
+    assert_eq!(NextStep::Later, how(&mode), "it has its answer now");
+    mode.answers(|_, was| !was);
+    assert_eq!(NextStep::Go, how(&mode), "the answer did not arrive");
+    // Nothing happened after the answer.
+    mode.answers(|_, _| true);
+    t.clock.add(3 * MINUTE);
+    assert_eq!(NextStep::Go, how(&mode));
 }
