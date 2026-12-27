@@ -37,6 +37,10 @@ enum News {
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+/// Stands behind an address where somebody else, or nobody, answered the last time.
+const DOUBT: &str = "?";
+/// So long the name goes before such an address. The local network answers in far less.
+const HEAD_START: Duration = Duration::from_millis(600);
 /// The app's answers are far smaller.
 const MAX_ANSWER: usize = 64 * 1024;
 const OPEN_STACK: usize = 64 * 1024;
@@ -55,9 +59,19 @@ impl HubLink {
         }
     }
 
-    /// Whoever is at this address now is not the app.
+    /// Whoever is at this address now may not be the app. From now on the name comes first, but not every network answers to names.
     pub fn forget_address(&self) {
-        let _ = std::fs::remove_file(&self.memory); // The name still works.
+        if let Some((address, false)) = self.known() {
+            let _ = write_file_quickly(&self.memory, &(address_text(address) + DOUBT), false); // The name still works.
+        }
+    }
+
+    /// The address that worked last, and whether it is in doubt.
+    fn known(&self) -> Option<(SocketAddr, bool)> {
+        let text = std::fs::read_to_string(&self.memory).ok()?;
+        let text = text.trim();
+        let address = text.strip_suffix(DOUBT);
+        Some((parse_address(address.unwrap_or(text))?, address.is_some()))
     }
 
     fn connect(&self, deadline: Instant) -> Result<TcpStream, Problem> {
@@ -66,14 +80,15 @@ impl HubLink {
         let mut waiting = 0;
         let mut known = None;
         if let Some(address) = parse_address(&self.host) {
-            waiting += open(with_port(address, self.port), 0, deadline, &send);
+            waiting += open(with_port(address, self.port), 0, Duration::ZERO, deadline, &send);
         } else {
             let (look_up, name, port, answer) = (self.look_up.clone(), self.host.clone(), self.port, send.clone());
             let task = move || drop(answer.send(News::Found(look_up(&name, port))));
             waiting += usize::from(thread::Builder::new().stack_size(OPEN_STACK).spawn(task).is_ok());
-            known = std::fs::read_to_string(&self.memory).ok().and_then(|text| parse_address(text.trim()));
-            if let Some(address) = known {
-                waiting += open(with_port(address, self.port), usize::MAX - 1, deadline, &send);
+            known = self.known();
+            if let Some((address, is_doubtful)) = known {
+                let wait = if is_doubtful { HEAD_START } else { Duration::ZERO };
+                waiting += open(with_port(address, self.port), usize::MAX - 1, wait, deadline, &send);
             }
         }
         // What went wrong with the name itself matters most.
@@ -94,7 +109,7 @@ impl HubLink {
                         // A computer can have several, and some lead nowhere from here.
                         Ok(found) if !found.is_empty() => {
                             for (i, address) in found.into_iter().take(8).enumerate() {
-                                waiting += open(address, i, deadline, &send);
+                                waiting += open(address, i, Duration::ZERO, deadline, &send);
                             }
                         }
                         Ok(_) => note(0, ErrorKind::HostUnreachable.into()),
@@ -109,7 +124,7 @@ impl HubLink {
                 // The others end by themselves: nobody takes what they find.
                 Ok(News::Opened(_, Ok(stream))) => {
                     if let Ok(address) = stream.peer_addr() {
-                        if parse_address(&self.host).is_none() && known != Some(without_port(address)) {
+                        if parse_address(&self.host).is_none() && known != Some((without_port(address), false)) {
                             self.remember(address);
                         }
                     }
@@ -122,14 +137,10 @@ impl HubLink {
     }
 
     fn remember(&self, address: SocketAddr) {
-        let text = match without_port(address) {
-            SocketAddr::V6(a) if a.scope_id() != 0 => format!("{}%{}", a.ip(), a.scope_id()),
-            a => a.ip().to_string(),
-        };
         if let Some(folder) = self.memory.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        let _ = write_file_quickly(&self.memory, &text, false); // The name still works.
+        let _ = write_file_quickly(&self.memory, &address_text(address), false); // The name still works.
     }
 
     /// Sends one message and returns the number and the content of the answer.
@@ -137,7 +148,10 @@ impl HubLink {
         let deadline = Instant::now() + timeout;
         let stream = self.connect(deadline)?;
         exchange(&stream, &format!("{}:{}", bracketed(&self.host), self.port), path, body, deadline).map_err(|e| match e.kind() {
-            ErrorKind::TimedOut | ErrorKind::WouldBlock => Problem::Timeout,
+            ErrorKind::TimedOut | ErrorKind::WouldBlock => {
+                self.forget_address();
+                Problem::Timeout
+            }
             kind => {
                 if kind == ErrorKind::InvalidData {
                     self.forget_address();
@@ -164,14 +178,22 @@ fn look_up(name: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     if found.is_empty() { Err(io::Error::other("no computer in this network answers to this name")) } else { Ok(found) }
 }
 
+fn address_text(address: SocketAddr) -> String {
+    match address {
+        SocketAddr::V6(a) if a.scope_id() != 0 => format!("{}%{}", a.ip(), a.scope_id()),
+        a => a.ip().to_string(),
+    }
+}
+
 /// Returns how many attempts were started. Each reports back exactly once.
-fn open(address: SocketAddr, order: usize, deadline: Instant, send: &Sender<News>) -> usize {
+fn open(address: SocketAddr, order: usize, wait: Duration, deadline: Instant, send: &Sender<News>) -> usize {
     if !near::is_near(address.ip()) {
         // Computers at home often have such an address too. What is wrong with their other ones matters more.
         return usize::from(send.send(News::Opened(usize::MAX - 2, Err(io::Error::other(near::TOO_FAR)))).is_ok());
     }
     let send = send.clone();
     let task = move || {
+        thread::sleep(wait);
         let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
         drop(send.send(News::Opened(order, TcpStream::connect_timeout(&address, left))));
     };
@@ -333,8 +355,42 @@ mod tests {
         };
         assert_eq!(Ok("127.0.0.2".into()), reach(&temp, port, "MY-PC", slow));
         assert!(start.elapsed() < Duration::from_millis(2500));
-        HubLink::new("http://hub", "MY-PC", port, Path::new(&temp.path(""))).forget_address();
+        let temp = TempDir::new();
         assert_eq!(Err(Problem::Failed(format!("Name or service not known (MY-PC:{port})"))), reach(&temp, port, "MY-PC", |_| None));
+    }
+
+    /// Another device has the old address now, or a program there takes every connection and says nothing.
+    #[cfg(not(target_os = "macos"))] // It has only 127.0.0.1.
+    #[test]
+    fn whoever_is_silent_at_the_old_address_does_not_hide_the_app() {
+        let (temp, (silent, port)) = (TempDir::new(), app());
+        let app = TcpListener::bind(("127.0.0.3", port)).unwrap();
+        thread::spawn(move || {
+            for mut stream in app.incoming().flatten() {
+                let _ = stream.read(&mut [0; 512]);
+                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
+            }
+        });
+        let mut link = HubLink::new("http://hub", "MY-PC", port, Path::new(&temp.path("")));
+        link.look_up = Arc::new(|_, port| {
+            thread::sleep(Duration::from_millis(100));
+            Ok(vec![SocketAddr::from(([127, 0, 0, 3], port))])
+        });
+        link.remember(silent.local_addr().unwrap());
+        assert_eq!(Err(Problem::Timeout), link.post("/report", b"", Duration::from_millis(400)));
+        for _ in 0..2 {
+            assert_eq!(Ok((204, vec![])), link.post("/report", b"", Duration::from_millis(400)));
+        }
+    }
+
+    /// The app can have too much to do for a moment, and where nobody answers to names, only its address leads there.
+    #[cfg(not(target_os = "macos"))] // It has only 127.0.0.1.
+    #[test]
+    fn a_doubtful_address_is_still_better_than_none() {
+        let (temp, (_app, port)) = (TempDir::new(), app());
+        reach(&temp, port, "MY-PC", |_| Some(vec!["127.0.0.2"])).unwrap();
+        HubLink::new("http://hub", "MY-PC", port, Path::new(&temp.path(""))).forget_address();
+        assert_eq!(Ok("127.0.0.2".into()), reach(&temp, port, "MY-PC", |_| None));
     }
 
     #[cfg(not(target_os = "macos"))] // It has only 127.0.0.1.

@@ -159,7 +159,11 @@ fn an_open_page_hears_of_every_change() {
     assert_eq!("HTTP/1.1 200 OK", lines.next().unwrap());
     assert!(lines.any(|l| l == "event: page"), "the version of the page comes first");
     assert_eq!(format!("data: {:x}", super::page::version()), lines.next().unwrap());
-    let mut next = || -> RoomState { serde_json::from_str(&lines.find_map(|l| l.strip_prefix("data: ").map(str::to_owned)).unwrap()).unwrap() };
+    // The first one is empty: there is no trouble.
+    let mut next = || -> RoomState {
+        let state = lines.find(|l| l.starts_with("data: {")).unwrap();
+        serde_json::from_str(state.trim_start_matches("data: ")).unwrap()
+    };
     assert!(next().tables.is_empty(), "at once");
     assert_eq!(204, rig.report("a"));
     assert_eq!(1, next().tables.len());
@@ -203,4 +207,20 @@ fn documents_need_the_secret_and_a_session() {
     for (target, status) in [("/doc", 400), ("/doc?key=a&n=-1", 400), ("/doc?key=a&n=99999999999999999999999", 400), ("/doc?key=a&n=0", 404), ("/doc?key=%2Fetc%2Fpasswd&n=0", 404), ("/doc?key=%zz%ff%&n=0", 404)] {
         assert_eq!(status, rig.get(target, &key), "{target}");
     }
+}
+
+#[test]
+fn a_page_that_comes_back_hears_that_a_problem_is_over() {
+    let rig = Rig::new();
+    let first = || {
+        let mut stream = rig.connect();
+        stream.write_all(format!("GET /events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{}\r\n", rig.port, rig.key()).as_bytes()).unwrap();
+        let lines = BufReader::new(stream).lines().map_while(Result::ok);
+        lines.skip_while(|l| l != "event: trouble").take(2).collect::<Vec<_>>()
+    };
+    rig.room.set_trouble(("Lost".into(), true));
+    assert_eq!("data: Lost", first()[1]);
+    // As from a helper that has just started: it does not know what the one before it said.
+    rig.room.set_trouble((String::new(), false));
+    assert_eq!("data: ", first()[1]);
 }

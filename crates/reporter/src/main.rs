@@ -462,12 +462,15 @@ impl Program {
         // The app's computer is off: do not pile up processes that all wait for it.
         // One mark for each app, because config folders can belong to different ones.
         let offline = self.state_dir.join(format!("offline-{}", fingerprint::of(&config.hub, 4)));
-        let is_off = || std::fs::metadata(&offline).and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().map_or(true, |e| e < Duration::from_secs(10)));
+        let is_off = || std::fs::metadata(&offline).and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|e| e < Duration::from_secs(10)));
         if (blocking || report.status == Some(SessionStatus::Working)) && is_off() {
             return false;
         }
+        let start = Instant::now();
         let Err(problem) = self.send(config, report, Duration::from_millis(if blocking { 1200 } else { 4000 })) else { return true };
-        if matches!(problem, Undelivered::NoAnswer) {
+        // Some systems say after seconds that there is no way to a computer that is off.
+        let took_long = start.elapsed() > Duration::from_secs(1);
+        if matches!(problem, Undelivered::NoAnswer) || took_long && matches!(problem, Undelivered::NoConnection(_)) {
             let _ = std::fs::write(&offline, "");
         }
         log(&self.state_dir, &problem.to_string());
@@ -600,7 +603,7 @@ impl Program {
         let post = move |config: &ReporterConfig, path: &str, body: &[u8], timeout| poster.link(config).map_err(Problem::Failed)?.post(path, body, timeout);
         let restarts = Restarts::new(watcher.folder(), Arc::new(post), Arc::new(move |problem| log(&logger.state_dir, problem)));
         // With the plugin, one process does both.
-        // So that a plugin that is installed later gets its helper.
+        // So that a plugin that is installed later gets its helper, and also one whose helper ran elsewhere and has ended.
         let has_plugin = plugin::is_installed(&self.state_dir);
         if plugin::watch(self, &restarts, patience)? {
             return Ok(());
@@ -611,7 +614,7 @@ impl Program {
         };
         // Both, always.
         let tend = || threads.tend(tell) | restarts.tend();
-        watcher.run(patience, send, log_once, tend, || !has_plugin && plugin::is_installed(&self.state_dir)).map_err(|e| e.to_string())
+        watcher.run(patience, send, log_once, tend, || plugin::needs_helper(&self.state_dir, has_plugin)).map_err(|e| e.to_string())
     }
 
     fn link(&self, config: &ReporterConfig) -> Res<HubLink> {
@@ -755,6 +758,49 @@ mod tests {
         let program = Program { state_dir: temp.path("").into() };
         assert_eq!(Ok(None), program.ask_app(&config(port), ask(), || true, Duration::from_millis(1500)));
         assert!((1..=3).contains(&count.load(Ordering::Relaxed)), "{count:?}");
+    }
+
+    /// Answers each connection with the same words after some time.
+    fn serve(after: Duration, words: &'static [u8]) -> (u16, Arc<AtomicUsize>) {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (port, count) = (server.local_addr().unwrap().port(), Arc::new(AtomicUsize::new(0)));
+        let counter = count.clone();
+        std::thread::spawn(move || {
+            for mut stream in server.incoming().flatten() {
+                counter.fetch_add(1, Ordering::Relaxed);
+                let _ = stream.read(&mut [0; 4096]);
+                std::thread::sleep(after);
+                let _ = stream.write_all(words);
+            }
+        });
+        (port, count)
+    }
+
+    #[test]
+    fn hooks_do_not_pile_up_when_a_failure_takes_long() {
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        let report = SessionReport { session_id: "s".into(), status: Some(SessionStatus::Working), ..Default::default() };
+        // Some systems say that there is no way to a computer that is off, but only after seconds.
+        for (after, expected) in [(1300, 1), (0, 3)] {
+            let (port, count) = serve(Duration::from_millis(after), b"");
+            for _ in 0..3 {
+                assert!(!program.deliver(&config(port), &report, false));
+            }
+            assert_eq!(expected, count.load(Ordering::Relaxed), "after {after} ms");
+        }
+    }
+
+    #[test]
+    fn an_app_that_is_there_is_not_off_because_the_clock_went_back() {
+        let temp = TempDir::new();
+        let program = Program { state_dir: temp.path("").into() };
+        let config = config(serve(Duration::ZERO, b"HTTP/1.1 204 No Content\r\n\r\n").0);
+        let report = SessionReport { session_id: "s".into(), status: Some(SessionStatus::Working), ..Default::default() };
+        let mark = std::fs::File::create(program.state_dir.join(format!("offline-{}", fingerprint::of(&config.hub, 4)))).unwrap();
+        assert!(!program.deliver(&config, &report, false), "it was off just now");
+        mark.set_modified(std::time::SystemTime::now() + Duration::from_secs(3600)).unwrap();
+        assert!(program.deliver(&config, &report, false));
     }
 
     #[test]

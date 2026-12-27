@@ -64,6 +64,11 @@ fn is_running(state_dir: &Path) -> bool {
     folder(state_dir).is_dir() && matches!(lock_file(&lock_of(state_dir)), Ok(None))
 }
 
+/// Whether a plain watcher has to become the helper. `had_plugin`: there was one when it started, so another process had that task.
+pub fn needs_helper(state_dir: &Path, had_plugin: bool) -> bool {
+    is_installed(state_dir) && !(had_plugin && is_running(state_dir))
+}
+
 /// The helper instead of the watcher. False if this one is not needed here.
 pub fn watch(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bool> {
     if is_installed(&program.state_dir) { helper::run(program, restarts, patience) } else { Ok(false) }

@@ -11,13 +11,14 @@ use std::time::{Duration, Instant};
 /// Two installations at the same moment would find the same free port.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-struct Home(PathBuf);
+/// Its folder, and after how many seconds without a session its helper rests.
+struct Home(PathBuf, &'static str);
 
 impl Home {
     fn new(name: &str) -> Home {
         let home = std::env::temp_dir().join(format!("classroom-plugin-{name}-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".claude")).unwrap();
-        Home(home)
+        Home(home, "600")
     }
 
     fn plugin(&self, args: &[&str]) -> i32 {
@@ -31,7 +32,8 @@ impl Home {
         for name in ["CLAUDE_CONFIG_DIR", "T3CODE_HOME", "XDG_CONFIG_HOME"] {
             command.env_remove(name);
         }
-        let output = command.arg("plugin").args(args).env("HOME", &self.0).env("CLASSROOM_CHECK_EVERY", "1").output().unwrap();
+        command.arg("plugin").args(args).env("HOME", &self.0).env("CLASSROOM_CHECK_EVERY", "1").env("CLASSROOM_REST_AFTER", self.1);
+        let output = command.output().unwrap();
         (output.status.code().unwrap(), String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
@@ -67,7 +69,8 @@ fn a_failed_installation_leaves_nothing() {
 
 #[test]
 fn another_port_is_taken_when_a_program_has_ours() {
-    let home = Home::new("port");
+    let mut home = Home::new("port");
+    home.1 = "0"; // It also hears of this while it rests.
     assert_eq!(3, home.plugin(&["install"]), "there is no T3 Code");
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut settings = home.settings();
@@ -133,13 +136,52 @@ fn new_accounts_join_by_themselves_and_lost_hooks_are_told() {
         }
         text
     };
-    assert!(!events().contains("event: trouble"));
+    assert!(!events().contains("event: trouble\ndata: C"));
     home.write(".claude/settings.json", "{}");
     wait_for("lost hooks", &|| events().contains("event: trouble\ndata: Claude Code has lost the classroom"));
     assert!(home.run(&["status"]).1.contains("has lost the classroom"));
     home.plugin(&["install", "--no-autostart"]);
     assert!(has_hooks(".claude"));
-    wait_for("repaired", &|| !events().contains("event: trouble"));
+    wait_for("repaired", &|| !events().contains("event: trouble\ndata: C"));
     home.write(".claude-work/settings.json", r#"{"disableAllHooks":true}"#);
     wait_for("switched off", &|| events().contains("hooks are switched off"));
+}
+
+/// For example because the name of the computer has changed: then a plain watcher runs beside the helper of before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plain_watcher_becomes_the_helper_when_there_is_none_any_more() {
+    let home = Home::new("heir");
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let bin = home.0.join(".claude-classroom/bin/claude-reporter");
+    let settings = serde_json::json!({"port": port, "secret": "a".repeat(64), "key": "b".repeat(64), "ownProgram": true, "onlyThese": true});
+    home.write(".claude-classroom/plugin/settings.json", &settings.to_string());
+    home.write(".claude/claude-classroom.json", r#"{"plugin":true}"#);
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_claude-reporter"), &bin).unwrap();
+    // A session that is open, so that the watcher has something to do.
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+    let mut folder: String = name.trim().split('.').next().unwrap().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    folder.extend(std::fs::read_link("/proc/self/ns/pid").unwrap().to_string_lossy().chars().filter(char::is_ascii_digit));
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let started: i64 = stat.rsplit(')').next().unwrap().split_whitespace().nth(19).unwrap().parse().unwrap();
+    let state = serde_json::json!({"machine": name.trim(), "sessionId": "s", "sentAt": "2026-01-01T00:00:00Z"});
+    let (dir, me) = (home.0.join(".claude"), std::process::id());
+    let session = serde_json::json!({"state": state, "configDir": dir, "processId": me, "processStarted": started});
+    home.write(&format!(".claude-classroom/sessions/{folder}/{}.json", "A".repeat(24)), &session.to_string());
+
+    // The one of before still runs, or so it seems.
+    let lock = std::fs::File::create(home.0.join(".claude-classroom/plugin/helper.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let mut watcher = Command::new(&bin).arg("watch").env("HOME", &home.0).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(watcher.try_wait().unwrap().is_none(), "it watches the session");
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    drop(lock);
+    let start = Instant::now();
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(start.elapsed() < Duration::from_secs(12), "nobody shows the page");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let _ = watcher.wait();
 }

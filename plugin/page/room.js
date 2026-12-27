@@ -821,7 +821,7 @@ async function askForState() {
   if (asleep) return;
   const mine = asking = setTimeout(askForState, 5000);
   try {
-    const answer = await fetch('state', { cache: 'no-store' });
+    const answer = await fetch('state', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     const text = answer.ok && await answer.text();
     if (text && mine === asking && !asleep) take(text);
   } catch { /* The next time. */ }
