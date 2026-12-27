@@ -36,6 +36,16 @@ fn whoever_needs_the_person_most_comes_first() {
     }
     assert_eq!("", next(&t, &mut mode), "the rest needs nobody");
     assert!(mode.nobody(&t.store.snapshot(), t.now()).starts_with("You have seen everyone"));
+    // It goes on only when asked to, and starts again when all were seen.
+    let all = t.store.snapshot();
+    assert_eq!((None, None), (mode.go(&all, t.now()), mode.go(&all, t.now())));
+    mode.step(false, &all, t.now());
+    assert_eq!(None, mode.go(&all, t.now()), "first it says that all were seen");
+    let ask = all.iter().find(|s| s.session_id == "ask").unwrap().key().to_owned();
+    let mut again = Productive::default();
+    all.iter().for_each(|s| again.left(s));
+    again.step(true, &all, t.now());
+    assert_eq!((Some(ask), None), (again.go(&all, t.now()), again.go(&all, t.now())));
     // Who still waits comes back after a while, a finished one does not.
     t.clock.add(2 * MINUTE + SECOND);
     assert_eq!("ask", next(&t, &mut mode));

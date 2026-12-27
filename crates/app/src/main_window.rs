@@ -60,6 +60,7 @@ pub enum Act {
     Evenings,
     Monitoring,
     Productive,
+    NextStep,
     /// The sentence of a step.
     Why((String, usize)),
     /// The steps that are folded.
@@ -385,6 +386,7 @@ impl MainWindow {
         if let Some(key) = key.as_ref().filter(|k| self.prompts.progress(k) == Some(Progress::Started)) {
             self.prompts.forget(key);
         }
+        self.productive.iter_mut().for_each(Productive::stay);
         self.lists_finished = false;
         self.scene.selected_key.clone_from(&key);
         self.selected = key;
@@ -519,6 +521,7 @@ impl MainWindow {
             }
             Act::Monitoring => self.turn_monitoring(),
             Act::Productive => self.turn_productive(),
+            Act::NextStep => self.next_step(),
             Act::Why(why) => {
                 self.opened.turn(why);
                 self.refresh();

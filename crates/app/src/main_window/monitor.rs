@@ -53,6 +53,10 @@ impl MainWindow {
         let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
         let switch = button_with(content, if monitoring { BLUE } else { PLAIN }, wide, Act::Monitoring);
         let mut all = Vec::new();
+        if productive {
+            let words = text(if small { "Next" } else { "Next step" }, 13.0, INK, Weight::SemiBold);
+            all.push(button_with(words, YELLOW, wide, Act::NextStep).tip("To the next Claude who needs you"));
+        }
         if monitoring {
             let words = text(if small { "Productive" } else { "Productive mode" }, 13.0, INK, Weight::SemiBold);
             all.push(button_with(words, if productive { YELLOW } else { PLAIN }, wide, Act::Productive).tip("Productive mode"));
@@ -98,6 +102,20 @@ impl MainWindow {
         self.refresh();
     }
 
+    /// From whoever is on the card to the next one who needs the person.
+    pub(super) fn next_step(&mut self) {
+        let is_free = self.selected.is_none();
+        self.leave();
+        self.close_middle();
+        self.lists_finished = false;
+        self.go_free();
+        let tables = self.store.look().tables;
+        if let Some(mode) = &mut self.productive {
+            mode.step(is_free, &tables, now());
+        }
+        self.refresh();
+    }
+
     /// Remembers whether the person wants it.
     pub(super) fn want_productive(&mut self, on: bool) {
         if on != self.settings.productive {
@@ -133,11 +151,11 @@ impl MainWindow {
         }
     }
 
-    /// Goes to whoever needs the person most, but never away from somebody or from an open card. Not while the mouse is held down.
+    /// Goes to whoever needs the person most, at the start and with each "Next step". Not while the mouse is held down.
     pub(super) fn find_next(&mut self, tables: &[Arc<Session>], now: Time) {
         let is_free = self.selected.is_none() && !self.lists_finished && !self.is_middle_open() && !self.holds_room && !self.cards.pressing;
         let Some(mode) = self.productive.as_mut().filter(|_| is_free) else { return };
-        if let Some(key) = mode.next(tables, now) {
+        if let Some(key) = mode.go(tables, now) {
             (self.agent, self.doc, self.more, self.naming, self.opened) = (None, None, false, None, Opened::default());
             self.scene.selected_key = Some(key.clone());
             self.selected = Some(key);
@@ -145,8 +163,8 @@ impl MainWindow {
     }
 
     /// What the small Claude says while the mode is on.
-    pub(super) fn coach(&self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
-        let mode = self.productive.as_ref()?;
+    pub(super) fn coach(&mut self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
+        let mode = self.productive.as_mut()?;
         match session {
             Some(session) => Some(session.advice(now)),
             None if self.lists_finished => None,

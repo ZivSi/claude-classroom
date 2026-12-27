@@ -13,9 +13,33 @@ const AGAIN_AFTER: i64 = 2 * MINUTE;
 pub struct Productive {
     /// How it was when the person left it, and when that was.
     left: HashMap<String, (String, Option<Time>)>,
+    /// It has gone to somebody. It only goes on when the person asks for the next step.
+    rests: bool,
 }
 
 impl Productive {
+    /// Where to go now: only once after the start, and once after each `step`.
+    pub fn go(&mut self, tables: &[Arc<Session>], now: Time) -> Option<String> {
+        if self.rests {
+            return None;
+        }
+        self.rests = !tables.is_empty();
+        self.next(tables, now)
+    }
+
+    /// The person asks for the next one. `is_free`: nobody is looked at. If all were seen by then, it starts again.
+    pub fn step(&mut self, is_free: bool, tables: &[Arc<Session>], now: Time) {
+        if is_free && self.next(tables, now).is_none() {
+            self.left.clear();
+        }
+        self.rests = false;
+    }
+
+    /// The person has chosen for themselves.
+    pub fn stay(&mut self) {
+        self.rests = true;
+    }
+
     /// The key of the session that needs the person most, or None if nobody does. Not one that they have just left, unless it has news.
     pub fn next(&mut self, tables: &[Arc<Session>], now: Time) -> Option<String> {
         self.left.retain(|key, _| tables.iter().any(|s| s.key() == key));
@@ -31,10 +55,12 @@ impl Productive {
         wanting.min_by(|a, b| (a.0, a.1, a.2.key()).cmp(&(b.0, b.1, b.2.key()))).map(|(_, _, s)| s.key().to_owned())
     }
 
-    /// What to say while `next` finds nobody.
-    pub fn nobody(&self, tables: &[Arc<Session>], now: Time) -> &'static str {
-        if tables.iter().any(|s| s.need(now).is_some_and(|need| need < 6)) {
-            "You have seen everyone who needs you. In 2 minutes I show you those again who still wait."
+    /// What to say while nobody is looked at.
+    pub fn nobody(&mut self, tables: &[Arc<Session>], now: Time) -> &'static str {
+        if self.next(tables, now).is_some() {
+            "Somebody needs you. Press \"Next step\", and I take you there."
+        } else if tables.iter().any(|s| s.need(now).is_some_and(|need| need < 6)) {
+            "You have seen everyone who needs you. Press \"Next step\" to start again."
         } else {
             "Nobody needs you. Good time for a coffee."
         }

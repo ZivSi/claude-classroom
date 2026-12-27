@@ -54,8 +54,8 @@ button.switch::after { content: ""; width: 24px; height: 14px; border-radius: 7p
 button.switch[aria-pressed=true]::after { background: radial-gradient(circle at 17px 7px, #FFF 4.5px, #0000 5px) #FFF6 }
 #monitoring[aria-pressed=true] { color: #FFF; background: #2457D6 }
 #monitoring[aria-pressed=true]:hover { background: #1D48B4 }
-#productive[aria-pressed=true] { background: #FFD766 }
-#productive[aria-pressed=true]:hover { background: #FFCB3D }
+#next, #productive[aria-pressed=true] { background: #FFD766 }
+#next:hover, #productive[aria-pressed=true]:hover { background: #FFCB3D }
 #productive[aria-pressed=true]::after { background: radial-gradient(circle at 17px 7px, #FFF 4.5px, #0000 5px) #8A5A00 }
 @media (max-width: 599px) { button.switch::after { display: none } }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }

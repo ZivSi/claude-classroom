@@ -261,6 +261,7 @@ function control(words, message, name) {
 $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('timeline').onclick = () => command({ do: 'showTimeline' });
 $('themes').onclick = () => command({ do: 'showThemes' });
+$('next').onclick = () => command({ do: 'nextStep' });
 for (const mode of ['monitoring', 'productive']) $(mode).onclick = () => command({ do: mode, on: !header[mode] });
 
 let header = { empty: true }, isKnown = false, hint = '', problem = '';
@@ -269,6 +270,7 @@ function showHeader(news) {
   document.body.classList.toggle('dark', !!header.dark);
   $('whole').disabled = !header.moved;
   $('productive').hidden = !header.monitoring;
+  $('next').hidden = !header.productive;
   for (const mode of ['monitoring', 'productive']) $(mode).setAttribute('aria-pressed', !!header[mode]);
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;

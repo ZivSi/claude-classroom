@@ -43,6 +43,8 @@ pub enum Command {
     Notes { on: bool },
     Monitoring { on: bool },
     Productive { on: bool },
+    /// To the next one who needs the person.
+    NextStep,
     WholeRoom,
 }
 
@@ -259,15 +261,15 @@ impl Page {
         }
     }
 
-    /// In productive mode: goes to whoever needs the person most, unless the person looks at somebody or something, and has the small Claude
-    /// say what would help.
+    /// In productive mode: goes to whoever needs the person most, at the start and with each "Next step", and has the small Claude say what
+    /// would help.
     fn be_productive(&mut self, now: Time) {
         if self.shown == Shown::Nothing && !self.is_pressed {
-            if let Some(key) = self.productive.as_mut().and_then(|p| p.next(&self.look.tables, now)) {
+            if let Some(key) = self.productive.as_mut().and_then(|p| p.go(&self.look.tables, now)) {
                 self.show(Shown::Session(key, None));
             }
         }
-        let Some(mode) = &self.productive else {
+        let Some(mode) = &mut self.productive else {
             self.scene.coach = None;
             return;
         };
@@ -346,6 +348,7 @@ impl Page {
 
     /// Opens a card, or none.
     fn select(&mut self, shown: Shown) {
+        self.productive.iter_mut().for_each(Productive::stay);
         self.show(shown);
         self.refresh();
     }
@@ -471,6 +474,14 @@ impl Page {
                 if on && self.productive.is_none() {
                     // The person asked to be taken there, so nothing else stays open.
                     self.show(Shown::Nothing);
+                }
+                self.refresh();
+            }
+            Command::NextStep => {
+                let is_free = !matches!(self.shown, Shown::Session(..));
+                self.show(Shown::Nothing);
+                if let Some(mode) = &mut self.productive {
+                    mode.step(is_free, &self.look.tables, now());
                 }
                 self.refresh();
             }
@@ -690,9 +701,16 @@ mod tests {
         assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
         assert_eq!(first, chosen(&page));
         page.command(br#"{"do":"close"}"#);
+        assert!(page.shown == Shown::Nothing && page.scene.coach.as_ref().is_some_and(|c| c.starts_with("Somebody needs you.")), "it does not jump");
+        page.command(br#"{"do":"nextStep"}"#);
         let second = chosen(&page);
         assert!(["a", "b"].contains(&&*second) && second != first);
         assert_eq!(json!(second), said(&mut page)["card"]["key"]);
+        // After the last one comes the whole room, and then the first one again.
+        page.command(br#"{"do":"nextStep"}"#);
+        assert!(page.shown == Shown::Nothing && page.scene.coach.as_ref().is_some_and(|c| c.starts_with("You have seen everyone")));
+        page.command(br#"{"do":"nextStep"}"#);
+        assert!(["a", "b"].contains(&&*chosen(&page)));
         // The person looks at somebody else, and at the settings.
         page.command(br#"{"do":"select","key":"c"}"#);
         assert!(page.set_state(state(true, waiting).as_bytes()));
@@ -761,7 +779,8 @@ mod tests {
                     11 => tell(json!({ "do": "showTimeline" })),
                     12 => tell(json!({ "do": "wholeRoom" })),
                     13 | 14 => tell(json!({ "do": "monitoring", "on": is_on })),
-                    15 | 16 => tell(json!({ "do": "productive", "on": is_on })),
+                    15 => tell(json!({ "do": "productive", "on": is_on })),
+                    16 => tell(json!({ "do": "nextStep" })),
                     17 => page.wheel(at, roll(9) as f64 - 4.0),
                     18 => page.pressed(at, is_on, roll(4) == 0),
                     19 => page.moved(at),
