@@ -66,8 +66,9 @@ impl MainWindow {
         let shares = self.timeline.shares(now() - self.timeline_hours * HOUR);
         let theme = self.scene.characters();
         let mut said = None;
+        let (scene, resting) = (&self.scene, &self.resting);
         if let Some(view) = self.cards.timeline() {
-            view.show(shares, theme);
+            view.show(shares, theme, |key| scene.has(key) || resting.iter().any(|s| s.key() == key));
             said = view.describe();
         }
         self.cards.place(Layer::Timeline);
