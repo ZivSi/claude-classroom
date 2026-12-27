@@ -69,6 +69,20 @@ fn replace(temp: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
+/// For what would be written anew if it could not be read: a virus scanner can have it open for a moment.
+pub fn read_patiently(path: &Path) -> io::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound && tries < 5 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Lets only one process at a time hold a file. None if somebody else holds it.
 pub fn lock_file(path: &Path) -> io::Result<Option<std::fs::File>> {
     let mut options = std::fs::OpenOptions::new();

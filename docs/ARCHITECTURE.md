@@ -357,7 +357,7 @@ as `docs/plugin/PLAN.md` says.
 | File | Content |
 | --- | --- |
 | `%APPDATA%\ClaudeClassroom\settings.json` | Pairing key, port, theme, notification choices |
-| `%APPDATA%\ClaudeClassroom\sessions.json` | Last known sessions, so waiting ones survive a restart, the order of the tables, and names |
+| `%APPDATA%\ClaudeClassroom\sessions.json` | Last known sessions, so waiting ones survive a restart, the order of the tables, and names (with a copy from the last start, in case of damage) |
 | `%APPDATA%\ClaudeClassroom\timeline.json` | The bars of the timeline |
 | `%APPDATA%\ClaudeClassroom\notes.json` | Which notes were put away |
 | `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |

@@ -10,6 +10,7 @@ use classroom_core::{envelope, time, Ask, AskDesk, Clock, SessionReport, Session
 
 use super::app_settings::AppSettings;
 use super::hub_server::HubServer;
+use super::persistence::read_sessions;
 use super::{demo_data, local_doc, net};
 
 const KEY: &str = "abababababababababababababababababababababababababababababababab";
@@ -125,6 +126,24 @@ fn a_settings_file_that_cannot_be_read_is_never_replaced() {
     assert!(s.problem().contains("locked"));
     s.save();
     assert!(folder.0.join("settings.json").is_dir());
+}
+
+#[test]
+fn a_damaged_list_of_sessions_does_not_cost_the_names() {
+    let folder = Folder::new();
+    let path = folder.0.join("sessions.json");
+    assert_eq!(None, read_sessions(&path));
+    let good = r#"{"names":[{"sessionId":"a","name":"Rosie"}]}"#;
+    fs::write(&path, format!("\u{feff}{good}")).unwrap();
+    assert_eq!(Some(good), read_sessions(&path).as_deref());
+    // After a power cut
+    for damaged in ["", "\0\0\0", r#"{"names":[{"ses"#] {
+        fs::write(&path, damaged).unwrap();
+        assert_eq!(Some(good), read_sessions(&path).as_deref(), "as it was at the last start");
+    }
+    // The person removed it.
+    fs::remove_file(&path).unwrap();
+    assert_eq!(None, read_sessions(&path));
 }
 
 // Files of this computer

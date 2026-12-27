@@ -1,7 +1,7 @@
 //! Who is in the room, for everybody who looks at the page.
 
 use super::settings::{folder, Settings};
-use crate::files::write_file;
+use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::links::{self, Opened};
@@ -124,17 +124,20 @@ impl Room {
         let bell: Arc<Bell> = Arc::default();
         let store = SessionStore::new(Arc::new(SystemClock));
         let (file, copy) = (folder.join("sessions.json"), folder.join(COPY));
-        if let Ok(mut bytes) = std::fs::read(&file) {
-            if serde_json::from_slice::<serde::de::IgnoredAny>(&bytes).is_ok() {
-                let _ = std::fs::copy(&file, copy);
+        let bytes = read_patiently(&file);
+        if !matches!(&bytes, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            let mut text = bytes.map_or(String::new(), |bytes| String::from_utf8_lossy(&bytes).into_owned());
+            if serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() {
+                // In one step: a full disk must not cost the copy of before.
+                let _ = write_file_quickly(&copy, &text, true);
             } else {
                 let _ = std::fs::rename(&file, folder.join("sessions.json.damaged"));
-                bytes = std::fs::read(copy).unwrap_or(bytes);
+                text = std::fs::read_to_string(copy).unwrap_or(text);
             }
-            store.load(&String::from_utf8_lossy(&bytes));
+            store.load(&text);
         }
         let mut timeline = Timeline::new();
-        if let Ok(bytes) = std::fs::read(folder.join("timeline.json")) {
+        if let Ok(bytes) = read_patiently(&folder.join("timeline.json")) {
             timeline.load(&String::from_utf8_lossy(&bytes), time::now());
         }
         let ring = bell.clone();
