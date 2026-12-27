@@ -279,6 +279,7 @@ impl Page {
             }
         }
         let invites = self.next_step(now) == NextStep::Go;
+        self.scene.coach_leads = invites;
         let Some(mode) = &mut self.productive else {
             self.scene.coach = None;
             return;
@@ -421,6 +422,7 @@ impl Page {
                     self.select(Shown::Nothing);
                 }
             }
+            SceneEvent::CoachClicked => self.go_on(),
             SceneEvent::SofaClicked => self.select(if self.look.sofa.is_empty() { Shown::Nothing } else { Shown::Finished }),
             SceneEvent::OfferClicked(session) => self.open(&session),
             SceneEvent::RenameClicked(session, agent) => {
@@ -433,6 +435,16 @@ impl Page {
             SceneEvent::SessionClicked(None, _) => self.select(Shown::Nothing),
             SceneEvent::SessionClicked(Some(session), agent) => self.select(Shown::Session(session.key().to_owned(), agent)),
         }
+    }
+
+    /// To the next one who needs the person.
+    fn go_on(&mut self) {
+        let is_free = !matches!(self.shown, Shown::Session(..));
+        self.show(Shown::Nothing);
+        if let Some(mode) = &mut self.productive {
+            mode.step(is_free, &self.look.tables, now());
+        }
+        self.refresh();
     }
 
     pub fn command(&mut self, json: &[u8]) {
@@ -499,14 +511,7 @@ impl Page {
                     self.refresh();
                 }
             }
-            Command::NextStep => {
-                let is_free = !matches!(self.shown, Shown::Session(..));
-                self.show(Shown::Nothing);
-                if let Some(mode) = &mut self.productive {
-                    mode.step(is_free, &self.look.tables, now());
-                }
-                self.refresh();
-            }
+            Command::NextStep => self.go_on(),
             Command::WholeRoom => {
                 self.scene.show_all();
                 self.update_moved();
@@ -756,6 +761,7 @@ mod tests {
         assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
         page.command(br#"{"do":"select","key":"a"}"#);
         assert_eq!(json!("later"), invites(&mut page));
+        assert!(!page.scene.coach_leads, "a click on the small Claude does nothing yet");
         page.command(br#"{"do":"answered","key":"a","tip":"What it asked before"}"#);
         assert!(page.header.next == NextStep::Later, "it has asked for something else since then");
         page.command(br#"{"do":"answered","key":"a","tip":"Give me a card"}"#);
@@ -764,6 +770,7 @@ mod tests {
         assert_eq!(json!("later"), invites(&mut page), "it asks for something else");
         assert!(page.set_state(state(one("a", "")).as_bytes()));
         assert_eq!(json!("go"), invites(&mut page));
+        assert!(page.scene.coach_leads);
         page.command(br#"{"do":"nextStep"}"#);
         assert_eq!((json!("nobody"), Some("b")), (invites(&mut page), page.scene.selected_key.as_deref()));
         // Nobody else needs the person.

@@ -712,6 +712,11 @@ impl Place for AccountTable {
         c.text(&line, bounds.top_left() + Point::new(0.0, 32.0));
     }
 
+    fn plate_area(&self, camera: Camera) -> Rect {
+        let bounds = self.bounds(camera);
+        Rect::new(bounds.x, bounds.y, (self.name.chars().count() as f64 * 14.0).max(240.0).min(bounds.w), 54.0)
+    }
+
     fn taken(&self, camera: Camera, now: Time, out: &mut Vec<Rect>) {
         for seat in &self.seats {
             let own = camera.turned(seat.turn.angle());
