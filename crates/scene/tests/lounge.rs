@@ -6,9 +6,10 @@ mod common;
 use classroom_core::{mission, time, FakeClock, Session, SessionReport, SessionStatus, SessionStore, DAY, HOUR, MINUTE, SECOND};
 use classroom_gfx::{Point, Rect, Size};
 use classroom_scene::figure::{Figure, FigureTheme};
-use classroom_scene::iso::p3;
+use classroom_scene::iso::{p3, Camera};
 use classroom_scene::lounge::{distance, Lounge, PLACES, SPOTS};
 use classroom_scene::path_finder;
+use classroom_scene::place::Place;
 use common::Screen;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -224,6 +225,62 @@ fn a_full_lounge_is_there_at_once_at_the_start() {
     assert_eq!(PLACES, lounge.sleepers().count());
     assert!(!lounge.is_moving() && !lounge.grow(0.05));
     assert!(is_in_order(&places(&lounge, &all), false));
+}
+
+/// Number 21: the oldest fades away, and only then the others move over. Nobody is lost, and nobody can be clicked who is gone.
+#[test]
+fn with_one_too_many_the_oldest_fades_away_before_the_others_move_over() {
+    let mut lounge = Lounge::new();
+    let mut all: Guests = (0..PLACES).rev().map(someone).collect();
+    let mut figure = |s: &Session, _: &str| Rc::new(Figure::create(FigureTheme::Robots, s.key()));
+    lounge.invite(&all, 10.0, true, &[], &mut figure);
+    all.insert(0, someone(PLACES));
+    let oldest = all[PLACES].key().to_owned();
+    all.truncate(PLACES);
+    let new = lounge.invite(&all, 20.0, false, &[], &mut figure);
+    assert_eq!(1, new.len());
+    lounge.expect(new[0].0.key());
+    assert!(lounge.is_moving() && lounge.sleepers().count() == PLACES - 1);
+    lounge.advance(20.3);
+    assert!(lounge.sleepers().count() == PLACES - 1 && lounge.sleepers().all(|s| s.0 != oldest), "somebody moves already");
+    lounge.advance(lounge.free_at() + 0.01);
+    assert!(!lounge.is_moving());
+    lounge.land(new[0].0.key(), 40.0);
+    lounge.advance(40.0);
+    let spots: HashSet<usize> = lounge.sleepers().map(|s| s.1).collect();
+    assert_eq!((PLACES, true), (spots.len(), is_in_order(&places(&lounge, &all), false)));
+    // All leave at once: they fade, and then nothing moves any more.
+    lounge.invite(&[], 50.0, false, &[], &mut figure);
+    assert!(lounge.is_moving() && lounge.sleepers().count() == 0);
+    lounge.advance(51.0);
+    assert!(!lounge.is_moving());
+}
+
+/// In a full lounge, from many sides: a click on a name or on somebody hits that one, and in the unturned room no name is over another.
+#[test]
+fn in_a_full_lounge_every_click_hits_the_right_one() {
+    let all: Guests = (0..36).map(someone).collect();
+    let mut lounge = Lounge::new();
+    lounge.invite(&all, 10.0, true, &[], &mut |s, _| Rc::new(Figure::create(FigureTheme::Robots, s.key())));
+    let hit = |camera: Camera, at: Point, labels: bool| lounge.hit(camera, at, 0, labels).map(|s| s.key().to_owned());
+    for step in 0..24 {
+        let camera = Camera::new(step as f64 * 0.262);
+        for (key, spot) in lounge.sleepers() {
+            let at = lounge.middle_of(camera, key).unwrap();
+            // Whoever lies behind the back of the sofa has only a name to click.
+            let found = hit(camera, at, false);
+            assert!(found.as_deref() == Some(key) || SPOTS[spot].head.is_some() && step > 0, "{key} at step {step}: {found:?}");
+        }
+    }
+    let mut taken = Vec::new();
+    lounge.taken(Camera::new(0.0), 0, &mut taken);
+    let tags: Vec<Rect> = taken.into_iter().step_by(2).collect();
+    assert_eq!(PLACES, tags.len());
+    for (i, a) in tags.iter().enumerate() {
+        assert!(tags[i + 1..].iter().all(|b| a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y), "{a:?}");
+        let key = hit(Camera::new(0.0), Point::new(a.x + a.w / 2.0, a.y + a.h / 2.0), true);
+        assert_eq!(lounge.sleepers().nth(i).map(|s| s.0.to_owned()), key);
+    }
 }
 
 /// Whole days in the room: people finish, several at once, go back to work, are removed, while the window changes its size.

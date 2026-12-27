@@ -278,7 +278,7 @@ Everything is code, with no image files.
   and now and then tossing something. No words.
 - `lounge.rs`: the corner sofa and the beanbags, 9 places. The longest finished lie furthest from the tables. From the 10th
   guest on there is a second, lilac corner with more beanbags (20 places together), until 7 or fewer are left. When all places are
-  taken, the oldest leaves and the others move up. A sleeper is the normal upright picture, tipped over. The floor plan puts
+  taken, the oldest fades away and the others move up. A sleeper is the normal upright picture, tipped over. The floor plan puts
   the sofa behind or beside the tables, wherever everything stays largest.
 - `drinks.rs`: a mug beside whoever has a young conversation, and one can for the whole table. `TableState::give_can` says whose it is.
 - `walk.rs`: the way from a seat to the sofa: stand up, walk, jump. `path_finder.rs` finds a way around the furniture, and

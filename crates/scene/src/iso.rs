@@ -228,6 +228,9 @@ impl Part {
 enum Shape {
     Nothing,
     Solid { outline: Outline, depth: P3, color: Color },
+    /// x, y, top, width, depth, height, radius of the upright edges, radius of the upper edges
+    Cushion { sizes: [f64; 8], color: Color },
+    Loft { rings: Box<[Vec<P3>]>, color: Color },
     Bar { a: P3, b: P3, thickness: f64, color: Color },
     Ball { radius: f64, color: Color },
     Cone { foot: P3, radius: f64, tip: P3, color: Color },
@@ -314,6 +317,18 @@ impl Sprite {
         self.solid(Outline::flat(x, y, z_top, width, depth, radius), p3(0.0, 0.0, -thickness), color)
     }
 
+    /// A block whose upright edges are round, and its upper edges too.
+    pub fn cushion(&mut self, floor: Rect, top: f64, height: f64, upright: f64, upper: f64, color: Color) -> &mut Part {
+        let center = p3(floor.x + floor.w / 2.0, floor.y + floor.h / 2.0, top - height / 2.0);
+        self.add_part(center, Shape::Cushion { sizes: [floor.x, floor.y, top, floor.w, floor.h, height, upright, upper], color })
+    }
+
+    /// A skin over rings of equally many points, one after the other. The last ring is closed, and the first one stays open.
+    pub fn loft(&mut self, rings: Vec<Vec<P3>>, color: Color) -> &mut Part {
+        let center = middle(&rings.concat());
+        self.add_part(center, Shape::Loft { rings: rings.into(), color })
+    }
+
     /// A straight round bar.
     pub fn bar(&mut self, a: P3, b: P3, thickness: f64, color: Color) -> &mut Part {
         self.add_part((a + b) * 0.5, Shape::Bar { a, b, thickness, color })
@@ -383,6 +398,8 @@ impl Part {
                 }
                 bake_solid(camera, &outline.points(), *depth, *color, to);
             }
+            Shape::Cushion { sizes, color } => bake_loft(camera, &cushion(*sizes), *color, to),
+            Shape::Loft { rings, color } => bake_loft(camera, rings, *color, to),
             Shape::Bar { a, b, thickness, color } => {
                 to.add_line(camera.project(*a), camera.project(*b), paint::round_pen(*color, *thickness))
             }
@@ -469,6 +486,63 @@ fn bake_solid(camera: Camera, outline: &[P3], depth: P3, color: Color, to: &Pict
         end = end * -1.0;
     }
     to.add_polygon(&flatten(camera, outline, shift), paint::shade(color, light(camera, end)));
+}
+
+/// The rings of a cushion, from below.
+fn cushion([x, y, top, w, d, height, upright, upper]: [f64; 8]) -> Vec<Vec<P3>> {
+    let steps = if Sprite::coarse() { 2 } else if upper <= 5.0 { 3 } else { 6 };
+    let ring = |z: f64, inset: f64| {
+        let r = (upright - inset).max(0.0);
+        let (left, right, back, front) = (x + inset + r, x + w - inset - r, y + inset + r, y + d - inset - r);
+        let centers = [(right, front), (left, front), (left, back), (right, back)];
+        let around = (0..4).flat_map(|corner| (0..=steps).map(move |i| (corner, (corner as f64 + i as f64 / steps as f64) * PI / 2.0)));
+        around.map(|(corner, angle)| p3(centers[corner].0 + angle.cos() * r, centers[corner].1 + angle.sin() * r, z)).collect()
+    };
+    let bend = (0..=steps).map(|i| (i as f64 / steps as f64 * PI / 2.0).sin_cos());
+    std::iter::once(ring(top - height, 0.0)).chain(bend.map(|(sin, cos)| ring(top - upper * (1.0 - sin), upper * (1.0 - cos)))).collect()
+}
+
+fn bake_loft(camera: Camera, rings: &[Vec<P3>], color: Color, to: &Picture) {
+    for pair in rings.windows(2) {
+        let (one, two) = (&pair[0], &pair[1]);
+        let center = (middle(one) + middle(two)) * 0.5;
+        let next = |ring: &[P3], i: usize| ring[(i + 1) % ring.len()];
+        for i in 0..one.len().min(two.len()) {
+            let corners = [one[i], next(one, i), next(two, i), two[i]];
+            let mut normal = (corners[2] - corners[0]).cross(corners[3] - corners[1]).unit();
+            if normal.dot(middle(&corners) - center) < 0.0 {
+                normal = normal * -1.0;
+            }
+            if camera.facing(normal) > 0.001 {
+                to.add_polygon(&grown(&corners.map(|p| camera.project(p)), 0.4), paint::shade(color, light(camera, normal)));
+            }
+        }
+    }
+    let [.., before, last] = rings else { return };
+    let ahead = middle(last) - middle(before);
+    // Three points of a ring that are far apart tell where it looks.
+    let third = last.len() / 3;
+    let Some(((a, b), c)) = last.first().zip(last.get(third)).zip(last.get(third * 2)) else { return };
+    let normal = (*b - *a).cross(*c - *a).unit();
+    let normal = if normal.dot(ahead) < 0.0 { normal * -1.0 } else { normal };
+    if camera.facing(normal) > 0.001 {
+        to.add_polygon(&flatten(camera, last, P3::default()), paint::shade(color, light(camera, normal)));
+    }
+}
+
+/// A shape without dents, with a margin all around. Corners may lie on each other.
+fn grown(corners: &[Point; 4], margin: f64) -> Vec<Point> {
+    let apart = |a: Point, b: Point| (a.x - b.x).abs() + (a.y - b.y).abs() > 1e-3;
+    let points: Vec<Point> = (0..4).filter(|i| apart(corners[*i], corners[(i + 1) % 4])).map(|i| corners[i]).collect();
+    let count = points.len();
+    let along = |a: Point, b: Point| (b - a) * (1.0 / (b - a).length());
+    (0..count)
+        .map(|i| {
+            let here = points[i];
+            let (from, to) = (along(points[(i + count - 1) % count], here), along(here, points[(i + 1) % count]));
+            here + (from - to) * (margin / (from.x * to.y - from.y * to.x).abs().max(0.7))
+        })
+        .collect()
 }
 
 fn oval(center: Point, rx: f64, ry: f64) -> Rect {
