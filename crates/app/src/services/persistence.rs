@@ -3,19 +3,50 @@
 
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{self, ErrorKind};
+use std::path::Path;
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use classroom_core::{time, SessionStore, Timeline};
+use serde::de::IgnoredAny;
 
 use super::app_settings::{write_file, AppSettings};
 
 pub fn load_sessions(store: &SessionStore, timeline: &mut Timeline) {
     // Without the first it starts anew, and without the second they return with their next report.
-    if let Ok(bytes) = fs::read(AppSettings::timeline_path()) {
-        timeline.load(&String::from_utf8_lossy(&bytes), time::now());
+    if let Ok(text) = read_patiently(&AppSettings::timeline_path()) {
+        timeline.load(&text, time::now());
     }
-    if let Ok(bytes) = fs::read(AppSettings::sessions_path()) {
-        store.load(&String::from_utf8_lossy(&bytes));
+    if let Some(text) = read_sessions(&AppSettings::sessions_path()) {
+        store.load(&text);
+    }
+}
+
+/// What would be written anew if it could not be read: a virus scanner can have it open for a moment.
+fn read_patiently(path: &Path) -> io::Result<String> {
+    let mut tries = 0;
+    loop {
+        match fs::read(path) {
+            Err(e) if e.kind() != ErrorKind::NotFound && tries < 5 => {
+                tries += 1;
+                sleep(Duration::from_millis(200));
+            }
+            result => return result.map(|bytes| String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned()),
+        }
+    }
+}
+
+/// Names are given for good. A power cut can cost the file, so there is a copy from the last start, as in the helper of the plugin.
+pub(super) fn read_sessions(path: &Path) -> Option<String> {
+    let copy = path.with_extension("json.before");
+    match read_patiently(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Ok(text) if serde_json::from_str::<IgnoredAny>(&text).is_ok() => {
+            let _ = write_file(&copy, &text, false);
+            Some(text)
+        }
+        _ => fs::read_to_string(copy).ok(),
     }
 }
 

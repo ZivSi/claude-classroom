@@ -191,7 +191,7 @@ impl Timeline {
     pub fn load(&mut self, json: &str, now: Time) {
         #[derive(Deserialize)]
         struct Loading {
-            #[serde(deserialize_with = "json::list")]
+            #[serde(deserialize_with = "json::known")]
             spans: Vec<SavedSpan<Option<String>>>,
             names: BTreeMap<String, Option<Vec<Option<String>>>>,
         }

@@ -1,5 +1,6 @@
 //! Reads JSON forgivingly, also from older versions: a text can be null, and a list can hold nulls.
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
@@ -18,8 +19,30 @@ pub fn optional_list<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) ->
     Ok(Option::<Vec<Option<T>>>::deserialize(from)?.map(|list| list.into_iter().flatten().collect()))
 }
 
-/// For a map: null counts as missing, and nulls in it are skipped.
-pub fn map<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<String, T>, D::Error> {
-    let all = Option::<BTreeMap<String, Option<T>>>::deserialize(from)?.unwrap_or_default();
-    Ok(all.into_iter().filter_map(|(key, value)| Some((key, value?))).collect())
+/// What a newer version has written can hold something that this one does not know. That costs only the part which has it.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Maybe<T> {
+    Known(T),
+    Other(IgnoredAny),
+}
+
+impl<T> Maybe<T> {
+    fn known(self) -> Option<T> {
+        match self {
+            Maybe::Known(value) => Some(value),
+            Maybe::Other(_) => None,
+        }
+    }
+}
+
+/// For a list in our own files: null counts as missing, and what is not understood in it is skipped.
+pub fn known<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Vec<T>, D::Error> {
+    Ok(Option::<Vec<Maybe<T>>>::deserialize(from)?.unwrap_or_default().into_iter().filter_map(Maybe::known).collect())
+}
+
+/// The same for a map.
+pub fn known_map<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<String, T>, D::Error> {
+    let all = Option::<BTreeMap<String, Maybe<T>>>::deserialize(from)?.unwrap_or_default();
+    Ok(all.into_iter().filter_map(|(key, value)| Some((key, value.known()?))).collect())
 }

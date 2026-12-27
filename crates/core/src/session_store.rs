@@ -36,21 +36,21 @@ pub struct Goodbye {
 pub struct SavedSessions {
     #[serde(default = "time::never", with = "time::iso")]
     pub saved_at: Time,
-    #[serde(default, deserialize_with = "json::list")]
+    #[serde(default, deserialize_with = "json::known")]
     pub sessions: Vec<Session>,
-    #[serde(default, deserialize_with = "json::map")]
+    #[serde(default, deserialize_with = "json::known_map")]
     pub ended: BTreeMap<String, Goodbye>,
     /// Finished tasks of sessions that left.
-    #[serde(default, deserialize_with = "json::list")]
+    #[serde(default, deserialize_with = "json::known")]
     pub completed: Vec<Session>,
     /// In the order of their tables.
-    #[serde(default, deserialize_with = "json::list")]
+    #[serde(default, deserialize_with = "json::known")]
     pub accounts: Vec<String>,
     /// The person sends finished tasks to the sofa. False in files from when they went by themselves.
     #[serde(default)]
     pub dismissals: bool,
     /// The latest last.
-    #[serde(default, deserialize_with = "json::list")]
+    #[serde(default, deserialize_with = "json::known")]
     pub names: Vec<Nickname>,
 }
 
@@ -465,6 +465,9 @@ impl SessionStore {
                     room.complete(Arc::new(Session { nickname, ..s.without_gaps() }), now);
                 }
             }
+            if now < saved.saved_at {
+                room.clock_went_back_to(now);
+            }
         }
         self.tell(None);
     }
@@ -783,12 +786,15 @@ impl Room {
         }
     }
 
+    /// What happened after now is from before the clock was corrected.
     fn clock_went_back_to(&mut self, now: Time) {
-        for s in self.sessions.values_mut() {
+        self.ended.values_mut().for_each(|goodbye| goodbye.at = goodbye.at.min(now));
+        for s in self.sessions.values_mut().chain(self.completed.values_mut()).chain(self.lost.values_mut()) {
             let s = Arc::make_mut(s);
             s.last_seen = s.last_seen.min(now);
             s.last_beat = s.last_beat.map(|t| t.min(now));
             s.ended_at = s.ended_at.map(|t| t.min(now));
+            s.completed_at = s.completed_at.map(|t| t.min(now));
             s.action_since = s.action_since.min(now);
         }
     }

@@ -166,7 +166,8 @@ impl Session {
         let is_stuck = || self.insight(now).is_some_and(|i| i.mood == Mood::Stuck);
         match self.status_at(now) {
             SessionStatus::NeedsYou => Some(0),
-            _ if self.failure().is_some() => Some(1),
+            // Not a ghost: nobody can resume it while its computer is off.
+            SessionStatus::Failed => Some(1),
             SessionStatus::Working if self.wish().is_some() => Some(2),
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(4),
@@ -186,7 +187,7 @@ impl Session {
         let is_full = self.fullness().is_some_and(|full| full >= 0.85);
         match self.status_at(now) {
             SessionStatus::NeedsYou => self.advice_for_question(),
-            _ if self.failure().is_some() => advice_for_error(self.failure().unwrap_or_default()).into(),
+            SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()).into(),
             SessionStatus::Quiet => "It has been silent for long. Open its chat and see whether a command hangs there.".into(),
             SessionStatus::Finished => self.advice_at_end(now, is_full),
             SessionStatus::Working => self.advice_at_work(now, is_full),

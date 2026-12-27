@@ -801,3 +801,55 @@ fn a_name_stays_for_ever() {
     next.rename("x", "");
     assert_eq!("shop", next.look().tables[0].name());
 }
+
+#[test]
+fn a_file_of_a_newer_version_does_not_cost_everything() {
+    let t = test();
+    t.apply(Some(Working), 0);
+    t.store.rename("s1", "Rosie");
+    let mut timeline = Timeline::new();
+    timeline.note(&t.store.snapshot(), t.now());
+    t.clock.add(MINUTE);
+    timeline.note(&t.store.snapshot(), t.now());
+    // It knows one more status and one more kind of time.
+    let saved = t.store.save().replacen("\"sessions\":[", r#""sessions":[{"sessionId":"new","status":"Dancing"},"#, 1);
+    let line = timeline.save().replacen("\"spans\":[", r#""spans":[{"key":"s1","kind":"Dancing"},"#, 1);
+    assert!(saved.contains("Dancing") && line.contains("Dancing"));
+    let again = t.another();
+    again.load(&saved);
+    let all = again.snapshot();
+    assert_eq!(vec![("s1", "Rosie")], all.iter().map(|s| (s.key(), s.name())).collect::<Vec<_>>());
+    let mut later = Timeline::new();
+    later.load(&line, t.now());
+    assert_eq!(MINUTE, later.shares(NOON)[0].worked);
+}
+
+#[test]
+fn nobody_stays_for_ever_after_the_clock_was_wrong() {
+    // Some computers start with a clock that is years ahead, until the network corrects it.
+    for restart in [false, true] {
+        let mut t = test();
+        t.clock.add(400 * DAY);
+        t.store = Arc::new(t.another());
+        for id in ["works", "rests", "closed"] {
+            let status = if id == "works" { Working } else { Finished };
+            t.store.apply(&SessionReport { session_id: id.into(), ..t.report(Some(status), 0) });
+            t.store.dismiss(id);
+        }
+        t.store.apply(&SessionReport { session_id: "closed".into(), ended: true, ..t.report(None, SECOND) });
+        t.store.snapshot();
+        let saved = t.store.save();
+        t.clock.add(-400 * DAY);
+        if restart {
+            t.store = Arc::new(t.another());
+            t.store.load(&saved);
+        }
+        t.pass(20 * MINUTE);
+        let look = t.store.look();
+        assert_eq!((1, 2), (look.tables.len(), look.sofa.len()), "{restart}");
+        assert_eq!(Quiet, look.tables[0].status_at(t.now()), "{restart}: nothing was heard for long");
+        t.clock.add(8 * DAY);
+        t.store.look();
+        assert_eq!((0, 0, 0, 0), t.store.sizes(), "{restart}");
+    }
+}
