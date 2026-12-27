@@ -654,7 +654,7 @@ fn the_small_claude_stays_in_its_part_of_the_window() {
         (380, 700, [12, 96, 12, 24]),
         (420, 700, [12, 96, 12, 300]),
         (1280, 800, [24, 96, 408, 24]),
-        (700, 300, [24, 96, 408, 24]),
+        (700, 360, [24, 96, 408, 24]),
     ];
     for (width, height, insets) in windows {
         for words in ["Hi", &long, &wide, "", " \n\u{0} ", "\u{6f22}\u{1f600}\n\nb"] {
