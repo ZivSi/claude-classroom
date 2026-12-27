@@ -125,3 +125,19 @@ fn prompts_are_secret_and_not_any_other_message() {
     assert_eq!(Some(prompt), envelope::open_prompt(&packet, &key));
     assert!(envelope::open_answer(&packet, &key).is_none() && envelope::open_ready(&packet, &key).is_none());
 }
+
+#[test]
+fn a_clock_that_is_set_back_does_not_shut_anybody_out() {
+    let l = life();
+    l.hello("a", &["s1"]);
+    l.clock.add(-60 * MINUTE);
+    assert!(!l.desk.can_send("s1"), "nobody knows how old that is");
+    l.hello("a", &["s1"]);
+    assert!(l.desk.can_send("s1") && l.desk.send("s1", "Go on"));
+    assert!(l.desk.receive(l.ready("a", &["s1"]), NEVER).is_some());
+    // It never says what became of it, and the clock changes once more.
+    l.clock.add(-60 * MINUTE);
+    l.hello("a", &["s1"]);
+    assert!(matches!(l.desk.progress("s1"), Some(Progress::Failed(_))));
+    assert!(l.desk.send("s1", "Go on"));
+}

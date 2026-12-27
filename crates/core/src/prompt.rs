@@ -99,6 +99,11 @@ pub struct PromptDesk {
 
 const MAX_READERS: usize = 100;
 
+/// Whether that was at most so long ago. Not if it is ahead: then the clock was set back, and nobody knows.
+fn is_recent(at: Time, most: i64, now: Time) -> bool {
+    (-MINUTE..=most).contains(&now.saturating_sub(at))
+}
+
 impl PromptDesk {
     /// Short, because a computer names its new sessions only when it asks again.
     pub const WAIT: i64 = 5 * SECOND;
@@ -131,9 +136,9 @@ impl PromptDesk {
         let State { entries, readers } = &*self.state();
         // It does not ask while it starts a session. That can take longer than others may be silent.
         let is_busy = |reader: &str| {
-            entries.iter().any(|e| e.reader == reader && e.progress == Progress::Sending && e.taken.is_some_and(|at| now - at <= Self::PATIENCE))
+            entries.iter().any(|e| e.reader == reader && e.progress == Progress::Sending && e.taken.is_some_and(|at| is_recent(at, Self::PATIENCE, now)))
         };
-        readers.iter().any(|(id, r)| r.sessions.iter().any(|s| s == session_id) && (now - r.heard < Self::LOST_AFTER || is_busy(id)))
+        readers.iter().any(|(id, r)| r.sessions.iter().any(|s| s == session_id) && (is_recent(r.heard, Self::LOST_AFTER - 1, now) || is_busy(id)))
     }
 
     /// False if there is nothing to send, it is too long, its computer cannot be reached, or the last one is still on the way.
@@ -159,7 +164,7 @@ impl PromptDesk {
         let now = self.clock.now();
         let mut state = self.state();
         let entry = state.entries.iter_mut().find(|e| e.prompt.session_id == session_id)?;
-        if entry.progress == Progress::Sending && now - entry.taken.unwrap_or(entry.since) > Self::PATIENCE {
+        if entry.progress == Progress::Sending && !is_recent(entry.taken.unwrap_or(entry.since), Self::PATIENCE, now) {
             // Never handed out later: by then, the person has written it somewhere else.
             entry.progress = Progress::Failed(
                 if entry.taken.is_some() { "Its computer did not say whether it worked." } else { "Its computer cannot be reached." }.into(),
@@ -181,11 +186,11 @@ impl PromptDesk {
             let now = self.clock.now();
             let mut state = self.state();
             let State { entries, readers } = &mut *state;
+            // Until then, an old copy of its messages has to be recognized.
+            readers.retain(|_, r| is_recent(r.heard, 3 * crate::SessionStore::MAX_CLOCK_DIFFERENCE, now));
             if readers.get(&ready.reader).is_some_and(|r| ready.sent_at <= r.sent_at) {
                 return None;
             }
-            // Until then, an old copy of its messages has to be recognized.
-            readers.retain(|_, r| now - r.heard < 3 * crate::SessionStore::MAX_CLOCK_DIFFERENCE);
             if readers.len() >= MAX_READERS && !readers.contains_key(&ready.reader) {
                 return None;
             }
@@ -211,7 +216,7 @@ impl PromptDesk {
             // It has asked again in the meantime, so nobody reads this any more.
             let reader = readers.get(&ready.reader).filter(|r| r.sent_at == ready.sent_at)?;
             let now = self.clock.now();
-            let next = entries.iter_mut().find(|e| e.taken.is_none() && now - e.since <= Self::PATIENCE && reader.sessions.contains(&e.prompt.session_id));
+            let next = entries.iter_mut().find(|e| e.taken.is_none() && is_recent(e.since, Self::PATIENCE, now) && reader.sessions.contains(&e.prompt.session_id));
             if let Some(entry) = next {
                 (entry.taken, entry.reader) = (Some(now), ready.reader);
                 return Some(Prompt { to: ready.id, ..entry.prompt.clone() });
