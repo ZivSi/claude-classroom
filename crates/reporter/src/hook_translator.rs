@@ -244,7 +244,7 @@ fn after_mark<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
 }
 
 /// What stands behind "- " or "1. " at the beginning.
-fn without_bullet(line: &str) -> &str {
+pub fn without_bullet(line: &str) -> &str {
     let line = line.trim();
     let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
     let rest = if number.len() < line.len() { number.strip_prefix(['.', ')']) } else { line.strip_prefix(['-', '*', '+']) };

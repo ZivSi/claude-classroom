@@ -1,5 +1,6 @@
 //! Finds out whether Claude ended its turn with a question, written as ordinary text. No hook says so.
 
+use crate::hook_translator::without_bullet;
 use classroom_core::text;
 use std::borrow::Cow;
 
@@ -11,7 +12,8 @@ pub fn question_of(message: &str) -> Option<String> {
     let mut code = false;
     let mut lines: Vec<&str> = Vec::new();
     for line in message.lines().map(str::trim) {
-        if line.starts_with("```") {
+        // A block can begin right behind the bullet of a list, and ends alone.
+        if (if code { line } else { without_bullet(line) }).starts_with("```") {
             code = !code;
         } else if !code && !line.is_empty() {
             lines.push(line);
@@ -87,6 +89,7 @@ mod tests {
             ("Quelle couleur veux-tu ?", "Quelle couleur veux-tu ?"),
             ("どちらにしますか？", "どちらにしますか？"),
             ("## Which name (short)?", "Which name (short)?"),
+            ("Two steps:\n1. ```sh\n   npm i\n   ```\n\nShall I run it?", "Shall I run it?"),
         ] {
             assert_eq!(Some(question), question_of(message).as_deref(), "{message}");
         }
