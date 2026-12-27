@@ -114,7 +114,7 @@ impl Threads {
                 continue;
             }
             // T3 Code or the reporter was removed.
-            let known = read(&path).filter(|f| f.t3_home.exists() && crate::reporter_config::ReporterConfig::path_in(&f.installed_in).exists());
+            let known = read(&path).filter(|f| f.t3_home.exists() && !crate::reporter_config::ReporterConfig::is_removed_from(&f.installed_in));
             let is_old = file.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEEP));
             match known.filter(|_| !is_old) {
                 Some(known) => homes.entry(known.t3_home.clone()).or_default().push((path, known)),

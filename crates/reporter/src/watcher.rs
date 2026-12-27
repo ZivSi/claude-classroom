@@ -238,7 +238,11 @@ impl Watcher {
 
     /// Goes through all sessions once. Returns false if none is left.
     pub fn look(&self, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>, log: &mut dyn FnMut(String)) -> bool {
-        let Ok(files) = std::fs::read_dir(&self.folder) else { return false };
+        let files = match std::fs::read_dir(&self.folder) {
+            Ok(files) => files,
+            // Or its drive is away for a moment.
+            Err(e) => return e.kind() != io::ErrorKind::NotFound,
+        };
         let mut any = false;
         // Each config folder can belong to another app, and one that is off must not silence the others.
         let mut silent = BTreeSet::new();
@@ -269,7 +273,7 @@ impl Watcher {
             delete_if_old(path, A_MINUTE);
             return Ok(false);
         }
-        if !ReporterConfig::path_in(&session.config_dir).exists() {
+        if ReporterConfig::is_removed_from(&session.config_dir) {
             let _ = std::fs::remove_file(path);
             return Ok(false);
         }
@@ -638,6 +642,25 @@ mod tests {
         desk.note(tool(start, "PreToolUse", "a", ""));
         desk.1.note_from((1, 1), &bye("prompt_input_exit"), &desk.0.path(""), false, false).unwrap();
         assert_eq!(Some(SessionStatus::Working), desk.state().state.status);
+    }
+
+    /// For example a network drive, or one that wakes up slower than the computer.
+    #[test]
+    fn a_folder_that_is_away_for_a_moment_costs_no_session() {
+        let desk = Desk::new();
+        let (dir, away) = (desk.0.path("drive"), desk.0.path("away"));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(ReporterConfig::path_in(&dir), "{}").unwrap();
+        let me = std::process::id() as i32;
+        desk.1.note_from((me, process::started_for_test(me)), &hook(time::now(), r#""hook_event_name":"UserPromptSubmit""#), &dir, true, false).unwrap();
+        let look = || desk.1.look(true, &mut |_, dir| ReporterConfig::load(dir).map(|_| Reply::Accepted), &mut |_| ());
+        std::fs::rename(&dir, &away).unwrap();
+        assert!(look());
+        std::fs::rename(&away, &dir).unwrap();
+        assert!(look() && desk.1.path_of("s").exists());
+        // Without its settings, somebody has removed the reporter.
+        std::fs::remove_file(ReporterConfig::path_in(&dir)).unwrap();
+        assert!(!look() && !desk.1.path_of("s").exists());
     }
 
     #[test]

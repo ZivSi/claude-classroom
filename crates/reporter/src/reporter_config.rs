@@ -40,6 +40,11 @@ impl ReporterConfig {
         Path::new(config_dir).join("claude-classroom.json")
     }
 
+    /// Whether it was removed. A whole folder that is missing can be on a drive that is away for a moment.
+    pub fn is_removed_from(config_dir: &str) -> bool {
+        Path::new(config_dir).is_dir() && !Self::path_in(config_dir).exists()
+    }
+
     pub fn load(config_dir: &str) -> io::Result<Self> {
         let path = Self::path_in(config_dir);
         let text = std::fs::read_to_string(&path)?;

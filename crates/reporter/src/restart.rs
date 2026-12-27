@@ -255,6 +255,8 @@ fn ask_app(folder: &Path, app: &(String, String), post: &Post, log: &Log) {
                 // Not in circles, whatever the app does.
                 sleep(Duration::from_secs(1).saturating_sub(start.elapsed()));
             }
+            // It has too much to do right now. After a longer silence, it would think that nobody is here.
+            Ok((503, _)) => sleep(Duration::from_secs(1)),
             // An app that does not know this, or has another key.
             Ok(_) => sleep(Duration::from_secs(30)),
             Err(_) => {
