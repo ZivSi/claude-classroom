@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PORT: u16 = 47800;
 pub const REPORT_PATH: &str = "/report";
+/// The same, from a computer that wants to know whether Claude shall be asked for tips: 204 means yes, and 202 no. Apps before that
+/// know only 204.
+pub const REPORT_PATH_TIPS: &str = "/report?tips";
 pub const MAX_BYTES: usize = 64 * 1024;
 const NONCE_SIZE: usize = 12;
 const TAG_SIZE: usize = 16;

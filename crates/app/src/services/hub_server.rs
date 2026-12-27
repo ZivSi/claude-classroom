@@ -56,6 +56,8 @@ struct Shared {
     refused: Refused,
     refused_at: Mutex<Option<Instant>>,
     stopping: AtomicBool,
+    /// Advanced monitoring is off, so Claude need not be asked for tips.
+    no_tips: AtomicBool,
     places: Mutex<Places>,
     /// When they were sent, and the start of each message (its nonce, which is never used twice).
     known: Mutex<BTreeSet<(Time, [u8; 12])>>,
@@ -93,6 +95,7 @@ impl HubServer {
             refused,
             refused_at: Mutex::default(),
             stopping: AtomicBool::new(false),
+            no_tips: AtomicBool::new(!settings.monitoring),
             places: Mutex::default(),
             known: Mutex::default(),
         });
@@ -103,6 +106,11 @@ impl HubServer {
             server.listening.push(Builder::new().name("hub".into()).stack_size(STACK).spawn(move || accept(&listener, &shared))?);
         }
         Ok(server)
+    }
+
+    /// The computers hear of it with their next report.
+    pub fn set_monitoring(&self, on: bool) {
+        self.shared.no_tips.store(!on, Ordering::Relaxed);
     }
 
     /// Where it really listens: for tests, which let the system choose.
@@ -392,6 +400,7 @@ enum Length {
 
 struct Head {
     target: Target,
+    asks_for_tips: bool,
     length: Length,
     /// They wait for our word before they send the body.
     expects: bool,
@@ -431,7 +440,10 @@ impl Connection<'_> {
         let head = self.head()?;
         let body = self.body(&head)?;
         let status = match head.target {
-            Target::Report => self.place.shared.receive(&body, self.place.ip),
+            Target::Report => match self.place.shared.receive(&body, self.place.ip) {
+                204 if head.asks_for_tips && self.place.shared.no_tips.load(Ordering::Relaxed) => 202,
+                status => status,
+            },
             Target::Ask => return self.wait(body).map(|()| false),
             Target::Prompt => return self.wait_for_prompt(body).map(|()| false),
         };
@@ -594,6 +606,10 @@ impl Connection<'_> {
                 return Err(End::Status(400));
             }
             let has = |word: &str| value.split(|b| *b == b',').any(|v| v.trim_ascii().eq_ignore_ascii_case(word.as_bytes()));
+            // Only a browser says that. A website could otherwise make the app warn of a computer that is none.
+            if name.eq_ignore_ascii_case(b"origin") {
+                return Err(End::Status(403));
+            }
             if name.eq_ignore_ascii_case(b"host") {
                 hosts += 1;
             } else if name.eq_ignore_ascii_case(b"content-length") {
@@ -617,6 +633,7 @@ impl Connection<'_> {
         if hosts > 1 || (hosts == 0 && !old) {
             return Err(End::Status(400));
         }
+        let asks_for_tips = target.ends_with(envelope::REPORT_PATH_TIPS);
         let Some(target) = find_target(target) else { return Err(End::Status(404)) };
         if method != "POST" {
             return Err(End::Status(405));
@@ -631,7 +648,7 @@ impl Connection<'_> {
             None if old => return Err(End::Status(400)),
             None => Length::Known(0),
         };
-        Ok(Head { target, length, expects: expects && !old, stays, old })
+        Ok(Head { target, asks_for_tips, length, expects: expects && !old, stays, old })
     }
 
     fn body(&mut self, head: &Head) -> Result<Vec<u8>, End> {
@@ -687,9 +704,11 @@ impl Connection<'_> {
     fn answer(&self, status: u16, content: Option<&[u8]>, stays: bool, old: bool) -> io::Result<()> {
         let reason = match status {
             200 => "OK",
+            202 => "Accepted",
             204 => "No Content",
             400 => "Bad Request",
             401 => "Unauthorized",
+            403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
             408 => "Request Timeout",

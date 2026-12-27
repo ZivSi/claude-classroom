@@ -290,7 +290,8 @@ impl Room {
         match (self.say)(thread, words.trim()) {
             Ok(()) => None,
             Err(problem) => {
-                log(self.state_dir(), &format!("plugin: {problem}"));
+                // Its words can repeat what the person wrote, and that is nobody else's business.
+                log(self.state_dir(), &format!("plugin: {}", problem.to_string().replace(words.trim(), "...")));
                 Some(NOT_SENT)
             }
         }

@@ -25,7 +25,7 @@ mod t3_threads;
 mod testing;
 mod watcher;
 
-use classroom_core::envelope::{self, MAX_BYTES, REPORT_PATH};
+use classroom_core::envelope::{self, MAX_BYTES, REPORT_PATH_TIPS};
 use classroom_core::{time, Ask, AskDesk, SessionReport, SessionStatus};
 use files::{copy_to_stable_place, full_path, paths_equal};
 use hub_link::{HubLink, Problem};
@@ -197,6 +197,9 @@ impl std::fmt::Display for Undelivered {
         }
     }
 }
+
+/// This file is there while the app does not want tips.
+pub const NO_TIPS: &str = "no-tips";
 
 #[derive(Clone)]
 struct Program {
@@ -488,8 +491,9 @@ impl Program {
             return Ok(());
         }
         let config = Running::find(&Options::read(args)?)?.config;
-        // Without the app, only the page in T3 Code could show it, and only with its switch on.
-        if config.include_text && (!config.hub.is_empty() || plugin::is_monitoring(&self.state_dir)) {
+        // Nobody would see it while advanced monitoring is off in the app and in T3 Code.
+        let app_wants_it = !config.hub.is_empty() && !self.state_dir.join(NO_TIPS).exists();
+        if config.include_text && (app_wants_it || plugin::is_monitoring(&self.state_dir)) {
             let words = hook_translator::ASK_FOR_TIP.to_owned() + if is_script || is_in_t3 { hook_translator::ASK_FOR_STEPS } else { "" };
             let words = Json::string(&words).compact();
             print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{words}}}}}"#));
@@ -503,7 +507,8 @@ impl Program {
         let options = Options::read(args)?;
         // Scripts have nobody at the terminal either, and would wait for an hour instead of going on.
         // A session that was started again from the app has somebody there.
-        if variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk")) && variable(restart::FROM_APP).is_none() {
+        let (is_script, from_app) = (variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk")), variable(restart::FROM_APP));
+        if is_script && from_app.is_none() {
             return Ok(());
         }
         let config = Running::find(&options)?.config;
@@ -513,6 +518,10 @@ impl Program {
         let input = read_input()?;
         let hook = parse_input(&input)?;
         let (Some(tool), Some(session)) = (hook.text("tool_name"), hook.text("session_id").filter(|s| !s.is_empty())) else { return Ok(()) };
+        // But a script that such a session starts has not.
+        if is_script && from_app.is_some_and(|id| *id != *session) {
+            return Ok(());
+        }
         // Questions and plans need more than a yes.
         if tool == "AskUserQuestion" || tool == "ExitPlanMode" {
             return Ok(());
@@ -610,6 +619,14 @@ impl Program {
         Ok(HubLink::new(&config.hub, &host, port, &self.state_dir))
     }
 
+    /// Whether the app wants tips, for the next prompt. Before it has said so, it does.
+    fn keep_tips(&self, wants_them: bool) {
+        let note = self.state_dir.join(NO_TIPS);
+        if note.exists() == wants_them {
+            let _ = if wants_them { std::fs::remove_file(note) } else { std::fs::write(note, "") };
+        }
+    }
+
     fn send(&self, config: &ReporterConfig, report: &SessionReport, timeout: Duration) -> Result<(), Undelivered> {
         let link = self.link(config).map_err(Undelivered::Refused)?;
         let key = envelope::parse_key(&config.key).map_err(|e| Undelivered::Refused(e.into()))?;
@@ -619,8 +636,11 @@ impl Program {
             packet = envelope::seal(&SessionReport { docs: None, questions: None, agents: None, running: None, ..report.clone() }, &key);
         }
         let refused = |why: &str| Err(Undelivered::Refused(why.into()));
-        match link.post(REPORT_PATH, &packet, timeout) {
-            Ok((204, _)) => Ok(()),
+        match link.post(REPORT_PATH_TIPS, &packet, timeout) {
+            Ok((status @ (202 | 204), _)) => {
+                self.keep_tips(status == 204);
+                Ok(())
+            }
             Ok((409, _)) => refused("the clocks differ by more than 10 minutes. Turn on automatic time on both computers."),
             Ok((code, _)) => {
                 link.forget_address();

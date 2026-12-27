@@ -71,6 +71,18 @@ fn claude_is_only_asked_while_the_switch_is_on() {
 }
 
 #[test]
+fn claude_is_not_asked_while_the_switch_is_off_in_the_app() {
+    let home = Home::new("app");
+    home.monitor(false);
+    home.write(".claude/claude-classroom.json", &format!(r#"{{"hub":"http://127.0.0.1:9","key":"{}"}}"#, "ab".repeat(32)));
+    assert_ne!("", home.tip("a", "Fix it", &[]), "the app has not said anything yet");
+    home.write(".claude-classroom/no-tips", "");
+    assert_eq!("", home.tip("a", "Fix it", &[]));
+    home.monitor(true);
+    assert_ne!("", home.tip("a", "Fix it", &[]), "T3 Code shows it");
+}
+
+#[test]
 fn a_script_of_a_session_in_t3_code_is_left_alone() {
     let home = Home::new("script");
     // The folder has the name of this computer, which only the program knows. This process plays the Claude Code of the session.

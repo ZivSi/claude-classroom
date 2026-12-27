@@ -80,6 +80,7 @@ impl MainWindow {
     pub(super) fn turn_monitoring(&mut self) {
         self.settings.monitoring = !self.settings.monitoring;
         self.settings.save();
+        self.hub.iter().for_each(|hub| hub.set_monitoring(self.settings.monitoring));
         self.match_productive();
         self.refresh();
     }

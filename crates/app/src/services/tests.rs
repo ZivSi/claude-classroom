@@ -271,6 +271,23 @@ fn reports_arrive() {
 }
 
 #[test]
+fn a_computer_hears_whether_claude_shall_be_asked_for_tips() {
+    let hub = Hub::new();
+    let ask = |id: &str| hub.status(&post(envelope::REPORT_PATH_TIPS, CLOSE, &sealed(&report(id))));
+    assert_eq!((202, 204), (ask("a"), hub.status(&post("/report", CLOSE, &sealed(&report("b"))))), "an older one knows only 204");
+    hub.server.set_monitoring(true);
+    assert_eq!((204, 401), (ask("c"), hub.status(&post(envelope::REPORT_PATH_TIPS, CLOSE, b"nonsense"))));
+    assert_eq!(3, hub.store.snapshot().len());
+}
+
+#[test]
+fn a_website_cannot_make_the_app_warn() {
+    let hub = Hub::new();
+    assert_eq!(403, hub.status(&post("/report", "Origin: https://example.com\r\nConnection: close\r\n", b"nonsense")));
+    assert!(hub.refused.lock().unwrap().is_empty());
+}
+
+#[test]
 fn reports_arrive_over_ipv6() {
     let hub = Hub::new();
     let Ok(mut stream) = TcpStream::connect(("::1", hub.server.port())) else { return }; // This computer has none.
