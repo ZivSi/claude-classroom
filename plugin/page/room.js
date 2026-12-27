@@ -155,7 +155,9 @@ pages.onmessage = () => {
 };
 let isPassed = false; // Another page is seen now
 function rest() {
-  if (!canSleep && !asleep && !card?.naming) location.reload();
+  // Without the helper, only an error of the browser would come, and it stays.
+  const isLost = waited && !connected;
+  if (!canSleep && !asleep && !isLost && !card?.naming) location.reload();
 }
 
 function draw() {

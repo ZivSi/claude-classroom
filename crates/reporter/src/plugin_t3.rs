@@ -219,10 +219,12 @@ impl Keeper {
     }
 
     /// False if T3 Code does not answer.
-    fn with_key(&mut self, place: &Place, work: impl FnOnce(&T3Api) -> Result<(), String>) -> Result<bool, String> {
-        if self.api.as_ref().is_none_or(|(_, since)| since.elapsed() >= KEEP_KEY) {
-            self.api = T3Api::connect(&place.t3_home)?.map(|api| (api, Instant::now()));
+    fn with_key(&mut self, place: &Place, work: impl Fn(&T3Api) -> Result<(), String>) -> Result<bool, String> {
+        // The key can also have run out while the computer slept. Then it is done again with a new one.
+        if self.api.as_ref().is_some_and(|(api, since)| since.elapsed() < KEEP_KEY && work(api).is_ok()) {
+            return Ok(true);
         }
+        self.api = T3Api::connect(&place.t3_home)?.map(|api| (api, Instant::now()));
         self.api.as_ref().map_or(Ok(false), |(api, _)| work(api).map(|()| true))
     }
 
@@ -267,6 +269,7 @@ impl Keeper {
         if start == self.seen || start.is_none() || matches!(lock_file(&place.state_dir.join("install.lock")), Ok(None)) {
             return Ok(());
         }
+        self.api = None; // The port and the key of the start before.
         let result = place.show(url);
         // A server that has just started may need a moment. One that keeps failing is left alone until its next start.
         let patience = match result {
@@ -287,9 +290,8 @@ impl Place {
     fn place(&self, url: &str) -> Result<String, String> {
         check(url)?;
         self.change_settings(|settings| put_action(settings, url))?;
-        if self.room().is_none() {
-            self.remember(&Room { id: new_id(), is_begun: false, is_made: false })?;
-        }
+        // Also if it is there: the file can be damaged.
+        self.remember(&self.room().unwrap_or_else(|| Room { id: new_id(), is_begun: false, is_made: false }))?;
         self.publish_theme();
         // The icon of an earlier version. A new thread gets its own later.
         if let Some(folder) = self.room().map(|room| self.folder(&room)).filter(|f| f.is_dir()) {
@@ -383,13 +385,13 @@ impl Place {
         let in_thread = || ("threadId".into(), Json::string(&room.id));
         let tabs = api.call("preview.list", Json::Object(vec![in_thread()]))?;
         let (any, old) = tabs_in(&tabs, url);
-        // From before the address changed: nobody answers there any more.
-        for tab in old {
-            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
-        }
         if !any {
             // Without a "runtime", the desktop app loads the page only when somebody looks at it.
             api.call("preview.open", Json::Object(vec![in_thread(), ("url".into(), Json::string(url))]))?;
+        }
+        // Only now, because T3 Code closes the panel with its last tab.
+        for tab in old {
+            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
         }
         Ok(Shown::InList)
     }
@@ -400,7 +402,7 @@ impl Place {
         }
         let Some(api) = T3Api::connect(&self.t3_home)? else { return Ok(Vec::new()) };
         let tabs = api.call("preview.list", Json::Object(vec![("threadId".into(), Json::string(thread))]))?;
-        Ok(tabs_where(&tabs, |port| Some(port) == port_of(url)).1)
+        Ok(tabs_where(&tabs, |port, _| Some(port) == port_of(url)).1)
     }
 
     fn uncover(&self, thread: &str, tabs: &[String]) -> Result<(), String> {
@@ -494,10 +496,18 @@ impl Place {
     }
 
     fn room(&self) -> Option<Room> {
-        let room: Room = serde_json::from_slice(&std::fs::read(self.room_file()).ok()?).ok()?;
+        let text = std::fs::read(self.room_file()).ok()?;
+        let room: Room = serde_json::from_slice(&text).ok().or_else(|| self.lost_room())?;
         // The id becomes a part of addresses.
         let is_id = (1..=100).contains(&room.id.len()) && room.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
         is_id.then_some(room)
+    }
+
+    /// If the file is damaged, the folder of our project still has the name. Otherwise there would soon be two threads.
+    fn lost_room(&self) -> Option<Room> {
+        let mut folders = std::fs::read_dir(self.state_dir.join("t3")).ok()?.flatten();
+        let id = folders.next()?.file_name().into_string().ok()?;
+        folders.next().is_none().then_some(Room { id, is_begun: true, is_made: true })
     }
 
     fn remember(&self, room: &Room) -> Result<(), String> {
@@ -612,18 +622,23 @@ fn has_project(answer: &str, id: &str) -> bool {
     answer.list("projects").is_some_and(|list| list.iter().any(is_it))
 }
 
-/// Whether there is a tab to keep, and those that show the page at an earlier address.
+/// Whether there is a tab to keep, and those that show the page at an earlier address, where nobody answers any more, or that could not
+/// load it because the helper did not run. T3 Code does not try that again by itself.
 fn tabs_in(answer: &str, url: &str) -> (bool, Vec<String>) {
-    let (count, old) = tabs_where(answer, |shown| Some(shown) != port_of(url) && PORTS.contains(&shown));
+    let (count, old) = tabs_where(answer, |shown, failed| PORTS.contains(&shown) && (failed || Some(shown) != port_of(url)));
     (count > old.len(), old)
 }
 
 /// The number of all tabs, and those that show such a port of this computer.
-fn tabs_where(answer: &str, is_wanted: impl Fn(u16) -> bool) -> (usize, Vec<String>) {
+fn tabs_where(answer: &str, is_wanted: impl Fn(u16, bool) -> bool) -> (usize, Vec<String>) {
     let answer = Json::parse(answer).unwrap_or(Json::Null);
     let all = answer.list("sessions").unwrap_or_default();
-    let shown = |tab: &Json| port_of(&tab.get("navStatus")?.text("url")?);
-    let wanted = all.iter().filter(|tab| shown(tab).is_some_and(&is_wanted)).filter_map(|tab| tab.text("tabId").map(Cow::into_owned));
+    let is_it = |tab: &&Json| {
+        let Some(status) = tab.get("navStatus") else { return false };
+        let port = status.text("url").and_then(|url| port_of(&url));
+        port.is_some_and(|port| is_wanted(port, status.text("_tag").as_deref() == Some("LoadFailed")))
+    };
+    let wanted = all.iter().filter(is_it).filter_map(|tab| tab.text("tabId").map(Cow::into_owned));
     (all.len(), wanted.collect())
 }
 
@@ -1037,8 +1052,25 @@ mod tests {
         assert_eq!((true, vec!["b".to_owned()]), tabs(&others));
         let ours = [tab("a", "http://127.0.0.1:48291/"), tab("b", "http://127.0.0.1:3000/"), tab("c", "http://127.0.0.1:48291.evil.example/")];
         let answer = format!(r#"{{"sessions":[{}]}}"#, ours.join(","));
-        assert_eq!((3, vec!["a".to_owned()]), tabs_where(&answer, |port| Some(port) == port_of(URL)));
+        assert_eq!((3, vec!["a".to_owned()]), tabs_where(&answer, |port, _| Some(port) == port_of(URL)));
         assert_eq!((false, vec![]), tabs_in("nonsense", URL));
+        let failed = |id: &str, url: &str| tab(id, url).replace("Success", "LoadFailed");
+        let dead = [failed("a", "http://127.0.0.1:48291/"), failed("b", "http://127.0.0.1:3000/")];
+        assert_eq!((false, vec!["a".to_owned()]), tabs(&dead[..1]));
+        assert_eq!((true, vec!["a".to_owned()]), tabs(&dead));
+    }
+
+    #[test]
+    fn a_damaged_file_does_not_lose_our_thread() {
+        let (_temp, place) = rig(None);
+        std::fs::create_dir_all(place.state_dir.join("t3/classroom-1")).unwrap();
+        assert_eq!(None, place.room(), "without the file, the thread is not ours any more");
+        for text in ["", "{ half", "\0\0\0"] {
+            std::fs::write(place.room_file(), text).unwrap();
+            assert_eq!(Some(Room { id: "classroom-1".into(), is_begun: true, is_made: true }), place.room());
+        }
+        std::fs::create_dir(place.state_dir.join("t3/classroom-2")).unwrap();
+        assert_eq!(None, place.room(), "which of them?");
     }
 
     /// A server that says who it is, and that there is no desktop app.

@@ -11,37 +11,48 @@ fn with_ending(path: &Path, ending: &str) -> PathBuf {
     longer.into()
 }
 
-/// Replaces a file in one step, so a crash cannot leave it half written. Follows symbolic links.
+/// Replaces a file in one step, so a crash cannot leave it half written, and neither can a power cut. Follows symbolic links.
 pub fn write_file(path: &Path, text: &str, secret: bool) -> io::Result<()> {
+    write(path, text, secret, true)
+}
+
+/// Does not wait for the disk. For hooks, and for what is written again soon: after a power cut, the file can be empty.
+pub fn write_file_quickly(path: &Path, text: &str, secret: bool) -> io::Result<()> {
+    write(path, text, secret, false)
+}
+
+fn write(path: &Path, text: &str, secret: bool, lasts: bool) -> io::Result<()> {
     let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     let target = if is_link { std::fs::canonicalize(path).unwrap_or_else(|_| path.into()) } else { path.into() };
     // Hooks run at the same time, so each needs its own temporary file.
     let temp = with_ending(&target, &format!(".{}.classroom-tmp", std::process::id()));
-    let result = fill(&temp, &target, text, secret).and_then(|()| replace(&temp, &target));
+    let result = fill(&temp, &target, text, secret, lasts).and_then(|()| replace(&temp, &target));
     if result.is_err() {
         let _ = std::fs::remove_file(&temp); // The first problem matters more.
     }
     result
 }
 
-fn fill(temp: &Path, target: &Path, text: &str, secret: bool) -> io::Result<()> {
+fn fill(temp: &Path, target: &Path, text: &str, secret: bool, lasts: bool) -> io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
+    let mut file;
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         options.mode(0o600);
-        let mut file = options.open(temp)?;
+        file = options.open(temp)?;
         if let (false, Ok(before)) = (secret, std::fs::metadata(target)) {
             file.set_permissions(std::fs::Permissions::from_mode(before.permissions().mode() & 0o777))?;
         }
-        file.write_all(text.as_bytes())
     }
     #[cfg(windows)]
     {
         let _ = (target, secret); // The folder says who may read it.
-        options.open(temp)?.write_all(text.as_bytes())
+        file = options.open(temp)?;
     }
+    file.write_all(text.as_bytes())?;
+    if lasts { file.sync_all() } else { Ok(()) }
 }
 
 fn replace(temp: &Path, target: &Path) -> io::Result<()> {

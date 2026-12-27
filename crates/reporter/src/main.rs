@@ -84,8 +84,14 @@ fn main() {
     // These must never disturb Claude Code: they print nothing (for some events, output would be added to the
     // conversation), always exit with 0, and write problems to a log file instead. Also when something is wrong in here.
     let state_dir = program.state_dir.clone();
+    let is_watcher = command == "watch" || command == "plugin" && options.first().is_some_and(|o| o == "run");
+    let start = Instant::now();
     std::panic::set_hook(Box::new(move |panic| {
         log(&state_dir, &panic.to_string().replace('\n', " "));
+        // Open pages wait for it, and perhaps no hook runs for hours. Not in circles.
+        if is_watcher && start.elapsed() > Duration::from_secs(60) {
+            let _ = process::start_watcher(&process::program_in(&state_dir), &[Watcher::AFTER_UPDATE], &state_dir);
+        }
         std::process::exit(0);
     }));
     if let Err(problem) = run(&program, options) {

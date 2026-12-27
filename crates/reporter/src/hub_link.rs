@@ -3,7 +3,7 @@
 //! The app is on the local network, so a system-wide web proxy is not used.
 
 use crate::fingerprint;
-use crate::files::write_file;
+use crate::files::write_file_quickly;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -125,7 +125,7 @@ impl HubLink {
         if let Some(folder) = self.memory.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        let _ = write_file(&self.memory, &text, false); // The name still works.
+        let _ = write_file_quickly(&self.memory, &text, false); // The name still works.
     }
 
     /// Sends one message and returns the number and the content of the answer.
