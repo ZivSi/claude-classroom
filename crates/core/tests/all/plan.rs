@@ -134,6 +134,8 @@ fn the_steps_that_claude_told() {
     assert_eq!(vec![Done, Now, Next], states());
     tell(false, Some("Read code"), "read a.rs");
     assert_eq!(vec![Done, Now, Next], states(), "never backwards");
+    prompt(&t);
+    assert_eq!(vec![Done, Now, Next], states(), "an answer while it works changes nothing");
     t.clock.add(SECOND);
     t.store.apply(&t.report(Some(Finished), 0));
     assert_eq!(vec![Done, Done, Done], states());

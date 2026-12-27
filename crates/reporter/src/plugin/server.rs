@@ -24,7 +24,7 @@ const MAX_STRANGERS: usize = 32;
 const MAX_BUSY: usize = 32;
 /// The browser sends the cookies of all other programs on this computer along.
 const MAX_HEAD: usize = 32 * 1024;
-const MAX_ACT: usize = 4 * 1024;
+const MAX_ACT: usize = 16 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(3);
 const BODY_TIME: Duration = Duration::from_secs(3);
 const ANSWER_TIME: Duration = Duration::from_secs(10);

@@ -87,10 +87,10 @@ impl Todo {
         self.steps.drain(..too_many);
     }
 
-    /// A new prompt: what is done goes, the rest stays on the list of Claude.
-    pub fn next_task(&mut self) {
-        let is_over = self.told;
-        self.steps.retain(|s| !is_over && s.state != Some(State::Done) && !s.gone);
+    /// A new prompt: what is done goes, the rest stays on the list of Claude. What it told stays only while that work `goes_on`.
+    pub fn next_task(&mut self, goes_on: bool) {
+        let (told, stays) = (self.told, self.told && goes_on);
+        self.steps.retain(|s| stays || !told && s.state != Some(State::Done) && !s.gone);
     }
 }
 
@@ -218,7 +218,9 @@ impl Plan {
         if is_over || report.ended || report.reply || report.error.is_some() {
             self.over_at = Some(report.sent_at);
             self.end(at);
-            if is_over && self.told {
+            if self.told && report.status == Some(SessionStatus::Idle) {
+                self.todo.retain(|s| s.state == State::Done); // The person stopped it.
+            } else if is_over && self.told {
                 // Claude says at the beginning of a step that the one before is done, but nobody says it of the last one.
                 for step in self.todo.iter_mut().filter(|s| s.state != State::Done) {
                     (step.state, step.until) = (State::Done, Some(at));
@@ -258,11 +260,13 @@ impl Plan {
         true
     }
 
-    /// What is not done yet stays on the list of Claude, also after a new prompt.
+    /// What is not done yet stays on the list of Claude, also after a new prompt. What it told goes when all of it is over: a prompt
+    /// in between only helps it along.
     fn next_task(&mut self) {
-        let is_over = self.told;
-        self.todo.retain(|s| !is_over && s.state != State::Done);
-        self.told = false;
+        let stays = self.told && self.todo.iter().any(|s| s.state != State::Done);
+        let told = self.told;
+        self.todo.retain(|s| stays || !told && s.state != State::Done);
+        self.told = stays;
         self.work.clear();
         self.over_at = None;
     }

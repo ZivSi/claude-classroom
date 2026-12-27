@@ -157,7 +157,7 @@ let isPassed = false; // Another page is seen now
 function rest() {
   // Without the helper, only an error of the browser would come, and it stays.
   const isLost = waited && !connected;
-  if (!canSleep && !asleep && !isLost && !card?.naming) location.reload();
+  if (!canSleep && !asleep && !isLost && !card?.naming && !isWriting()) location.reload();
 }
 
 function draw() {
@@ -321,7 +321,8 @@ function showCard(news) {
   card = news;
   cardBox.hidden = !news;
   cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
-  const input = cardBox.querySelector('form input');
+  if (reply && reply.input === active && cardBox.contains(active)) active.focus({ preventScroll: true });
+  const input = cardBox.querySelector('.naming input');
   if (input) {
     if (old) input.value = old.value;
     input.focus({ preventScroll: true });
@@ -358,7 +359,7 @@ function sessionCard(c) {
     all.splice(0, 1, line, make('h3', '', c.name));
   }
   if (c.naming) {
-    const form = make('form'), input = make('input'), line = make('div', 'line');
+    const form = make('form', 'naming'), input = make('input'), line = make('div', 'line');
     input.value = c.name;
     input.maxLength = 40;
     input.placeholder = 'Write a name…';
@@ -376,7 +377,7 @@ function sessionCard(c) {
   status.style.color = c.color;
   all.push(status);
   if (c.leader) all.push(make('p', '', 'Agent of ' + c.leader));
-  if (c.insight) all.push(howBox(c.insight));
+  if (c.insight) all.push(howBox(key, c.insight));
   if (c.way) all.push(wayBox(key, c.way));
   for (const [name, value] of c.rows) {
     const row = make('div');
@@ -403,7 +404,7 @@ function sessionCard(c) {
 }
 
 /** How it goes: a sign, a few words, one short line, the latest steps as marks, and what Claude asks for. */
-function howBox(how) {
+function howBox(key, how) {
   const box = make('div', 'how'), words = make('div'), head = make('b', '', how.head), marks = make('span', 'marks');
   box.setAttribute('aria-label', 'How it goes');
   box.style.background = how.back;
@@ -419,7 +420,49 @@ function howBox(how) {
     const tip = make('p', 'tip');
     tip.append(make('b', '', 'TIP from Claude'), how.tip);
     box.append(tip);
+    if (how.answer) box.append(replyBox(key, how.tip));
   }
+  return box;
+}
+
+/** One line to answer the tip. It stays the same while the card is made anew, with everything written in it. */
+let reply = null;
+const isWriting = () => !!reply?.input.value && cardBox.contains(reply.input);
+function replyBox(key, tip) {
+  if (reply?.key === key && reply.tip === tip) return reply.box;
+  const box = make('form', 'reply'), input = make('input'), button = make('button', 'main'), words = make('small');
+  const mine = reply = { key, tip, box, input };
+  input.maxLength = 2000;
+  input.placeholder = 'Answer Claude…';
+  input.setAttribute('aria-label', 'Answer Claude');
+  button.setAttribute('aria-label', 'Send');
+  button.title = 'Send';
+  words.setAttribute('role', 'status');
+  words.hidden = true;
+  input.onkeydown = e => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation(); // Only the writing ends
+    input.blur();
+  };
+  box.onsubmit = async e => {
+    e.preventDefault();
+    if (!input.value.trim() || button.disabled) return;
+    button.disabled = input.readOnly = true;
+    let problem = 'The classroom does not answer. Try again.';
+    try {
+      const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ act: 'say', key, text: input.value }) });
+      problem = answer.ok ? await answer.text() : 'This did not work. Try again.';
+    } catch {}
+    button.disabled = input.readOnly = false;
+    words.hidden = false;
+    words.textContent = problem || 'Sent to Claude';
+    words.className = problem ? 'wrong' : '';
+    if (!problem) {
+      input.value = '';
+      if (mine === reply) box.replaceChildren(words);
+    }
+  };
+  box.append(input, button, words);
   return box;
 }
 
@@ -757,7 +800,7 @@ function connect() {
   source.addEventListener('page', e => {
     hear();
     version ||= e.data;
-    if (version !== e.data && !card?.naming) location.reload();
+    if (version !== e.data && !card?.naming && !isWriting()) location.reload();
   });
   source.onmessage = e => {
     hear();

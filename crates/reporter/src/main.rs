@@ -480,13 +480,14 @@ impl Program {
         let is_from_app = variable(restart::FROM_APP).is_some_and(|id| hook.text("session_id").is_some_and(|mine| mine == id));
         let is_own_news = hook.text("prompt").is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
         let is_script = variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk"));
-        if is_own_news || is_script && !is_from_app && local_files::t3_place().is_none() {
+        let is_in_t3 = local_files::t3_place().is_some();
+        if is_own_news || is_script && !is_from_app && !is_in_t3 {
             return Ok(());
         }
         let config = Running::find(&Options::read(args)?)?.config;
         // Without the app, only the page in T3 Code could show it, and only with its switch on.
         if config.include_text && (!config.hub.is_empty() || plugin::is_monitoring(&self.state_dir)) {
-            let words = hook_translator::ASK_FOR_TIP.to_owned() + if is_script { hook_translator::ASK_FOR_STEPS } else { "" };
+            let words = hook_translator::ASK_FOR_TIP.to_owned() + if is_script || is_in_t3 { hook_translator::ASK_FOR_STEPS } else { "" };
             let words = Json::string(&words).compact();
             print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{words}}}}}"#));
         }

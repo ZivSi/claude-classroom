@@ -53,10 +53,31 @@ enum Writing {
     Open(Option<String>),
     Sending,
     Started,
+    /// Like the three before, for one that works and has asked for something.
+    Answer(Option<String>),
+    Answering,
+    Answered,
+}
+
+/// What was sent to a session, until it is seen there.
+pub(super) enum Sent {
+    /// Whether it has worked since.
+    Prompt { worked: bool },
+    /// To this tip, while it works.
+    Answer { tip: String },
 }
 
 /// `done`: it is finished, at the table or on the sofa.
-fn writing(session: &Session, done: bool, can_send: bool, progress: Option<Progress>) -> Writing {
+fn writing(session: &Session, done: bool, can_send: bool, progress: Option<Progress>, now: Time) -> Writing {
+    if !done && session.takes_answer(now) {
+        return match progress {
+            Some(Progress::Sending) => Writing::Answering,
+            Some(Progress::Started) => Writing::Answered,
+            Some(Progress::Failed(problem)) => Writing::Answer(Some(problem)),
+            None if can_send => Writing::Answer(None),
+            None => Writing::No,
+        };
+    }
     let problem = match progress {
         _ if !done => return Writing::No,
         Some(Progress::Sending) => return Writing::Sending,
@@ -97,7 +118,7 @@ fn show_insight(insight: &Insight, tip: &str) -> Node {
 
 impl MainWindow {
     fn writing_of(&self, session: &Session, done: bool) -> Writing {
-        writing(session, done, self.prompts.can_send(session.key()), self.prompts.progress(session.key()))
+        writing(session, done, self.prompts.can_send(session.key()), self.prompts.progress(session.key()), now())
     }
 
     /// What can be done from here for a session that an error stopped.
@@ -109,14 +130,14 @@ impl MainWindow {
             Writing::InTerminal => ("Still open in its terminal. Write \"continue\" there.".into(), ""),
             Writing::Off(problem) if session.t3_link().is_some() => (problem.unwrap_or_default(), "Open in T3 Code"),
             Writing::Off(_) => (NOT_ALLOWED.into(), ""),
-            Writing::No => (String::new(), ""),
+            Writing::No | Writing::Answer(_) | Writing::Answering | Writing::Answered => (String::new(), ""),
         };
         Offer { hint, button }
     }
 
     pub(super) fn resume(&mut self, session: &Session) {
         if self.prompts.send(session.key(), GO_ON) {
-            self.sent.insert(session.key().to_owned(), false);
+            self.sent.insert(session.key().to_owned(), Sent::Prompt { worked: false });
         } else if let (Writing::Off(_), Some(link)) = (self.writing_of(session, true), session.t3_link()) {
             links::open_link(&link);
         }
@@ -195,9 +216,15 @@ impl MainWindow {
         for ask in &asks {
             panel.push(self.ask_box(&session, ask));
         }
+        // Beside the tip that it answers. Without the switch, there is no tip.
+        let is_answer = matches!(writing, Writing::Answer(_) | Writing::Answering | Writing::Answered);
         if self.settings.monitoring {
             let insight = session.insight(now).map(|insight| show_insight(&insight, &session.tip));
-            panel.extend(insight.into_iter().chain([show_steps(&session, &self.opened, now)]));
+            panel.extend(insight);
+            if is_answer {
+                self.add_writing(&mut panel, session.key(), &writing);
+            }
+            panel.push(show_steps(&session, &self.opened, now));
         }
         self.late = None;
         if failed {
@@ -207,7 +234,9 @@ impl MainWindow {
         if failed && matches!(writing, Writing::Open(_)) {
             panel.push(primary_button("Resume", Act::Resume));
         }
-        self.add_writing(&mut panel, session.key(), &writing);
+        if !is_answer {
+            self.add_writing(&mut panel, session.key(), &writing);
+        }
         if !session.docs.is_empty() {
             panel.push(self.docs(&session, &session.docs.iter().collect::<Vec<_>>(), if self.more { usize::MAX } else { 5 }));
         }
@@ -277,19 +306,21 @@ impl MainWindow {
     /// The box for a new prompt, or why there is none.
     fn add_writing(&mut self, panel: &mut Vec<Node>, key: &str, writing: &Writing) {
         let line = |t: &str| text(t, 13.0, MUTED, Weight::Regular);
-        if let Writing::Open(Some(problem)) | Writing::Off(Some(problem)) = writing {
+        if let Writing::Open(Some(problem)) | Writing::Off(Some(problem)) | Writing::Answer(Some(problem)) = writing {
             panel.push(text(problem, 13.0, PROBLEM, Weight::SemiBold));
         }
         match writing {
             Writing::No => {}
             Writing::InTerminal => panel.push(line("Still open in its terminal. Write there.")),
-            Writing::Sending => panel.push(line("Sending…")),
+            Writing::Sending | Writing::Answering => panel.push(line("Sending…")),
             Writing::Started => panel.push(line("Started. It goes back to its table by itself.")),
+            Writing::Answered => panel.push(line("Sent to Claude.")),
             Writing::Off(_) => panel.push(line(NOT_ALLOWED)),
-            Writing::Open(_) => {
+            Writing::Open(_) | Writing::Answer(_) => {
+                let hint = if matches!(writing, Writing::Open(_)) { "Write a new prompt…" } else { "Answer Claude…" };
                 let editor = self.drafts.entry(key.to_owned()).or_insert_with(|| Editor::shared(Prompt::MAX_TEXT)).clone();
                 let send = Act::SendPrompt(key.to_owned());
-                panel.push(column(8.0, vec![Node::new(Kind::Field { editor, hint: "Write a new prompt…", act: send.clone() }), primary_button("Send", send)]));
+                panel.push(column(8.0, vec![Node::new(Kind::Field { editor, hint, act: send.clone() }), primary_button("Send", send)]));
             }
         }
     }
@@ -314,8 +345,11 @@ impl MainWindow {
 
     pub(super) fn send_prompt(&mut self, key: &str) {
         let Some(text): Option<String> = self.drafts.get(key).map(|e| e.borrow().text().trim().to_owned()).filter(|t| !t.is_empty()) else { return };
+        let now = now();
+        let answered = self.shown.as_ref().map(|s| &s.session).filter(|s| s.key() == key && s.takes_answer(now) && s.status_at(now) != SessionStatus::Finished);
+        let sent = answered.map_or(Sent::Prompt { worked: false }, |s| Sent::Answer { tip: s.tip.clone() });
         if self.prompts.send(key, &text) {
-            self.sent.insert(key.to_owned(), false);
+            self.sent.insert(key.to_owned(), sent);
         }
         self.refresh();
     }
@@ -323,13 +357,22 @@ impl MainWindow {
     /// What was written is only forgotten once its session goes on.
     pub(super) fn settle_prompts(&mut self, tables: &[Arc<Session>], now: Time) {
         let (prompts, drafts) = (&self.prompts, &mut self.drafts);
-        self.sent.retain(|key, worked| {
-            *worked |= tables.iter().any(|s| s.key() == key && s.status_at(now) == SessionStatus::Working);
+        self.sent.retain(|key, sent| {
+            let session = tables.iter().find(|s| s.key() == key);
+            let works = session.is_some_and(|s| s.status_at(now) == SessionStatus::Working);
             let progress = prompts.progress(key);
-            if *worked || progress == Some(Progress::Started) {
+            // An answer is over with the tip, which its next prompt takes away.
+            let has_worked = match sent {
+                Sent::Prompt { worked } => {
+                    *worked |= works;
+                    *worked
+                }
+                Sent::Answer { tip } => session.is_none_or(|s| s.tip != *tip),
+            };
+            if has_worked || progress == Some(Progress::Started) {
                 drafts.remove(key);
             }
-            let is_over = *worked && progress != Some(Progress::Sending);
+            let is_over = has_worked && progress != Some(Progress::Sending);
             if is_over {
                 prompts.forget(key);
             }
@@ -580,13 +623,19 @@ mod tests {
         let open = Session::default();
         let t3 = Session { t3_environment: Some("e".into()), t3_thread: Some("t".into()), ..Default::default() };
         assert!(t3.t3_link().is_some());
-        assert_eq!(writing(&ended, false, true, None), Writing::No);
-        assert_eq!(writing(&ended, true, true, None), Writing::Open(None));
-        assert_eq!(writing(&ended, true, false, None), Writing::Off(None));
-        assert_eq!(writing(&open, true, true, None), Writing::InTerminal);
-        assert_eq!(writing(&t3, true, true, None), Writing::Open(None));
-        assert_eq!(writing(&ended, true, true, Some(Progress::Sending)), Writing::Sending);
-        assert_eq!(writing(&ended, true, false, Some(Progress::Started)), Writing::Started);
-        assert_eq!(writing(&ended, true, true, Some(Progress::Failed("No".into()))), Writing::Open(Some("No".into())));
+        assert_eq!(writing(&ended, false, true, None, 5), Writing::No);
+        assert_eq!(writing(&ended, true, true, None, 5), Writing::Open(None));
+        assert_eq!(writing(&ended, true, false, None, 5), Writing::Off(None));
+        assert_eq!(writing(&open, true, true, None, 5), Writing::InTerminal);
+        assert_eq!(writing(&t3, true, true, None, 5), Writing::Open(None));
+        assert_eq!(writing(&ended, true, true, Some(Progress::Sending), 5), Writing::Sending);
+        assert_eq!(writing(&ended, true, false, Some(Progress::Started), 5), Writing::Started);
+        assert_eq!(writing(&ended, true, true, Some(Progress::Failed("No".into())), 5), Writing::Open(Some("No".into())));
+        let mut asks = Session { status: SessionStatus::Working, last_seen: 5, tip: "Give me access".into(), ..t3 };
+        assert_eq!(writing(&asks, false, true, None, 5), Writing::Answer(None));
+        assert_eq!(writing(&asks, false, true, Some(Progress::Started), 5), Writing::Answered);
+        assert_eq!(writing(&asks, false, false, None, 5), Writing::No);
+        asks.tip = "nothing, I'm good".into();
+        assert_eq!(writing(&asks, false, true, None, 5), Writing::No);
     }
 }

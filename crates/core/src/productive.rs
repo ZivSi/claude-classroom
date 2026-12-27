@@ -52,6 +52,11 @@ impl Session {
         Some(self.tip.as_str()).filter(|tip| !tip.is_empty() && !self.is_fine())
     }
 
+    /// Whether an answer to its tip can go into its chat in T3 Code. A question has its own place there.
+    pub fn takes_answer(&self, now: Time) -> bool {
+        self.wish().is_some() && self.t3_link().is_some() && matches!(self.status_at(now), SessionStatus::Working | SessionStatus::Quiet | SessionStatus::Finished)
+    }
+
     /// Claude itself said that it needs nothing.
     fn is_fine(&self) -> bool {
         let first = self.tip.split(|c: char| !c.is_alphanumeric()).find(|word| !word.is_empty()).unwrap_or_default();

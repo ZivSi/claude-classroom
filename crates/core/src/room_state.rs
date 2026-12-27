@@ -51,6 +51,8 @@ pub enum RoomAct {
     /// How it goes and the steps on the cards.
     Monitoring { on: bool },
     Productive { on: bool },
+    /// What the person answers to a tip. The helper gives it to the thread in T3 Code.
+    Say { key: String, text: String },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
     /// Closes this page where it stands beside that thread in T3 Code: a maximized page hides the chat.

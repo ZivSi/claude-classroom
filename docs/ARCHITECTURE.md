@@ -139,6 +139,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   about 80 more with the steps. Without the app, only while "Advanced monitoring" is on in T3 Code. It may
   answer "nothing, I'm good", or not at all. `sort_out` takes these lines out of its message. We never make one up. Not for scripts
   (`claude -p`), not with `--no-text`.
+- `RoomAct::Say`: the person's answer to a tip. The helper gives it to T3 Code as its own windows do (`message.dispatch`, `deliveryIntent: auto`):
+  who works gets it at once. Only for a session with a thread on this computer, and at most 2000 characters. The steps stay, because the work goes on.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
   Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again after 0.6 seconds.
 - `productive.rs`: "Productive mode". `Productive::next` is the session that needs the person most, and `Session::advice` what they can do.

@@ -342,7 +342,8 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
     let agents = SubAgent::after(old.agents.as_deref().unwrap_or_default(), report, report.sent_at).into_owned();
     let mut todo = old.todo;
     if report.task.is_some() {
-        todo.iter_mut().for_each(Todo::next_task);
+        let goes_on = matches!(old.status, Some(SessionStatus::Working | SessionStatus::NeedsYou));
+        todo.iter_mut().for_each(|todo| todo.next_task(goes_on));
     }
     if let Some(news) = &report.todo {
         todo.get_or_insert_default().add(news, false);

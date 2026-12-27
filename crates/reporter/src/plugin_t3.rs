@@ -127,6 +127,21 @@ pub fn home_link(state_dir: &Path) -> Option<String> {
     Session { t3_environment: Some(environment), t3_thread: Some(thread), ..Session::default() }.t3_link()
 }
 
+/// Writes into a chat for the person, as the windows of T3 Code do. Who works gets it at once, and who has finished begins again.
+pub fn say(thread: &str, words: &str) -> Result<(), String> {
+    let api = T3Api::connect(&local_files::t3_home())?.ok_or("T3 Code is not open.")?;
+    api.call("orchestration.dispatchCommand", message(thread, words, &new_id())).map(drop)
+}
+
+fn message<'a>(thread: &'a str, words: &'a str, id: &str) -> Json<'a> {
+    let mode = Json::Object(vec![("type".into(), Json::string("start_immediately"))]);
+    let members = [("type", "message.dispatch"), ("threadId", thread), ("text", words), ("deliveryIntent", "auto"), ("createdBy", "user"), ("creationSource", "web")];
+    let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
+    members.extend(["commandId", "messageId"].map(|name| (name.into(), Json::string(&format!("{id}-say")))));
+    members.extend([("attachments".into(), Json::List(Vec::new())), ("dispatchMode".into(), mode)]);
+    Json::Object(members)
+}
+
 /// The page's tabs beside another thread. They can hide its chat.
 pub fn covers(url: &str, thread: &str) -> Result<Vec<String>, String> {
     here()?.covers(url, thread)
@@ -819,6 +834,17 @@ mod tests {
     use crate::testing::TempDir;
 
     const URL: &str = "http://127.0.0.1:48291/?k=0123abcd";
+
+    #[test]
+    fn a_message_is_what_the_windows_of_t3_code_send() {
+        let made = message("t", "Use \"4242\"\nplease", "id-1").compact();
+        let made: serde_json::Value = serde_json::from_str(&made).unwrap();
+        let wanted = serde_json::json!({
+            "type": "message.dispatch", "threadId": "t", "text": "Use \"4242\"\nplease", "commandId": "id-1-say", "messageId": "id-1-say", "createdBy": "user",
+            "creationSource": "web", "attachments": [], "deliveryIntent": "auto", "dispatchMode": { "type": "start_immediately" },
+        });
+        assert_eq!(wanted, made);
+    }
 
     fn rig(settings: Option<&str>) -> (TempDir, Place) {
         let temp = TempDir::new();

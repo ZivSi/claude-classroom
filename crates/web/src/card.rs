@@ -82,6 +82,8 @@ pub struct How {
     steps: Vec<bool>,
     /// What Claude itself asked for, or that it needs nothing.
     tip: String,
+    /// The tip can be answered here.
+    answer: bool,
     color: String,
     back: String,
 }
@@ -131,7 +133,7 @@ fn how(s: &Session, now: Time) -> Option<How> {
     s.insight(now).map(|i| {
         let (color, back) = label::mood(i.mood);
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
-        How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(), color: hex(color), back: hex(back) }
+        How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(), answer: s.takes_answer(now), color: hex(color), back: hex(back) }
     })
 }
 

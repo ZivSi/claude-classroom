@@ -145,8 +145,8 @@ pub struct MainWindow {
     productive: Option<Productive>,
     /// What the person has written but not sent, by session.
     drafts: HashMap<String, field::Shared>,
-    /// Sessions with a prompt on its way, and whether they have worked since.
-    sent: HashMap<String, bool>,
+    /// Sessions with a prompt on its way, until they are seen to have it.
+    sent: HashMap<String, details::Sent>,
     /// Where an input method was told to be.
     caret: Option<Point>,
     /// Finished tasks, and whether the card lists them all.

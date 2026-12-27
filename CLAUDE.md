@@ -62,6 +62,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). This is the only thing in the
   program that costs tokens, so keep it short.
+- Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
+  once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
+- On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button.
 - With the switch on there is also "Productive mode": it goes to the one who needs the person most, who glows like an angel, and to the next one
   when the person leaves them. A small Claude says what to do for the one in view (`productive.rs`). It never hides a character,
   a label, a bubble or a laptop (`coach.rs`).

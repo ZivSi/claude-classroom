@@ -136,7 +136,7 @@ fn strange_requests_are_refused() {
         (411, format!("POST /do HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n").into()),
         (400, format!("POST /do HTTP/1.1\r\n{host}Content-Length: -1\r\n\r\n").into()),
         (400, format!("POST /do HTTP/1.1\r\n{host}Content-Length: 1\r\nContent-Length: 2\r\n\r\nab").into()),
-        (413, format!("POST /do HTTP/1.1\r\n{host}Content-Length: 5000\r\n\r\n").into()),
+        (413, format!("POST /do HTTP/1.1\r\n{host}Content-Length: 20000\r\n\r\n").into()),
         (413, format!("POST /report HTTP/1.1\r\n{host}Content-Length: 99999999999999999999999\r\n\r\n").into()),
         (431, format!("GET / HTTP/1.1\r\n{host}X: {}\r\n\r\n", "x".repeat(40_000)).into()),
         (404, format!("POST /other HTTP/1.1\r\n{host}\r\n").into()),

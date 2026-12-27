@@ -100,6 +100,12 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .marks i { width: 6px; height: 6px; border-radius: 50%; background: #9A7088 }
 .marks i.wrong { width: 8px; height: 8px; margin: 0 -1px; border-radius: 0; background: linear-gradient(45deg, #0000 42%, #B4400A 42% 58%, #0000 58%), linear-gradient(-45deg, #0000 42%, #B4400A 42% 58%, #0000 58%) }
 .tip { grid-column: 1 / -1; margin-top: 10px; padding-top: 9px; border-top: 1px solid #3A0F2B1F; font-size: 13px; user-select: text }
+.reply { grid-column: 1 / -1; margin-top: 8px; position: relative; gap: 4px }
+.reply input { padding: 6px 38px 6px 12px; border-radius: 17px; background: #FFF; font-size: 13px }
+.reply button { background: var(--accent); position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center }
+.reply button::before { content: ""; width: 12px; height: 12px; background: #FFF; clip-path: polygon(50% 0, 100% 50%, 82% 62%, 61% 41%, 61% 100%, 39% 100%, 39% 41%, 18% 62%, 0 50%) }
+.reply input:placeholder-shown + button, .reply button:disabled { opacity: .35; background: var(--accent) }
+.reply .wrong { color: #B3261E }
 .tip b { display: block; font-size: 12px; font-weight: 600; color: var(--muted) }
 /* The steps hang on one line. Each has the piece of it from its own sign to the next one. */
 .way, .way ol { width: 100% }
