@@ -746,7 +746,7 @@ impl Node {
             }
             Kind::Icon(icon, color) => c.with_transform(Matrix::translate(b.x, b.y), |c| draw_icon(c, *icon, *color)),
             Kind::Switch(on) => {
-                let (fill, knob, x) = if *on { (Color::WHITE, ACCENT, b.right() - 8.0) } else { (Color::hex("#C9A3B5"), Color::WHITE, b.x + 8.0) };
+                let (fill, knob, x) = if *on { (Color::WHITE, Color::hex("#2457D6"), b.right() - 8.0) } else { (Color::hex("#C9A3B5"), Color::WHITE, b.x + 8.0) };
                 c.rect(fill, None, b, 8.0, 8.0);
                 c.ellipse(knob, None, Point::new(x, b.y + 8.0), 5.5, 5.5);
             }

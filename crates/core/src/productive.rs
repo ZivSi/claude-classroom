@@ -31,6 +31,15 @@ impl Productive {
         wanting.min_by(|a, b| (a.0, a.1, a.2.key()).cmp(&(b.0, b.1, b.2.key()))).map(|(_, _, s)| s.key().to_owned())
     }
 
+    /// What to say while `next` finds nobody.
+    pub fn nobody(&self, tables: &[Arc<Session>], now: Time) -> &'static str {
+        if tables.iter().any(|s| s.need(now).is_some_and(|need| need < 6)) {
+            "You have seen everyone who needs you. In 2 minutes I show you those again who still wait."
+        } else {
+            "Nobody needs you. Good time for a coffee."
+        }
+    }
+
     /// The person has looked at this one, and has gone on.
     pub fn left(&mut self, session: &Session) {
         self.left.insert(session.key().to_owned(), (session.how_it_is(), None));
@@ -69,6 +78,10 @@ impl Session {
         }
     }
 
+    fn asks_about(&self, what: &str) -> bool {
+        self.questions.last().and_then(|q| q.action.as_deref()).is_some_and(|action| action.starts_with(what))
+    }
+
     /// One or two short sentences: what the person can do now to get this session on.
     pub fn advice(&self, now: Time) -> String {
         let wish = |before: &str| self.wish().map(|wish| format!("{before} {wish}"));
@@ -77,6 +90,8 @@ impl Session {
         let stuck = insight.as_ref().filter(|i| i.mood == Mood::Stuck);
         match self.status_at(now) {
             SessionStatus::NeedsYou if self.waits_for_reply() => "Answer its question. It waits for you.".into(),
+            SessionStatus::NeedsYou if self.asks_about("plan") => "Read its plan and say yes, or what to change. It starts after that.".into(),
+            SessionStatus::NeedsYou if self.asks_about("question") => "Answer its question. It waits for you.".into(),
             SessionStatus::NeedsYou => "Allow or deny what it asks for. It can't go on before that.".into(),
             _ if self.failure().is_some() => "It stopped with an error. Resume it, and it goes on where it was.".into(),
             SessionStatus::Quiet => "It has been silent for long. Open its chat and see whether it hangs.".into(),

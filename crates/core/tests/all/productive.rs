@@ -35,6 +35,7 @@ fn whoever_needs_the_person_most_comes_first() {
         leave(&t, &mut mode, id);
     }
     assert_eq!("", next(&t, &mut mode), "the rest needs nobody");
+    assert!(mode.nobody(&t.store.snapshot(), t.now()).starts_with("You have seen everyone"));
     // Who still waits comes back after a while, a finished one does not.
     t.clock.add(2 * MINUTE + SECOND);
     assert_eq!("ask", next(&t, &mut mode));

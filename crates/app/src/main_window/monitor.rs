@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 /// More steps than this are folded.
 const MOST: usize = 12;
-const NOBODY: &str = "Nobody needs you. Good time for a coffee.";
+/// The same colours as on the page in T3 Code.
+const BLUE: Look = Look { fill: Color::hex("#2457D6"), over: Color::hex("#1D48B4"), pressed: Color::hex("#183C98"), border: None };
+const YELLOW: Look = Look { fill: Color::hex("#FFD766"), over: Color::hex("#FFCB3D"), pressed: Color::hex("#F5BB1C"), border: None };
 
 /// A step whose sentence is open: its words, and how many steps with the same words come before it.
 pub(super) type Why = (String, usize);
@@ -40,7 +42,7 @@ impl MainWindow {
     /// The two switches of the header. In a small window they have no words.
     pub(super) fn monitor_buttons(monitoring: bool, productive: bool, small: bool) -> Vec<Node> {
         let one = |icon, name: &'static str, on: bool, switch: bool, act| {
-            let ink = if on { Color::WHITE } else { INK };
+            let ink = if on && switch { Color::WHITE } else { INK };
             let mut parts = vec![Node::new(Kind::Icon(icon, ink)).upright(Side::Center)];
             if !small {
                 parts.push(text(name, 13.0, ink, Weight::SemiBold));
@@ -50,7 +52,7 @@ impl MainWindow {
             }
             // As high as the buttons beside it.
             let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
-            let button = button_with(content, if on { PRIMARY } else { PLAIN }, Edges::both(if small { 10.0 } else { 12.0 }, 7.0), act);
+            let button = button_with(content, if !on { PLAIN } else if switch { BLUE } else { YELLOW }, Edges::both(if small { 10.0 } else { 12.0 }, 7.0), act);
             if small { button.tip(name) } else { button }
         };
         let mut all = vec![one(Icon::Chip, "Advanced monitoring", monitoring, true, Act::Monitoring)];
@@ -93,6 +95,9 @@ impl MainWindow {
             self.end_productive();
         } else {
             self.productive = Some(Productive::default());
+            // It goes to whoever needs the person most, whoever is on the card now.
+            self.selected = None;
+            self.scene.selected_key = None;
         }
         self.refresh();
     }
@@ -120,12 +125,12 @@ impl MainWindow {
     }
 
     /// What the small Claude says while the mode is on.
-    pub(super) fn coach(&self, session: Option<&Session>, now: Time) -> Option<String> {
-        self.productive.as_ref()?;
+    pub(super) fn coach(&self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
+        let mode = self.productive.as_ref()?;
         match session {
             Some(session) => Some(session.advice(now)),
             None if self.lists_finished => None,
-            None => Some(NOBODY.to_owned()),
+            None => Some(mode.nobody(tables, now).to_owned()),
         }
     }
 }

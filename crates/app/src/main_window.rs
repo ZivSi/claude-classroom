@@ -353,7 +353,7 @@ impl MainWindow {
                     self.refresh_at = self.productive.as_ref().map(|_| Instant::now());
                 }
             }
-            self.scene.coach = self.coach(session.as_deref(), now);
+            self.scene.coach = self.coach(&look.tables, session.as_deref(), now);
             self.show_details(session);
         }
     }
