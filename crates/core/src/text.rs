@@ -17,12 +17,17 @@ pub fn head(text: &str, max: usize) -> &str {
     text
 }
 
+/// These turn the order of the letters around, so that something else is read than what is there, or begin a new line.
+fn misleads(c: char) -> bool {
+    matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Flattens control characters and shortens, because report text is shown on screen.
 pub fn clean(text: &str, max: usize) -> String {
     let start = head(text, max + 1);
     // What does not fit was cut off in the middle of a character.
     let cut = start.len() < text.len() && len(start) <= max;
-    let flat: String = start.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat: String = start.chars().map(|c| if c.is_control() || misleads(c) { ' ' } else { c }).collect();
     let trimmed = if cut { flat.trim_start() } else { flat.trim() };
     if len(trimmed) + usize::from(cut) <= max {
         return trimmed.into();

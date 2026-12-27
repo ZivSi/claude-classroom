@@ -98,6 +98,14 @@ fn reasons_for_a_refusal() {
 }
 
 #[test]
+fn nothing_turns_the_words_on_the_screen_around() {
+    let clean = |text: &str| classroom_core::text::clean(text, 80);
+    assert_eq!("Open  moc.live  now", clean("Open \u{202E}moc.live\u{202C} now\u{2069}"));
+    // Marks that languages and emoji need stay.
+    assert_eq!("שלום\u{200F}! 👩\u{200D}💻", clean("שלום\u{200F}! 👩\u{200D}💻"));
+}
+
+#[test]
 fn any_bytes() {
     let mut random = Random(2);
     for _ in 0..20_000 {
