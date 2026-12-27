@@ -225,3 +225,21 @@ fn next_step_always_does_what_its_colour_says() {
     }
     assert!(went > 100 && rested > 100, "{went} {rested}");
 }
+
+#[test]
+fn nobody_is_sent_to_a_ghost() {
+    let t = test();
+    let mut mode = Productive::default();
+    session(&t, "a", Working, None);
+    let error = SessionReport { session_id: "a".into(), error: some("API Error: 529 Overloaded"), rank: 2, ..t.report(Some(NeedsYou), 0) };
+    t.store.apply(&error);
+    t.store.apply(&SessionReport { beat: true, happened_at: Some(t.now()), ..error });
+    assert_eq!((Failed, "a"), (find(&t, "a").status_at(t.now()), &*next(&t, &mut mode)));
+    assert!(find(&t, "a").advice(t.now()).ends_with("Just resume it."));
+    // Its computer is off now, so nobody can resume it.
+    t.pass(3 * MINUTE);
+    let ghost = find(&t, "a");
+    assert_eq!((Gone, ""), (ghost.status_at(t.now()), &*next(&t, &mut mode)));
+    assert_eq!(NextStep::Nobody, mode.next_step(None, false, &t.store.look().tables, t.now()));
+    assert!(ghost.advice(t.now()).contains("its computer is off"), "{}", ghost.advice(t.now()));
+}
