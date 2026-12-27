@@ -144,17 +144,21 @@ pub fn last_words(path: &str) -> Option<String> {
     file.take(END).read_to_end(&mut end).ok()?;
     for line in end.rsplit(|b| *b == b'\n') {
         let is_reply = has(line, "\"assistant\"") && has(line, "\"text\"");
-        let is_prompt = has(line, "\"user\"") && !has(line, "\"tool_result\"");
+        // What the person writes while Claude works stands there in another way.
+        let is_prompt = has(line, "\"user\"") && !has(line, "\"tool_result\"") || has(line, "\"queued_command\"");
         if !is_reply && !is_prompt {
             continue;
         }
         let text = String::from_utf8_lossy(line);
         let Ok(root) = Json::parse(&text) else { continue };
+        let is_of_person = |a: &Json| a.text("commandMode").as_deref() == Some("prompt") && !a.is_true("isMeta");
         if root.is_true("isSidechain") || root.is_true("isMeta") {
             continue;
         }
         match root.text("type").as_deref() {
             Some("user") => return None,
+            // Not the news of a background task or an agent.
+            Some("attachment") if root.get("attachment").is_some_and(is_of_person) => return None,
             Some("assistant") => {}
             _ => continue,
         }
@@ -265,6 +269,15 @@ mod tests {
         assert_eq!(Some("I cannot find the repository."), last_words(&path).as_deref());
         std::fs::write(&path, text + "\n{\"type\":\"user\",\"message\":{\"content\":\"Now the menu\"}}").unwrap();
         assert_eq!(None, last_words(&path), "from before the new prompt");
+        let queued = |more: &str| format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","prompt":"A \"text\""{more}}}}}"#);
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"TIP: a card"}]}}"#;
+        let write = |more: &str| std::fs::write(&path, format!("{said}\n{}\n", queued(more))).unwrap();
+        for news in [r#","commandMode":"task-notification""#, r#","commandMode":"prompt","isMeta":true"#] {
+            write(news);
+            assert_eq!(Some("TIP: a card"), last_words(&path).as_deref());
+        }
+        write(r#","commandMode":"prompt""#);
+        assert_eq!(None, last_words(&path), "the person has answered while Claude works");
         assert_eq!(None, last_words(&temp.path("missing")));
     }
 
