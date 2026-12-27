@@ -149,8 +149,9 @@ answers to permission questions and new prompts.
 
 ### Finding the app
 
-The install command holds the name of the app's PC, not its address, which a router can change. `hub_link.rs` looks up `NAME` and
-`NAME.local` (what Macs and Linux need for a Windows PC) and tries the address that worked last, all at once. The first
+The install command holds the name of the app's PC, not its address, which a router can change. `hub_link.rs` asks the local
+network for `NAME.local` (`local_name.rs`, which Windows 10 and 11 answer) and tries the address that worked last, both at once. It never asks
+a name server, the install command brings the first address along (`--address`), and `near.rs` refuses every address outside the local network: the program is airgapped. The first
 that connects wins and is remembered in `address-*`. An answer that is not the app's makes it forget the address.
 
 ### Answers

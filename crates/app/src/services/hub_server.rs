@@ -14,7 +14,7 @@ use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
 
 use classroom_core::envelope::{self, Key, Refusal};
-use classroom_core::{text, time, Ask, AskDesk, Prompt, PromptDesk, Ready, SessionStore, Time};
+use classroom_core::{near, text, time, Ask, AskDesk, Prompt, PromptDesk, Ready, SessionStore, Time};
 
 use super::{app_settings::AppSettings, lock};
 
@@ -159,6 +159,10 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         };
+        // Whoever visits from the internet gets no answer at all.
+        if !stream.local_addr().is_ok_and(|own| near::is_neighbour(address.ip(), own.ip())) {
+            continue;
+        }
         let fits = lock(&shared.places).enqueue(stream, address.ip().to_canonical());
         shared.serve_next();
         if !fits {

@@ -1,7 +1,7 @@
 //! Saved next to Claude Code's settings.json, so every config folder can have its own.
 
 use crate::files::write_file;
-use classroom_core::envelope::DEFAULT_PORT;
+use classroom_core::{envelope::DEFAULT_PORT, near};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -83,6 +83,9 @@ impl ReporterConfig {
         let place = hub.strip_prefix("http://").unwrap_or(hub);
         let (host, port) = split_port(place.trim_end_matches('/')).ok_or("the address of the app is damaged. Run the install command from the app again.")?;
         let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
+        if !host.contains(':') && !near::is_near_name(&host) {
+            return Err(near::TOO_FAR.into());
+        }
         Ok((host, port.unwrap_or(80)))
     }
 }
@@ -149,6 +152,8 @@ mod tests {
         }
         assert_eq!(Ok(("::1".into(), 5)), ReporterConfig::place_of("http://[::1]:5"));
         assert_eq!(Ok(("pc".into(), 47800)), ReporterConfig::place_of("http://pc:47800"));
-        assert!(ReporterConfig::place_of("https://pc:47800").is_err());
+        for far in ["https://pc:47800", "http://hub.example.com:47800", "http://8.8.8.8:47800"] {
+            assert!(ReporterConfig::place_of(far).is_err(), "{far}");
+        }
     }
 }

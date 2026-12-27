@@ -89,7 +89,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Do not touch the user's Claude Code status line.
 - First version: details on click, and Windows notifications. Not chosen: widget mode.
 - Nothing goes to the internet: no telemetry, no update check, no website, not even as a fallback. The version in T3 Code only talks to
-  127.0.0.1, and the app and its reporters only to the computers that the user connected.
+  127.0.0.1, and the app and its reporters only to computers in the same local network (`crates/core/src/near.rs`): the program is airgapped.
+  `crates/reporter/tests/airgap.rs` fails if new code opens a connection, names a website or brings a network library.
 
 ## Rules that are easy to break
 

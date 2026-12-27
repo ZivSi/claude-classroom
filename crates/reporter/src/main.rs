@@ -10,8 +10,6 @@ mod hook_translator;
 mod hub_link;
 mod json;
 mod local_files;
-#[cfg(any(target_env = "musl", test))]
-#[cfg_attr(not(target_env = "musl"), allow(dead_code))]
 mod local_name;
 mod plugin;
 mod plugin_t3;
@@ -105,6 +103,8 @@ fn main() {
 #[derive(Default)]
 struct Options {
     hub: Option<String>,
+    /// Where the name leads right now.
+    address: Option<String>,
     key: Option<String>,
     label: Option<String>,
     config_dir: Option<String>,
@@ -135,6 +135,7 @@ impl Options {
                     continue;
                 }
                 "--hub" => &mut options.hub,
+                "--address" => &mut options.address,
                 "--key" => &mut options.key,
                 "--label" => &mut options.label,
                 "--config-dir" => &mut options.config_dir,
@@ -299,6 +300,9 @@ impl Program {
         ReporterConfig::place_of(&hub)?;
         let extra = if options.config_dir.is_none() && variable("CLAUDE_CONFIG_DIR").is_none() { self.t3_folders(dir) } else { Vec::new() };
         let config = self.install_in(options, dir, &hub, key)?;
+        if let Some(address) = &options.address {
+            self.link(&config)?.start_with(address);
+        }
         print_line(&format!("Installed for {dir}."));
         for dir in extra {
             // One damaged folder must not stop the others.

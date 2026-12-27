@@ -92,6 +92,9 @@ Section
     ${EndIf}
   ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ; After a crash, Windows sends nothing about these to Microsoft.
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "claude-reporter.exe" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "claude-classroom-start.exe" 1
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\uninstall.exe"
@@ -148,5 +151,6 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSES.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "claude-classroom-start.exe"
   DeleteRegKey HKCU "${UNINSTALL}"
 SectionEnd

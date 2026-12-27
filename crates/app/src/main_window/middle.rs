@@ -110,6 +110,11 @@ impl MainWindow {
         // The name stays the same when the router hands out another address.
         let hub = format!("{}:{}", net::host_name(), self.settings.port);
         let mut all: Vec<String> = ["install", "--hub", &hub, "--key", &self.settings.key].map(str::to_owned).into();
+        // With it, the first connection works even where names are not found.
+        let address = net::local_address();
+        if address.parse().is_ok_and(|a: std::net::IpAddr| !a.is_loopback() && classroom_core::near::is_near(a)) {
+            all.extend(["--address".into(), address]);
+        }
         if self.connect_answers {
             all.extend(["--allow-answers", "--allow-prompts"].map(str::to_owned));
         }
@@ -193,9 +198,7 @@ impl MainWindow {
             buttons.push(button("Open the folder of the reporter", Act::OpenFolder(folder.to_path_buf())));
         }
         content.push(row(8.0, buttons));
-        content.push(small(&format!(
-            "Both computers must be on the same network. If {} is not found, use {} instead. The command contains your pairing key: do not share it.", net::host_name(), net::local_address()
-        )));
+        content.push(small("Both computers must be on the same network. The command contains your pairing key: do not share it."));
         self.cards.set(Layer::Connect, Some(card(scroll(column(14.0, content)), 620.0)), true);
     }
 }

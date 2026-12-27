@@ -23,10 +23,23 @@ pub fn find(path: &str) -> Option<PathBuf> {
 fn is_plain_local(path: &str) -> bool {
     let b = path.as_bytes();
     if cfg!(windows) {
-        matches!(b, [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+        matches!(b, [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() && !is_of_another_computer(*drive))
     } else {
         b.first() == Some(&b'/') && !matches!(b.get(1), Some(b'/' | b'\\'))
     }
+}
+
+/// Such a drive has a letter too. This only looks at the list of drives.
+#[cfg(windows)]
+fn is_of_another_computer(drive: u8) -> bool {
+    const REMOTE: u32 = 4;
+    // SAFETY: the text ends with a zero.
+    unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW([drive.into(), u16::from(b':'), u16::from(b'\\'), 0].as_ptr()) == REMOTE }
+}
+
+#[cfg(not(windows))]
+fn is_of_another_computer(_: u8) -> bool {
+    false
 }
 
 pub fn read(path: &str) -> String {

@@ -1,11 +1,12 @@
 //! Finds the app by its computer's name, because the address in a home network can change. Looking up a name can take longer
 //! than a hook may, so the address that worked last is tried at the same time. The first one that connects is used.
-//! The app is on the local network, so a system-wide web proxy is not used.
+//! The app is on the local network, so a system-wide web proxy is not used, and an address on the internet is never tried.
 
 use crate::fingerprint;
 use crate::files::write_file_quickly;
+use classroom_core::near;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -29,8 +30,8 @@ pub struct HubLink {
 }
 
 enum News {
-    /// The addresses of the name with this number.
-    Found(usize, io::Result<Vec<SocketAddr>>),
+    /// The addresses of the name.
+    Found(io::Result<Vec<SocketAddr>>),
     /// With its place in the order in which problems matter.
     Opened(usize, io::Result<TcpStream>),
 }
@@ -38,8 +39,6 @@ enum News {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// The app's answers are far smaller.
 const MAX_ANSWER: usize = 64 * 1024;
-/// Looking up names goes through code of the system, which needs more than our own.
-const LOOK_UP_STACK: usize = 512 * 1024;
 const OPEN_STACK: usize = 64 * 1024;
 
 impl HubLink {
@@ -47,6 +46,13 @@ impl HubLink {
     pub fn new(hub: &str, host: &str, port: u16, state_dir: &Path) -> Self {
         let memory = state_dir.join(format!("address-{}", fingerprint::of(hub, 4)));
         HubLink { host: host.into(), port, memory, look_up: Arc::new(look_up) }
+    }
+
+    /// The app also told its address, so the first time nobody has to find the name.
+    pub fn start_with(&self, address: &str) {
+        if let Some(address) = parse_address(address).filter(|a| near::is_near(a.ip()) && !a.ip().is_loopback()) {
+            self.remember(address);
+        }
     }
 
     /// Whoever is at this address now is not the app.
@@ -62,11 +68,9 @@ impl HubLink {
         if let Some(address) = parse_address(&self.host) {
             waiting += open(with_port(address, self.port), 0, deadline, &send);
         } else {
-            for (number, name) in names(&self.host).into_iter().enumerate() {
-                let (look_up, port, send) = (self.look_up.clone(), self.port, send.clone());
-                let task = move || drop(send.send(News::Found(number, look_up(&name, port))));
-                waiting += usize::from(thread::Builder::new().stack_size(LOOK_UP_STACK).spawn(task).is_ok());
-            }
+            let (look_up, name, port, answer) = (self.look_up.clone(), self.host.clone(), self.port, send.clone());
+            let task = move || drop(answer.send(News::Found(look_up(&name, port))));
+            waiting += usize::from(thread::Builder::new().stack_size(OPEN_STACK).spawn(task).is_ok());
             known = std::fs::read_to_string(&self.memory).ok().and_then(|text| parse_address(text.trim()));
             if let Some(address) = known {
                 waiting += open(with_port(address, self.port), usize::MAX - 1, deadline, &send);
@@ -84,17 +88,17 @@ impl HubLink {
             let left = deadline.saturating_duration_since(Instant::now());
             match receive.recv_timeout(left) {
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return Err(Problem::Timeout),
-                Ok(News::Found(number, found)) => {
+                Ok(News::Found(found)) => {
                     waiting -= 1;
                     match found {
                         // A computer can have several, and some lead nowhere from here.
                         Ok(found) if !found.is_empty() => {
                             for (i, address) in found.into_iter().take(8).enumerate() {
-                                waiting += open(address, number * 10 + i, deadline, &send);
+                                waiting += open(address, i, deadline, &send);
                             }
                         }
-                        Ok(_) => note(number * 10, ErrorKind::HostUnreachable.into()),
-                        Err(e) => note(number * 10, e),
+                        Ok(_) => note(0, ErrorKind::HostUnreachable.into()),
+                        Err(e) => note(0, e),
                     }
                 }
                 Ok(News::Opened(order, Err(e))) => {
@@ -134,39 +138,38 @@ impl HubLink {
         let stream = self.connect(deadline)?;
         exchange(&stream, &format!("{}:{}", bracketed(&self.host), self.port), path, body, deadline).map_err(|e| match e.kind() {
             ErrorKind::TimedOut | ErrorKind::WouldBlock => Problem::Timeout,
-            _ => Problem::Failed(explain(&e)),
+            kind => {
+                if kind == ErrorKind::InvalidData {
+                    self.forget_address();
+                }
+                Problem::Failed(explain(&e))
+            }
         })
     }
 }
 
-/// Windows computers answer to "NAME" for each other, and to "NAME.local" for Macs and Linux.
-fn names(host: &str) -> Vec<String> {
-    if host.contains(['.', ':']) || host.eq_ignore_ascii_case("localhost") {
-        vec![host.into()]
-    } else {
-        vec![host.into(), format!("{host}.local")]
-    }
-}
-
+/// Asks only the local network itself, never a name server: that could be on the internet.
 fn look_up(name: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
-    // This build is complete in itself, so the system's own helpers for names are missing in it.
-    #[cfg(target_env = "musl")]
-    if name.ends_with(".local") {
-        let found = crate::local_name::look_up(name, port);
-        if !found.is_empty() {
-            return Ok(found);
-        }
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    let name = name.strip_suffix(".local").unwrap_or(&name);
+    let (own, here) = (crate::process::machine_name().to_ascii_lowercase(), vec![SocketAddr::from(([127, 0, 0, 1], port))]);
+    if name == "localhost" || name == own {
+        return Ok(here);
     }
-    let found = (name, port).to_socket_addrs().map(Iterator::collect);
-    #[cfg(target_env = "musl")]
-    if found.is_err() && name.eq_ignore_ascii_case(&crate::process::machine_name()) {
-        return Ok(vec![SocketAddr::from(([127, 0, 0, 1], port))]);
+    let found = crate::local_name::look_up(&format!("{name}.local"), port);
+    // Windows cuts its own name after 15 letters, and another PC can begin the same way.
+    if found.is_empty() && own.len() == 15 && name.starts_with(&own) {
+        return Ok(here);
     }
-    found
+    if found.is_empty() { Err(io::Error::other("no computer in this network answers to this name")) } else { Ok(found) }
 }
 
 /// Returns how many attempts were started. Each reports back exactly once.
 fn open(address: SocketAddr, order: usize, deadline: Instant, send: &Sender<News>) -> usize {
+    if !near::is_near(address.ip()) {
+        // Computers at home often have such an address too. What is wrong with their other ones matters more.
+        return usize::from(send.send(News::Opened(usize::MAX - 2, Err(io::Error::other(near::TOO_FAR)))).is_ok());
+    }
     let send = send.clone();
     let task = move || {
         let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
@@ -336,11 +339,13 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))] // It has only 127.0.0.1.
     #[test]
-    fn knows_the_name_for_other_systems_and_skips_dead_addresses() {
+    fn skips_dead_addresses_and_knows_its_own_name() {
         let (temp, (_app, port)) = (TempDir::new(), app());
-        let dns = |name: &str| (name == "MY-PC.local").then(|| vec!["127.0.0.9", "127.0.0.2"]);
-        assert_eq!(Ok("127.0.0.2".into()), reach(&temp, port, "MY-PC", dns));
-        assert_eq!(vec!["my.pc"], names("my.pc"));
+        assert_eq!(Ok("127.0.0.2".into()), reach(&temp, port, "MY-PC", |_| Some(vec!["127.0.0.9", "127.0.0.2"])));
+        let own = crate::process::machine_name();
+        for name in ["localhost", &own, &format!("{own}.LOCAL")] {
+            assert_eq!(vec![SocketAddr::from(([127, 0, 0, 1], port))], look_up(name, port).unwrap(), "{name}");
+        }
     }
 
     #[cfg(not(target_os = "macos"))] // It has only 127.0.0.1.
@@ -349,6 +354,35 @@ mod tests {
         let (temp, (_app, port)) = (TempDir::new(), app());
         assert_eq!(Ok("127.0.0.2".into()), reach(&temp, port, "127.0.0.2", |_| None));
         assert!(std::fs::read_dir(temp.path("")).unwrap().next().is_none());
+    }
+
+    /// Nothing is sent to it, so it fails at once.
+    #[test]
+    fn an_address_on_the_internet_is_never_tried() {
+        let start = Instant::now();
+        for (host, dns) in [("8.8.8.8", None), ("2001:db8::1", None), ("PC", Some(vec!["8.8.8.8", "2001:db8::1"]))] {
+            let temp = TempDir::new();
+            let Err(Problem::Failed(why)) = reach(&temp, 9, host, move |_| dns.clone()) else { panic!("{host}") };
+            assert!(why.starts_with(near::TOO_FAR), "{why}");
+        }
+        // Also not one that an earlier version remembered.
+        let temp = TempDir::new();
+        HubLink::new("http://hub", "PC", 9, Path::new(&temp.path(""))).remember("8.8.8.8:9".parse().unwrap());
+        assert!(reach(&temp, 9, "PC", |_| None).is_err());
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_first_connection_needs_no_name() {
+        let (temp, (_app, port)) = (TempDir::new(), app());
+        let link = HubLink::new("http://hub", "MY-PC", port, Path::new(&temp.path("")));
+        link.remember("127.0.0.2:1".parse().unwrap());
+        for useless in ["8.8.8.8", "127.0.0.1", "x", ""] {
+            link.start_with(useless);
+        }
+        assert_eq!(Ok("127.0.0.2".into()), reach(&temp, port, "MY-PC", |_| None));
+        link.start_with("192.168.1.5");
+        assert_eq!("192.168.1.5", std::fs::read_to_string(&link.memory).unwrap());
     }
 
     #[test]

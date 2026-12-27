@@ -107,6 +107,9 @@ Section "${APP}" SecApp
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortCut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "Software\ClaudeClassroom" "Folder" "$INSTDIR"
+  ; After a crash, Windows sends nothing about these to Microsoft.
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "${EXE}" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "${REPORTER}" 1
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\${EXE}"
@@ -130,16 +133,18 @@ SectionEnd
 
 Section "Let other computers connect (firewall)" SecFirewall
   ReadRegStr $0 HKCU "Software\ClaudeClassroom" "Firewall"
-  ${If} $0 != "$INSTDIR"
+  ReadRegStr $1 HKCU "Software\ClaudeClassroom" "FirewallRule"
+  ${If} "$0|$1" != "$INSTDIR|localsubnet"
   ${AndIfNot} ${Silent}
     DetailPrint "Allowing connections from private networks..."
     ; First the rules that Windows itself made for this program, because one that blocks would win.
     ClearErrors
-    ExecShellWait "runas" "$SYSDIR\cmd.exe" '/c "netsh advfirewall firewall delete rule name=all program="$INSTDIR\${EXE}" & netsh advfirewall firewall add rule name="${APP}" dir=in action=allow program="$INSTDIR\${EXE}" protocol=TCP profile=private"' SW_HIDE
+    ExecShellWait "runas" "$SYSDIR\cmd.exe" '/c "netsh advfirewall firewall delete rule name=all program="$INSTDIR\${EXE}" & netsh advfirewall firewall add rule name="${APP}" dir=in action=allow program="$INSTDIR\${EXE}" protocol=TCP profile=private remoteip=localsubnet"' SW_HIDE
     ${If} ${Errors}
       DetailPrint "Not allowed. Windows will ask when the app starts."
     ${Else}
       WriteRegStr HKCU "Software\ClaudeClassroom" "Firewall" "$INSTDIR"
+      WriteRegStr HKCU "Software\ClaudeClassroom" "FirewallRule" "localsubnet"
     ${EndIf}
   ${EndIf}
 SectionEnd
@@ -147,7 +152,7 @@ SectionEnd
 LangString DescApp ${LANG_ENGLISH} "The app, and the reporter that connects computers to it."
 LangString DescDesktop ${LANG_ENGLISH} "Puts an icon on your desktop."
 LangString DescStart ${LANG_ENGLISH} "Opens the classroom when you sign in."
-LangString DescFirewall ${LANG_ENGLISH} "Only from private networks. Windows asks for an administrator once. Without this, Windows asks when the app starts."
+LangString DescFirewall ${LANG_ENGLISH} "Only from your own private network. Windows asks for an administrator once. Without this, Windows asks when the app starts."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} $(DescApp)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} $(DescDesktop)
@@ -205,6 +210,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$DESKTOP\${APP}.lnk"
   DeleteRegValue HKCU "${RUN}" "ClaudeClassroom"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "${EXE}"
   DeleteRegKey HKCU "${UNINSTALL}"
   DeleteRegKey HKCU "Software\ClaudeClassroom"
   ${If} ${FileExists} "$APPDATA\ClaudeClassroom\settings.json"

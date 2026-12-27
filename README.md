@@ -42,6 +42,7 @@ claude-reporter install --hub ... --key ... --config-dir "C:\Users\me\.claude-wo
 
 | Option | Effect |
 | --- | --- |
+| `--address 192.168.1.5` | Where the app's PC is right now. The command from the app has it already |
 | `--label "Work"` | Shows this name instead of the email address |
 | `--no-text` | Keeps prompts, commands and file names on that computer, also the names of .md files |
 | `--text` | Sends them again, after an earlier `--no-text` |
@@ -193,10 +194,10 @@ computers only the name is shown, because the app never fetches files. Files tha
 - After you approve something in the terminal, "Needs you" stays until that tool has finished: Claude Code does not report
   the approval itself. **Remove from table** on its card clears the character at once.
 - When Claude runs several tools at once and one waits for permission, another one finishing can briefly show Working.
-- Reports are encrypted with your pairing key. The app needs no cloud service. Do not open its port to the
-  internet: to connect a computer elsewhere, use a VPN.
+- Reports are encrypted with your pairing key. The app needs no cloud service. It never
+  talks to the internet: other addresses than those of your own network are refused, in both directions.
 - The reporters find the app by its PC's name, so a new network address does not matter. If you rename that PC, run the install
-  command again. If a computer cannot find the name (this can happen in WSL, some Linux systems and over a VPN), use the PC's
+  command again. The name is only asked for in your own network, never at a name server. If a computer cannot find it (this can happen in WSL, and on some Linux systems), use the PC's
   address in `--hub` and give it a fixed one in your router.
 
 ## Problems

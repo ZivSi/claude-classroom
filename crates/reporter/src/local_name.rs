@@ -1,5 +1,5 @@
-//! Asks the local network for "NAME.local" (multicast DNS), which Windows computers and Macs answer themselves. Only for the
-//! Linux build: it brings its own C library, and that one asks nothing but the DNS server.
+//! Asks the local network for "NAME.local" (multicast DNS), which Windows computers and Macs answer themselves. The
+//! system's own way would also ask a name server, which can be on the internet. No router passes on what is sent here.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
@@ -55,7 +55,7 @@ fn addresses(packet: &[u8], wanted: &str) -> Option<Vec<Ipv4Addr>> {
         let (name, next) = read_name(packet, at)?;
         let size = usize::from(number(next + 8)?);
         let data = packet.get(next + 10..next + 10 + size)?;
-        if let (1, true, Ok(address)) = (number(next)?, name.eq_ignore_ascii_case(wanted), <[u8; 4]>::try_from(data)) {
+        if let (1, true, Ok(address)) = (number(next)?, name.to_lowercase() == wanted.to_lowercase(), <[u8; 4]>::try_from(data)) {
             found.push(Ipv4Addr::from(address));
         }
         at = next + 10 + size;
@@ -105,6 +105,10 @@ mod tests {
         for end in 0..answer.len() {
             assert_eq!(None, addresses(&answer[..end], "pc.local"));
         }
+        let foreign = "\0\0\u{0}\0\0\0\0\x01\0\0\0\0\x07KÜCHE1\x05local\0\0\x01\0\x01\0\0\0\x78\0\x04\x0A\x01\x02\x03";
+        let mut foreign = foreign.as_bytes().to_vec();
+        foreign[2] = 0x84;
+        assert_eq!(Some(vec![Ipv4Addr::new(10, 1, 2, 3)]), addresses(&foreign, "küche1.local"));
         assert_eq!(None, read_name(b"\xC0\0", 0)); // Points to itself.
         assert_eq!(None, addresses(&question("pc.local").unwrap(), "pc.local"));
     }

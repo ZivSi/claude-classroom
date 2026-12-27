@@ -10,6 +10,8 @@ mod listeners;
 #[cfg(not(target_family = "wasm"))]
 pub mod local_doc;
 pub mod mission;
+#[cfg(not(target_family = "wasm"))]
+pub mod near;
 mod permission;
 mod plain_task;
 #[cfg(not(target_family = "wasm"))]
