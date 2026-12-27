@@ -36,6 +36,9 @@ impl SceneView {
     pub(super) fn call_back(&mut self, sessions: &[Arc<Session>], spots: &[(&str, usize)], now: Time, time: f64) {
         for session in sessions {
             let key = session.key();
+            if let Some(sofa) = &mut self.sofa {
+                sofa.get_up(key);
+            }
             let walk = self.walks.iter().position(|w| !w.back && w.session.key() == key).map(|i| self.walks.remove(i));
             let sat = spots.iter().find(|s| s.0 == key).map(|s| s.1);
             let Some(spot) = walk.as_ref().map(|w| w.spot).or(sat) else { continue };

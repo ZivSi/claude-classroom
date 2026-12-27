@@ -23,6 +23,10 @@ const ARM: f64 = 20.0;
 const DEEP: f64 = 84.0;
 const SEAT_Z: f64 = 40.0;
 const BACK_Z: f64 = 92.0;
+/// How thick a back is.
+const THICK: f64 = 18.0;
+/// Everything of the sofa but its legs ends here.
+const UNDER: f64 = 12.0;
 const LONG: f64 = ARM + 3.0 * EACH + DEEP;
 const SIDE: f64 = LONG - DEEP;
 const END: f64 = DEEP + 2.0 * EACH + ARM;
@@ -72,28 +76,29 @@ const fn bean(second: bool, x: f64, y: f64, color: &str) -> Spot {
 pub const PLACES: usize = 20;
 /// Those of the first corner.
 const FIRST: usize = 9;
-/// In both corners: three on the long part, two on the short part, and the beanbags.
+/// In both corners: three on the long part, two on the short part, and the beanbags. These are so far apart that hardly any
+/// name is over a face in the unturned room.
 pub static SPOTS: [Spot; PLACES] = [
     long(false, 0.0),
     long(false, 1.0),
     long(false, 2.0),
     side(false, 0.0),
     side(false, 1.0),
-    bean(false, 50.0, 245.0, "#EC6F9F"),
+    bean(false, 41.0, 240.0, "#EC6F9F"),
     bean(false, 172.0, 252.0, "#F0B23E"),
-    bean(false, 60.0, 375.0, "#8E6BD8"),
-    bean(false, 192.0, 385.0, "#4F9BE0"),
+    bean(false, 40.0, 364.0, "#8E6BD8"),
+    bean(false, 151.0, 405.0, "#4F9BE0"),
     long(true, 0.0),
     long(true, 1.0),
     long(true, 2.0),
     side(true, 0.0),
     side(true, 1.0),
-    bean(true, 50.0, 245.0, "#4F9BE0"),
+    bean(true, 41.0, 240.0, "#4F9BE0"),
     bean(true, 172.0, 252.0, "#EC6F9F"),
-    bean(true, 60.0, 375.0, "#F0B23E"),
-    bean(true, 192.0, 385.0, "#6DBE8B"),
-    bean(true, 324.0, 392.0, "#8E6BD8"),
-    bean(true, 200.0, 512.0, "#EE8A5F"),
+    bean(true, 40.0, 364.0, "#F0B23E"),
+    bean(true, 151.0, 405.0, "#6DBE8B"),
+    bean(true, 252.0, 473.0, "#8E6BD8"),
+    bean(true, 162.0, 500.0, "#EE8A5F"),
 ];
 const SEATS: usize = 5;
 
@@ -122,15 +127,20 @@ fn is_second(spot: usize) -> bool {
 /// How the sofa and the beanbags look.
 struct Model {
     shadow: Sprite,
-    long_seat: Sprite,
-    long_back: Sprite,
-    side_seat: Sprite,
-    side_back: Sprite,
+    long: Row,
+    side: Row,
     empty: Geometry,
     full: Geometry,
     lip: Geometry,
     /// For each beanbag: the bag, and the front of it.
     cloth: Vec<(Brush, Brush)>,
+}
+
+/// The long or the short part of a sofa. The seat in the corner belongs to the long one.
+struct Row {
+    seat: Sprite,
+    back: Sprite,
+    arm: Sprite,
 }
 
 struct Guest {
@@ -160,6 +170,8 @@ impl Hop {
     }
 }
 
+/// How long it takes to fade away, for whoever leaves the sofa for good.
+const FADING: f64 = 0.6;
 const HOP_TIME: f64 = 0.65;
 /// Between two who move over.
 const HOP_GAP: f64 = 0.35;
@@ -176,6 +188,8 @@ const FEW: usize = 7;
 
 pub struct Lounge {
     guests: Vec<Guest>,
+    /// They fade away: who, where, and until when. Their places are free after that.
+    leaving: Vec<(Guest, usize, f64)>,
     total: usize,
     /// The sofa is behind the tables.
     behind: bool,
@@ -223,7 +237,8 @@ impl Default for Lounge {
 
 impl Lounge {
     pub fn new() -> Lounge {
-        Lounge { guests: Vec::new(), total: 0, behind: false, time: 0.0, open: 0.0, wants_second: false, model: build(0), second: None }
+        let (guests, leaving) = (Vec::new(), Vec::new());
+        Lounge { guests, leaving, total: 0, behind: false, time: 0.0, open: 0.0, wants_second: false, model: build(0), second: None }
     }
 
     /// Decides who is here and where. `finished`: the latest first. `calm`: at the start everybody is where they belong, and
@@ -232,8 +247,14 @@ impl Lounge {
         self.advance(time);
         self.total = finished.len();
         let shown = &finished[..finished.len().min(PLACES)];
-        let mut before = std::mem::take(&mut self.guests);
-        before.retain(|g| shown.iter().any(|s| s.key() == g.session.key()));
+        let is_shown = |g: &Guest| shown.iter().any(|s| s.key() == g.session.key());
+        let (mut before, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.guests).into_iter().partition(is_shown);
+        self.leaving.retain(|l| !is_shown(&l.0));
+        for guest in gone.into_iter().filter(|g| !g.walking && g.landed.is_none_or(|t| t <= time)) {
+            if let Some(spot) = self.seat(&guest).filter(|spot| !is_second(*spot) || self.has_second()) {
+                self.leaving.push((guest, spot, time + FADING));
+            }
+        }
         // The nearest place that may be used
         let nearest = if shown.len() > if self.wants_second { FEW } else { FIRST } { 0 } else { PLACES - FIRST };
         if nearest == 0 && !self.wants_second {
@@ -243,7 +264,7 @@ impl Lounge {
         if calm {
             self.open = self.open_goal();
         }
-        let mut ready = time + self.opens_in();
+        let mut ready = self.leaving.iter().fold(time + self.opens_in(), |t, l| t.max(l.2));
         // Some may still have to leave after the last time.
         ready = before.iter().filter_map(|g| g.hops.last()).fold(ready, |t, hop| t.max(hop.start));
 
@@ -306,7 +327,8 @@ impl Lounge {
 
     /// When everybody who moves over has done so.
     pub fn free_at(&self) -> f64 {
-        self.guests.iter().filter_map(|g| g.hops.last()).map(Hop::end).fold(self.time + self.opens_in(), f64::max)
+        let left = self.leaving.iter().map(|l| l.2);
+        self.guests.iter().filter_map(|g| g.hops.last()).map(Hop::end).chain(left).fold(self.time + self.opens_in(), f64::max)
     }
 
     fn open_goal(&self) -> f64 {
@@ -320,6 +342,7 @@ impl Lounge {
 
     /// Nothing moves any more: everybody is on their place at once.
     fn settle(&mut self) {
+        self.leaving.clear();
         for guest in &mut self.guests {
             guest.hops.clear();
             guest.landed = guest.landed.filter(|t| *t <= self.time);
@@ -336,6 +359,7 @@ impl Lounge {
     /// Time goes on for those who move over.
     pub fn advance(&mut self, time: f64) {
         self.time = time;
+        self.leaving.retain(|l| l.2 > time);
         for guest in &mut self.guests {
             while let Some(hop) = guest.hops.first().filter(|h| h.end() <= time) {
                 guest.landed = Some(hop.end());
@@ -376,7 +400,12 @@ impl Lounge {
 
     /// Somebody moves over, or is about to.
     pub fn is_moving(&self) -> bool {
-        self.guests.iter().any(|g| !g.hops.is_empty() || (!g.walking && g.landed.is_some_and(|t| t > self.time)))
+        !self.leaving.is_empty() || self.guests.iter().any(|g| !g.hops.is_empty() || (!g.walking && g.landed.is_some_and(|t| t > self.time)))
+    }
+
+    /// Goes back to a table instead of fading away.
+    pub fn get_up(&mut self, key: &str) {
+        self.leaving.retain(|l| l.0.session.key() != key);
     }
 
     fn find(&self, key: &str) -> Option<&Guest> {
@@ -450,8 +479,33 @@ impl Lounge {
         // The long part, the short part and the floor before them never overlap, so their order follows from the angle.
         let long_front = camera.facing(p3(0.0, 1.0, 0.0)) > 0.0;
         let side_front = camera.facing(p3(-1.0, 0.0, 0.0)) > 0.0;
-        let long = |c: &mut Canvas| self.draw_row(c, camera, &m.long_seat, &m.long_back, long_front, first..first + 3, time, now);
-        let side = |c: &mut Canvas| self.draw_row(c, camera, &m.side_seat, &m.side_back, side_front, first + 3..first + SEATS, time, now);
+        let place = corner_shift(camera, corner == 1);
+        let put = |c: &mut Canvas, now: bool, sprites: &[&Sprite]| {
+            if now {
+                c.with_transform(place, |c| sprites.iter().for_each(|s| s.draw(c, camera)));
+            }
+        };
+        // An armrest is behind those who lie there, or before them. So is a back. Both backs meet in the corner, where the
+        // seat of the long part is. So with both on the same side of it, they are drawn together.
+        let together = long_front == side_front;
+        let long = |c: &mut Canvas| {
+            let backs: &[&Sprite] = if together { &[&m.long.back, &m.side.back] } else { &[&m.long.back] };
+            put(c, !side_front, &[&m.long.arm]);
+            put(c, long_front, backs);
+            put(c, true, &[&m.long.seat]);
+            self.draw_sleepers(c, camera, first..first + 3, time, now);
+            put(c, !long_front, backs);
+            put(c, side_front, &[&m.long.arm]);
+        };
+        let side = |c: &mut Canvas| {
+            let back: &[&Sprite] = if together { &[] } else { &[&m.side.back] };
+            put(c, !long_front, &[&m.side.arm]);
+            put(c, side_front, back);
+            put(c, true, &[&m.side.seat]);
+            self.draw_sleepers(c, camera, first + 3..first + SEATS, time, now);
+            put(c, !side_front, back);
+            put(c, long_front, &[&m.side.arm]);
+        };
         if long_front {
             long(c);
         }
@@ -473,13 +527,6 @@ impl Lounge {
         if !long_front {
             long(c);
         }
-        // Seen from behind the corner, the back of the short part also hides the cushion in the corner, which is one of the long part.
-        if !side_front && !long_front {
-            c.with_transform(corner_shift(camera, corner == 1), |c| {
-                m.side_back.draw(c, camera);
-                m.long_back.draw(c, camera);
-            });
-        }
         // They hop over everything else.
         for guest in self.guests.iter().filter(|g| !g.walking) {
             if let Some(hop) = guest.hops.first().filter(|h| h.start <= self.time && is_second(h.to) == (corner == 1)) {
@@ -488,28 +535,23 @@ impl Lounge {
         }
     }
 
-    /// The long or the short part of a sofa, with those who lie there.
-    fn draw_row(&self, c: &mut Canvas, camera: Camera, seat: &Sprite, back: &Sprite, front: bool, spots: Range<usize>, time: f64, now: Time) {
-        let corner = corner_shift(camera, is_second(spots.start));
-        // From behind, the back hides them, as it should.
-        if front {
-            c.with_transform(corner, |c| back.draw(c, camera));
-        }
-        c.with_transform(corner, |c| seat.draw(c, camera));
+    fn draw_sleepers(&self, c: &mut Canvas, camera: Camera, spots: Range<usize>, time: f64, now: Time) {
         // They lie in one row, so the farthest is at one of its ends.
-        let (first, last) = (spots.start, spots.end - 1);
-        if camera.depth(SPOTS[first].at) <= camera.depth(SPOTS[last].at) {
-            spots.for_each(|i| self.draw_sleeper(c, camera, i, time, now));
-        } else {
-            spots.rev().for_each(|i| self.draw_sleeper(c, camera, i, time, now));
-        }
-        if !front {
-            c.with_transform(corner, |c| back.draw(c, camera));
+        let is_first_far = camera.depth(SPOTS[spots.start].at) <= camera.depth(SPOTS[spots.end - 1].at);
+        for i in spots.clone() {
+            let place = if is_first_far { i } else { spots.start + spots.end - 1 - i };
+            c.with_opacity(self.clear(place), |c| self.draw_sleeper(c, camera, place, time, now));
         }
     }
 
+    /// Who is to be seen on a spot.
     fn guest_at(&self, spot: usize) -> Option<&Guest> {
-        self.here().find(|g| g.1 == spot).map(|g| g.0)
+        self.leaving.iter().find(|l| l.1 == spot).map(|l| &l.0).or_else(|| self.here().find(|g| g.1 == spot).map(|g| g.0))
+    }
+
+    /// How clearly the guest on a spot can be seen, from 0 to 1.
+    fn clear(&self, spot: usize) -> f64 {
+        self.leaving.iter().find(|l| l.1 == spot).map_or(1.0, |l| ((l.2 - self.time) / FADING).clamp(0.0, 1.0))
     }
 
     /// Everyone is modelled sitting upright. To lie down, that picture is tipped over along the sofa.
@@ -547,40 +589,43 @@ impl Lounge {
 
     fn draw_bean(&self, c: &mut Canvas, camera: Camera, model: &Model, place: usize, time: f64, now: Time) {
         let spot = &SPOTS[place];
-        let guest = self.guest_at(place);
+        let (guest, clear) = (self.guest_at(place), self.clear(place));
         let since = guest.map_or(60.0, |g| g.since_landing(time));
         let press = (-since * 5.0).exp() * (since * 20.0).cos() * 0.16;
         let foot = camera.project(spot.at);
+        let is_full = guest.is_some() && clear == 1.0;
         let (bag, front) = &model.cloth[place - beans(is_second(place) as usize).start];
         c.with_transform(Matrix::translate(foot.x, foot.y), |c| {
             c.ellipse(Color::hex("#40D8307F"), None, Point::new(3.0, 2.0), 52.0, 21.0);
             c.with_transform(Matrix::scale(1.0 + press, 1.0 - press), |c| {
-                c.geometry(bag, None, if guest.is_none() { &model.empty } else { &model.full })
+                c.geometry(bag, None, if is_full { &model.full } else { &model.empty })
             });
-            let Some(guest) = guest else {
+            if !is_full {
                 // A dent, and the seams
                 c.ellipse(paint::shade(spot.color, -0.1), None, Point::new(-2.0, -39.0), 21.0, 7.0);
                 let seam = paint::round_pen(paint::shade(spot.color, -0.2), 1.4);
                 c.line(seam, Point::new(-19.0, -34.0), Point::new(-28.0, 1.0));
                 c.line(seam, Point::new(16.0, -34.0), Point::new(26.0, 0.0));
-                return;
-            };
+            }
+            let Some(guest) = guest else { return };
             let (tilt, shift) = landing(camera, spot);
             let breath = 1.0 + (time * 1.3 + spot.at.x).sin() * 0.015;
             let sitting = Matrix::scale(SIZE, SIZE * breath) * Matrix::rotate(tilt) * Matrix::translate(shift.x, shift.y);
-            c.with_transform(sitting, |c| {
-                spotlight::mark(c, &guest.session, 0.0);
-                guest.figure.greets.set(spotlight::greeting(&guest.session));
-                guest.figure.draw_resting(c, camera, time);
+            c.with_opacity(clear, |c| {
+                c.with_transform(sitting, |c| {
+                    spotlight::mark(c, &guest.session, 0.0);
+                    guest.figure.greets.set(spotlight::greeting(&guest.session));
+                    guest.figure.draw_resting(c, camera, time);
+                });
+                let dust = dust_on(&guest.session, now);
+                c.with_transform(Matrix::translate(-46.0, -52.0), |c| dust::draw_web(c, dust, 46.0));
+                // The front of the bag, into which they have sunk, and their feet on it
+                c.geometry(front, None, &model.lip);
+                c.with_transform(Matrix::translate(-4.0, -10.0), |c| dust::draw(c, dust, 36.0, 11.0));
+                for side in [-1.0, 1.0] {
+                    c.ellipse(guest.figure.sole(), None, Point::new(3.0 + side * 10.0, -7.0 + side * -1.5), 7.0, 8.0);
+                }
             });
-            let dust = dust_on(&guest.session, now);
-            c.with_transform(Matrix::translate(-46.0, -52.0), |c| dust::draw_web(c, dust, 46.0));
-            // The front of the bag, into which they have sunk, and their feet on it
-            c.geometry(front, None, &model.lip);
-            c.with_transform(Matrix::translate(-4.0, -10.0), |c| dust::draw(c, dust, 36.0, 11.0));
-            for side in [-1.0, 1.0] {
-                c.ellipse(guest.figure.sole(), None, Point::new(3.0 + side * 10.0, -7.0 + side * -1.5), 7.0, 8.0);
-            }
         });
     }
 
@@ -834,43 +879,83 @@ fn build(corner: usize) -> Model {
     }
     let (dark, light) = (paint::shade(main, -0.18), paint::shade(main, 0.12));
 
-    let mut long_seat = Sprite::new();
-    for x in [12.0, LONG - 12.0] {
-        for y in [10.0, DEEP - 10.0] {
-            long_seat.bar(p3(x, y, 0.0), p3(x, y, 12.0), 7.0, WOOD).bias(-400.0);
-        }
-    }
+    let leg = |sprite: &mut Sprite, x: f64, y: f64| {
+        sprite.bar(p3(x, y, 0.0), p3(x, y, UNDER + 2.0), 7.0, WOOD).bias(-400.0);
+    };
     // The base first: it is so long that its middle can be nearer than some of the cushions on it.
-    long_seat.slab(4.0, 4.0, 26.0, LONG - 8.0, DEEP - 6.0, 16.0, 10.0, dark).bias(-300.0);
-    for i in 0..3 {
-        long_seat.slab(ARM + i as f64 * EACH + 1.0, 12.0, SEAT_Z, EACH - 2.0, DEEP - 13.0, 14.0, 9.0, light);
-    }
-    long_seat.slab(SIDE + 1.0, 12.0, SEAT_Z, DEEP - 14.0, DEEP - 13.0, 14.0, 9.0, light);
-    long_seat.box_(0.0, DEEP, 12.0, ARM, DEEP - 2.0, 46.0, 9.0, main).bias(-4.0);
-    let mut long_back = Sprite::new();
-    long_back.solid(back(LONG - 2.0, |along, z| p3(LONG - along, 14.0, z)), p3(0.0, -14.0, 0.0), main);
+    let base = |sprite: &mut Sprite, x: f64, y: f64, width: f64, depth: f64| {
+        sprite.slab(x, y, 28.0, width, depth, 28.0 - UNDER, 0.0, dark).bias(-300.0);
+    };
+    let seat = |sprite: &mut Sprite, x: f64, y: f64, width: f64, depth: f64| {
+        sprite.cushion(Rect::new(x, y, width, depth), SEAT_Z, 14.0, 6.0, 5.0, light);
+    };
+    // Both armrests are the same, only turned.
+    let arm = |x: f64, y: f64, width: f64, depth: f64, legs: [(f64, f64); 2]| {
+        let mut arm = Sprite::new();
+        legs.into_iter().for_each(|(x, y)| leg(&mut arm, x, y));
+        arm.cushion(Rect::new(x, y, width, depth), 58.0, 58.0 - UNDER, 9.5, 9.5, main);
+        arm
+    };
+    let sofa_back = |length: f64, at: &dyn Fn(f64, f64, f64) -> P3| {
+        let mut sprite = Sprite::new();
+        sprite.loft(back(length, at), main);
+        sprite
+    };
+    // The corner of the seat, where both backs meet.
+    let (x, y) = (LONG - THICK, THICK);
 
-    let mut side_seat = Sprite::new();
-    for x in [SIDE + 10.0, LONG - 12.0] {
-        side_seat.bar(p3(x, END - 10.0, 0.0), p3(x, END - 10.0, 12.0), 7.0, WOOD).bias(-400.0);
+    let mut long = Row {
+        seat: Sprite::new(),
+        back: sofa_back(x - ARM, &|along, out, z| p3(x - along, y - out, z)),
+        arm: arm(0.0, 0.0, ARM, DEEP, [(10.0, 11.0), (10.0, DEEP - 11.0)]),
+    };
+    leg(&mut long.back, LONG - 11.0, 11.0);
+    leg(&mut long.seat, SIDE + 14.0, DEEP - 14.0);
+    base(&mut long.seat, ARM - 4.0, y, x - ARM + 4.0, DEEP - y - 4.0);
+    for i in 0..3 {
+        seat(&mut long.seat, ARM + i as f64 * EACH, y, EACH, DEEP - y);
     }
-    side_seat.slab(SIDE + 2.0, DEEP - 4.0, 26.0, DEEP - 6.0, END - DEEP, 16.0, 10.0, dark).bias(-300.0);
+    seat(&mut long.seat, SIDE, y, x - SIDE, DEEP - y);
+
+    let mut side = Row {
+        seat: Sprite::new(),
+        back: sofa_back(END - ARM - y, &|along, out, z| p3(x + out, y + along, z)),
+        arm: arm(SIDE, END - ARM, DEEP, ARM, [(SIDE + 11.0, END - 10.0), (LONG - 11.0, END - 10.0)]),
+    };
+    base(&mut side.seat, SIDE + 4.0, DEEP - 4.0, x - SIDE - 4.0, END - ARM - DEEP + 8.0);
     for i in 0..2 {
-        side_seat.slab(SIDE + 1.0, DEEP + i as f64 * EACH + 1.0, SEAT_Z, DEEP - 14.0, EACH - 2.0, 14.0, 9.0, light);
+        seat(&mut side.seat, SIDE, DEEP + i as f64 * EACH, x - SIDE, EACH);
     }
-    side_seat.box_(SIDE, END, 12.0, DEEP, ARM, 46.0, 9.0, main).bias(4.0);
-    let mut side_back = Sprite::new();
-    side_back.solid(back(END - 16.0, |along, z| p3(LONG, 14.0 + along, z)), p3(-14.0, 0.0, 0.0), main);
 
     let cloth = SPOTS[beans(corner)].iter().map(|s| (soft(s.color), soft(paint::shade(s.color, 0.08)))).collect();
     let (empty, full, lip) = (blob(-46.0, -50.0, 46.0, 8.0), blob(-52.0, -60.0, 52.0, 9.0), blob(-45.0, -25.0, 46.0, 8.0));
-    Model { shadow, long_seat, long_back, side_seat, side_back, empty, full, lip, cloth }
+    Model { shadow, long, side, empty, full, lip, cloth }
 }
 
-/// The outline of a back. It begins in the corner of the sofa, with sharp edges, so that both backs look like one there.
-fn back(length: f64, at: impl Fn(f64, f64) -> P3) -> Vec<P3> {
-    let corners = [(0.0, 14.0), (0.0, BACK_Z), (length, BACK_Z), (length, 14.0)].map(|(x, y)| Point::new(x, y));
-    Outline::round(&corners, |i| if i < 2 { 0.0 } else { 14.0 }).iter().map(|p| at(p.x, p.y)).collect()
+/// A back from the corner of the sofa to its end, as rings around it. `at`: a point so far along the seat, so far out from
+/// it, and so high. It bends halfway around the corner, where the other back goes on. The end is round, and a bit of it is
+/// in the armrest, or there would be a gap.
+fn back(length: f64, at: &dyn Fn(f64, f64, f64) -> P3) -> Vec<Vec<P3>> {
+    const EDGE: f64 = 7.0;
+    const END_ROUND: f64 = 24.0;
+    let ring = |along: f64, bend: f64, inset: f64, top: f64| -> Vec<P3> {
+        let arc = |from: f64, middle: f64| {
+            (0..=5).map(move |i| {
+                let (sin, cos) = (from - i as f64 * PI / 10.0).sin_cos();
+                (middle + cos * EDGE, top - EDGE + sin * EDGE)
+            })
+        };
+        let over = arc(PI, EDGE).chain(arc(PI / 2.0, THICK - EDGE));
+        let all = [(0.0, UNDER)].into_iter().chain(over).chain([(THICK, UNDER)]);
+        all.map(|(out, z)| (out + (THICK / 2.0 - out) * inset, z)).map(|(out, z)| at(along - out * bend.sin(), out * bend.cos(), z)).collect()
+    };
+    let end = length + 6.0;
+    let corner = (0..=4).map(|i| ring(0.0, (4 - i) as f64 * PI / 16.0, 0.0, BACK_Z));
+    let round = (0..=8).map(|i| {
+        let (sin, cos) = (i as f64 * PI / 16.0).sin_cos();
+        ring(end - END_ROUND * (1.0 - sin), 0.0, sin.powi(8) * 0.4, BACK_Z - END_ROUND * (1.0 - cos))
+    });
+    corner.chain(round).collect()
 }
 
 fn blob(left: f64, top: f64, right: f64, bottom: f64) -> Geometry {

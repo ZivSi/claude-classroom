@@ -64,6 +64,25 @@ fn everybody_can_be_clicked_from_every_side() {
     assert_eq!(all, everybody(&mut screen));
 }
 
+/// More than there are places, in a small window too, and all of them come at once.
+#[test]
+fn everybody_on_a_full_sofa_can_be_clicked() {
+    let (mut before, full) = (people(6, 0), people(6, 20));
+    before.sofa = full.sofa[17..].to_vec();
+    for (width, height, turn) in [(1280, 800, 0.0), (1280, 800, -300.0), (1000, 760, 400.0)] {
+        let mut screen = Screen::new(&before, width, height, 1.0);
+        wait(&mut screen, 1000);
+        screen.view.set_sessions(&full.tables, &full.sofa, &full.kept);
+        wait(&mut screen, 9000);
+        drag(&mut screen, Point::new(20.0, 300.0), Point::new(turn, 0.0), true);
+        screen.view.pointer_released(FLOOR, true);
+        wait(&mut screen, 3000);
+        assert!(!screen.view.is_anybody_moving() && screen.view.sleepers().len() == 20);
+        let found = everybody(&mut screen);
+        assert!(full.sofa.iter().all(|s| found.iter().any(|f| f == s.key())), "{width} {height} {turn}: {found:?}");
+    }
+}
+
 #[test]
 fn a_ghost_leaves_with_its_cross_and_the_sofa_opens_the_list() {
     let mut screen = open(&demo());
