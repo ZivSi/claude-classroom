@@ -27,7 +27,7 @@ const REST_AFTER: Duration = Duration::from_secs(600);
 /// So a start must be seen at once. Until then this only looks at the date of one file.
 const TEND: Duration = Duration::from_secs(2);
 const TEND_WITHOUT_T3: Duration = Duration::from_millis(500);
-/// Somebody who rests still sees that the program was updated or removed.
+/// Somebody who rests still looks after everything now and then, and sees at once that the program was updated or removed.
 const LOOK_WHILE_RESTING: Duration = Duration::from_secs(60);
 /// So often it reads the settings of Claude Code and T3 Code: is everything still connected?
 const CHECK_EVERY: Duration = Duration::from_secs(60);
@@ -140,8 +140,16 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
             goes_on = true; // The next hook starts it again.
             break;
         }
-        if room.wait_for_nudge(if rests { LOOK_WHILE_RESTING } else { LOOK_EVERY }, rests) {
-            busy_at = Instant::now();
+        let rested = Instant::now();
+        loop {
+            if room.wait_for_nudge(LOOK_EVERY, rests) {
+                busy_at = Instant::now();
+                break;
+            }
+            // Nobody can wake it up without the port, or with a new key. Then an installation or a removal would wait for it in vain.
+            if !rests || server.is_none() || !is_current() || rested.elapsed() >= LOOK_WHILE_RESTING {
+                break;
+            }
         }
     }
     drop(server);

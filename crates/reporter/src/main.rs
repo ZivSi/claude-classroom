@@ -591,7 +591,7 @@ impl Program {
         let post = move |config: &ReporterConfig, path: &str, body: &[u8], timeout| poster.link(config).map_err(Problem::Failed)?.post(path, body, timeout);
         let restarts = Restarts::new(watcher.folder(), Arc::new(post), Arc::new(move |problem| log(&logger.state_dir, problem)));
         // With the plugin, one process does both.
-        // So that a plugin that is installed later gets its helper.
+        // So that a plugin that is installed later gets its helper, and also one whose helper ran elsewhere and has ended.
         let has_plugin = plugin::is_installed(&self.state_dir);
         if plugin::watch(self, &restarts, patience)? {
             return Ok(());
@@ -602,7 +602,7 @@ impl Program {
         };
         // Both, always.
         let tend = || threads.tend(tell) | restarts.tend();
-        watcher.run(patience, send, log_once, tend, || !has_plugin && plugin::is_installed(&self.state_dir)).map_err(|e| e.to_string())
+        watcher.run(patience, send, log_once, tend, || plugin::needs_helper(&self.state_dir, has_plugin)).map_err(|e| e.to_string())
     }
 
     fn link(&self, config: &ReporterConfig) -> Res<HubLink> {
