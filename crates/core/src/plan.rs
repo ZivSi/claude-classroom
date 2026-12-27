@@ -52,13 +52,15 @@ impl Todo {
     /// The list with these news in it, for whoever keeps it. `is_late`: they are older than what is known, so they only fill gaps.
     pub fn add(&mut self, news: &Todo, is_late: bool) {
         if news.all && (!is_late || self.steps.is_empty()) {
-            let old = std::mem::replace(self, Todo { now: None, ..news.clone() });
+            let mut old = std::mem::replace(self, Todo { now: None, ..news.clone() });
             // Told again, they are where they were.
-            for step in self.steps.iter_mut().filter(|s| s.state.is_none()) {
-                step.state = old.steps.iter().find(|s| s.words == step.words).and_then(|s| s.state);
+            for step in &mut self.steps {
+                // Each only once, because two steps can have the same words.
+                let known = old.steps.iter().position(|s| s.words == step.words).map(|at| old.steps.remove(at));
+                step.state = step.state.or(known.and_then(|s| s.state));
             }
         }
-        let place = news.now.as_ref().filter(|_| !is_late).and_then(|now| place_of(self.steps.iter().map(|s| &*s.words), now));
+        let place = news.now.as_ref().filter(|_| !is_late).and_then(|now| place_of(self.steps.iter().map(|s| (&*s.words, s.state == Some(State::Done))), now));
         if let Some(place) = place.filter(|at| self.steps.get(*at).is_some_and(|s| s.state != Some(State::Done))) {
             for (i, step) in self.steps.iter_mut().enumerate().take(place + 1) {
                 step.state = Some(if i < place { State::Done } else { State::Now });
@@ -92,13 +94,15 @@ impl Todo {
     }
 }
 
-/// Which step is meant. Claude does not always repeat its words exactly.
-fn place_of<'a>(steps: impl Iterator<Item = &'a str>, words: &str) -> Option<usize> {
+/// Which step is meant. Claude does not always repeat its words exactly. `steps`: the words of each, and whether it is done.
+fn place_of<'a>(steps: impl Iterator<Item = (&'a str, bool)>, words: &str) -> Option<usize> {
     let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-    let steps: Vec<String> = steps.map(plain).collect();
+    let steps: Vec<(String, bool)> = steps.map(|(words, is_done)| (plain(words), is_done)).collect();
     let words = plain(words);
     let is_near = |s: &String| !s.is_empty() && !words.is_empty() && (s.starts_with(&words) || words.starts_with(s));
-    steps.iter().position(|s| *s == words).or_else(|| steps.iter().position(is_near))
+    // With the same words twice, the one that is still to do is meant.
+    let open = steps.iter().position(|(s, is_done)| *s == words && !is_done);
+    open.or_else(|| steps.iter().position(|(s, _)| *s == words)).or_else(|| steps.iter().position(|(s, _)| is_near(s)))
 }
 
 /// What is remembered of one step.
@@ -143,11 +147,14 @@ const IN_VIEW: usize = 8;
 
 /// The steps to show: the last one that is done, the present one, and those around them. The others fold into one line above and one below.
 pub fn in_view(steps: &[PlanStep]) -> std::ops::Range<usize> {
-    let open = steps.iter().position(|s| s.state != State::Done).unwrap_or(steps.len());
+    // Claude can leave a step out, so the present one is not always the first that is open.
+    let find = |is_it: fn(&PlanStep) -> bool| steps.iter().position(is_it);
+    let open = find(|s| s.state == State::Now).or_else(|| find(|s| s.state != State::Done)).unwrap_or(steps.len());
     let from = open.saturating_sub(1).min(steps.len().saturating_sub(IN_VIEW));
-    let until = (from + IN_VIEW).min(steps.len());
     // A line for one step would save nothing.
-    (if from == 1 { 0 } else { from })..(if until + 1 == steps.len() { steps.len() } else { until })
+    let from = if from == 1 { 0 } else { from };
+    let until = (from + IN_VIEW).min(steps.len());
+    from..(if until + 1 == steps.len() { steps.len() } else { until })
 }
 
 /// One step for the screen.
@@ -221,20 +228,16 @@ impl Plan {
             return missed.is_some_and(|todo| self.list(todo, report.sent_at, at));
         }
         if report.task.is_some() {
-            self.next_task();
+            self.next_task(report.sent_at);
             return true;
         }
         let is_over = matches!(report.status, Some(SessionStatus::Finished | SessionStatus::Idle)) && !report.if_working;
         if is_over || report.ended || report.reply || report.error.is_some() {
-            self.over_at = Some(report.sent_at);
-            self.end(at);
+            self.over(report.sent_at, at);
             if self.told && report.status == Some(SessionStatus::Idle) {
                 self.todo.retain(|s| s.state == State::Done); // The person stopped it.
-            } else if is_over && self.told {
-                // Claude says at the beginning of a step that the one before is done, but nobody says it of the last one.
-                for step in self.todo.iter_mut().filter(|s| s.state != State::Done) {
-                    (step.state, step.until) = (State::Done, Some(at));
-                }
+            } else if is_over {
+                self.end_told(at);
             }
             return true;
         }
@@ -246,8 +249,8 @@ impl Plan {
         if report.status != Some(SessionStatus::Working) {
             return has_list;
         }
-        if self.over_at.is_some_and(|over| report.sent_at > over) {
-            self.next_task();
+        if self.over_at.is_some_and(|over| report.is_after(over)) {
+            self.next_task(report.sent_at);
         }
         let Some(kind) = report.action.as_deref().and_then(kind_of) else { return has_list };
         // Several can run at once, so the end of one can be that of the kind before.
@@ -271,14 +274,42 @@ impl Plan {
     }
 
     /// What is not done yet stays on the list of Claude, also after a new prompt. What it told goes when all of it is over: a prompt
-    /// in between only helps it along.
-    fn next_task(&mut self) {
+    /// in between only helps it along. `sent_at`: by the clock of the reporter.
+    fn next_task(&mut self, sent_at: Time) {
+        // The time in which nobody worked is not part of a step.
+        let pause = self.over_at.map_or(0, |over| (sent_at - over).max(0));
+        for step in self.todo.iter_mut().filter(|s| s.state == State::Now) {
+            step.from = step.from.map(|from| from + pause);
+        }
         let stays = self.told && self.todo.iter().any(|s| s.state != State::Done);
         let told = self.told;
         self.todo.retain(|s| stays || !told && s.state != State::Done);
         self.told = stays;
         self.work.clear();
         self.over_at = None;
+    }
+
+    /// The turn ended at `sent_at` by the clock of the reporter. More can follow, such as a goodbye, but the first counts.
+    fn over(&mut self, sent_at: Time, at: Time) {
+        self.over_at = Some(self.over_at.map_or(sent_at, |over| over.min(sent_at)));
+        self.end(at);
+    }
+
+    /// Claude says at the beginning of a step that the one before is done, but nobody says it of the last one.
+    fn end_told(&mut self, at: Time) {
+        for step in self.todo.iter_mut().filter(|s| self.told && s.state != State::Done) {
+            (step.state, step.until) = (State::Done, Some(at));
+        }
+    }
+
+    /// The session has finished, and this app did not hear of it at that moment. Returns whether that was news.
+    pub(crate) fn missed_end(&mut self, sent_at: Time, at: Time) -> bool {
+        if self.over_at.is_some() || self.is_empty() {
+            return false;
+        }
+        self.over(sent_at, at);
+        self.end_told(at);
+        true
     }
 
     /// Nothing of the guessed kind goes on any more. The list of Claude only changes when Claude says so.
@@ -291,10 +322,12 @@ impl Plan {
     /// `told_at`: by the clock of the reporter.
     fn list(&mut self, news: &Todo, told_at: Time, at: Time) -> bool {
         let before = self.todo.clone();
-        if (news.all || news.now.is_some()) && self.listed_at.is_some_and(|last| told_at < last) {
+        // Not after a clock was set back.
+        let is_before = |last: Time| told_at < last && !SessionReport::is_clock_change(told_at, last);
+        if (news.all || news.now.is_some()) && self.listed_at.is_some_and(is_before) {
             return false;
         }
-        let old = if news.all { std::mem::take(&mut self.todo) } else { Vec::new() };
+        let mut old = if news.all { std::mem::take(&mut self.todo) } else { Vec::new() };
         if news.all || news.now.is_some() {
             self.listed_at = Some(told_at);
         }
@@ -309,8 +342,9 @@ impl Plan {
             }
             let known = if news.all { None } else { self.todo.iter().position(|s| s.id == id) };
             let place = known.unwrap_or_else(|| {
-                // The same step of the list before keeps its times.
-                let step = old.iter().find(|s| s.id == id).cloned().unwrap_or(Step { id: id.clone(), ..Step::default() });
+                // The same step of the list before keeps its times. Each only once, because two steps can have the same words.
+                let known = old.iter().position(|s| s.id == id).map(|at| old.remove(at));
+                let step = known.unwrap_or(Step { id: id.clone(), ..Step::default() });
                 // By number, because the first can be told last.
                 let number = |id: &str| id.parse::<u32>().ok();
                 let is_later = |s: &Step| number(&s.id).zip(number(&id)).is_some_and(|(other, mine)| other > mine);
@@ -324,7 +358,7 @@ impl Plan {
                     *known = clean(new, most);
                 }
             }
-            let is_late = mine.told_at.is_some_and(|last| told_at < last);
+            let is_late = mine.told_at.is_some_and(is_before);
             let Some(state) = step.state.filter(|_| !is_late) else { continue };
             mine.told_at = Some(told_at);
             if state != mine.state {
@@ -341,7 +375,7 @@ impl Plan {
         }
         if self.told {
             let has_begun = self.todo.iter().any(|s| s.state != State::Next);
-            let place = news.now.as_ref().and_then(|now| place_of(self.todo.iter().map(|s| &*s.words), now)).or((!has_begun).then_some(0));
+            let place = news.now.as_ref().and_then(|now| place_of(self.todo.iter().map(|s| (&*s.words, s.state == State::Done)), now)).or((!has_begun).then_some(0));
             self.begin(place, at);
         }
         self.todo != before

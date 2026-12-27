@@ -195,12 +195,14 @@ impl SessionStore {
                 }
             }
             // Many steps end at the same moment, and each of them counts.
-            if let Some(session) = room.sessions.get_mut(&key).filter(|s| !report.ended && report.sent_at >= s.task_sent_at) {
+            if let Some(session) = room.sessions.get_mut(&key).filter(|s| !report.ended && (report.sent_at == s.task_sent_at || report.is_after(s.task_sent_at))) {
                 if applied || report.action_done {
                     let at = now - (now - report.sent_at).clamp(0, 5 * SECOND);
                     let session = Arc::make_mut(session);
                     applied |= session.trail.follow(report);
                     applied |= session.plan.follow(report, at);
+                    // The app was off or could not be reached when the turn ended.
+                    applied |= report.beat && session.status == SessionStatus::Finished && session.plan.missed_end(session.last_sent_at, at);
                 }
             }
             if !applied {

@@ -156,6 +156,11 @@ impl SessionReport {
         last - at > MINUTE
     }
 
+    /// Whether this happened after that. A clock that was set back does not count.
+    pub(crate) fn is_after(&self, last: Time) -> bool {
+        self.sent_at > last || Self::is_clock_change(self.sent_at, last)
+    }
+
     /// Whether this was overtaken by a report that is already known.
     pub fn is_late_after(&self, last: Time, last_rank: i32) -> bool {
         let behind = last - self.sent_at;

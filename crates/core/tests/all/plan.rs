@@ -153,3 +153,103 @@ fn at_most_eight_steps_are_in_view() {
     assert_eq!([9..17, 32..40, 3..11], [view(11, 17), view(40, 40), view(4, 20)], "the present step is always there");
     assert_eq!([0..9, 0..9], [view(9, 9), view(0, 9)], "one step alone does not fold");
 }
+
+#[test]
+fn the_present_step_is_in_view_also_when_one_was_left_out() {
+    let step = |state| PlanStep { words: "A".into(), why: String::new(), state, took: None };
+    let mut all = vec![step(Next)];
+    all.extend((0..11).map(|_| step(Done)));
+    all.push(step(Now));
+    all.extend((0..8).map(|_| step(Next)));
+    assert_eq!(11..19, in_view(&all));
+    for len in 0..=30 {
+        for now in 0..len {
+            let all: Vec<_> = (0..len).map(|i| step(if i < now { Done } else if i == now { Now } else { Next })).collect();
+            let view = in_view(&all);
+            assert!(view.contains(&now) && view.end <= len, "{len} {now} {view:?}");
+            assert!(view.len() <= 9 && view.start != 1 && view.end + 1 != len, "{len} {now} {view:?}");
+        }
+    }
+    assert_eq!([0..8, 0..8], [2, 1].map(|now| in_view(&(0..10).map(|i| step(if i < now { Done } else { Next })).collect::<Vec<_>>())));
+}
+
+#[test]
+fn steps_with_the_same_words() {
+    let t = test();
+    prompt(&t);
+    let list = [("", "Run tests", "", Some(Done)), ("", "Fix it", "", Some(Done)), ("", "Run tests", "", Some(Now))];
+    news(&t, true, &list);
+    t.clock.add(MINUTE);
+    news(&t, true, &list);
+    assert_eq!(Some(MINUTE + SECOND), steps(&t)[2].2, "its time does not begin anew");
+    // The same in Claude's own words
+    prompt(&t);
+    let step = |words: &str| TodoStep { words: words.into(), ..TodoStep::default() };
+    let mut kept = Todo::default();
+    let mut tell = |all: bool, now: Option<&str>| {
+        t.clock.add(SECOND);
+        let steps = if all { ["Run tests", "Fix it", "Run tests"].map(step).to_vec() } else { Vec::new() };
+        let todo = Todo { all, told: all, steps, now: now.map(str::to_owned) };
+        kept.add(&todo, false);
+        t.store.apply(&SessionReport { action: some("cargo test"), todo: Some(todo), ..t.report(Some(Working), 0) });
+        (steps_of(&t), kept.steps.iter().map(|s| s.state).collect::<Vec<_>>())
+    };
+    tell(true, None);
+    tell(false, Some("Fix it"));
+    assert_eq!(vec![Done, Now, Next], tell(true, None).0, "told once more");
+    assert_eq!((vec![Done, Done, Now], vec![Some(Done), Some(Done), Some(Now)]), tell(false, Some("Run tests")));
+}
+
+fn steps_of(t: &Test) -> Vec<StepState> {
+    steps(t).into_iter().map(|s| s.1).collect()
+}
+
+#[test]
+fn the_time_of_a_step_does_not_run_while_nobody_works() {
+    let t = test();
+    prompt(&t);
+    news(&t, false, &[("1", "Fix it", "", Some(Now))]);
+    t.clock.add(MINUTE);
+    t.store.apply(&SessionReport { reply: true, activity: some("Which one?"), ..t.report(Some(NeedsYou), 0) });
+    t.clock.add(MINUTE);
+    t.store.apply(&SessionReport { ended: true, ..t.report(None, 0) });
+    t.clock.add(10 * HOUR);
+    prompt(&t);
+    t.clock.add(MINUTE);
+    let took = steps(&t)[0].2.unwrap();
+    assert!((2 * MINUTE..3 * MINUTE).contains(&took), "{took}");
+}
+
+#[test]
+fn steps_and_trouble_go_on_after_the_clock_was_set_back() {
+    let t = test();
+    prompt(&t);
+    news(&t, true, &[("", "Do a", "", Some(Now)), ("", "Do b", "", Some(Next))]);
+    t.clock.add(-HOUR);
+    news(&t, true, &[("", "Do a", "", Some(Done)), ("", "Do b", "", Some(Now))]);
+    assert_eq!(vec![Done, Now], steps_of(&t));
+    let before = t.only().insight(t.now());
+    work(&t, "edit a.rs", true);
+    assert_ne!(before, t.only().insight(t.now()));
+    // The end of the turn was before that, too.
+    t.apply(Some(Finished), 0);
+    t.clock.add(-HOUR);
+    work(&t, "read a.rs", true);
+    assert_eq!("1 step so far", t.only().insight(t.now()).unwrap().hint);
+}
+
+#[test]
+fn an_end_that_the_app_missed_also_ends_the_steps() {
+    let t = test();
+    prompt(&t);
+    t.clock.add(SECOND);
+    let told = ["Read it", "Fix it", "Test it"].map(|words| TodoStep { words: words.into(), ..TodoStep::default() }).to_vec();
+    t.store.apply(&SessionReport { todo: Some(Todo { all: true, told: true, steps: told, now: None }), action: some("read a.rs"), ..t.report(Some(Working), 0) });
+    t.clock.add(MINUTE);
+    let happened = t.now();
+    t.clock.add(20 * SECOND);
+    t.store.apply(&SessionReport { status: Some(Finished), happened_at: Some(happened), ..t.beat() });
+    assert_eq!((Finished, vec![Done, Done, Done]), (t.status(), steps_of(&t)));
+    prompt(&t);
+    assert!(!t.only().has_plan());
+}
