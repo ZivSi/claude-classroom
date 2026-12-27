@@ -769,7 +769,8 @@ impl Place for AccountTable {
     fn middle_of(&self, camera: Camera, key: &str) -> Option<Point> {
         let leads = |s: &Session| s.agents.iter().any(|a| a.id == key);
         let seat = self.seats.iter().find(|s| s.session.key() == key).or_else(|| self.seats.iter().find(|s| leads(&s.session)))?;
-        Some(camera.project(seat.position) + Point::new(0.0, -70.0))
+        // The label can be high above the head, over a bubble or a sign.
+        Some(camera.project(seat.position) + Point::new(0.0, -88.0))
     }
 
     fn mission_tip(&self, camera: Camera, key: &str, now: Time) -> Option<Point> {
