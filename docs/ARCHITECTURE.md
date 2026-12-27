@@ -141,6 +141,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   (`claude -p`), not with `--no-text`.
 - `RoomAct::Say`: the person's answer to a tip. The helper gives it to T3 Code as its own windows do (`message.dispatch`, `deliveryIntent: auto`):
   who works gets it at once. Only for a session with a thread on this computer, and at most 2000 characters. The steps stay, because the work goes on.
+  Each answer has a mark of the page (`id`), from which `plugin_t3::say` makes the id of the command. T3 Code does each id once, so whoever sends
+  an answer again after a silence does not write it twice.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
   Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again after 0.6 seconds.
 - `productive.rs`: who comes next while advanced monitoring is on. `Productive::next` is the session that needs the person most, and `Session::advice` what they can do. It goes
