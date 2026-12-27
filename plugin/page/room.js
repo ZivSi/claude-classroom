@@ -270,7 +270,8 @@ function showHeader(news) {
   document.body.classList.toggle('dark', !!header.dark);
   $('whole').disabled = !header.moved;
   $('next').hidden = !header.monitoring;
-  $('next').classList.toggle('inviting', !!header.invites);
+  $('next').classList.toggle('inviting', header.next === 'go');
+  $('next').disabled = header.next === 'nobody';
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
   const silent = waited && !connected;
@@ -481,40 +482,48 @@ function replyBox(key, tip) {
   return box;
 }
 
-/** So many steps are shown at once. The oldest ones that are done fold into one line. */
-const STEPS = 12;
 const SIGNS = { done: 'Done', now: 'Now', next: 'Next', guess: 'A guess' };
-let asked = { key: '', steps: new Set(), all: false }; // What the person has opened on this card
+let asked = { key: '', steps: new Set(), folds: new Set() }; // What the person has opened on this card
 function wayBox(key, way) {
-  if (asked.key !== key) asked = { key, steps: new Set(), all: false };
-  const box = make('div', 'way'), list = make('ol'), older = [], running = [], times = {};
+  if (asked.key !== key) asked = { key, steps: new Set(), folds: new Set() };
+  const box = make('div', 'way'), list = make('ol'), lines = [], running = [], times = {};
   const about = way.own ? "Claude's own list" : 'Claude has not written a list. This is what it did.';
   box.append(make('small', 'top', way.steps.length ? about : 'No steps yet.'));
   if (!way.steps.length) return box;
-  const open = way.steps.findIndex(s => s.state !== 'done');
-  const folded = Math.min(open < 0 ? way.steps.length : open, Math.max(0, way.steps.length - STEPS));
-  way.steps.forEach((step, i) => {
+  way.steps.forEach(step => {
     // The same words can come again.
     const nth = times[step.words] = (times[step.words] || 0) + 1;
-    const line = stepLine(step, step.words + ' ' + nth, way.runs, running);
-    if (i < folded) older.push(line);
-    list.append(line);
+    lines.push(stepLine(step, step.words + ' ' + nth, way.runs, running));
   });
-  if (folded) {
-    const line = make('li', 'step fold'), all = make('button', '', `${folded} earlier step${folded === 1 ? '' : 's'}`);
-    const show = () => {
-      all.setAttribute('aria-expanded', asked.all);
-      for (const one of older) one.hidden = !asked.all;
-    };
-    all.type = 'button';
-    all.onclick = () => { asked.all = !asked.all; show(); cover(); };
-    show();
-    line.append(make('i', 'node'), all);
-    list.prepend(line);
-  }
+  const [from, until] = way.view;
+  const earlier = lines.slice(0, from), later = lines.slice(until);
+  if (earlier.length) list.append(foldLine('earlier', earlier), ...earlier);
+  list.append(...lines.slice(from, until));
+  if (later.length) list.append(foldLine('later', later), ...later);
   box.append(list);
   if (running.length) tick(running);
   return box;
+}
+
+/** One line for the steps above or below those in view. A click shows them, and another one folds them again. */
+function foldLine(which, steps) {
+  const line = make('li', 'step fold ' + which), button = make('button');
+  const show = () => {
+    const isOpen = asked.folds.has(which);
+    button.textContent = `${isOpen ? 'Hide ' : ''}${steps.length} ${which} steps`;
+    button.setAttribute('aria-expanded', isOpen);
+    for (const one of steps) one.hidden = !isOpen;
+  };
+  button.type = 'button';
+  button.dataset.name = 'fold ' + which;
+  button.onclick = () => {
+    if (!asked.folds.delete(which)) asked.folds.add(which);
+    show();
+    cover();
+  };
+  show();
+  line.append(make('i', 'node'), button);
+  return line;
 }
 
 /** One step: a sign on the line to its neighbours, its words, its time, and why behind the question mark. */

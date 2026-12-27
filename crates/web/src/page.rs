@@ -3,7 +3,7 @@
 use crate::card::{self, Card, Themes};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
-use classroom_core::{Look, Productive, Session, SessionStatus, Time, SECOND};
+use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND};
 use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::figure::FigureTheme;
@@ -69,8 +69,7 @@ struct Header {
     dark: bool,
     empty: bool,
     monitoring: bool,
-    /// The one in view has what it needed, so "Next step" stands out.
-    invites: bool,
+    next: NextStep,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -273,7 +272,7 @@ impl Page {
                 self.show(Shown::Session(key, None));
             }
         }
-        let invites = self.invites(now);
+        let invites = self.next_step(now) == NextStep::Go;
         let Some(mode) = &mut self.productive else {
             self.scene.coach = None;
             return;
@@ -287,12 +286,12 @@ impl Page {
     }
 
     /// Whether it is time for the next step.
-    fn invites(&self, now: Time) -> bool {
-        let Some(mode) = &self.productive else { return false };
+    fn next_step(&self, now: Time) -> NextStep {
+        let Some(mode) = &self.productive else { return NextStep::Nobody };
         let is_answered = |s: &Session| !s.tip.is_empty() && self.answered.0 == s.key() && self.answered.1 == s.tip;
         match &self.shown {
-            Shown::Session(key, _) => self.find(key).is_some_and(|s| mode.invites(Some(s), is_answered(s), &self.look.tables, now)),
-            _ => mode.invites(None, false, &self.look.tables, now),
+            Shown::Session(key, _) => self.find(key).map_or(NextStep::Nobody, |s| mode.next_step(Some(s), is_answered(s), &self.look.tables, now)),
+            _ => mode.next_step(None, false, &self.look.tables, now),
         }
     }
 
@@ -305,10 +304,10 @@ impl Page {
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
         let empty = look.tables.is_empty() && look.sofa.is_empty();
-        let invites = self.invites(now);
+        let next = self.next_step(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), empty,
-            monitoring: self.monitoring, invites,
+            monitoring: self.monitoring, next,
         };
         if header != self.header {
             self.header.clone_from(&header);
@@ -745,25 +744,25 @@ mod tests {
     fn next_step_invites_once_the_session_has_what_it_needs() {
         let one = |id: &str, tip: &str| json!({ "sessionId": id, "status": "Working", "lastSeen": iso(now()), "tip": tip });
         let state = |a: Value| json!({ "monitoring": true, "tables": [a, one("b", "Give me the login")] }).to_string();
-        let invites = |page: &mut Page| said(page)["header"]["invites"].clone();
+        let invites = |page: &mut Page| said(page)["header"]["next"].clone();
         let mut page = Page::new();
         assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
         page.command(br#"{"do":"select","key":"a"}"#);
-        assert_eq!(json!(false), invites(&mut page));
+        assert_eq!(json!("later"), invites(&mut page));
         page.command(br#"{"do":"answered","key":"a"}"#);
-        assert_eq!(json!(true), invites(&mut page));
+        assert_eq!(json!("go"), invites(&mut page));
         assert!(page.set_state(state(one("a", "Now a second card")).as_bytes()));
-        assert_eq!(json!(false), invites(&mut page), "it asks for something else");
+        assert_eq!(json!("later"), invites(&mut page), "it asks for something else");
         assert!(page.set_state(state(one("a", "")).as_bytes()));
-        assert_eq!(json!(true), invites(&mut page));
+        assert_eq!(json!("go"), invites(&mut page));
         page.command(br#"{"do":"nextStep"}"#);
-        assert_eq!((json!(false), Some("b")), (invites(&mut page), page.scene.selected_key.as_deref()));
+        assert_eq!((json!("nobody"), Some("b")), (invites(&mut page), page.scene.selected_key.as_deref()));
         // Nobody else needs the person.
         assert!(page.set_state(json!({ "monitoring": true, "tables": [one("b", "")] }).to_string().as_bytes()));
         page.command(br#"{"do":"close"}"#);
-        assert!(!page.header.invites);
+        assert!(page.header.next == NextStep::Nobody);
         assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
-        assert!(page.header.invites, "also when nobody is in view");
+        assert!(page.header.next == NextStep::Go, "also when nobody is in view");
     }
 
     /// Some sessions of every kind. `at` decides which are there.

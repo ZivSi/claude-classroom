@@ -14,7 +14,7 @@ use crate::ui::field;
 use crate::ui::node::*;
 use crate::ui::window::{open_folder, App, Area, Cursor, Event, HeldButton, Key, MouseButton, Waker, Window};
 use classroom_core::time::{local, now};
-use classroom_core::{AskDesk, Progress, Productive, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
+use classroom_core::{AskDesk, NextStep, Progress, Productive, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
 use classroom_gfx::{Brush, Color, Point, Rect, Size, Surface, Weight};
 use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
@@ -63,7 +63,8 @@ pub enum Act {
     /// The sentence of a step.
     Why((String, usize)),
     /// The steps that are folded.
-    Earlier,
+    /// The steps above or below those in view.
+    Fold { is_later: bool },
     NotifyNeedsYou,
     NotifyFinished,
     SaveName,
@@ -100,7 +101,7 @@ struct HeaderText {
     tiny: bool,
     nameless: bool,
     monitoring: bool,
-    invites: bool,
+    next: NextStep,
     dark: bool,
 }
 
@@ -399,7 +400,7 @@ impl MainWindow {
         let new = HeaderText {
             summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(),
             narrow: self.size.w < 860.0, small: self.size.w < 1180.0, tiny: self.size.w < 690.0 + words, nameless: self.size.w < 600.0 + words,
-            monitoring: self.settings.monitoring, invites: self.invites(), dark: night::is_dark(),
+            monitoring: self.settings.monitoring, next: self.how_next(), dark: night::is_dark(),
         };
         if new == self.header && self.cards.is_open(Layer::Header) {
             return;
@@ -407,7 +408,7 @@ impl MainWindow {
         let on_floor = |day, at_night| if new.dark { Color::hex(at_night) } else { day };
         let mut buttons = Vec::new();
         buttons.push(button("Timeline", Act::ShowTimeline));
-        buttons.extend(Self::monitor_buttons(new.monitoring, new.invites, new.small));
+        buttons.extend(Self::monitor_buttons(new.monitoring, new.next, new.small));
         buttons.push(button("Settings", Act::ShowSettings));
         buttons.push(button("Connect", Act::ShowConnect));
         // Always there and faint while it has nothing to do, so that the others never move.
@@ -524,8 +525,8 @@ impl MainWindow {
                 self.opened.turn(why);
                 self.refresh();
             }
-            Act::Earlier => {
-                self.opened.turn_earlier();
+            Act::Fold { is_later } => {
+                self.opened.turn_fold(is_later);
                 self.refresh();
             }
             Act::NotifyNeedsYou => {

@@ -138,6 +138,18 @@ pub struct Plan {
     over_at: Option<Time>,
 }
 
+/// So many steps are shown at once.
+const IN_VIEW: usize = 8;
+
+/// The steps to show: the last one that is done, the present one, and those around them. The others fold into one line above and one below.
+pub fn in_view(steps: &[PlanStep]) -> std::ops::Range<usize> {
+    let open = steps.iter().position(|s| s.state != State::Done).unwrap_or(steps.len());
+    let from = open.saturating_sub(1).min(steps.len().saturating_sub(IN_VIEW));
+    let until = (from + IN_VIEW).min(steps.len());
+    // A line for one step would save nothing.
+    (if from == 1 { 0 } else { from })..(if until + 1 == steps.len() { steps.len() } else { until })
+}
+
 /// One step for the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanStep {

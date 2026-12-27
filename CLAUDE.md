@@ -57,7 +57,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Hovering over a character shows its original mission in two words.
 - Clicking a character, or one of its agents, shows the .md files it has read. Clicking a file shows its text.
 - "Advanced monitoring" is a switch beside Timeline and Settings, with a brain chip as its picture. On: the card says how it goes in a few words,
-  then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long.
+  then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long. At most 8 are in view, the present one among
+  them. The others fold into one line above and one below, and a click shows them.
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`), never a model.
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). This is the only thing in the
@@ -66,8 +67,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
 - On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button.
 - There is only this one switch. With it on, the program goes to the one who needs the person most, who glows like an angel. "Next step", the
-  button beside the switch, goes to the next one. It never jumps by itself. That button is calm at first. Once the one in view has what it
-  needs, or nobody is in view, and somebody else waits, it is bright green and beats, so that nobody misses it. A small Claude says what to do
+  button beside the switch, goes to the next one. It never jumps by itself. That button is gray and off while nobody else needs the person,
+  and gray while the one in view still needs something. When it is time to go on, it turns bright green and beats by itself, so that nobody
+  misses it. A small Claude says what to do
   for the one in view (`productive.rs`). It never hides a character, a label, a bubble or a laptop (`coach.rs`).
 - Everyone works on a tiny computer.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during

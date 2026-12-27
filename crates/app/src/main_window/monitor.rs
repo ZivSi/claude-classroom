@@ -4,16 +4,16 @@ use super::{Act, MainWindow};
 use crate::ui::cards::Layer;
 use crate::ui::node::*;
 use classroom_core::time::now;
-use classroom_core::{duration, PlanStep, Productive, Progress, Session, SessionStatus, StepState, Time, SECOND};
+use classroom_core::{duration, in_view, NextStep, PlanStep, Productive, Progress, Session, SessionStatus, StepState, Time, SECOND};
 use classroom_gfx::{Color, Weight};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// More steps than this are folded.
-const MOST: usize = 12;
 /// The same colours as on the page in T3 Code.
 const BLUE: Look = Look { fill: Color::hex("#2457D6"), over: Color::hex("#1D48B4"), pressed: Color::hex("#183C98"), border: None };
 
+/// "Next step" while there is nobody to go to, or the one in view still needs something.
+const GRAY: Look = Look { fill: Color::hex("#E4DEE3"), over: Color::hex("#D8D0D7"), pressed: Color::hex("#CCC3CB"), border: None };
 /// "Next step", once the one in view has what it needs.
 const INVITING: Look = Look { fill: Color::hex("#15803D"), over: Color::hex("#116A32"), pressed: Color::hex("#0D5427"), border: Some((2.0, Color::hex("#86EFAC"))) };
 
@@ -24,7 +24,9 @@ pub(super) type Why = (String, usize);
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct Opened {
     whys: Vec<Why>,
+    /// The steps above and below those in view.
     earlier: bool,
+    later: bool,
 }
 
 impl Opened {
@@ -35,15 +37,16 @@ impl Opened {
         }
     }
 
-    pub(super) fn turn_earlier(&mut self) {
-        self.earlier = !self.earlier;
+    pub(super) fn turn_fold(&mut self, is_later: bool) {
+        let fold = if is_later { &mut self.later } else { &mut self.earlier };
+        *fold = !*fold;
     }
 }
 
 impl MainWindow {
     /// The switch in the header, with fewer words in a small window. "Next step" comes and goes at its left:
     /// what is right of it stays in place, so the second click of a double-click hits the same switch.
-    pub(super) fn monitor_buttons(monitoring: bool, invites: bool, small: bool) -> Vec<Node> {
+    pub(super) fn monitor_buttons(monitoring: bool, next: NextStep, small: bool) -> Vec<Node> {
         // As high as the buttons beside them.
         let wide = Edges::both(12.0, 7.0);
         let ink = if monitoring { Color::WHITE } else { INK };
@@ -56,14 +59,19 @@ impl MainWindow {
         let switch = button_with(content, if monitoring { BLUE } else { PLAIN }, wide, Act::Monitoring);
         let mut all = Vec::new();
         if monitoring {
-            let words = match (small, invites) {
+            let is_time = next == NextStep::Go;
+            let words = match (small, is_time) {
                 (true, false) => "Next",
                 (true, true) => "Next →",
                 (false, false) => "Next step",
                 (false, true) => "Next step →",
             };
-            let words = text(words, 13.0, if invites { Color::WHITE } else { INK }, Weight::SemiBold);
-            all.push(button_with(words, if invites { INVITING } else { PLAIN }, wide, Act::NextStep).tip("To the next Claude who needs you"));
+            let (ink, look) = match next {
+                NextStep::Go => (Color::WHITE, INVITING),
+                NextStep::Later => (Color::hex("#5F5662"), GRAY),
+                NextStep::Nobody => (Color::hex("#857B87"), Look { over: GRAY.fill, pressed: GRAY.fill, ..GRAY }),
+            };
+            all.push(button_with(text(words, 13.0, ink, Weight::SemiBold), look, wide, Act::NextStep).tip("To the next Claude who needs you"));
         }
         all.push(if small { switch.tip("Advanced monitoring") } else { switch });
         all
@@ -97,6 +105,9 @@ impl MainWindow {
 
     /// From whoever is on the card to the next one who needs the person.
     pub(super) fn next_step(&mut self) {
+        if self.how_next() == NextStep::Nobody {
+            return;
+        }
         let is_free = self.selected.is_none();
         self.leave();
         self.close_middle();
@@ -110,13 +121,13 @@ impl MainWindow {
     }
 
     /// Whether it is time for the next step.
-    pub(super) fn invites(&self) -> bool {
-        let Some(mode) = &self.productive else { return false };
+    pub(super) fn how_next(&self) -> NextStep {
+        let Some(mode) = &self.productive else { return NextStep::Nobody };
         let look = self.store.look();
-        let Some(key) = &self.selected else { return mode.invites(None, false, &look.tables, now()) };
+        let Some(key) = &self.selected else { return mode.next_step(None, false, &look.tables, now()) };
         let is_answered = self.sent.contains_key(key) && !matches!(self.prompts.progress(key), Some(Progress::Failed(_)));
         let shown = look.tables.iter().chain(&look.sofa).chain(&look.helpers).find(|s| s.key() == key);
-        shown.is_some_and(|s| mode.invites(Some(s), is_answered, &look.tables, now()))
+        shown.map_or(NextStep::Nobody, |s| mode.next_step(Some(s), is_answered, &look.tables, now()))
     }
 
     /// Advanced monitoring takes the person to whoever needs them most.
@@ -160,7 +171,7 @@ impl MainWindow {
 
     /// What the small Claude says while advanced monitoring is on.
     pub(super) fn coach(&mut self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
-        let invites = self.invites();
+        let invites = self.how_next() == NextStep::Go;
         let mode = self.productive.as_mut()?;
         match session {
             Some(_) if invites => Some(Productive::GO_ON.to_owned()),
@@ -179,20 +190,27 @@ pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node 
         return line("No steps yet.");
     }
     let about = if session.has_plan() { "Claude's own list" } else { "Claude has not written a list. This is what it did." };
-    let fold = foldable(&steps);
+    let view = in_view(&steps);
     let mut list = Vec::new();
-    if fold > 0 {
-        let label = format!("{fold} earlier step{}", if fold == 1 { "" } else { "s" });
-        let label = if opened.earlier { format!("Hide {label}") } else { label };
-        let label = text(&label, 12.0, MUTED, Weight::SemiBold);
-        let content = button_with(label, PLAIN, Edges::both(9.0, 4.0), Act::Earlier).margin(Edges::new(0.0, 1.0, 0.0, 9.0));
-        list.push(step_node(content, None));
-    }
-    for (i, step) in steps.iter().enumerate().skip(if opened.earlier { 0 } else { fold }) {
-        let before = steps.iter().take(i).filter(|s| s.words == step.words).count();
-        let why = (step.words.clone(), before);
-        list.push(show_step(step, opened.whys.contains(&why), why));
-    }
+    let mut add = |range: std::ops::Range<usize>, fold: Option<(bool, bool)>| {
+        if let Some((is_open, is_later)) = fold.filter(|_| !range.is_empty()) {
+            let words = format!("{}{} {} steps", if is_open { "Hide " } else { "" }, range.len(), if is_later { "later" } else { "earlier" });
+            let words = text(&words, 12.0, MUTED, Weight::SemiBold);
+            let content = button_with(words, PLAIN, Edges::both(9.0, 4.0), Act::Fold { is_later }).margin(Edges::new(0.0, 1.0, 0.0, 9.0));
+            list.push(step_node(content, None));
+            if !is_open {
+                return;
+            }
+        }
+        for (i, step) in steps.iter().enumerate().take(range.end).skip(range.start) {
+            let before = steps.iter().take(i).filter(|s| s.words == step.words).count();
+            let why = (step.words.clone(), before);
+            list.push(show_step(step, opened.whys.contains(&why), why));
+        }
+    };
+    add(0..view.start, Some((opened.earlier, false)));
+    add(view.clone(), None);
+    add(view.end..steps.len(), Some((opened.later, true)));
     let last = list.len() - 1;
     for (i, node) in list.iter_mut().enumerate() {
         if let Kind::Step { is_first, is_last, .. } = &mut node.kind {
@@ -200,11 +218,6 @@ pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node 
         }
     }
     column(8.0, vec![line(about), column(0.0, list)])
-}
-
-/// How many steps at the beginning are hidden behind one line. Only those that are done.
-fn foldable(steps: &[PlanStep]) -> usize {
-    steps.iter().take_while(|s| s.state == StepState::Done).count().min(steps.len().saturating_sub(MOST))
 }
 
 fn step_node(child: Node, state: Option<StepState>) -> Node {
@@ -254,17 +267,6 @@ mod tests {
         assert_eq!(how_long(&step(StepState::Now, Some(65 * MINUTE))), "1 h 5 min so far.");
         assert_eq!(how_long(&step(StepState::Next, None)), "Not started yet.");
         assert_eq!(how_long(&step(StepState::Done, None)), "", "nobody saw it");
-    }
-
-    #[test]
-    fn folds_only_what_is_done() {
-        let steps = |done: usize, next: usize| -> Vec<_> {
-            (0..done).map(|_| step(StepState::Done, None)).chain((0..next).map(|_| step(StepState::Next, None))).collect()
-        };
-        assert_eq!(foldable(&steps(6, 6)), 0);
-        assert_eq!(foldable(&steps(15, 2)), 5);
-        assert_eq!(foldable(&steps(2, 20)), 2);
-        assert_eq!(foldable(&steps(0, 20)), 0);
     }
 
     #[test]

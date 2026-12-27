@@ -123,11 +123,14 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
 .now .node::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #2457D6 }
 .guess .node { border-style: dashed }
 .fold .node { width: 10px; height: 10px; margin: 0 5px; border: 0; background: #15803D }
+.fold.later .node { background: #B98AA2 }
 .fold button { grid-column: 2 / -1; justify-self: start; padding: 3px 10px }
 .runs .node::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid #2457D6;
   animation: pulse 2s ease-out var(--begun, 0s) infinite }
-/* "Next step" is calm while the one in view still needs something. When it is time to go on, nobody can miss it. */
-#next { position: relative }
+/* "Next step" is gray while there is nobody to go to, or the one in view still needs something. When it is time to go on, it turns green. */
+#next { position: relative; background: #E4DEE3; color: #5F5662; transition: background-color .3s, color .3s }
+#next:hover { background: #D8D0D7 }
+#next:disabled { background: #E4DEE3; color: #857B87; opacity: 1 }
 #next.inviting { color: #FFF; background: #15803D; box-shadow: 0 0 0 3px #86EFAC; animation: beat 1.6s ease-in-out infinite }
 #next.inviting:hover { background: #116A32 }
 #next.inviting:active { background: #0D5427 }

@@ -44,6 +44,6 @@ pub use session_store::{MAX_RESTING, Goodbye, Look, Nickname, SavedSessions, Ses
 pub use sub_agent::SubAgent;
 pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
 pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};
-pub use productive::Productive;
-pub use plan::{Plan, PlanStep, State as StepState, Todo, TodoStep};
+pub use productive::{NextStep, Productive};
+pub use plan::{in_view, Plan, PlanStep, State as StepState, Todo, TodoStep};
 pub use trouble::Trouble;

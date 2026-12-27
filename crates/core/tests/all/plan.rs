@@ -142,3 +142,14 @@ fn the_steps_that_claude_told() {
     prompt(&t);
     assert!(!t.only().has_plan(), "told for one task only");
 }
+
+#[test]
+fn at_most_eight_steps_are_in_view() {
+    let view = |done: usize, all: usize| {
+        let step = |i: usize| PlanStep { words: i.to_string(), why: String::new(), state: if i < done { Done } else { Next }, took: None };
+        in_view(&(0..all).map(step).collect::<Vec<_>>())
+    };
+    assert_eq!([0..0, 0..3, 0..8, 0..8], [view(0, 0), view(1, 3), view(8, 8), view(0, 20)]);
+    assert_eq!([9..17, 32..40, 3..11], [view(11, 17), view(40, 40), view(4, 20)], "the present step is always there");
+    assert_eq!([0..9, 0..9], [view(9, 9), view(0, 9)], "one step alone does not fold");
+}

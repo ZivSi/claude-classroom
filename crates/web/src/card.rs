@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_core::{in_view, Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, DAY, HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -95,6 +95,8 @@ pub struct Way {
     own: bool,
     /// It has not stopped, so the time of the present step goes on.
     runs: bool,
+    /// The first step in view, and the first one below them.
+    view: [usize; 2],
     steps: Vec<Step>,
 }
 
@@ -146,7 +148,9 @@ fn way(s: &Session, now: Time) -> Way {
         let took = p.took.filter(|_| since.is_none());
         Step { words: p.words, why: p.why, state: p.state, since, took }
     };
-    Way { own: s.has_plan(), runs, steps: s.steps(now).into_iter().map(step).collect() }
+    let steps = s.steps(now);
+    let view = in_view(&steps);
+    Way { own: s.has_plan(), runs, view: [view.start, view.end], steps: steps.into_iter().map(step).collect() }
 }
 
 /// `monitoring`: also how it goes, and its steps.

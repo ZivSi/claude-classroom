@@ -144,7 +144,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
   Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again after 0.6 seconds.
 - `productive.rs`: who comes next while advanced monitoring is on. `Productive::next` is the session that needs the person most, and `Session::advice` what they can do. It goes
-  there once at the start (`go`) and after each "Next step" (`step`), never by itself. `invites` lights that button up: the one in view needs
+  there once at the start (`go`) and after each "Next step" (`step`), never by itself. `next_step` says how that button is. It is green when the one in view needs
   nothing more, or its tip was just answered, or nobody is in view, and somebody else waits.
   In the picture, `angel.rs` draws the glow, and `coach.rs` the small Claude with the advice.
 

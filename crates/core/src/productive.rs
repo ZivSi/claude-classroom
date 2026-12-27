@@ -2,11 +2,25 @@
 
 use crate::insight::Mood;
 use crate::{Session, SessionStatus, Time, MINUTE};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// After so long, a session that still waits may be shown again.
 const AGAIN_AFTER: i64 = 2 * MINUTE;
+
+/// How the button "Next step" is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NextStep {
+    /// Nobody else needs the person: gray, and it cannot be pressed.
+    #[default]
+    Nobody,
+    /// Somebody does, but the one in view still needs something, or the person has just seen them all: gray.
+    Later,
+    /// Nobody is in view or that one has what it needs, and somebody else waits: green.
+    Go,
+}
 
 /// Remembers which sessions the person has just looked at.
 #[derive(Debug, Default)]
@@ -35,11 +49,18 @@ impl Productive {
         self.rests = false;
     }
 
-    /// Whether it is time for the next step: nobody is in view or that one has what it needs, and somebody else waits.
+    /// Whether it is time for the next step.
     /// `is_answered`: the person has just given it something, and it has not read that yet.
-    pub fn invites(&self, shown: Option<&Session>, is_answered: bool, tables: &[Arc<Session>], now: Time) -> bool {
+    pub fn next_step(&self, shown: Option<&Session>, is_answered: bool, tables: &[Arc<Session>], now: Time) -> NextStep {
         let is_done = is_answered || shown.is_none_or(|s| s.need(now).is_none());
-        is_done && self.first(tables, now, shown.map_or("", |s| s.key())).is_some()
+        let key = shown.map_or("", |s| s.key());
+        if is_done && self.first(tables, now, key).is_some() {
+            NextStep::Go
+        } else if tables.iter().any(|s| s.key() != key && s.need(now).is_some()) {
+            NextStep::Later
+        } else {
+            NextStep::Nobody
+        }
     }
 
     /// What the small Claude says while the next step invites.
