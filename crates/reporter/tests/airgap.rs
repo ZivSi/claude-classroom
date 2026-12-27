@@ -19,6 +19,10 @@ const NEVER: [&str; 13] = [
     "WinHttp", "WinInet", "InternetOpen", "URLDownload", "WSASocket", "WSAConnect", "\"curl", "\"wget", "Invoke-WebRequest", "DownloadFile", "RTCPeer", "sendBeacon", "importScripts",
 ];
 
+/// How setups and scripts fetch things, in small letters.
+const FETCH: [&str; 12] =
+    ["://", "nsisdl", "inetc", "curl", "wget", "invoke-webrequest", "downloadfile", "start-bitstransfer", "certutil", "urllib", "npm ", "pip "];
+
 /// These two know the names of programs that Claude runs, only to compare them. They start nothing.
 const KNOW_NAMES: [&str; 2] = ["core/src/trouble.rs", "core/src/plan.rs"];
 
@@ -84,7 +88,35 @@ fn no_website_stands_in_the_program() {
         for scheme in ["http://", "https://", "ws://", "wss://"] {
             for (at, _) in text.match_indices(scheme) {
                 let rest = &text[at + scheme.len()..];
-                assert!(ADDRESSES.iter().any(|a| rest.starts_with(a)), "{name}: {scheme}{}", rest.lines().next().unwrap());
+                // "127.0.0.1.example.com" and "localhost@example.com" are other computers.
+                let word = |c: char| c.is_ascii_alphanumeric();
+                let ends = |a: &str| !a.ends_with(word) || !rest[a.len()..].starts_with(|c: char| word(c) || "-.@".contains(c));
+                assert!(ADDRESSES.iter().any(|a| rest.starts_with(a) && ends(a)), "{name}: {scheme}{}", rest.lines().next().unwrap());
+            }
+        }
+    }
+}
+
+/// A browser also takes addresses without "http:", and files from anywhere.
+#[test]
+fn the_page_loads_only_its_own_files() {
+    for (name, text) in sources().into_iter().filter(|(name, _)| name.contains("plugin/page/")) {
+        for word in ["\"//", "'//", "`//", "=//", "(//", "url(", "@import", "import(", "http-equiv", "srcset"] {
+            assert!(!text.contains(word), "{name}: {word}");
+        }
+    }
+}
+
+/// The setups and the scripts that build them run on real computers too.
+#[test]
+fn setups_and_scripts_fetch_nothing() {
+    for folder in ["installer", "scripts"] {
+        for entry in std::fs::read_dir(root().join(folder)).unwrap() {
+            let path = entry.unwrap().path();
+            let Ok(text) = std::fs::read_to_string(&path) else { continue }; // A picture.
+            let text = text.to_lowercase();
+            for word in FETCH {
+                assert!(!text.contains(word), "{}: {word}", path.display());
             }
         }
     }

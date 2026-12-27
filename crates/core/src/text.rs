@@ -22,6 +22,14 @@ fn misleads(c: char) -> bool {
     matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
+/// Nobody sees these in a line that they write or paste, but Claude would read them: whole sentences can hide like that in text that was
+/// copied. Marks that languages and emoji need are not among them.
+pub fn is_unseen(c: char) -> bool {
+    misleads(c)
+        || matches!(c, '\u{AD}' | '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{200B}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0D}' | '\u{FEFF}' | '\u{FFA0}')
+        || matches!(c, '\u{FFF9}'..='\u{FFFB}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
+}
+
 /// Flattens control characters and shortens, because report text is shown on screen.
 pub fn clean(text: &str, max: usize) -> String {
     let start = head(text, max + 1);
