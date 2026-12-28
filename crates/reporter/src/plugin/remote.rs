@@ -406,6 +406,8 @@ enum Kind {
     Tool,
     /// An agent has begun or is done.
     Agent,
+    /// Something in the background is done, and Claude goes on because of that.
+    News,
     /// It asks the person, and nobody has answered yet.
     Asks,
     Answered,
@@ -830,6 +832,11 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
                 asks(of("PermissionRequest"), of("PostToolUse"));
             }
             "run_interrupt_request" => {}
+            // As Claude Code says it at home. Without a turn it is only a note, and nobody works.
+            "notification" if !item["runId"].is_null() => {
+                let news = format!("<task-notification>\n<summary>{}</summary>", string(item, "summary"));
+                add(false, Kind::News, json!({ "hook_event_name": "UserPromptSubmit", "prompt": news }));
+            }
             // It wants a password, a sign-in or something else that only the person has.
             kind if kind.ends_with("_request") => {
                 let of = |what: &str| json!({ "hook_event_name": "Notification", "notification_type": what });
@@ -868,7 +875,7 @@ fn only_news(events: &mut Vec<Event>, told: &mut HashSet<String>) {
     events.retain(|e| {
         let is_news = told.insert(e.name.clone()) || e.kind == Kind::End && is_hidden || e.kind == Kind::Asks && (hides_asks || is_hidden && e.hook["agent_id"].is_null());
         is_hidden |= is_news && !matches!(e.kind, Kind::Asks | Kind::End);
-        hides_asks |= is_news && matches!(e.kind, Kind::Prompt | Kind::Answered | Kind::End);
+        hides_asks |= is_news && matches!(e.kind, Kind::Prompt | Kind::News | Kind::Answered | Kind::End);
         is_news
     });
 }
@@ -1399,5 +1406,22 @@ mod tests {
         set(&there, vec![step("claudeAgent", "running", 3)]);
         look(&room, &mut reader).unwrap();
         assert_eq!(SessionStatus::Working, only(&room).status);
+    }
+
+    /// A command in the background is done, so T3 Code wakes Claude up. The person wrote nothing.
+    #[test]
+    fn a_wake_up_is_work() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "completed"), chat("t", "completed", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::Finished, only(&room).status);
+        let news = json!({ "id": "n1", "type": "notification", "status": "completed", "runId": "r2", "startedAt": ago(0), "completedAt": ago(0) });
+        let mut shell = thread("t", "running");
+        shell["latestRunId"] = "r2".into();
+        set(&there, vec![(shell, chat("t", "running", vec![prompt(), news]))]);
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!((SessionStatus::Working, "Make the search faster"), (one.status, &*one.task));
     }
 }
