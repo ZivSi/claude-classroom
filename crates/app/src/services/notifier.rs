@@ -39,12 +39,12 @@ mod windows {
         /// Invisible. It gets the clicks, so that the real window needs to know nothing about them.
         ear: HWND,
         icon: HICON,
-        added: bool,
+        window: isize,
     }
 
     impl Notifier {
         pub fn new(window: isize) -> Self {
-            let mut notifier = Self { ear: null_mut(), icon: null_mut(), added: false };
+            let mut notifier = Self { ear: null_mut(), icon: null_mut(), window: 0 };
             if window == 0 {
                 return notifier;
             }
@@ -62,36 +62,45 @@ mod windows {
             if notifier.icon as usize <= 1 {
                 notifier.icon = null_mut(); // One means "not a program".
             }
-            let mut data = notifier.new_data(window);
-            data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
-            data.uCallbackMessage = CLICK;
-            data.hIcon = notifier.icon;
-            copy("Claude Classroom", &mut data.szTip);
-            // SAFETY: `data` is complete and has its size in it.
-            notifier.added = unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0;
+            notifier.window = window;
+            notifier.add();
             notifier
         }
 
+        fn add(&self) -> bool {
+            let mut data = self.new_data();
+            data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+            data.uCallbackMessage = CLICK;
+            data.hIcon = self.icon;
+            copy("Claude Classroom", &mut data.szTip);
+            // SAFETY: `data` is complete and has its size in it.
+            unsafe { Shell_NotifyIconW(NIM_ADD, &data) != 0 }
+        }
+
         pub fn show(&self, title: &str, text: &str) {
-            if !self.added {
+            if self.window == 0 {
                 return;
             }
-            let mut data = self.new_data(0);
+            let mut data = self.new_data();
             data.uFlags = NIF_INFO;
             data.dwInfoFlags = NIIF_RESPECT_QUIET_TIME;
             copy(title, &mut data.szInfoTitle);
             // Windows removes the notification if the text is empty.
             copy(if text.is_empty() { " " } else { text }, &mut data.szInfo);
             // SAFETY: as above.
-            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+            let shown = || unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 };
+            // The icon is not there if the app started before the taskbar, as it can at sign-in, or if the Explorer has started again.
+            if !shown() && self.add() {
+                shown();
+            }
         }
 
         /// If there is no invisible window, the icon belongs to the real one, which ignores the clicks.
-        fn new_data(&self, window: isize) -> NOTIFYICONDATAW {
+        fn new_data(&self) -> NOTIFYICONDATAW {
             // SAFETY: zeros are valid in all of its fields.
             let mut data: NOTIFYICONDATAW = unsafe { zeroed() };
             data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
-            data.hWnd = if self.ear.is_null() { window as HWND } else { self.ear };
+            data.hWnd = if self.ear.is_null() { self.window as HWND } else { self.ear };
             data.uID = 1;
             data
         }
@@ -101,8 +110,8 @@ mod windows {
         fn drop(&mut self) {
             // SAFETY: both were made by us, on this thread.
             unsafe {
-                if self.added {
-                    Shell_NotifyIconW(NIM_DELETE, &self.new_data(0));
+                if self.window != 0 {
+                    Shell_NotifyIconW(NIM_DELETE, &self.new_data());
                 }
                 if !self.icon.is_null() {
                     DestroyIcon(self.icon);
