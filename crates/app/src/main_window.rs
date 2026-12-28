@@ -102,6 +102,8 @@ struct HeaderText {
     problem: String,
     moved: bool,
     narrow: bool,
+    /// The summary has the whole width below the buttons, because it does not fit beside them.
+    below: bool,
     /// Without the words of the switches.
     small: bool,
     /// Even the name of the app is too long, or has no place at all.
@@ -420,7 +422,7 @@ impl MainWindow {
         let words = if self.settings.monitoring { 90.0 } else { 0.0 }; // The second switch
         let new = HeaderText {
             summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(),
-            narrow: self.size.w < 860.0, small: self.size.w < 1180.0, tiny: self.size.w < 690.0 + words, nameless: self.size.w < 600.0 + words,
+            narrow: self.size.w < 860.0, below: self.size.w < 980.0 + words * 0.7, small: self.size.w < 1180.0 + words / 3.0, tiny: self.size.w < 690.0 + words, nameless: self.size.w < 600.0 + words,
             monitoring: self.settings.monitoring, next: self.how_next(), dark: night::is_dark(), dim: night::is_dim(), floor: night::floor(),
         };
         if new == self.header && self.cards.is_open(Layer::Header) {
@@ -457,10 +459,10 @@ impl MainWindow {
         let dark_changed = new.dark != self.header.dark;
         self.header = new;
         let buttons = |gap| row(gap, buttons).upright(Side::Left);
-        let header = if self.header.narrow {
-            column(4.0, [dock(buttons(6.0), title)].into_iter().chain(texts).collect())
+        let gap = if self.header.narrow { 6.0 } else if self.header.small { 8.0 } else if self.header.monitoring { 10.0 } else { 14.0 };
+        let header = if self.header.below {
+            column(4.0, [dock(buttons(gap), title)].into_iter().chain(texts).collect())
         } else {
-            let gap = if self.header.small { 8.0 } else if self.header.monitoring { 10.0 } else { 14.0 };
             dock(buttons(gap), column(2.0, [title].into_iter().chain(texts).collect()).upright(Side::Left))
         };
         self.cards.set(Layer::Header, Some(header), true);
@@ -792,8 +794,9 @@ impl App for MainWindow {
                 self.dirty = true;
             }
             Event::Moved { x, y } => {
-                self.pointed = true;
                 let p = Point::new(x, y);
+                // While a button is down, it also comes from outside, and no "left" follows.
+                self.pointed = Rect::new(0.0, 0.0, self.size.w, self.size.h).contains(p);
                 if self.holds_room {
                     self.scene.pointer_moved(p);
                     self.update_header();

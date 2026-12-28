@@ -31,8 +31,9 @@ pub(super) struct Shown {
     steps: Option<Opened>,
     naming: bool,
     writing: Writing,
-    /// How the last message went.
+    /// How the last message went, and whether its computer takes one now.
     progress: Option<Progress>,
+    can_send: bool,
 }
 
 impl Shown {
@@ -62,6 +63,19 @@ enum Writing {
     Answered,
 }
 
+impl Writing {
+    /// Without how a boost went, which its own box says.
+    fn after_boost(self) -> Writing {
+        match self {
+            Writing::Off(_) => Writing::Off(None),
+            Writing::Open(_) => Writing::Open(None),
+            Writing::Answer(_) => Writing::Answer(None),
+            Writing::Sending | Writing::Started | Writing::Answering | Writing::Answered => Writing::No,
+            other => other,
+        }
+    }
+}
+
 /// What was sent to a session, until it is seen there.
 pub(super) enum Sent {
     /// Whether it has worked since, and whether it came from the box and not from a button.
@@ -72,6 +86,11 @@ pub(super) enum Sent {
 }
 
 impl Sent {
+    /// It came from the box, and not from a button such as that of a boost.
+    fn is_written(&self) -> bool {
+        matches!(self, Sent::Prompt { written: true, .. } | Sent::Answer { written: true, .. })
+    }
+
     /// Whether what stands in the box is done with, and whether all of it is. `session`: None if it has left.
     fn settle(&mut self, session: Option<&Session>, progress: Option<&Progress>, now: Time) -> (bool, bool) {
         let has_worked = match self {
@@ -85,8 +104,7 @@ impl Sent {
         };
         // Until its computer has told how it went, it can still fail.
         let is_known = progress != Some(&Progress::Sending);
-        let is_written = !matches!(self, Sent::Prompt { written: false, .. } | Sent::Answer { written: false, .. });
-        (is_written && is_known && (has_worked || progress == Some(&Progress::Started)), has_worked && is_known)
+        (self.is_written() && is_known && (has_worked || progress == Some(&Progress::Started)), has_worked && is_known)
     }
 }
 
@@ -127,6 +145,11 @@ const RED: Look = Look { fill: Color::hex("#C81E1E"), over: Color::hex("#A81818"
 /// The names of the boosts.
 const SAND: Look = Look { fill: Color::hex("#FBE9C2"), over: Color::hex("#F7DDA4"), pressed: Color::hex("#F2D08A"), border: None };
 
+/// The one that is shown above. As large as the others.
+const CHOSEN: Look = Look { border: Some((1.0, Color::hex("#B7791F"))), ..SAND };
+/// Two lines for what a boost is good for, and two for where it comes from.
+const BOOST_WORDS: f64 = 68.0;
+
 /// Between two parts of a card. Inside of a part, everything is closer together.
 const APART: f64 = 14.0;
 /// Inside of each box, so that all words in boxes begin at the same place. The edge comes on top.
@@ -157,7 +180,8 @@ fn join(head: Node, parts: Vec<Part>, buttons: Vec<Node>) -> Node {
         all.push(node);
         after_box = is_box;
     }
-    all.extend([line(), row(10.0, buttons)]);
+    // A name on a button can be long.
+    all.extend([line(), Node::new(Kind::Wrap { gap: 10.0, children: buttons })]);
     column(APART, all)
 }
 
@@ -241,7 +265,7 @@ impl MainWindow {
             status: session.status_at(now), minute: now.div_euclid(MINUTE), agent: self.agent.clone(), doc: self.doc.clone(),
             asks: asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(" "), session: session.clone(),
             more: self.more, steps: self.settings.monitoring.then(|| self.opened.clone()), naming: self.naming.is_some(), writing: writing.clone(),
-            progress: self.prompts.progress(session.key()),
+            progress: self.prompts.progress(session.key()), can_send: self.prompts.can_send(session.key()),
         };
         let open = self.cards.is_open(Layer::Details);
         if self.cards.pressing || (open && self.late.is_none() && self.shown.as_ref() == Some(&content)) {
@@ -285,6 +309,9 @@ impl MainWindow {
         // Beside the tip that it answers. Without the switch, there is no tip.
         let is_answer = matches!(writing, Writing::Answer(_) | Writing::Answering | Writing::Answered);
         let has_no_place = is_answer && !self.settings.monitoring;
+        // Each says how its own message went, and nothing is said twice.
+        let is_boost = !failed && self.settings.monitoring && self.sent.get(session.key()).is_some_and(|sent| !sent.is_written());
+        let writing = if is_boost { writing.after_boost() } else { writing };
         let mut writes = if has_no_place { Vec::new() } else { self.show_writing(session.key(), &writing) };
         if self.settings.monitoring {
             if let Some(insight) = session.insight(now) {
@@ -370,10 +397,14 @@ impl MainWindow {
         let one = all.iter().find(|b| b.id == self.opened.boost).copied().or(first);
         let small = |words: &str| text(words, 12.0, MUTED, Weight::Regular);
         let mut lines = vec![heading("Boost this Claude")];
-        let progress = self.prompts.progress(session.key()).filter(|_| self.sent.contains_key(session.key()));
-        if all.is_empty() {
+        let sent = self.sent.get(session.key());
+        let progress = self.prompts.progress(session.key()).filter(|_| sent.is_some());
+        let is_on_its_way = matches!(progress, Some(Progress::Sending | Progress::Started));
+        let progress = progress.filter(|_| sent.is_some_and(|sent| !sent.is_written()));
+        // While words of the person are on their way, nothing else can be sent.
+        if all.is_empty() || is_on_its_way && progress.is_none() {
             return None;
-        } else if let Some(Progress::Sending | Progress::Started) = progress {
+        } else if is_on_its_way {
             lines.push(small(if progress == Some(Progress::Sending) { "Sending…" } else { "Sent to Claude" }));
         } else {
             let mut buttons = Vec::new();
@@ -381,22 +412,24 @@ impl MainWindow {
                 // Only T3 Code takes words for one that works. A finished one can also go on without it.
                 let is_open = matches!(writing, Writing::Open(_)) || session.takes_words(now) && self.prompts.can_send(session.key());
                 let (words, act) = if is_open { ("Send to Claude", Act::SendBoost(boost)) } else { ("Copy for Claude", Act::Copy(boost.text.into())) };
-                lines.extend([
-                    text(boost.name, 14.0, INK, Weight::SemiBold), text(boost.why, 13.0, INK, Weight::Regular), small(boost.from),
-                ]);
+                // As high for each of them, so that the buttons below stay in place.
+                let mut about = column(6.0, vec![text(boost.why, 13.0, INK, Weight::Regular), small(boost.from)]).upright(Side::Left);
+                about.height = Some(BOOST_WORDS);
+                lines.extend([text(boost.name, 14.0, INK, Weight::SemiBold), about]);
                 buttons.push(primary_button(words, act).tip(boost.text));
             }
-            let others = all.iter().filter(|b| one != Some(**b));
             let is_open = self.opened.all_boosts;
-            let words = if is_open { "Fewer ways".into() } else { format!("{} {}ways", others.clone().count(), if one.is_some() { "more " } else { "" }) };
-            let chip = |words: &str, act| button_with(text(words, 13.0, INK, Weight::SemiBold), SAND, Edges::both(11.0, 4.0), act);
-            buttons.push(chip(&words, Act::AllBoosts));
+            let words = if is_open { "Fewer ways".into() } else { format!("{} {}ways", all.len() - usize::from(one.is_some()), if one.is_some() { "more " } else { "" }) };
+            let chip = |words: &str, look, act| button_with(text(words, 13.0, INK, Weight::SemiBold), look, Edges::both(11.0, 4.0), act);
+            buttons.push(chip(&words, SAND, Act::AllBoosts));
             lines.push(row(9.0, buttons).margin(Edges::both(0.0, 3.0)));
             if let Some(Progress::Failed(problem)) = progress {
                 lines.push(text(&problem, 13.0, PROBLEM, Weight::SemiBold));
             }
             if is_open {
-                lines.push(Node::new(Kind::Wrap { gap: 7.0, children: others.map(|b| chip(b.name, Act::Boost(b.id)).tip(b.why)).collect() }));
+                // Also the chosen one, or the others would change places with each click.
+                let look = |b: &Boost| if one.is_some_and(|one| one.id == b.id) { CHOSEN } else { SAND };
+                lines.push(Node::new(Kind::Wrap { gap: 7.0, children: all.iter().map(|b| chip(b.name, look(b), Act::Boost(b.id)).tip(b.why)).collect() }));
             }
         }
         Some(Part::Box(frame(column(6.0, lines), Color::hex("#FFF8E8"), Some((1.0, Color::hex("#F3D9A4"))), 10.0, INSIDE)))
@@ -445,6 +478,7 @@ impl MainWindow {
     /// What was written is only forgotten once its session goes on.
     pub(super) fn settle_prompts(&mut self, tables: &[Arc<Session>], now: Time) {
         let (prompts, drafts, helpers) = (&self.prompts, &mut self.drafts, &self.helpers);
+        let (opened, selected) = (&mut self.opened, self.selected.as_deref());
         self.sent.retain(|key, sent| {
             let session = tables.iter().chain(helpers).find(|s| s.key() == key);
             let progress = prompts.progress(key);
@@ -453,6 +487,10 @@ impl MainWindow {
                 drafts.remove(key);
             }
             if is_over {
+                // The one that has just arrived is not offered again.
+                if !sent.is_written() && selected == Some(key) {
+                    (opened.boost, opened.all_boosts) = ("", false);
+                }
                 prompts.forget(key);
             }
             progress.is_some() && !is_over
@@ -748,6 +786,43 @@ mod tests {
         // "Resume" sends its own word, not what stands in the box.
         let mut button = Sent::Prompt { worked: false, written: false };
         assert_eq!(button.settle(Some(&at_work), Some(&Progress::Started), 5), (false, true));
+    }
+
+    #[test]
+    fn a_boost_says_only_in_its_own_box_how_it_went() {
+        let problem = || Some("No".to_owned());
+        for quiet in [Writing::Sending, Writing::Started, Writing::Answering, Writing::Answered] {
+            assert_eq!(quiet.after_boost(), Writing::No);
+        }
+        // What can be written stays, with the draft in it.
+        assert_eq!(Writing::Open(problem()).after_boost(), Writing::Open(None));
+        assert_eq!(Writing::Answer(problem()).after_boost(), Writing::Answer(None));
+        assert_eq!(Writing::Off(problem()).after_boost(), Writing::Off(None));
+        assert_eq!(Writing::InTerminal.after_boost(), Writing::InTerminal);
+    }
+
+    #[test]
+    fn a_long_name_stays_on_its_button() {
+        let name = "Donaudampfschifffahrtsgesellschaft".repeat(3);
+        let card = |name: &str| join(text("Agent", 20.0, INK, Weight::Bold), Vec::new(), vec![button(name, Act::More), button("Less", Act::More)]);
+        assert!(card(&name).measure(classroom_gfx::Size::new(316.0, 900.0), 1.0).w <= 316.0);
+        let height = |name: &str| card(name).measure(classroom_gfx::Size::new(316.0, 900.0), 1.0).h;
+        assert!(height(&name) > height("Show") + 20.0, "in several lines");
+    }
+
+    #[test]
+    fn each_boost_is_as_high_as_the_others() {
+        // As wide as the box in the card.
+        let height = |words: &str, size| text(words, size, INK, Weight::Regular).measure(classroom_gfx::Size::new(288.0, 900.0), 1.0).h;
+        let both = |why: &str, from: &str| height(why, 13.0) + 6.0 + height(from, 12.0);
+        let session = |status| Session { status, last_seen: 5, last_sent_at: 5, context: Some(190_000), context_size: Some(200_000), ..Default::default() };
+        for status in [SessionStatus::Working, SessionStatus::Finished] {
+            let Boosts { first, more } = session(status).boosts(5);
+            assert!(more.len() > 4);
+            for boost in first.into_iter().chain(more) {
+                assert!(both(boost.why, boost.from) <= BOOST_WORDS, "{}", boost.id);
+            }
+        }
     }
 
     #[test]

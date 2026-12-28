@@ -75,7 +75,11 @@ pub struct Cards {
     popup: Option<Popup>,
     tip: Option<(Instant, Point, &'static str)>,
     tip_drawn: bool,
+    /// Where the person has just clicked. No hint comes over the answer to that until the mouse goes on.
+    clicked: Option<Point>,
     clicks: (Option<Instant>, Point, u32),
+    /// What the first of several quick clicks at one place was for.
+    first: Option<Act>,
     in_timeline: bool,
     /// The window gets the keys.
     active: bool,
@@ -95,7 +99,7 @@ impl Cards {
     pub fn new() -> Self {
         Cards {
             trees: Default::default(), size: Size::new(1.0, 1.0), scale: 1.0, pointer: None, over: None, pressed: None, focus: None, selected: None, bar: None, drag: None,
-            popup: None, tip: None, tip_drawn: false, clicks: (None, Point::new(0.0, 0.0), 0), in_timeline: false, active: true, caret_drawn: false, beats: None, beat_at: None, answers: Vec::new(), pressing: false, dirty: true,
+            popup: None, tip: None, tip_drawn: false, clicked: None, clicks: (None, Point::new(0.0, 0.0), 0), first: None, in_timeline: false, active: true, caret_drawn: false, beats: None, beat_at: None, answers: Vec::new(), pressing: false, dirty: true,
         }
     }
 
@@ -143,6 +147,7 @@ impl Cards {
             self.popup = None;
         }
         let top = self.top();
+        let comes_or_goes = self.is_open(layer) != tree.is_some();
         self.trees[layer as usize] = tree;
         if let Some(tree) = &mut self.trees[layer as usize] {
             tree.number(&mut 0);
@@ -157,8 +162,8 @@ impl Cards {
         let has_beat = self.trees.iter().flatten().any(Node::has_beat);
         self.beats = has_beat.then(|| self.beats.unwrap_or_else(Instant::now));
         self.place(layer);
-        // A header with a message can be higher than usual.
-        if self.top() != top {
+        // A header with a message can be higher than usual, and a card in the middle makes room for the one at the side.
+        if self.top() != top || (layer == Layer::Details && comes_or_goes) {
             LAYERS.into_iter().skip(1).for_each(|below| self.place(below));
         }
         if let (Some(offset), Some(tree)) = (offset, &mut self.trees[layer as usize]) {
@@ -193,6 +198,7 @@ impl Cards {
     /// Lays a card out again after its content has changed.
     pub fn place(&mut self, layer: Layer) {
         let (size, s, top) = (self.size, self.scale, self.top());
+        let details = self.tree(Layer::Details).map(|tree| tree.bounds.x);
         let Some(tree) = &mut self.trees[layer as usize] else { return };
         match layer {
             Layer::Header => {
@@ -212,7 +218,13 @@ impl Cards {
             _ => {
                 let space = Rect::new(24.0, top, (size.w - 48.0).max(0.0), (size.h - top - 24.0).max(0.0));
                 let wants = tree.measure(space.size(), s);
-                let x = if layer == Layer::Details { space.right() - wants.w } else { space.x + (space.w - wants.w) / 2.0 };
+                let middle = space.x + (space.w - wants.w) / 2.0;
+                let x = match details {
+                    _ if layer == Layer::Details => space.right() - wants.w,
+                    // Beside the card of a session, where there is room for both.
+                    Some(left) if left - 16.0 - wants.w >= space.x => middle.min(left - 16.0 - wants.w),
+                    _ => middle,
+                };
                 let y = if matches!(layer, Layer::Connect | Layer::Settings) { space.y + (space.h - wants.h) / 2.0 } else { space.y };
                 tree.arrange(Rect::new(x, y, wants.w, wants.h), s);
             }
@@ -226,8 +238,8 @@ impl Cards {
 
     /// Changes the text of a button.
     pub fn set_label(&mut self, layer: Layer, id: u32, label: &str) {
-        if let Some(Kind::Button { child, .. }) = self.node_mut((layer, id)).map(|n| &mut n.kind) {
-            child.set_text(label);
+        if let Some(node) = self.node_mut((layer, id)) {
+            node.relabel(label);
             self.place(layer);
             self.dirty = true;
         }
@@ -382,12 +394,18 @@ impl Cards {
         }
         self.dirty |= std::mem::replace(&mut self.over, over) != over;
         self.dirty |= std::mem::replace(&mut self.bar, bar) != bar;
-        match (tip, &self.tip) {
+        self.clicked = self.clicked.filter(|at| at.distance(p) < 5.0);
+        match (tip.filter(|_| self.clicked.is_none()), &self.tip) {
             (None, Some(_)) => {
                 self.tip = None;
                 self.dirty = true;
             }
             (Some(text), None) => self.tip = Some((Instant::now() + Duration::from_millis(400), p, text)),
+            // From one button straight to the next: its hint is there at once if the other one was.
+            (Some(text), Some((at, _, old))) if text != *old => {
+                self.tip = Some(((*at).max(Instant::now()), p, text));
+                (self.tip_drawn, self.dirty) = (false, true);
+            }
             (Some(_), Some((at, ..))) if *at > Instant::now() => {
                 if let Some(tip) = &mut self.tip {
                     tip.1 = p;
@@ -460,7 +478,7 @@ impl Cards {
     /// Returns whether the click was on a card, and what to do.
     pub fn press(&mut self, p: Point, button: MouseButton, shift: bool) -> (bool, Option<Done>) {
         self.pointer = Some(p);
-        self.tip = None;
+        (self.tip, self.clicked) = (None, Some(p));
         self.dirty = true;
         if let Some(popup) = self.popup.take() {
             // A click elsewhere only closes it.
@@ -490,6 +508,7 @@ impl Cards {
         let again = self.clicks.0.is_some_and(|t| now - t < Duration::from_millis(500)) && self.clicks.1.distance(p) < 5.0;
         self.clicks = (Some(now), p, if again { self.clicks.2 % 3 + 1 } else { 1 });
         let count = self.clicks.2;
+        let first = self.first.take().filter(|_| again);
         for (id, at) in path.into_iter().rev() {
             let target = (layer, id);
             let Some(node) = self.node(target) else { continue };
@@ -566,8 +585,14 @@ impl Cards {
                     return (true, None);
                 }
                 Kind::Button { .. } | Kind::Check { .. } if button == MouseButton::Left => {
-                    self.pressed = Some(target);
-                    self.over = Some(target);
+                    let act = stop(&node.kind);
+                    // The first click can bring another button to this place, and the second one is not for that.
+                    if first.is_some() && first != act {
+                        self.first = first;
+                        return (true, None);
+                    }
+                    self.first = act;
+                    (self.pressed, self.over) = (Some(target), Some(target));
                     self.clear_selection();
                     return (true, None);
                 }
@@ -856,9 +881,8 @@ impl Cards {
             popup.draw(c, self.size);
         }
         if let Some((_, p, text)) = self.tip.filter(|t| t.0 <= Instant::now()) {
-            let text = Text::new(text, 12.0, Color::BLACK, Weight::Regular, 320.0);
-            let (w, h) = (text.width().ceil() + 18.0, text.height().ceil() + 14.0);
-            let area = Rect::new(p.x.min(self.size.w - w - 2.0).max(0.0).round(), (p.y + 20.0).min(self.size.h - h - 2.0).max(0.0).round(), w, h);
+            let text = Text::wrapped(text, 12.0, Color::BLACK, Weight::Regular, 320.0);
+            let area = tip_rect(p, Size::new(text.width().ceil() + 18.0, text.height().ceil() + 14.0), self.size);
             draw_box(c, area, Color::hex("#CCCCCC"));
             c.text(&text, Point::new(area.x + 9.0, area.y + 6.0));
         }
@@ -920,6 +944,13 @@ fn list_rect(b: Rect, count: usize, window: Size) -> Rect {
     let height = ROW * count as f64 + 10.0;
     let y = if b.bottom() + height > window.h && b.y - height >= 0.0 { b.y - height } else { b.bottom() };
     Rect::new(b.x, y, b.w, height)
+}
+
+/// Where a hint is: below the mouse, or above it where there is no room, so that it never covers what it is about.
+fn tip_rect(p: Point, size: Size, window: Size) -> Rect {
+    let (below, above) = (p.y + 20.0, p.y - size.h - 8.0);
+    let y = if below + size.h + 2.0 > window.h && above >= 0.0 { above } else { below };
+    Rect::new(p.x.min(window.w - size.w - 2.0).max(0.0).round(), y.round(), size.w, size.h)
 }
 
 fn menu_rect(at: Point, count: usize, window: Size) -> Rect {
@@ -1070,6 +1101,99 @@ mod tests {
         assert!(matches!(cards.key(Key::C, true, false), (true, None)));
         cards.set(Layer::Details, card("3 min", "Something else"), false);
         assert_eq!(offset(&cards), Some(0.0), "another card begins at its top");
+    }
+
+    /// Two buttons side by side with a hint each, and one below.
+    fn chips(names: [&str; 2]) -> Option<Node> {
+        let chip = |id: &'static str, name: &str, tip| button(name, Act::Boost(id)).tip(tip);
+        Some(column(10.0, vec![super::super::node::row(0.0, vec![chip("a", names[0], "First"), chip("b", names[1], "Second")]), button("Send", Act::More)]))
+    }
+
+    fn places(cards: &Cards) -> Vec<Rect> {
+        let (tree, mut ids) = (cards.tree(Layer::Details).unwrap(), Vec::new());
+        tree.stops(&mut ids);
+        ids.into_iter().map(|id| tree.find(id).unwrap().bounds).collect()
+    }
+
+    #[test]
+    fn a_hint_belongs_to_the_button_under_the_mouse() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(800.0, 600.0), 1.0);
+        cards.set(Layer::Details, chips(["One", "Two"]), false);
+        let at = places(&cards);
+        let says = |cards: &Cards| cards.tip.map(|t| t.2);
+        cards.moved(at[0].center());
+        assert_eq!(says(&cards), Some("First"));
+        cards.moved(at[1].center());
+        assert_eq!(says(&cards), Some("Second"), "without a gap between them");
+        // A click brings news, and no hint covers them while the mouse rests there.
+        cards.press(at[1].center(), MouseButton::Left, false);
+        cards.release(at[1].center(), MouseButton::Left);
+        cards.set(Layer::Details, chips(["One", "Two"]), true);
+        assert_eq!(says(&cards), None);
+        cards.moved(at[0].center());
+        assert_eq!(says(&cards), Some("First"));
+    }
+
+    #[test]
+    fn a_hint_never_covers_the_mouse() {
+        let (window, size) = (Size::new(640.0, 460.0), Size::new(338.0, 60.0));
+        for (x, y) in [(10.0, 10.0), (630.0, 200.0), (400.0, 390.0), (5.0, 455.0)] {
+            let area = tip_rect(Point::new(x, y), size, window);
+            assert!(!area.contains(Point::new(x, y)) && area.x >= 0.0 && area.y >= 0.0 && area.right() <= 640.0 && area.bottom() <= 460.0, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn the_second_of_two_quick_clicks_hits_no_other_button() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(800.0, 600.0), 1.0);
+        cards.set(Layer::Details, chips(["One", "Two"]), false);
+        let at = places(&cards)[1].center();
+        let click = |cards: &mut Cards| {
+            cards.press(at, MouseButton::Left, false);
+            cards.release(at, MouseButton::Left)
+        };
+        assert!(matches!(click(&mut cards), Some(Done::Act(Act::Boost("b"), ..))));
+        assert!(matches!(click(&mut cards), Some(Done::Act(Act::Boost("b"), ..))), "a switch can be clicked quickly");
+        // Now the button that sends stands there.
+        cards.set(Layer::Details, Some(button("Send", Act::More)), true);
+        let send = places(&cards)[0];
+        assert!(send.contains(at));
+        assert!(click(&mut cards).is_none() && click(&mut cards).is_none());
+        cards.clicks.0 = Instant::now().checked_sub(Duration::from_secs(1));
+        assert!(matches!(click(&mut cards), Some(Done::Act(Act::More, ..))));
+    }
+
+    #[test]
+    fn a_button_with_new_words_moves_nothing_beside_it() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(800.0, 600.0), 1.0);
+        cards.set(Layer::Details, chips(["Copy for Claude", "8 more ways"]), false);
+        let (before, mut ids) = (places(&cards), Vec::new());
+        cards.tree(Layer::Details).unwrap().stops(&mut ids);
+        cards.set_label(Layer::Details, ids[0], "Copied");
+        assert_eq!(places(&cards), before);
+        cards.set_label(Layer::Details, ids[0], "Much longer than it was before");
+        assert!(places(&cards)[0].w > before[0].w);
+    }
+
+    #[test]
+    fn a_card_in_the_middle_leaves_the_one_at_the_side_free() {
+        let mut cards = Cards::new();
+        let card = |width: f64| Some(words("Card").with_width(width));
+        let x = |cards: &Cards, layer| cards.tree(layer).unwrap().bounds;
+        cards.resize(Size::new(1280.0, 800.0), 1.0);
+        cards.set(Layer::Timeline, card(620.0), false);
+        assert_eq!(x(&cards, Layer::Timeline).x, 330.0);
+        cards.set(Layer::Details, card(360.0), false);
+        assert!(x(&cards, Layer::Timeline).right() < x(&cards, Layer::Details).x);
+        cards.set(Layer::Details, None, false);
+        assert_eq!(x(&cards, Layer::Timeline).x, 330.0);
+        // Without room for both, it is in the middle.
+        cards.set(Layer::Details, card(360.0), false);
+        cards.resize(Size::new(800.0, 600.0), 1.0);
+        assert_eq!(x(&cards, Layer::Timeline).x, 90.0);
     }
 
     #[test]
