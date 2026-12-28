@@ -3,7 +3,7 @@
 
 use crate::text::clean;
 use crate::trouble::{parts, LOOKS, MINOR};
-use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, MINUTE};
+use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, DAY, HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
 
 /// What is remembered of the steps since the latest prompt. Never grows beyond a few hundred bytes.
@@ -211,8 +211,14 @@ impl Trail {
     }
 }
 
-fn minutes(ms: i64) -> String {
-    format!("{} min", ms / MINUTE)
+/// "5 min", "3 h", "2 days".
+fn about(ms: i64) -> String {
+    match (ms / DAY, ms / HOUR) {
+        (0, 0) => format!("{} min", ms / MINUTE),
+        (0, hours) => format!("{hours} h"),
+        (1, _) => "1 day".into(),
+        (days, _) => format!("{days} days"),
+    }
 }
 
 fn count(n: u32, what: &str) -> String {
@@ -225,12 +231,12 @@ impl Session {
         let trail = &self.trail;
         let (mood, head, hint) = match self.status_at(now) {
             SessionStatus::Working => self.insight_at_work(now)?,
-            SessionStatus::Quiet => (Mood::Stuck, "No news from it".into(), format!("For {}. It may hang.", minutes(now - self.last_heard()))),
+            SessionStatus::Quiet => (Mood::Stuck, "No news from it".into(), format!("For {}. It may hang.", about(now - self.last_heard()))),
             SessionStatus::NeedsYou => {
                 // The question has the clock of its computer.
                 let asked = self.questions.last().map_or(self.last_seen, |q| q.at + (self.last_seen - self.last_sent_at));
                 let what = if self.waits_for_reply() { "It has a question for you." } else { "It can't go on without you." };
-                (Mood::Stuck, "Waiting for you".into(), if now - asked >= MINUTE { format!("For {}.", minutes(now - asked)) } else { what.into() })
+                (Mood::Stuck, "Waiting for you".into(), if now - asked >= MINUTE { format!("For {}.", about(now - asked)) } else { what.into() })
             }
             SessionStatus::Finished if trail.steps > 0 => match trail.worst(|o| o.trouble.is_lasting() || o.times > 1 && o.since < 3) {
                 Some(o) => (Mood::Stuck, "Stopped with a problem".into(), format!("{}.", o.trouble.head())),
@@ -247,7 +253,7 @@ impl Session {
         let has_agents = self.crew(now).next().is_some();
         let running = if self.action_done || self.action.is_empty() || has_agents { 0 } else { now - self.action_since };
         if running >= 5 * LONG {
-            return say(Mood::Stuck, "One step takes very long", format!("{} already. It may hang.", minutes(running)));
+            return say(Mood::Stuck, "One step takes very long", format!("{} already. It may hang.", about(running)));
         }
         if let Some(o) = trail.worst(|o| o.times >= o.trouble.patience()) {
             return say(Mood::Stuck, &o.trouble.head(), o.hint());
@@ -265,7 +271,7 @@ impl Session {
             return say(Mood::Calm, "Repeats the same step", format!("{} times in a row.", trail.in_a_row));
         }
         if running >= LONG {
-            return say(Mood::Calm, "One step takes long", format!("{}, {} already.", clean(&self.action, 20), minutes(running)));
+            return say(Mood::Calm, "One step takes long", format!("{}, {} already.", clean(&self.action, 20), about(running)));
         }
         if trail.solved_after > 0 && trail.steps.saturating_sub(trail.solved_at) < FORGOTTEN_AFTER {
             return say(Mood::Good, "Problem solved", format!("After {}.", count(trail.solved_after, "failed try").replace("trys", "tries")));
@@ -276,7 +282,7 @@ impl Session {
         }
         let quiet = now - self.last_seen.max(self.action_since);
         if running == 0 && quiet >= LONG && !has_agents {
-            return say(Mood::Calm, "Thinking", format!("For {}.", minutes(quiet)));
+            return say(Mood::Calm, "Thinking", format!("For {}.", about(quiet)));
         }
         if self.fullness().is_some_and(|full| full >= 0.85) {
             return say(Mood::Calm, "Its memory is almost full", "It may forget early details.".into());

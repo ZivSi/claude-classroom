@@ -119,6 +119,10 @@ fn circles_long_steps_and_waiting() {
     t.apply(Some(NeedsYou), 0);
     t.clock.add(5 * MINUTE);
     assert_eq!("Waiting for you / For 5 min.", words(&t));
+    for (waited, text) in [(59 * MINUTE, "59 min"), (HOUR, "1 h"), (24 * HOUR - 1, "23 h"), (24 * HOUR, "1 day"), (48 * HOUR, "2 days")] {
+        let look = t.only().insight(t.now() - 5 * MINUTE + waited).unwrap();
+        assert_eq!(format!("For {text}."), look.hint);
+    }
 }
 
 #[test]
