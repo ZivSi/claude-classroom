@@ -28,7 +28,7 @@ const MAX_ACT: usize = 16 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(3);
 const BODY_TIME: Duration = Duration::from_secs(3);
 const ANSWER_TIME: Duration = Duration::from_secs(10);
-/// Several changes at the same moment are one message.
+/// The first change is told at once. What follows so soon after a message is one message.
 const GATHER: Duration = Duration::from_millis(40);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(15);
 /// Memory is only touched when it is needed, so this costs next to nothing.
@@ -268,26 +268,29 @@ impl Shared {
         while !self.room.is_stopping() && !has_hung_up(stream) {
             let (number, text) = self.room.latest();
             let trouble = Some(self.room.trouble());
+            let told = trouble == noted && number != sent;
             let result = if trouble != noted {
                 let (text, stays) = trouble.clone().unwrap_or_default();
                 // An empty hint would also take away what the page itself says right now.
                 let kind = if stays || noted.is_none() && text.is_empty() { "trouble" } else { "hint" };
                 noted = trouble;
                 write_all(stream, format!("event: {kind}\ndata: {}\n\n", text.replace(['\r', '\n'], " ")).as_bytes())
-            } else if number != sent {
+            } else if told {
                 sent = number;
-                write_all(stream, b"data: ").and_then(|()| write_all(stream, text.as_bytes())).and_then(|()| write_all(stream, b"\n\n"))
+                write_all(stream, ["data: ", &text, "\n\n"].concat().as_bytes()) // In one, so that the browser wakes up once.
             } else if spoke.elapsed() >= SIGN_OF_LIFE {
                 write_all(stream, b"event: beat\ndata: 1\n\n")
             } else {
                 viewer.wait();
-                sleep(GATHER);
                 continue;
             };
             if result.is_err() {
                 break;
             }
             spoke = Instant::now();
+            if told {
+                sleep(GATHER);
+            }
         }
         Ok(())
     }

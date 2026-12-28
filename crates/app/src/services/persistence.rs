@@ -2,7 +2,6 @@
 //! reports may touch these files.
 
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::thread::sleep;
@@ -50,9 +49,13 @@ pub(super) fn read_sessions(path: &Path) -> Option<String> {
     }
 }
 
+/// It grows with each hour and is written whole. Whoever ends the app by force loses no more than this of it.
+const TIMELINE_EVERY: Duration = Duration::from_secs(5 * 60);
+const AGAIN_AFTER: Duration = Duration::from_secs(30 * 60);
+
 /// Call `save` every 3 seconds, and with `now` at the end.
 pub struct Saver {
-    /// A hash of what the file holds, and when it was written.
+    /// A number for what the file holds, and when it was written.
     saved: Option<(u64, Instant)>,
     timeline_at: Instant,
 }
@@ -64,17 +67,13 @@ impl Saver {
 
     pub fn save(&mut self, store: &SessionStore, timeline: &Timeline, now: bool) {
         // What cannot be written is tried again next time.
-        if now || self.timeline_at.elapsed() > Duration::from_secs(60) {
+        if now || self.timeline_at.elapsed() > TIMELINE_EVERY {
             self.timeline_at = Instant::now();
             let _ = write_file(&AppSettings::timeline_path(), &timeline.save(), false);
         }
-        let json = store.save();
-        // It begins with the time of saving, which alone is news only now and then.
-        let content = json.find(',').and_then(|at| json.get(at..)).unwrap_or(&json);
-        let mut hasher = DefaultHasher::new();
-        content.hash(&mut hasher);
-        let content = hasher.finish();
-        if matches!(self.saved, Some((saved, at)) if saved == content && at.elapsed() < Duration::from_secs(60)) {
+        // Heartbeats and the time of saving are news only now and then.
+        let (json, content) = store.save_with_hash();
+        if !now && matches!(self.saved, Some((saved, at)) if saved == content && at.elapsed() < AGAIN_AFTER) {
             return;
         }
         if write_file(&AppSettings::sessions_path(), &json, false).is_ok() {
