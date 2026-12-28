@@ -4,7 +4,7 @@ use crate::night;
 use crate::walk::smooth;
 use classroom_core::Session;
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, Point, Rect};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f64::consts::PI;
 
 /// Seconds until it is there, and until it is gone.
@@ -29,8 +29,12 @@ struct Light {
 thread_local! {
     /// Set before each picture: by session, how much of the light is there, and how much they greet.
     static LEVELS: RefCell<Vec<(String, f64, f64)>> = const { RefCell::new(Vec::new()) };
+    /// Whoever has the light has a hand elsewhere, for a toss or a high five.
+    static BUSY: Cell<bool> = const { Cell::new(false) };
     /// Where they were drawn, and how strong their light is.
     static LIT: RefCell<Vec<(Matrix, f64)>> = const { RefCell::new(Vec::new()) };
+    /// Where the light was in the picture before.
+    static BEFORE: Cell<Option<Matrix>> = const { Cell::new(None) };
 }
 
 /// Who has the light, and those from whom it goes away.
@@ -48,9 +52,13 @@ impl Spotlight {
             self.lights.push(Light { key: key.to_owned(), level: 0.0, age: 0.0 });
         }
         let step = |on: bool| if on { seconds / FADE } else { -seconds / FADE };
+        let is_busy = BUSY.take();
         for light in &mut self.lights {
             light.level = (light.level + step(Some(light.key.as_str()) == chosen)).clamp(0.0, 1.0);
-            light.age += seconds;
+            // Nobody turns around to wave in the middle of a toss. The wave comes after it.
+            if !is_busy || greets(light.age) > 0.0 {
+                light.age += seconds;
+            }
         }
         self.lights.retain(|l| l.level > 0.0 || Some(l.key.as_str()) == chosen);
         self.dim = (self.dim + step(chosen.is_some())).clamp(0.0, 1.0);
@@ -60,6 +68,9 @@ impl Spotlight {
             all.extend(self.lights.iter().map(|l| (l.key.clone(), smooth(l.level), greets(l.age) * l.level)));
         });
         LIT.with_borrow_mut(Vec::clear);
+        if chosen.is_some() {
+            BEFORE.set(None);
+        }
     }
 
     /// Whether it comes or goes, or somebody waves.
@@ -86,11 +97,26 @@ pub fn greeting(session: &Session) -> f64 {
     of(session).map_or(0.0, |l| l.1)
 }
 
+/// While somebody has a hand elsewhere, they do not begin to wave.
+pub fn wait(session: &Session) {
+    if of(session).is_some() {
+        BUSY.set(true);
+    }
+}
+
 /// Remembers where somebody is, if the light is on them. The origin is where their seat stands. `down`: how much lower than on a
 /// chair they are.
 pub fn mark(c: &Canvas, session: &Session, down: f64) {
     if let Some((level, _)) = of(session) {
         LIT.with_borrow_mut(|all| all.push((Matrix::translate(0.0, down) * c.transform(), level)));
+    }
+}
+
+/// Whoever had the light can leave the room at once. It fades where they were, or that spot would be dark for a moment.
+fn keep_light() {
+    let level = LEVELS.with_borrow(|all| all.iter().map(|l| l.1).fold(0.0, f64::max));
+    if let Some(at) = BEFORE.get().filter(|_| level > 0.0) {
+        LIT.with_borrow_mut(|all| if all.is_empty() { all.push((at, level)) });
     }
 }
 
@@ -100,6 +126,7 @@ pub fn draw_dark(c: &mut Canvas, window: Rect) {
     if veil.a == 0 {
         return;
     }
+    keep_light();
     // While the light goes from one to the next, neither has a bright spot when they change places here.
     let lit = LIT.with_borrow(|all| all.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)));
     let (Some((at, level)), Some(back)) = (lit, c.transform().invert()) else { return c.fill_rect(veil, window) };
@@ -137,7 +164,9 @@ pub fn draw_light(c: &mut Canvas) {
     let Some(back) = c.transform().invert() else { return };
     // In the evening, the lamp on the table is there as well.
     let strength = 1.0 - 0.4 * night::level();
-    for (at, level) in LIT.take() {
+    let all = LIT.take();
+    BEFORE.set(all.first().map(|l| l.0));
+    for (at, level) in all {
         let (middle, size) = place(at * back);
         c.with_transform(Matrix::scale(size, size) * Matrix::translate(middle.x, middle.y), |c| c.with_opacity(level * strength, draw_beam));
     }
@@ -201,5 +230,25 @@ mod tests {
         assert_eq!(1, light.lights.len());
         light.update(None, 1.0);
         assert!(!light.is_moving() && night::veil(0.0).a == 0);
+    }
+
+    #[test]
+    fn nobody_waves_in_the_middle_of_a_toss() {
+        let (mut light, session) = (Spotlight::default(), Session { session_id: "a".into(), ..Session::default() });
+        for _ in 0..50 {
+            light.update(Some("a"), 0.05);
+            wait(&session);
+            assert_eq!(0.0, greeting(&session));
+        }
+        light.update(Some("a"), 0.05);
+        for _ in 0..20 {
+            light.update(Some("a"), 0.05);
+        }
+        assert_eq!(1.0, greeting(&session), "but right after it");
+        for _ in 0..60 {
+            wait(&session);
+            light.update(Some("a"), 0.05);
+        }
+        assert_eq!(0.0, greeting(&session), "a wave that has begun goes on to its end");
     }
 }
