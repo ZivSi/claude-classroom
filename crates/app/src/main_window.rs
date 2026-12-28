@@ -31,6 +31,8 @@ use details::Shown;
 const PROBLEM: Color = Color::hex("#B3261E");
 /// Faster than the screen shows anyway.
 const SHORTEST_FRAME: Duration = Duration::from_millis(15);
+/// At most one update in this time, however many reports arrive.
+const GATHER: Duration = Duration::from_millis(80);
 
 /// What a click on a control means.
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +177,7 @@ pub struct MainWindow {
 
     second_at: Instant,
     refresh_at: Option<Instant>,
+    refreshed: Instant,
     frame_at: Option<Instant>,
     cover_at: Instant,
     demo_at: Option<Instant>,
@@ -241,7 +244,7 @@ impl MainWindow {
             selected: None, shown: None, naming: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, opened: Default::default(), steps_at: None, productive: None,
             drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
             late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, dirty: true, drawn: None, second_at: start,
-            refresh_at: None, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
+            refresh_at: None, refreshed: start, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
             saver: Saver::new(), save_at: start + Duration::from_secs(3), wake_at: start + Duration::from_secs(60), closed: false,
         };
         this.use_ghost_minutes();
@@ -300,6 +303,7 @@ impl MainWindow {
     }
 
     fn refresh(&mut self) {
+        self.refreshed = Instant::now();
         let look = self.store.look();
         self.resting = look.sofa;
         self.helpers = look.helpers;
@@ -866,9 +870,9 @@ impl App for MainWindow {
             return None;
         }
         let start = Instant::now();
-        // Reports come in bursts on other threads: update the window once for each burst.
+        // The first report is seen at once. More of them come in bursts on other threads, and are gathered.
         if self.news.changed.swap(false, Ordering::AcqRel) && self.refresh_at.is_none() {
-            self.refresh_at = Some(start + Duration::from_millis(80));
+            self.refresh_at = Some(self.refreshed + GATHER);
         }
         for change in std::mem::take(&mut *lock(&self.news.statuses)) {
             self.notify(&change);
@@ -899,8 +903,8 @@ impl App for MainWindow {
             self.demo_at = Some(start + Duration::from_secs(3));
         }
         if self.refresh_at.is_some_and(|at| at <= start) || self.second_at <= start {
-            self.refresh();
             self.refresh_at = None;
+            self.refresh();
             // Durations and "no signal" change without any report arriving. Ghosts count down by the second.
             self.second_at = start + Duration::from_secs(if self.ghosts { 1 } else { 10 });
         }
