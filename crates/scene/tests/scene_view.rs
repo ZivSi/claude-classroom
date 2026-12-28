@@ -396,6 +396,65 @@ fn the_card_of_a_stopped_session_can_be_reached_and_clicked() {
     assert!(resumed);
 }
 
+/// The small Claude has a strip of the window for itself. What the mouse shows is not under it, and nobody who is behind it can be clicked.
+#[test]
+fn the_strip_of_the_small_claude_covers_no_popup_and_nobody_is_hit_through_it() {
+    let mut now = people(12, 0);
+    let error = Question { agent: String::new(), call: String::new(), at: 0, activity: None, action: None, error: Some("API Error: 529 Overloaded".into()), reply: false };
+    for one in &mut now.tables {
+        *one = Arc::new(Session { status: SessionStatus::NeedsYou, questions: vec![error.clone()], ..(**one).clone() });
+    }
+    // So low that the room fills all of it.
+    let mut screen = Screen::new(&now, 1280, 560, 1.0);
+    screen.view.set_offers(now.tables.iter().map(|s| (s.key().to_owned(), Offer { hint: "Hint".into(), button: "Resume" })).collect());
+    screen.view.set_has_coach(true);
+    screen.view.coach = Some("Somebody needs you.".into());
+    wait(&mut screen, 3000);
+    let strip = 96.0 + 78.0;
+    // Everybody has a button above the head, and the mouse gets there.
+    let mut bodies: std::collections::HashMap<String, Point> = Default::default();
+    for i in 0..106 * 60 {
+        let at = Point::new((i % 106 * 12) as f64, (84 + i / 106 * 12) as f64);
+        screen.view.pointer_left();
+        screen.later(451);
+        if let Some(SceneEvent::SessionClicked(Some(s), _)) = click(&mut screen, at) {
+            bodies.insert(s.key().to_owned(), at);
+        }
+    }
+    assert_eq!(12, bodies.len());
+    for (key, body) in bodies {
+        let mut resumed = false;
+        for aside in [0.0, -60.0, -120.0] {
+            screen.view.pointer_left();
+            screen.view.pointer_moved(body);
+            for up in 0..200 {
+                let at = body + Point::new(aside * (up as f64 / 50.0).min(1.0), -2.0 * up as f64);
+                screen.later(451);
+                screen.view.pointer_moved(at);
+                let hit = click(&mut screen, at);
+                let is_somebody = matches!(hit, Some(SceneEvent::OfferClicked(_) | SceneEvent::SessionClicked(Some(_), _)));
+                assert!(at.y > strip || !is_somebody, "a part of the card of {key} is behind the words of the small Claude, at {at:?}");
+                resumed |= matches!(hit, Some(SceneEvent::OfferClicked(s)) if s.key() == key);
+            }
+        }
+        assert!(resumed, "{key}");
+    }
+    // Close to somebody, and dragged so that others are behind the strip.
+    choose(&mut screen, Some(now.tables[0].key()));
+    wait(&mut screen, 2000);
+    let from = Point::new(640.0, 500.0);
+    for _ in 0..8 {
+        drag(&mut screen, from, Point::new(35.0, -70.0), false);
+        screen.view.pointer_released(from, false);
+        for i in 0..106 * 6 {
+            let at = Point::new((i % 106 * 12) as f64, (100 + i / 106 * 12) as f64);
+            screen.later(451);
+            let hit = click(&mut screen, at);
+            assert!(matches!(hit, Some(SceneEvent::SessionClicked(None, _)) | None), "{at:?}: {hit:?}");
+        }
+    }
+}
+
 /// Nobody looked while a lot happened. Then everybody is where they belong at once, and nothing is acted out again.
 #[test]
 fn nothing_is_made_up_for_after_a_long_absence() {
@@ -732,8 +791,36 @@ fn the_small_claude_hides_nobody_in_the_whole_room() {
             wait(&mut screen, 4000);
             let what = format!("{name} {width}x{height} {insets:?}");
             assert!(hides_nobody(&mut screen, &what) || height <= 340, "{what}: it is not there");
+            // Also from the other sides.
+            for turn in [60.0, 110.0, 170.0] {
+                let from = Point::new(width as f64 / 2.0, height as f64 - 60.0);
+                drag(&mut screen, from, Point::new(turn, 0.0), true);
+                screen.view.pointer_released(from, true);
+                screen.view.pointer_left();
+                wait(&mut screen, 2500);
+                hides_nobody(&mut screen, &format!("{what} turned by {turn}"));
+            }
         }
     }
+}
+
+/// The names at the top of the room are as clear as without it.
+#[test]
+fn the_ground_of_the_small_claude_ends_where_the_room_begins() {
+    let (people, start) = (demo(), time::now());
+    let show = |coach: Option<&str>| {
+        let mut screen = Screen::new(&people, 1280, 800, 1.0);
+        screen.start = start; // Some count the seconds.
+        screen.view.set_has_coach(true);
+        screen.view.coach = coach.map(Into::into);
+        wait(&mut screen, 8000);
+        screen
+    };
+    let without = show(None).pixels;
+    let with = show(Some("Somebody needs you."));
+    // Only near its end: how soon a figure is drawn from a kept picture depends on the speed of the computer.
+    assert_eq!(0, changes(&with, &without, [0, 96 + 78, 1280, 96 + 78 + 30]));
+    assert!(changes(&with, &without, [0, 96, 1280, 96 + 78]) > 1000);
 }
 
 /// Whoever is selected, whatever it says, whatever is open and wherever the room is: it stands in the same place.

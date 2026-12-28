@@ -270,11 +270,15 @@ $('themes').onclick = () => command({ do: 'showThemes' });
 $('next').onclick = () => { if (header.next === 'go') command({ do: 'nextStep' }); };
 $('monitoring').onclick = () => command({ do: 'monitoring', on: !header.monitoring });
 
-let header = { empty: true }, isKnown = false, hint = '', problem = '';
+let header = { empty: true }, isKnown = false, guided = false, hint = '', problem = '';
 function showHeader(news) {
   if (news) [header, isKnown] = [news, true];
   document.body.classList.toggle('dark', !!header.dark);
   document.body.classList.toggle('dim', !!header.dim);
+  if (document.body.classList.toggle('guided', !!header.monitoring) !== guided) {
+    guided = !guided;
+    cover();
+  }
   $('whole').disabled = !header.moved;
   $('next').hidden = !header.monitoring;
   $('next').classList.toggle('inviting', header.next === 'go');
@@ -376,12 +380,13 @@ function showCard(news) {
   cover();
 }
 
-/** Moves the room aside so that the card covers nothing. */
+/** Moves the room aside so that the card covers nothing, and the small Claude below the buttons, which can take several rows. */
 function cover() {
   const isNarrow = matchMedia('(max-width: 819px)').matches;
   const covered = card ? (isNarrow ? innerHeight - cardBox.offsetTop + 12 : cardBox.offsetWidth + 48) : 0;
+  document.body.style.setProperty('--note', (isNarrow && covered || 16) + 'px');
   safely(() => {
-    room.covered(isNarrow ? 0 : covered, isNarrow ? covered : 0);
+    room.covered(isNarrow ? 0 : covered, isNarrow ? covered : 0, header.monitoring ? $('tools').parentNode.getBoundingClientRect().bottom + 6 : 0);
     if (room.is_stale()) drawIn(15);
   });
 }
@@ -938,6 +943,7 @@ function measure([entry]) {
   fit();
 }
 new ResizeObserver(measure).observe(canvas);
+new ResizeObserver(cover).observe($('tools').parentNode);
 try {
   // The same size can have more pixels on another screen.
   new ResizeObserver(measure).observe(canvas, { box: 'device-pixel-content-box' });

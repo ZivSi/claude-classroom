@@ -323,6 +323,7 @@ impl MainWindow {
             self.selected = None;
             self.scene.selected_key = None;
         }
+        self.match_answers();
         self.find_next(&look.tables, now);
         // Before the saved sessions are there, nobody waits, and it would forget what was put away.
         if self.demo || self.hub.is_some() {
@@ -348,7 +349,8 @@ impl MainWindow {
         self.summary = parts.collect::<Vec<_>>().join("  ·  ");
         self.update_header();
         if self.lists_finished {
-            self.scene.coach = None;
+            self.scene.set_has_coach(self.productive.is_some());
+            self.scene.coach = self.coach(&look.tables, None, now);
             self.show_finished();
         } else {
             let mut session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();
@@ -423,11 +425,17 @@ impl MainWindow {
         let name = if new.nameless { "" } else if new.tiny { "Classroom" } else { "Claude Classroom" };
         let height = if new.narrow { 17.0 } else { 24.0 };
         let title = text(name, height, on_floor(INK, INK, "#FFFFFF"), Weight::Bold);
+        let mut problem = None;
         let mut texts = vec![text(&new.summary, 14.0, on_floor(MUTED, INK, "#F6DCE8"), Weight::Regular)];
         if !new.problem.is_empty() {
             // The room is behind it, so it brings its own ground.
             let words = text(&new.problem, 13.0, on_floor(PROBLEM, Color::hex("#8C1712"), "#FFB9AE"), Weight::SemiBold);
-            texts.push(frame(words, new.floor, None, 8.0, Edges::both(8.0, 2.0)).margin(Edges::new(-8.0, 0.0, 0.0, 0.0)).side(Side::Left));
+            let words = frame(words, new.floor, None, 8.0, Edges::both(8.0, 2.0));
+            if new.monitoring {
+                problem = Some(words);
+            } else {
+                texts.push(words.margin(Edges::new(-8.0, 0.0, 0.0, 0.0)).side(Side::Left));
+            }
         }
         let dark_changed = new.dark != self.header.dark;
         self.header = new;
@@ -439,6 +447,9 @@ impl MainWindow {
             dock(buttons(gap), column(2.0, [title].into_iter().chain(texts).collect()).upright(Side::Left))
         };
         self.cards.set(Layer::Header, Some(header), true);
+        if problem.is_some() || self.cards.is_open(Layer::Problem) {
+            self.cards.set(Layer::Problem, problem, true);
+        }
         if dark_changed && self.cards.is_open(Layer::Empty) {
             self.show_empty_room();
         }
@@ -676,8 +687,10 @@ impl MainWindow {
         scene.draw(c);
         // Keeps the header readable when the room is moved behind it. In the usual view, nothing is there.
         let floor = night::floor();
+        // The small Claude begins right below.
+        let end = if scene.coach_areas()[0].w > 0.0 { 96.0 } else { 104.0 };
         let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
-        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, 104.0));
+        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, end));
         cards.draw(c);
         window.paint(|pixels, kept| {
             let areas = surface.finish(pixels, kept);

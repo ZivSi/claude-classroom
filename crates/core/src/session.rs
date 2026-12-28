@@ -593,6 +593,7 @@ mod tests {
     fn all_tokens_so_far() {
         assert_eq!("", Session::default().tokens_so_far());
         let tokens = Some(TokenTotals { input: 1000, output: 2500, cache_read: 1_200_000, cache_write: 500 });
+        assert_eq!(("999.9K", "1M"), (&*short(999_949), &*short(999_950)));
         assert_eq!("1.2M\n2.5K written  \u{b7}  1.5K read\n1.2M read again", Session { tokens, ..Session::default() }.tokens_so_far());
     }
 }

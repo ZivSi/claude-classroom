@@ -111,7 +111,7 @@ pub struct Screen {
     pub scale: f64,
     pub pixels: Vec<u32>,
     pub ticks: i64,
-    start: i64,
+    pub start: i64,
 }
 
 impl Screen {
