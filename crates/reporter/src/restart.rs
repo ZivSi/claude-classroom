@@ -70,8 +70,9 @@ pub fn inherited_from(config_dir: &str) -> Vec<String> {
     if !own_servers(config_dir).iter().any(|(name, value)| SERVERS.contains(name) && !is_proxy(name) && local_files::variable(name).as_ref() == Some(value)) {
         return Vec::new();
     }
-    // A proxy can be the one of the whole computer.
-    settings_in(config_dir)["env"].as_object().into_iter().flatten().map(|(name, _)| name.clone()).filter(|name| !is_proxy(name) && !name.is_empty() && !name.contains(['=', '\0'])).collect()
+    // A proxy can be the one of the whole computer, and without its path Claude Code may not start.
+    let stays = |name: &str| is_proxy(name) || name.eq_ignore_ascii_case("path");
+    settings_in(config_dir)["env"].as_object().into_iter().flatten().map(|(name, _)| name.clone()).filter(|name| !stays(name) && !name.is_empty() && !name.contains(['=', '\0'])).collect()
 }
 
 /// Which servers the settings in this config folder of Claude Code choose, and which model is the small one there. No passwords.

@@ -972,8 +972,8 @@ $('asking').onsubmit = async e => {
   const words = $('question'), q = words.value.replace(UNSEEN, '').trim();
   if (!q || thinks) return;
   const last = talk.filter(one => one.a).slice(-3), one = { q };
-  // The helper needs no more of them, and refuses what is too long.
-  const before = last.map(({ q, a }) => ({ q, a: a.slice(0, 4000) }));
+  // The helper needs no more of them, and refuses what is too long, or half a character at the end.
+  const before = last.map(({ q, a }) => ({ q, a: a.slice(0, 4000).replace(/[\uD800-\uDBFF]$/, '') }));
   talk = [...last, one];
   words.value = '';
   thinks = true;
