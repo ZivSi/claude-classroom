@@ -8,6 +8,7 @@ use crate::figure::Figure;
 use crate::iso::{p3, Camera, Outline, Sprite, P3};
 use crate::place::{Place, Scene};
 use crate::walk::{half_turn, smooth};
+use crate::gamepad::{self, Pad};
 use crate::{dust, label, night, paint, spotlight, stride};
 use classroom_core::{time, Session, Time};
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, PathBuilder, Point, Rect, Text, Weight};
@@ -101,6 +102,8 @@ pub static SPOTS: [Spot; PLACES] = [
     bean(true, 162.0, 500.0, "#EE8A5F"),
 ];
 const SEATS: usize = 5;
+/// The controllers on the floor of each corner, where one walks to a beanbag: where, and turned how far.
+const PADS: [&[(f64, f64, f64)]; 2] = [&[(240.0, 212.0, 24.0), (106.0, 338.0, -38.0), (236.0, 382.0, 150.0)], &[(240.0, 212.0, -20.0), (234.0, 384.0, 40.0)]];
 
 /// The numbers of the spots, the nearest to the tables first. The tables are to the left of the sofa, or before it.
 fn order(behind: bool) -> &'static [usize; PLACES] {
@@ -198,6 +201,9 @@ pub struct Lounge {
     wants_second: bool,
     model: Model,
     second: Option<Model>,
+    /// The controllers on the floor of each corner, and when they were last looked after, in seconds.
+    pads: [Vec<Pad>; 2],
+    played: f64,
 }
 
 /// The floor under each sofa. Who walks between the beanbags is drawn together with them.
@@ -236,7 +242,7 @@ impl Default for Lounge {
 impl Lounge {
     pub fn new() -> Lounge {
         let (guests, leaving) = (Vec::new(), Vec::new());
-        Lounge { guests, leaving, total: 0, behind: false, time: 0.0, open: 0.0, wants_second: false, model: build(0), second: None }
+        Lounge { guests, leaving, total: 0, behind: false, time: 0.0, open: 0.0, wants_second: false, model: build(0), second: None, pads: pads(), played: 0.0 }
     }
 
     /// Decides who is here and where. `finished`: the latest first. `calm`: at the start everybody is where they belong, and
@@ -367,6 +373,23 @@ impl Lounge {
         if self.wants_second && self.guests.iter().all(|g| g.hops.is_empty() && !is_second(self.goal(g))) {
             self.wants_second = false;
         }
+    }
+
+    /// Whoever walks here may kick a controller. `feet`: where they are, and how far they go in a second.
+    pub fn play(&mut self, time: f64, feet: &[(P3, P3)]) {
+        let seconds = time - std::mem::replace(&mut self.played, time);
+        for corner in self.corners() {
+            let floor = Rect::new(AREAS[corner].x, AREAS[corner].y, LONG, FLOOR);
+            let near: Vec<_> = feet.iter().copied().filter(|(at, _)| floor.inflate(40.0).contains(Point::new(at.x, at.y))).collect();
+            if !near.is_empty() || self.pads[corner].iter().any(Pad::is_moving) {
+                gamepad::play(&mut self.pads[corner], seconds, &near, floor, &footprints(corner).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    /// A controller still slides over the floor.
+    pub fn is_playing(&self) -> bool {
+        self.pads.iter().flatten().any(Pad::is_moving)
     }
 
     /// Makes room for the second corner, or takes it away. Returns true if something changed.
@@ -668,8 +691,12 @@ impl Place for Lounge {
 
     fn draw_shadow(&self, c: &mut Canvas, camera: Camera) {
         self.model.shadow.draw(c, camera);
+        self.pads[0].iter().for_each(|pad| pad.draw(c, camera));
         if let (Some(second), true) = (&self.second, self.has_second()) {
-            c.with_opacity(self.seen(1), |c| c.with_transform(corner_shift(camera, true), |c| second.shadow.draw(c, camera)));
+            c.with_opacity(self.seen(1), |c| {
+                c.with_transform(corner_shift(camera, true), |c| second.shadow.draw(c, camera));
+                self.pads[1].iter().for_each(|pad| pad.draw(c, camera));
+            });
         }
     }
 
@@ -868,6 +895,10 @@ fn day(s: &Session, now: Time) -> String {
     }
 }
 
+fn pads() -> [Vec<Pad>; 2] {
+    [0, 1].map(|corner| PADS[corner].iter().map(|(x, y, turn)| Pad::new(p3(AREAS[corner].x + x, AREAS[corner].y + y, 0.0), *turn)).collect())
+}
+
 fn build(corner: usize) -> Model {
     let main = CLOTH[corner];
     let mut shadow = Sprite::new();
@@ -921,6 +952,8 @@ fn build(corner: usize) -> Model {
         back: sofa_back(END - ARM - y, &|along, out, z| p3(x + out, y + along, z)),
         arm: arm(SIDE, END - ARM, DEEP, ARM, [(SIDE + 11.0, END - 10.0), (LONG - 11.0, END - 10.0)]),
     };
+    // One lies on the armrest.
+    side.arm.then(gamepad::lying(p3(SIDE + DEEP / 2.0, END - ARM / 2.0 - 1.0, 58.0), 8.0));
     base(&mut side.seat, SIDE + 4.0, DEEP - 4.0, x - SIDE - 4.0, END - ARM - DEEP + 8.0);
     for i in 0..2 {
         seat(&mut side.seat, SIDE, DEEP + i as f64 * EACH, x - SIDE, EACH);

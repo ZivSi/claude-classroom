@@ -139,6 +139,19 @@ impl SceneView {
         }
     }
 
+    /// Whoever walks into one of the controllers beside the sofa kicks it.
+    pub(super) fn kick_controllers(&mut self, time: f64) {
+        const JUST_NOW: f64 = 0.03;
+        let corner = self.in_room(Which::Sofa, P3::default());
+        let feet: Vec<(P3, P3)> = self.walks.iter().map(|w| {
+            let at = w.position(time).0;
+            (at - corner, (at - w.position(time - JUST_NOW).0) * (1.0 / JUST_NOW))
+        }).collect();
+        if let Some(sofa) = &mut self.sofa {
+            sofa.play(time, &feet);
+        }
+    }
+
     /// The table where someone has a chair, the chair, and the place behind it.
     fn way_out(&self, key: &str) -> Option<(Which, (P3, P3))> {
         self.tables.iter().enumerate().find_map(|(i, t)| Some((Which::Table(i), t.way_out(key)?)))

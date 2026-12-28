@@ -503,6 +503,7 @@ impl SceneView {
         if let Some(sofa) = &mut self.sofa {
             sofa.advance(time);
         }
+        self.kick_controllers(time);
         let places = self.arrange();
         let scale = self.frame.map_or(1.0, |f| f.scale) * self.zoom * self.pixels;
         let turns = self.camera.angle() != self.last_angle;
@@ -526,7 +527,7 @@ impl SceneView {
         if let Some(lesson) = &self.lesson {
             lesson.draw(c, window, self.window_part());
         }
-        self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(Lounge::is_moving) {
+        self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(|s| s.is_moving() || s.is_playing()) {
             33
         } else if self.tables.iter().any(|t| t.is_lively(now, time)) {
             50

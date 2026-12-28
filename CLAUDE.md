@@ -41,6 +41,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - An L-shaped sofa with some beanbags stands away from the tables: never one long sofa. It looks like one piece: the backs join in the corner. Finished tasks lie there. When a
   person dismisses a finished session (× on its label, or its card), its character stands up, walks slowly to a free place and jumps
   on it. Never before, also not when the session is closed or lost (`Session::waits_to_be_seen`).
+- White game controllers with blue light lie around the sofa and on an armrest (`gamepad.rs`). Only the controllers: no console, no screen, no logo.
+  Whoever walks into one kicks it, and it slides, spins and bounces until friction stops it. While all lie still, that costs nothing.
 - "Send to sofa" also settles the chat in T3 Code, and un-settling it there brings the Claude back to its table. The first time, the teacher
   explains that, bigger and under a spotlight (`lesson.rs`). Once only (`knows-sofa`, `KnowsSofa`).
 - A session has the same character for ever, also after a restart: its look is a hash of the session id and of nothing else

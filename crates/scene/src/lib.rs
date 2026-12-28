@@ -25,6 +25,7 @@ pub mod night;
 mod merge;
 mod paint;
 pub mod path_finder;
+mod gamepad;
 mod goofs;
 mod ninja;
 mod smirk;
