@@ -268,7 +268,7 @@ i.Readagain, dt.Readagain::before { background: #E3B7C9 }
 /* A short wait stays visible. */
 .bar i { min-width: 4px; border-radius: 5px }
 label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; cursor: pointer }
-.reminder { gap: 0 10px; align-items: center; margin-top: 14px }
+.reminder { width: 100%; gap: 0 10px; align-items: center; margin-top: 14px }
 .reminder label.switch, .reminder h4 { flex: 1; margin: 0 }
 .reminder h4 ~ .why { padding-left: 0 }
 .computers .line { justify-content: space-between; margin-top: 8px }

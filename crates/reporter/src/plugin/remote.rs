@@ -35,6 +35,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const STILL_THERE: i64 = 5 * MINUTE;
 
 const NO_CODE: &str = "This is no pairing link and no code. In T3 Code, a link begins with http.";
+/// Only a tunnel is found without an address.
+const NO_TUNNEL: &str = "No computer was found for this code. Put its address in front, as T3 Code shows it: 192.168.1.7:3773 ABCD1234";
 const NOT_FOUND: &str = "That computer was not found. Connect to it in T3 Code first, then try again.";
 const USED_UP: &str = "T3 Code did not take this code. It works only once and for a short time, so make a new one.";
 const ENCRYPTED: &str = "Links with https do not work here. Connect through SSH in T3 Code, or use an address in your own network.";
@@ -94,6 +96,12 @@ fn read_pairing(pasted: &str) -> Result<Pairing, &'static str> {
         let found = link.split(['#', '?', '&']).skip(1).find_map(|part| part.strip_prefix("token=")).map(unescaped);
         found.filter(|code| is_code(code)).ok_or(NO_CODE)
     };
+    // T3 Code often gives only the code. The address, as T3 Code shows it, can stand before it.
+    if let Some((place, code)) = pasted.split_once(char::is_whitespace) {
+        let place = place.strip_prefix("http://").unwrap_or(place).trim_end_matches('/');
+        let is_place = !place.contains(['/', '#', '?', '&', '@']);
+        return if is_place && is_code(code.trim()) { read_pairing(&format!("http://{place}/#token={}", code.trim())) } else { Err(NO_CODE) };
+    }
     if !pasted.contains("://") {
         return if is_code(pasted) { Ok(Pairing { place: None, code: pasted.into() }) } else { Err(NO_CODE) };
     }
@@ -268,7 +276,8 @@ impl Remote {
             other = tunnels();
         }
         let own = own_environment();
-        let (mut problem, mut seen) = (NOT_FOUND, HashSet::new());
+        let nobody = if pairing.place.is_some() { NOT_FOUND } else { NO_TUNNEL };
+        let (mut problem, mut seen) = (nobody, HashSet::new());
         for address in places.into_iter().chain(other) {
             let about = match T3Api::at(address, "").about() {
                 Ok(about) => about,
@@ -279,7 +288,7 @@ impl Remote {
                 Err(_) => continue,
             };
             if about.environment == own {
-                problem = if problem == NOT_FOUND { THIS_ONE } else { problem };
+                problem = if problem == nobody { THIS_ONE } else { problem };
                 continue;
             }
             // The same computer can answer at several addresses, and a code works only once.
@@ -794,8 +803,10 @@ mod tests {
         assert_eq!(Ok((at("fd12::1", 80), "ABCD1234".into())), place("http://[fd12::1]:80/pair#token=ABCD1234"));
         // The website of T3 Code only stands in the link. Nobody opens it.
         assert_eq!(Ok((at("10.0.0.5", 3773), "ABCD1234".into())), place("https://app.example/pair?host=http%3A%2F%2F10.0.0.5%3A3773#token=ABCD1234"));
+        assert_eq!(Ok((at("10.0.0.5", 3773), "ABCD1234".into())), place("10.0.0.5:3773 ABCD1234"));
+        assert_eq!(Ok((at("my-linux", USUAL_PORT), "ABCD1234".into())), place(" http://my-linux/  ABCD1234 "));
         assert_eq!(Err(ENCRYPTED), place("https://10.0.0.5:3773/pair#token=ABCD1234"));
-        for bad in ["", "two words", "http://10.0.0.5:3773/pair", "http://10.0.0.5:99999/#token=ABCD1234", "http://#token=ABCD1234", "http://a@b/#token=ABCD1234", "http://10.0.0.5/#token=%0d%0aX", "é"] {
+        for bad in ["", "two words here", "a/b ABCD1234", "http://10.0.0.5/#token=ABCD1234 ABCD1234", "https://a ABCD1234", "http://10.0.0.5:3773/pair", "http://10.0.0.5:99999/#token=ABCD1234", "http://#token=ABCD1234", "http://a@b/#token=ABCD1234", "http://10.0.0.5/#token=%0d%0aX", "é"] {
             assert!(read_pairing(bad).is_err(), "{bad}");
         }
         assert_eq!("a:%zé%", unescaped("a%3A%z%C3%A9%"));
@@ -1048,6 +1059,7 @@ mod tests {
         let room = room(&temp);
         let link = |text: &str| room.act(RoomAct::Link { text: text.into() });
         assert_eq!(Some(USED_UP), link(&there.link().replace("GOOD", "BAD")));
+        assert_eq!(Some(NO_TUNNEL), link("GOODCODE"));
         assert_eq!(Some(NOT_FOUND), link("http://127.0.0.1:1/pair#token=GOODCODE"));
         assert_eq!(None, link(&there.link()));
         assert_eq!(None, link(&there.link()), "a new link for the same computer");
