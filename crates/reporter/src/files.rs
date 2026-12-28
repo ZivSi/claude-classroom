@@ -3,12 +3,17 @@
 use crate::process;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 fn with_ending(path: &Path, ending: &str) -> PathBuf {
     let mut longer = path.as_os_str().to_owned();
     longer.push(ending);
     longer.into()
+}
+
+/// Whether the next change of a file will surely have another date than this one.
+pub fn is_settled(changed: SystemTime) -> bool {
+    changed.elapsed().is_ok_and(|age| age > Duration::from_secs(2))
 }
 
 /// Replaces a file in one step, so a crash cannot leave it half written, and neither can a power cut. Follows symbolic links.

@@ -2,17 +2,18 @@
 //! something has to look whether its process still exists. It also repeats what the app missed while it was off.
 //! It ends by itself when no session is left.
 
-use crate::files::{lock_file, write_file_quickly};
+use crate::files::{is_settled, lock_file, write_file_quickly};
 use crate::fingerprint;
 use crate::process::{self, ProcessId};
 use crate::reporter_config::ReporterConfig;
 use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -61,6 +62,15 @@ pub enum Reply {
 pub struct Watcher {
     state_dir: PathBuf,
     folder: PathBuf,
+    /// Between two heartbeats only the processes matter, so a file that has not changed is not read again.
+    known: Mutex<HashMap<PathBuf, Known>>,
+}
+
+/// An open session, and the date of its file.
+struct Known {
+    changed: SystemTime,
+    process: ProcessId,
+    config_dir: String,
 }
 
 impl Watcher {
@@ -70,7 +80,7 @@ impl Watcher {
     pub fn new(state_dir: &Path) -> Self {
         // A home folder can be shared with other computers and containers, whose processes we cannot see.
         let computer: String = process::machine_name().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-        Watcher { state_dir: state_dir.into(), folder: state_dir.join("sessions").join(computer + &process::namespace()) }
+        Watcher { state_dir: state_dir.into(), folder: state_dir.join("sessions").join(computer + &process::namespace()), known: Mutex::default() }
     }
 
     /// Where the files of this computer's sessions are.
@@ -244,15 +254,26 @@ impl Watcher {
             Err(e) => return e.kind() != io::ErrorKind::NotFound,
         };
         let mut any = false;
+        if beat {
+            self.known().clear(); // All are read again now, also those with a wrong date.
+        }
         // Each config folder can belong to another app, and one that is off must not silence the others.
         let mut silent = BTreeSet::new();
-        for path in files.flatten().map(|f| f.path()) {
+        for file in files.flatten() {
+            let path = file.path();
             match path.extension().and_then(|e| e.to_str()) {
                 // Left behind by hooks that were killed.
                 Some("classroom-tmp") => drop(delete_if_old(&path, AN_HOUR)),
                 Some("json") => {
+                    // On Windows, this date comes with the list of the files.
+                    let changed = file.metadata().and_then(|m| m.modified()).ok();
+                    if !beat && self.is_as_before(&path, changed) {
+                        any = true;
+                        continue;
+                    }
+                    self.known().remove(&path);
                     // One bad file must not end the watch over the others.
-                    any |= self.look_at(&path, beat, send, &mut silent).unwrap_or_else(|e| {
+                    any |= self.look_at(&path, changed, beat, send, &mut silent).unwrap_or_else(|e| {
                         log(format!("watcher: {e}"));
                         delete_if_old(&path, 24 * AN_HOUR);
                         true
@@ -264,9 +285,20 @@ impl Watcher {
         any
     }
 
+    fn known(&self) -> MutexGuard<'_, HashMap<PathBuf, Known>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Nothing was written about it since the last look, and it is still open.
+    fn is_as_before(&self, path: &Path, changed: Option<SystemTime>) -> bool {
+        let is_same = |k: &&Known| Some(k.changed) == changed && process::is_alive(k.process) && !ReporterConfig::is_removed_from(&k.config_dir);
+        self.known().get(path).filter(is_same).is_some()
+    }
+
     /// Returns false if this one needs no watching any more.
     fn look_at(
-        &self, path: &Path, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>, silent: &mut BTreeSet<String>,
+        &self, path: &Path, changed: Option<SystemTime>, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>,
+        silent: &mut BTreeSet<String>,
     ) -> io::Result<bool> {
         let Some(mut session) = read(path) else { return Ok(!delete_if_old(path, A_MINUTE)) };
         if session.done {
@@ -291,6 +323,9 @@ impl Watcher {
             // Remembered at once: the process number may be used again before the app answers.
             write(path, &latest)?;
             session = latest;
+        }
+        if let Some(changed) = changed.filter(|at| is_settled(*at) && !session.state.ended) {
+            self.known().insert(path.into(), Known { changed, process: session.process(), config_dir: session.config_dir.clone() });
         }
         if !(beat || died) || silent.contains(&session.config_dir) {
             return Ok(true);
@@ -589,6 +624,39 @@ mod tests {
         assert!(desk.1.look(false, &mut send, &mut |e| panic!("{e}")));
         assert!(sent.borrow().last().unwrap().ended && desk.state().done);
         assert!(!desk.1.look(true, &mut send, &mut |e| panic!("{e}")));
+    }
+
+    #[test]
+    fn a_file_is_read_again_after_a_change_and_for_each_heartbeat() {
+        let desk = Desk::new();
+        let me = std::process::id() as i32;
+        let claude = (me, process::started_for_test(me));
+        assert!(desk.1.note_from(claude, &tool(time::now(), "PreToolUse", "a", ""), &desk.0.path(""), true, false).unwrap());
+        let path = desk.1.path_of("s");
+        let set = |text: &str, age: u64| {
+            std::fs::write(&path, text).unwrap();
+            File::options().write(true).open(&path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+            std::fs::metadata(&path).unwrap().modified().unwrap()
+        };
+        let good = std::fs::read_to_string(&path).unwrap();
+        let sent = RefCell::new(0);
+        let look = |beat| {
+            desk.1.look(beat, &mut |_, _| { *sent.borrow_mut() += 1; Ok(Reply::Accepted) }, &mut |e| panic!("{e}"));
+            let is_known = !desk.1.known().is_empty();
+            (is_known, *sent.borrow())
+        };
+        set(&good, 0);
+        assert_eq!((false, 0), look(false), "it can change once more at the same moment");
+        let date = set(&good, 9);
+        assert_eq!((true, 0), look(false));
+        std::fs::write(&path, "x").unwrap();
+        File::options().write(true).open(&path).unwrap().set_modified(date).unwrap();
+        assert_eq!((true, 0), look(false), "not read");
+        assert_eq!((false, 0), look(true), "read for the heartbeat");
+        set(&good, 9);
+        assert_eq!((true, 1), look(true));
+        set(&good.replace(&format!("\"processStarted\": {}", claude.1), "\"processStarted\": 1"), 5);
+        assert_eq!((false, 2), look(false), "another date: this one has died");
     }
 
     #[test]
