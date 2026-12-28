@@ -310,11 +310,11 @@ impl SessionStore {
     }
 
     /// Takes a session off the table or the sofa. It comes back when something happens in it.
-    /// When a session has last said something, and whether nobody sees it. None: nobody knows it.
-    pub fn last_word(&self, key: &str) -> Option<(Time, bool)> {
+    /// When a session has last said something, whether nobody sees it, and whether its last turn is over. None: nobody knows it.
+    pub fn last_word(&self, key: &str) -> Option<(Time, bool, bool)> {
         let room = self.room();
         let known = room.sessions.get(key).or_else(|| room.completed.get(key)).or_else(|| room.lost.get(key));
-        known.map(|s| (s.last_sent_at, s.hidden))
+        known.map(|s| (s.last_sent_at, s.hidden, matches!(s.status, SessionStatus::Finished | SessionStatus::Idle)))
     }
 
     /// Everybody of an account goes, wherever they are.
