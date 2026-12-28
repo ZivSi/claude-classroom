@@ -301,7 +301,7 @@ function showHeader(news) {
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
   // Its words are in the picture, where a screen reader does not see them.
-  canvas.setAttribute('aria-label', 'The room. ' + (header.advice ? 'Teacher: ' + header.advice : ''));
+  canvas.setAttribute('aria-label', 'The room. The arrow keys go from one Claude to the next. ' + (header.advice ? 'Teacher: ' + header.advice : ''));
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
   $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || problem;
@@ -333,8 +333,16 @@ function showWaiting() {
   showCard(next);
 }
 addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || e.isComposing) return;
-  command({ do: card ? 'close' : 'endLesson' });
+  if (e.isComposing) return;
+  // The browser closes what is open there.
+  if (e.key === 'Escape') return document.querySelector(':popover-open') || command({ do: card ? 'close' : 'endLesson' });
+  const way = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: 0, ArrowUp: 0 }[e.key];
+  if (way === undefined || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || button >= 0) return;
+  if (e.target.closest?.('textarea, input:not([type=checkbox]), [popover]')) return;
+  e.preventDefault(); // Nothing scrolls.
+  document.querySelector(':popover-open')?.hidePopover();
+  command({ do: 'step', on: !!way });
+  if (card?.kind === 'session') $('who').textContent = card.name + ', ' + card.status; // For screen readers
 });
 
 const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' ' + (c.path || '');
@@ -400,8 +408,8 @@ function showCard(news) {
 
 /** Moves the room aside so that the card covers nothing, and the teacher below the buttons, which can take several rows. */
 function cover() {
-  const isNarrow = matchMedia('(max-width: 819px)').matches;
-  const covered = card ? (isNarrow ? innerHeight - cardBox.offsetTop + 12 : cardBox.offsetWidth + 48) : 0;
+  const isNarrow = matchMedia('(max-width: 819px)').matches, box = isAsking() ? guide : cardBox;
+  const covered = card || box === guide ? (isNarrow ? innerHeight - box.offsetTop + 12 : box.offsetWidth + 48) : 0;
   document.body.style.setProperty('--note', (isNarrow && covered || 16) + 'px');
   safely(() => {
     room.covered(isNarrow ? 0 : covered, isNarrow ? covered : 0, header.monitoring ? $('tools').parentNode.getBoundingClientRect().bottom + 6 : 0);
@@ -568,7 +576,7 @@ function howBox(key, how) {
 const replies = new Map();
 /** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
 const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
-const isWriting = () => [...replies.values()].some(({ input }) => input.value && cardBox.contains(input));
+const isWriting = () => thinks || isAsking() && $('question').value || [...replies.values()].some(({ input }) => input.value && cardBox.contains(input));
 function replyBox(key, tip, aside) {
   const name = aside ? key + ' aside' : key, old = replies.get(name);
   if (old) {
@@ -930,7 +938,88 @@ function finishedCard(c) {
   return [title('Settled'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
 }
 
-let explains = false; // The "?" beside the reminder
+/**
+ * The "?" beside "Whole room": questions about the program itself. The helper has a new Claude answer them from docs/GUIDE.md, and nothing goes
+ * out without a click. This card is no part of the program's, so no news can take away what somebody writes there.
+ */
+const guide = $('guide');
+const isAsking = () => guide.matches(':popover-open');
+let talk = [], thinks = false; // The last questions, each with its answer (`a`) or what went wrong (`wrong`)
+function keepTalk() {
+  // For when the page loads itself again.
+  try { sessionStorage.guide = JSON.stringify([talk, $('question').value]); } catch { /* Then not. */ }
+}
+function showTalk() {
+  const answers = $('answers');
+  let last;
+  answers.replaceChildren(...talk.flatMap(({ q, a, wrong }) => {
+    const box = make('div', wrong ? 'wrong read' : 'read');
+    if (a) box.append(...paragraphs(a));
+    else if (wrong) box.textContent = wrong;
+    else {
+      const line = make('p', 'thinking', 'Thinking');
+      line.append(make('i'), make('i'), make('i'));
+      box.append(line);
+    }
+    return [last = make('b', '', q), box];
+  }));
+  if (last) answers.scrollTop = last.offsetTop;
+  $('asking').querySelector('button').setAttribute('aria-disabled', thinks);
+  cover();
+}
+$('asking').onsubmit = async e => {
+  e.preventDefault();
+  const words = $('question'), q = words.value.replace(UNSEEN, '').trim();
+  if (!q || thinks) return;
+  const last = talk.filter(one => one.a).slice(-3), one = { q };
+  // The helper needs no more of them, and refuses what is too long, or half a character at the end.
+  const before = last.map(({ q, a }) => ({ q, a: a.slice(0, 4000).replace(/[\uD800-\uDBFF]$/, '') }));
+  talk = [...last, one];
+  words.value = '';
+  thinks = true;
+  showTalk();
+  keepTalk();
+  try {
+    const body = JSON.stringify({ question: q, before });
+    const answer = await fetch('ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(120000) });
+    const said = await answer.text();
+    one[answer.ok ? 'a' : 'wrong'] = said || 'This did not work. Try again.';
+  } catch {
+    one.wrong = 'The classroom does not answer. Try again.';
+  }
+  thinks = false;
+  // It can be sent again as it was.
+  if (one.wrong) words.value ||= q;
+  showTalk();
+  keepTalk();
+};
+// With the keyboard, a click up there takes nothing away, and the card that it opens would stay hidden behind this one.
+$('tools').addEventListener('click', e => { if (isAsking() && !$('help').contains(e.target)) guide.hidePopover(); }, true);
+$('question').oninput = keepTalk;
+$('question').onkeydown = e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  $('asking').requestSubmit();
+};
+for (const b of $('examples').children) b.onclick = () => {
+  $('question').value = b.textContent;
+  $('question').focus();
+  keepTalk();
+};
+guide.addEventListener('toggle', () => {
+  if (isAsking()) {
+    showTalk();
+    $('question').focus({ preventScroll: true });
+  } else cover();
+});
+try {
+  [talk, $('question').value] = JSON.parse(sessionStorage.guide);
+  // The page was closed before the answer came.
+  $('question').value ||= talk.find(one => !one.a && !one.wrong)?.q || '';
+  talk = talk.filter(one => one.a || one.wrong);
+} catch { /* Nothing yet. */ }
+
+const explains = new Set(); // Which "?" are open
 function themesCard(c) {
   const choice = make('div', 'choice'), scale = (devicePixelRatio || 1) * 0.8;
   const width = Math.round(110 * scale), height = Math.round(100 * scale);
@@ -942,27 +1031,76 @@ function themesCard(c) {
     b.append(picture, name);
     choice.append(b);
   });
-  if (c.notes === null) return [title('Settings'), choice];
+  if (c.notes === null) return [title('Settings'), choice, ...computers(c.computers)];
   const line = make('label', 'switch'), box = make('input');
   [box.type, box.checked] = ['checkbox', c.notes];
   box.dataset.name = 'notes';
   box.onchange = () => command({ do: 'notes', on: box.checked });
   line.append(box, 'Keep a reminder on my screen while a Claude needs me');
-  const both = make('div', 'line reminder'), ask = make('button', 'ask', '?'), why = make('p', 'why');
-  why.textContent = 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.';
+  return [title('Settings'), choice, explained(line, 'notes', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.'), ...computers(c.computers)];
+}
+
+/** With a "?" that says more. */
+function explained(line, name, words) {
+  const both = make('div', 'line reminder'), ask = make('button', 'ask', '?'), why = make('p', 'why', words);
   ask.type = 'button';
   ask.title = 'What does this do?';
+  ask.dataset.name = 'why ' + name;
   const show = () => {
-    why.hidden = !explains;
-    ask.setAttribute('aria-expanded', explains);
+    why.hidden = !explains.has(name);
+    ask.setAttribute('aria-expanded', !why.hidden);
   };
   ask.onclick = () => {
-    explains = !explains;
+    if (!explains.delete(name)) explains.add(name);
     show();
   };
   show();
   both.append(line, ask, why);
-  return [title('Settings'), choice, both];
+  return both;
+}
+
+/** Computers whose Claudes T3 Code tells about, and a line to connect one. */
+const HOW_TO_LINK = 'For Claudes that T3 Code runs on another computer, such as a Linux server. In T3 Code, open Settings, then "Sharing & access", and click "Create link" for that computer. Paste the link or the code here. Nothing has to be installed there. If only a code is not enough, write the address before it: 192.168.1.7:3773 ABCD1234';
+let linking; // The same line for as long as the page is open: a card that is made anew takes nothing away
+function computers(all) {
+  if (!linking) {
+    linking = make('form', 'link');
+    const input = make('input'), send = make('button', '', 'Connect'), said = make('small');
+    input.placeholder = 'Pairing link or code';
+    input.setAttribute('aria-label', input.placeholder);
+    input.maxLength = 1000;
+    let isBusy = false;
+    [input.autocomplete, input.spellcheck] = ['off', false];
+    said.setAttribute('role', 'status');
+    linking.onsubmit = async e => {
+      e.preventDefault();
+      if (isBusy || !input.value.trim()) return;
+      isBusy = true;
+      // Not `disabled`, which would take the keyboard away from it.
+      send.setAttribute('aria-disabled', true);
+      said.className = '';
+      said.textContent = 'Connecting...';
+      const problem = await sendTo('', input.value, '', 'link');
+      isBusy = false;
+      send.removeAttribute('aria-disabled');
+      said.className = problem ? 'wrong' : '';
+      said.textContent = problem;
+      if (!problem) input.value = '';
+    };
+    linking.append(input, send, said);
+  }
+  const list = make('div', 'computers');
+  for (const one of all) {
+    const line = make('div', 'line'), about = make('div'), remove = make('button', '', 'Remove');
+    about.append(make('b', '', one.name), make('small', one.fine ? '' : 'wrong', one.state));
+    remove.type = 'button';
+    remove.dataset.name = 'remove ' + one.id;
+    remove.setAttribute('aria-label', 'Remove ' + one.name);
+    remove.onclick = () => sendTo(one.id, '', '', 'unlink');
+    line.append(about, remove);
+    list.append(line);
+  }
+  return [explained(make('h4', '', 'Other computers'), 'computers', HOW_TO_LINK), list, linking];
 }
 
 /** Who worked how long. The longest bar has all the room, and the others are as long beside it as their time is. */

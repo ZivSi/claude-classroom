@@ -305,10 +305,19 @@ Everything is code, with no image files.
 - `typing.rs`: the moves of someone who works, shared by hands, head and computer. One round takes 4 minutes: a slam, then typing with short rests.
 - `laboratory.rs`: what stands on the table while somebody tests, the coat and the glasses. Four acts of 8 seconds by time and seat, so neighbours
   differ. Rack and flask stay, and go further away while it writes. The rest is only there during its act. It is drawn with the hands
-  (`Figure::draw_hands`), so a body seen from behind covers it. Everything is in lists of small numbers, because the page has to stay small. `Figure::is_testing` and `Seat::is_testing` tell the others.
+  (`Figure::draw_hands`), so a body seen from behind covers it. Everything is in lists of small numbers, because the page has to stay small.
+  `Figure::is_testing` and `Seat::is_testing` tell the others.
 - `ghost.rs`: someone whose session is gone.
 - `together.rs`: a high five when `table_state.rs` sees that a session has just finished (with agents: when they are done too),
   and now and then tossing something. No words.
+- `pastime.rs`: when somebody makes a call or goes to the whiteboard, and who may: everything follows from a hash of the time and the
+  keys of the sessions, so every window shows nearly the same. `has_other_work` is true for whoever tests: a call ends, and from the board
+  they walk back before the coat goes on.
+  `scene_view/life.rs` starts both. `SceneView::call_now` and `write_now` make one happen for tests and pictures, `set_pastimes` turns both off.
+- `phone.rs`: a call, as a `Pose` for each of the two in every picture. `figure.rs` draws it.
+- `whiteboard.rs`: the board, a `Place` like a table, and how somebody writes on it. Its side (`beside`) and size are part of the `Layout`
+  that `floor_plan.rs` chooses. From behind there is nothing to read. `handwriting.rs`: what is written, and the letters as strokes of a pen.
+  It only knows Latin letters: what it cannot write, or what looks like a secret, it leaves out.
 - `lounge.rs`: the corner sofa and the beanbags, 9 places. The longest finished lie furthest from the tables. From the 10th
   guest on there is a second, lilac corner with more beanbags (20 places together), until 7 or fewer are left. When all places are
   taken, the oldest fades away and the others move up. A sleeper is the normal upright picture, tipped over. The floor plan puts
@@ -316,6 +325,7 @@ Everything is code, with no image files.
 - `drinks.rs`: a mug beside whoever has a young conversation, and one can for the whole table. `TableState::give_can` says whose it is.
 - `walk.rs`: the way from a seat to the sofa: stand up, walk, jump. `path_finder.rs` finds a way around the furniture, and
   `stride.rs` is the waddle on tiny legs. A walk that is held has a clock that stands still.
+  `Errand`: somebody on the way to the whiteboard or back.
 - `scene_view.rs`: arranges tables to be as large as possible, handles the mouse, and says when the next picture is due: 30 per
   second while someone walks, 20 while someone is busy, otherwise 8. `scene_view/walking.rs` has those on the way to the sofa and back,
   `scene_view/mouse.rs` the mouse, and `cast.rs` who plays whom.
@@ -332,6 +342,9 @@ eight angles, and furniture and computers stay in `TableState` between updates. 
 a kept shape that is shifted: a new shape in every picture costs far more. `Camera::surface` gives the transform for drawing on a
 screen. What is outside the window is left out (`visible`). In a very small picture, `Sprite::set_coarse` leaves out the fine steps of
 rounded corners. It is on in small views and, for speed, while the room turns.
+
+The page has to stay small, and two things of the standard library are surprisingly large: `sort_by` costs 3 KB for each kind of list
+(`sorting.rs` instead), and a `clamp` with limits that are not constants brings the code that writes numbers (`between` instead).
 
 When other windows hide the app completely, it draws nothing and looks twice per second whether that is still so
 (`window_cover.rs`). When minimised, it draws nothing either, and lets go of its images.
@@ -355,7 +368,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,000,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,100,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
@@ -369,6 +382,25 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
   script asks again, because the answer may have been that of another file.
 - When the helper is silent for 2.5 seconds, the room pales and stands still. It never turns people into ghosts by itself: only the helper knows about heartbeats.
 - If the program ever fails, the script starts it again with the last news.
+
+The arrow keys send `step` to the page, and `SceneView::neighbour` finds who comes next. `room.js` leaves out presses with Ctrl, Alt, Meta or Shift, and
+those in a text field or on the card of the "?".
+
+### Questions about the program
+
+The "?" opens a card of its own (`#guide`, a popover), which is no part of the program's cards: news never make it anew, so nothing that is written there
+gets lost. The last answers and the draft are in `sessionStorage`, for when the page loads itself again.
+`POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:
+
+- `--print` with everything through the pipe: our rules, `docs/GUIDE.md` (`include_str!`), what was asked before, and the question. Nothing of it is in the arguments.
+- `--tools ""` and `--setting-sources ""`: it can touch nothing, and no hook of ours shows it in the room. A Claude Code that does not know one of
+  these two is not used. Options that only save something are left out if it does not know them.
+- `--model haiku`, no thinking, no saved session, 90 seconds. It ends when the page hangs up. One question at a time, up to 2,000 letters.
+- The config folder is the first of those that are connected in which somebody is signed in. From its `settings.json` only the names of servers and of
+  the small model are taken (`own_servers`), never a password: whoever signs in with a key in that file is told that Claude Code is signed out.
+- `Desk::ways` is a list of functions that are tried one after the other, so that another way to ask a Claude can be added.
+
+A question is about 5,000 tokens, most of them the guide.
 
 ### The helper
 
@@ -421,6 +453,23 @@ ever opened, with everything in the ids percent-encoded.
 
 Before a prompt that nobody typed (scheduled tasks, other agents, `t3 thread start`), T3 Code puts a line `[T3 Code: …]`, and it wakes a
 parent with long texts about its agents. `plain_task.rs` (`core`) turns all of them into a few words. The app does it as well, for older reporters.
+
+### Claudes on other computers
+
+`plugin/remote.rs` reads T3 Code on computers that the person connected, over the same HTTP and WebSocket as `t3_api.rs` uses here.
+
+- **Connecting.** `RoomAct::Link` has a pairing link, a code, or an address and a code. `exchange` trades the code for a key that may only read chats
+  and give commands (`orchestration:read`, `orchestration:operate`), good for 30 days. It is kept in `plugin/computers.json`, only for the person's own
+  account, and never reaches the page. Every address has to pass `near.rs`.
+- **Finding it again.** With SSH, T3 Code reaches a computer through a port on 127.0.0.1 that is another one after each start. `process::ports_of` lists the
+  ports of `ssh` and `wslrelay`. Before the key goes anywhere, that place has to give the right environment id without it.
+- **Reading.** One thread per computer (`Reader`) asks for the list of chats every 1 to 5 seconds, seldom while nobody looks, and for one whole chat only when
+  its entry changed. Each step of a chat becomes the event that Claude Code gives to a hook, and goes through `hook_translator`. So all rules about sessions are
+  the same. A session is `t3-` and a hash, and its account is the environment. Its clock can be wrong: `about` compares it with ours.
+- **Differences.** There are no hooks there, so no tip from Claude, no text of files and no tokens so far (T3 Code gives only snapshots). A computer that does
+  not answer makes no ghosts: whoever sat there stays as last seen.
+- **Writing** (`say`, `ask`, `settle`) goes to the T3 Code of that computer: `Room::far`.
+- **The "?"** can be answered there, too (`Remote::answer`): a chat `classroom-guide-…` with a small model that may do nothing, deleted right afterwards.
 
 ### Agents and settled threads
 

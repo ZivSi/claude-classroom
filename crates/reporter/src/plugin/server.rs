@@ -25,6 +25,8 @@ const MAX_BUSY: usize = 32;
 /// The browser sends the cookies of all other programs on this computer along.
 const MAX_HEAD: usize = 32 * 1024;
 const MAX_ACT: usize = 16 * 1024;
+/// A question about the program, with the last answers.
+const MAX_ASK: usize = 96 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(3);
 const BODY_TIME: Duration = Duration::from_secs(3);
 const ANSWER_TIME: Duration = Duration::from_secs(10);
@@ -232,6 +234,17 @@ impl Shared {
                     Some(words) => send(stream, 200, "Content-Type: text/plain; charset=utf-8\r\n", words.as_bytes()),
                     None => send(stream, 204, "", b""),
                 }
+                Ok(())
+            }
+            // Takes many seconds. It ends when they hang up.
+            (false, "/ask") => {
+                let question = serde_json::from_slice(&read_body(stream, request, MAX_ASK)?).map_err(|_| 400_u16)?;
+                let is_wanted = || !has_hung_up(stream) && !self.room.is_stopping();
+                let (status, words) = match self.room.answer(&question, &is_wanted) {
+                    Ok(answer) => (200, answer),
+                    Err(problem) => (503, problem.to_owned()),
+                };
+                send(stream, status, "Content-Type: text/plain; charset=utf-8\r\n", words.as_bytes());
                 Ok(())
             }
             _ => Err(404),

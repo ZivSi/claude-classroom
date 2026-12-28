@@ -1,0 +1,18 @@
+#!/bin/sh
+# Refuses a commit that changes the program without docs/GUIDE.md, from which the "?" in the classroom answers. Switched on with
+#   git config core.hooksPath scripts/hooks
+# A change that no user can notice needs the line "Guide: no change needed" in its message.
+[ -f docs/GUIDE.md ] || exit 0
+# What comes together here was checked before.
+[ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0
+# The same places as in scripts/guide-stop.sh.
+changed=$(git diff --cached --name-only -- crates plugin installer ':!crates/app' ':!crates/*/tests/*' ':!*/tests.rs' ':!crates/*/examples/*' | head -5)
+[ -n "$changed" ] || exit 0
+git diff --cached --quiet -- docs/GUIDE.md || exit 0
+! grep -q '^Guide: no change needed' "$1" || exit 0
+{
+    printf 'These change the program, but docs/GUIDE.md is not in this commit:\n%s\n' "$changed"
+    echo 'Bring the guide up to date and add it. If a user can notice none of it, write this line into the message:'
+    echo 'Guide: no change needed'
+} >&2
+exit 1

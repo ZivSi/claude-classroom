@@ -4,6 +4,7 @@
 mod autostart;
 mod helper;
 mod page;
+mod remote;
 mod removal;
 mod room;
 mod server;
@@ -97,6 +98,11 @@ fn alone() -> ReporterConfig {
 /// Without a session. Whoever gets it looks at once whether its program or its settings have changed.
 fn hello() -> SessionReport {
     SessionReport { sent_at: time::now(), machine: process::machine_name(), ..Default::default() }
+}
+
+/// The config folders of Claude Code whose hooks report to us.
+pub fn folders_of(state_dir: &Path) -> Vec<String> {
+    Settings::load(state_dir).map(|s| s.folders).unwrap_or_default()
 }
 
 /// Whether "Advanced monitoring" is on in the page.

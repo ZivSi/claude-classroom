@@ -73,7 +73,12 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - "Advanced monitoring" is a switch beside Timeline and Settings, with a brain chip as its picture. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
-  Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`), never a model.
+  Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?".
+- The violet "?" directly before "Whole room" is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
+  answers on a card (`guide.rs`). Only a click on "Ask" starts it. It has no tools, none of the person's settings or hooks, and is no character in the room.
+- `docs/GUIDE.md` is brought up to date in the same commit as each change that a user can notice, from the code as it is: simple words, real names
+  of buttons, at most 16,000 characters, because it goes along with each question. If nobody can notice the change, the commit message has the line
+  "Guide: no change needed". A Stop hook (`.claude/settings.json`, `scripts/guide-stop.sh`) and `scripts/hooks/commit-msg` ask for that.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
   message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. Whoever has finished gets none.
@@ -91,7 +96,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
 - "By the way" on the card asks a Claude from T3 Code something on the side. A forked side chat answers, on that card, and its work goes on (`Aside`).
-- On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button.
+- On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button,
+  and the "?" stands beside it.
 - The parts of the card are told apart by soft fill colours, never by lines or borders: how it goes, what Claude wrote and its plan, then the
   task, the files, "More" and the buttons. The task is important and stands out in amber. Tokens so far are one bar with three parts. The app
   and the page look the same. The user loves its colours.
@@ -106,7 +112,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Everyone works on a tiny computer, except whoever runs tests: a small laboratory stands there instead (`laboratory.rs`), with a white coat and square
   glasses, and the bubble says "testing..." with moving dots. They let drops of colour fall, take notes, measure and swirl. Calm, no explosions.
   It lasts at least 20 seconds, and ends at once when somebody needs the person, has finished or is gone (`core/src/testing.rs`).
-  A team keeps its shared screen: there, only the session itself gets the coat and the glasses. Whoever tests has full hands: no high fives, no tossing.
+  A team keeps its shared screen: there, only the session itself gets the coat and the glasses. Whoever tests has full hands: no high fives, no tossing,
+  no calls, no whiteboard. The kit moves away while they write, and a body hides what is behind it.
 - Whoever has finished lets the eyes wander to the ceiling and to the sides (`wondering` in `figure.rs`). No closed, happy eyes: the user does not like them.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
@@ -118,12 +125,18 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   arms up, then bent over the keys and hammering at them. Nothing flies around. The slam is rare, once in 4 minutes: more was too much for the user.
 - Ghosts: a session that ends or dies with unfinished work stays as a ghost until its × is pressed, the app restarts, or a timer runs out.
 - Long tables turn corners instead of getting long and boring. They never touch another table, the sofa or their own chairs.
-- The mouse alone is enough: the wheel zooms, dragging moves, no keys and no zoom buttons. The right button turns.
+- The mouse alone is enough: the wheel zooms, dragging moves, no zoom buttons. The right button turns. On the page, the arrow keys also go from one
+  Claude to the next: around the tables, then along the sofa, then again from the start (`SceneView::neighbour`). Not while the person types.
 - A click on a character glides close to it, and a click outside shows the whole room again (`follow_selected`). Whoever moves the view then keeps it.
 - It must run fast on a weak Windows computer. Measure before and after any change to the drawing.
 - A high five happens only when a session has just completed its work, never at random. Neighbours toss things now and
-  then. Nothing else: the user had hugs, visits to help and chatting removed, and any words with it. Bubbles only show
-  real actions.
+  then. Later the user asked for two more things, phone calls and the whiteboard. Nothing else: the user had hugs, visits to help and
+  chatting removed, and any words with it. Bubbles only show real actions.
+- A phone call (`phone.rs`): every 2 to 4 minutes, one in the whole room, between two who only work and do not sit beside each other. They
+  talk in turns, nod or shake the head, and hang up at once when one of them has something else to do. No words, only small arcs of sound.
+- The whiteboard (`whiteboard.rs`): every 3 to 5 minutes one of those who work walks there, writes for 10 to 20 seconds and walks back. Only
+  one at a time. It must be readable at the normal zoom, and only true things stand there: its present step and the next one. It takes
+  room that is free, or almost, and stays until the next one wipes it.
 - When a session fans out agents, they all sit at one shared computer, and each has its own keyboard and mouse, like a
   team that works on something together. Teams never face each other: each has its own stretch of the table.
 - Tables keep their order, also after a restart of the app.
@@ -141,6 +154,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   one has finished and is not on the sofa yet, it is green. The name says how many (`title` in `plugin_t3.rs`). Its text keeps T3 Code's own colours (`plugin_t3.css`).
 - In T3 Code, nobody can settle, archive, snooze or unpin Classroom, and it is always the first in the list. T3 Code cannot forbid that, so the helper
   takes it back within about a second (`Keeper::guard`). If the person deletes it, a new one is made. Only a removal takes it away.
+- The Claudes of another computer (T3 Code on Windows, Claude Code on a Linux server) sit in the room as well. The classroom reads them from T3 Code
+  there (`crates/reporter/src/plugin/remote.rs`), and nothing is installed on that computer. The person pastes a pairing code that they made in T3
+  Code. Never take T3 Code's own saved sign-ins for that. This was "super important" to the user.
 - In T3 Code, a click on Classroom has to show the room in the full window, without panels, Maximize or Settings. T3 Code itself allows this only
   through the theme (`plugin/t3/README.md`): one click more the first time. The Windows setup asks before it replaces the person's theme.
 - Do not touch the user's Claude Code status line.
@@ -148,8 +164,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   away: the user did not want the popups of Windows that leave after 5 seconds. Only "is finished" is still one of those.
 - First version: details on click. Not chosen: widget mode.
 - Nothing goes to the internet: no telemetry, no update check, no website, not even as a fallback. The version in T3 Code only talks to
-  127.0.0.1, and the app and its reporters only to computers in the same local network (`crates/core/src/near.rs`): the program is airgapped.
-  `crates/reporter/tests/airgap.rs` fails if new code opens a connection, names a website or brings a network library.
+  127.0.0.1 and to T3 Code on computers that the person connected in Settings, and the app and its reporters only to others, all in the same local network (`crates/core/src/near.rs`): the program is airgapped.
+  `crates/reporter/tests/airgap.rs` fails if new code opens a connection, names a website or brings a network library. For a question with the "?",
+  the helper starts the person's own Claude Code, which has a connection of its own, or asks a Claude on a connected computer. The helper still opens none.
 
 ## Rules that are easy to break
 

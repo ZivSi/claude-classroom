@@ -5,6 +5,7 @@ mod action_name;
 mod asks;
 mod files;
 mod fingerprint;
+mod guide;
 mod hook_installer;
 mod hook_translator;
 mod hub_link;

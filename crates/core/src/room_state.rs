@@ -36,6 +36,21 @@ pub struct RoomState<S = Session> {
     /// The person has heard what the sofa means for a chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_sofa: bool,
+    /// Other computers whose Claudes T3 Code tells about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::list")]
+    pub computers: Vec<Computer>,
+}
+
+/// Another computer that the person has connected, for Settings.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Computer {
+    pub id: String,
+    pub name: String,
+    /// In words, such as "Connected".
+    pub state: String,
+    /// The person has nothing to do about it.
+    pub fine: bool,
 }
 
 /// What the person did on the page. `key` is that of the session.
@@ -56,6 +71,10 @@ pub enum RoomAct {
     Monitoring { on: bool },
     /// The boosts, while advanced monitoring is on.
     Suggestions { on: bool },
+    /// Another computer, by the pairing link or code that T3 Code has made for it.
+    Link { text: String },
+    /// `key`: the id of that computer.
+    Unlink { key: String },
     /// What the person answers to a tip. The helper gives it to the thread in T3 Code.
     /// `id`: the page's own mark for this answer, the same one for each attempt to send it.
     Say { key: String, text: String, #[serde(default)] id: String },
@@ -83,6 +102,7 @@ impl<'a> RoomState<&'a Session> {
             monitoring: false,
             no_suggestions: false,
             knows_sofa: false,
+            computers: Vec::new(),
         }
     }
 }

@@ -2,9 +2,10 @@
 
 use crate::figure::Figure;
 use crate::iso::{Camera, P3};
+use crate::whiteboard::Stand;
 use crate::{lounge, spotlight, stride};
 use classroom_core::Session;
-use classroom_gfx::{Canvas, Color, Matrix, Point};
+use classroom_gfx::{between, Canvas, Color, Matrix, Point};
 use std::f64::consts::{PI, TAU};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,6 +15,15 @@ const JUMP_TIME: f64 = 0.75;
 /// How long it stands still and looks at whoever has clicked it, and how long it takes to turn.
 const LOOK_TIME: f64 = 3.0;
 const TURN_TIME: f64 = 0.35;
+
+/// Whether somebody who walks as if on the way back to work goes to the whiteboard first (`whiteboard.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Errand {
+    None,
+    /// Or stands there.
+    ToBoard,
+    FromBoard,
+}
 
 pub struct Walk {
     pub session: Arc<Session>,
@@ -38,6 +48,11 @@ pub struct Walk {
     look: (f64, f64),
     /// Somebody looks at it, so it stands still. The time at which its walk goes on afterwards.
     held: Option<f64>,
+    pub errand: Errand,
+    /// It has come to the whiteboard and stands there like that.
+    pub(crate) stand: Option<Stand>,
+    /// In units per second.
+    speed: f64,
 }
 
 /// The same angle, between half a turn to the left and half a turn to the right.
@@ -52,9 +67,29 @@ pub(crate) fn smooth(k: f64) -> f64 {
 
 impl Walk {
     pub fn new(session: Arc<Session>, figure: Rc<Figure>, path: Vec<P3>, spot: usize, back: bool, start: f64, from: f64) -> Walk {
-        let mut walk = Walk { session, figure, path, spot, back, start, from, lengths: Vec::new(), total: 0.0, before: None, hold: 0.0, look: (0.0, 0.0), held: None };
+        let mut walk = Walk { session, figure, path, spot, back, start, from, lengths: Vec::new(), total: 0.0, before: None, hold: 0.0, look: (0.0, 0.0), held: None, errand: Errand::None, stand: None, speed: if back { 170.0 } else { 72.0 } };
         walk.measure();
         walk
+    }
+
+    /// Somebody gets up to write on the whiteboard.
+    pub fn to_board(session: Arc<Session>, figure: Rc<Figure>, path: Vec<P3>, start: f64) -> Walk {
+        Walk { errand: Errand::ToBoard, speed: 105.0, ..Walk::new(session, figure, path, 0, true, start, 1.0) }
+    }
+
+    /// The way back to the chair, from where it is now.
+    pub fn back_from_board(self, path: Vec<P3>, start: f64, speed: f64) -> Walk {
+        Walk { errand: Errand::FromBoard, speed, before: Some(0.0), ..Walk::new(self.session, self.figure, path, 0, true, start, 1.0) }
+    }
+
+    /// It is at the whiteboard.
+    pub fn has_arrived(&self, time: f64) -> bool {
+        self.clock(time) - self.start > self.wait() + self.walk_time()
+    }
+
+    /// It looks at whoever has clicked it.
+    pub fn looks(&self, time: f64) -> bool {
+        self.turned(time) > 0.0
     }
 
     fn measure(&mut self) {
@@ -62,12 +97,8 @@ impl Walk {
         self.total = self.lengths.iter().sum();
     }
 
-    fn speed(&self) -> f64 {
-        if self.back { 170.0 } else { 72.0 }
-    }
-
     fn walk_time(&self) -> f64 {
-        self.total / self.speed()
+        self.total / self.speed
     }
 
     /// Does not jump onto the sofa before that time. It waits where it is now, or on its chair.
@@ -78,6 +109,10 @@ impl Walk {
 
     /// Somebody has clicked it: it stops and looks at them for a moment. Not while it gets up or jumps.
     pub fn look_up(&mut self, time: f64) {
+        if self.stand.is_some() {
+            self.look = (if time < self.look.1 { self.look.0 } else { time }, time + LOOK_TIME);
+            return;
+        }
         let walked = self.walked(time);
         if walked <= 0.0 || walked >= self.total {
             return;
@@ -136,7 +171,7 @@ impl Walk {
     fn wait(&self) -> f64 {
         if self.before.is_some() {
             0.0
-        } else if !self.back {
+        } else if !self.back || self.errand == Errand::ToBoard {
             RISE_TIME
         } else if self.jumps_first() {
             JUMP_TIME
@@ -147,11 +182,11 @@ impl Walk {
 
     pub fn is_over(&self, time: f64) -> bool {
         let time = self.clock(time);
-        time - self.start > self.wait() + self.walk_time() + if self.back { 0.0 } else { JUMP_TIME }
+        self.errand != Errand::ToBoard && time - self.start > self.wait() + self.walk_time() + if self.back { 0.0 } else { JUMP_TIME }
     }
 
     fn walked(&self, time: f64) -> f64 {
-        ((self.clock(time) - self.start - self.wait()) * self.speed()).clamp(0.0, self.total)
+        between((self.clock(time) - self.start - self.wait()) * self.speed, 0.0, self.total)
     }
 
     fn size_at(&self, walked: f64) -> f64 {
@@ -161,7 +196,7 @@ impl Walk {
 
     /// The furniture moved, so it takes another way from where it is now.
     /// `find` finds the way from a place in the room, or from the very start if there is none.
-    pub fn take_another_way(&mut self, time: f64, find: impl FnOnce(Option<P3>) -> Vec<P3>) {
+    pub fn take_another_way(&mut self, time: f64, find: &dyn Fn(Option<P3>) -> Vec<P3>) {
         let walked = self.walked(time);
         if walked <= 0.0 && self.before.is_none() {
             self.path = find(None);
@@ -202,6 +237,9 @@ impl Walk {
 
     /// Where it is on the floor of the room, its size, and which way it goes.
     pub fn position(&self, time: f64) -> (P3, f64, f64) {
+        if let Some(stand) = self.stand {
+            return (stand.at, 1.0, stand.heading);
+        }
         let walked = self.walked(time);
         let mut left = walked;
         let last = self.lengths.len().saturating_sub(1);
@@ -243,6 +281,10 @@ impl Walk {
         // A few steps to turn around, in fixed steps so that its picture is not made anew every time.
         let own = camera.turned(((heading - PI / 2.0) / 0.1).round_ties_even() * 0.1);
         let swing = (walked.min(left) / 20.0).clamp(0.0, 1.0) * (1.0 - turned);
+        // At the whiteboard it goes along what it writes, and its hand is there.
+        let (walked, swing) = self.stand.map_or((walked, swing), |s| (s.walked, s.swing * (1.0 - turned)));
+        let reach = self.stand.and_then(|s| s.reach).filter(|_| turned == 0.0);
+        self.figure.reach.set(reach.map(|goal| Camera::new(camera.angle() - own.angle()).rotate(goal - at)));
         let foot = camera.project(at);
         let jump = self.jump(time);
         if jump > 0.0 {
@@ -260,7 +302,8 @@ impl Walk {
         }
         shadow(c, foot, size, 1.0);
         // Stands up from the chair
-        let rise = if self.back || self.before.is_some() { 1.0 } else { ((time - self.start) / RISE_TIME).clamp(0.0, 1.0) };
+        let sat = !self.back || self.errand == Errand::ToBoard;
+        let rise = if !sat || self.before.is_some() { 1.0 } else { ((time - self.start) / RISE_TIME).clamp(0.0, 1.0) };
         c.with_transform(Matrix::scale(size, size) * Matrix::translate(foot.x, foot.y - (rise * PI).sin() * 9.0), |c| {
             spotlight::mark(c, &self.session, stride::DROP * rise);
             self.figure.greet(&self.session);
@@ -331,7 +374,7 @@ mod tests {
         let mut walk = Walk::new(Arc::default(), figure, vec![P3::default(), p3(720.0, 0.0, 0.0)], 0, false, 0.0, 1.0);
         walk.look_up(5.0);
         let there = walk.position(5.0).0;
-        walk.take_another_way(6.0, |from| vec![from.unwrap_or_default(), p3(720.0, 300.0, 0.0)]);
+        walk.take_another_way(6.0, &|from| vec![from.unwrap_or_default(), p3(720.0, 300.0, 0.0)]);
         assert!((walk.position(7.9).0 - there).x.abs() < 1e-6 && walk.position(9.0).0.x > there.x);
         walk.look_up(10.0);
         let there = walk.position(10.0).0;

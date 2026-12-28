@@ -305,6 +305,7 @@ fn whatever_happens_it_goes_on() {
     };
     let all: Vec<Session> = crowd(40).tables.iter().map(|s| (**s).clone()).collect();
     let mut screen = open(&crowd(8));
+    screen.view.set_pastimes(true);
     // Where the mouse rests in the window with no button down
     let (mut rests, mut down) = (None, None);
     for step in 0..1500 {
@@ -436,11 +437,12 @@ fn the_strip_of_the_small_claude_covers_no_popup_and_nobody_is_hit_through_it() 
     assert_eq!(12, bodies.len());
     for (key, body) in bodies {
         let mut resumed = false;
-        for aside in [0.0, -60.0, -120.0] {
+        // Straight up, or soon to the side, where the card is of whoever sits close to the edge.
+        for (aside, soon) in [(0.0, 50.0), (-60.0, 50.0), (-120.0, 50.0), (-90.0, 6.0)] {
             screen.view.pointer_left();
             screen.view.pointer_moved(body);
             for up in 0..200 {
-                let at = body + Point::new(aside * (up as f64 / 50.0).min(1.0), -2.0 * up as f64);
+                let at = body + Point::new(aside * (up as f64 / soon).min(1.0), -2.0 * up as f64);
                 screen.later(451);
                 screen.view.pointer_moved(at);
                 let hit = click(&mut screen, at);
@@ -529,6 +531,7 @@ fn after_a_week_everybody_is_still_where_they_belong() {
     let store = SessionStore::new(clock.clone());
     let nobody = People { tables: Vec::new(), sofa: Vec::new(), kept: Vec::new() };
     let mut screen = Screen::new(&nobody, 480, 300, 0.5);
+    screen.view.set_pastimes(true);
     let (mut open, mut count, mut calm) = (Vec::<String>::new(), 0, 0);
     while clock.now() - start < 7 * DAY {
         for _ in 0..random(25) {
@@ -575,7 +578,8 @@ fn after_a_week_everybody_is_still_where_they_belong() {
         there.sort_unstable();
         places.sort_unstable();
         places.dedup();
-        assert!(!screen.view.is_anybody_moving(), "somebody walks for ever");
+        // Somebody may just be at the whiteboard.
+        assert!(!screen.view.is_anybody_moving() || screen.view.writer().is_some(), "somebody walks for ever");
         assert_eq!(rest, there, "somebody is missing on the sofa, or a ghost lies there");
         assert!(there.len() <= 20 && places.len() == there.len(), "two share a place");
         calm += 1;

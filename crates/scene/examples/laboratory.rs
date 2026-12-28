@@ -1,6 +1,6 @@
 //! Whoever runs tests: `cargo run --release --example laboratory -- out.png` draws everybody at the bench from several sides, in all four acts.
 //! `turns=` takes 8 angles. `-- out.png room [theme=Smirks] [turn=0.6] [zoom=4,640,400] [people=12] [time=3000]
-//! [doing=read a.rs]` draws a room of them, and `-- speed` measures it.
+//! [doing=read a.rs] [testers=4]` draws a room of them, and `-- speed` measures it.
 
 mod common;
 
@@ -11,16 +11,18 @@ use classroom_scene::iso::Camera;
 use common::{People, Screen};
 use std::sync::Arc;
 
-fn room(count: usize, action: &str, teams: bool) -> People {
+/// The first `testers` do it, the others read.
+fn room(count: usize, action: &str, testers: usize, teams: bool) -> People {
     let now = time::now();
+    let action = |i: usize| if i < testers { action } else { "read a.rs" };
     let session = |i: usize| Session {
         session_id: format!("lab-{i}"),
         account_id: format!("account-{}", i % 2),
         account_name: format!("someone{}@example.com", i % 2),
         status: SessionStatus::Working,
         folder: format!("/code/project-{i}"),
-        action: action.into(),
-        testing_until: if classroom_core::is_test(action) { now + time::DAY } else { time::MIN },
+        action: action(i).into(),
+        testing_until: if classroom_core::is_test(action(i)) { now + time::DAY } else { time::MIN },
         first_seen: now + i as i64,
         last_seen: now,
         last_sent_at: now,
@@ -37,7 +39,7 @@ fn speed() {
         for near in [false, true] {
             print!("{width} x {height}, {}:", if near { "close" } else { "whole room" });
             for action in ["read a.rs", "cargo test"] {
-                let mut screen = Screen::new(&room(12, action, false), width, height, scale);
+                let mut screen = Screen::new(&room(12, action, 12, false), width, height, scale);
                 screen.surface.set_threads(1);
                 if near {
                     screen.view.wheel(Point::new(width as f64 / 2.0, height as f64 / 2.0), 4.0);
@@ -65,7 +67,7 @@ fn main() -> std::io::Result<()> {
     }
     if args.get(1).is_some_and(|a| a == "room") {
         let count = numbers("people").first().map_or(12, |n| *n as usize);
-        let people = room(count, &word("doing").unwrap_or("cargo test".to_owned()), true);
+        let people = room(count, &word("doing").unwrap_or("cargo test".to_owned()), numbers("testers").first().map_or(count, |n| *n as usize), true);
         let mut screen = Screen::new(&people, 1280, 800, 1.0);
         if let Some(theme) = word("theme").and_then(|t| FigureTheme::parse(&t)) {
             screen.view.set_characters(theme);
@@ -82,6 +84,10 @@ fn main() -> std::io::Result<()> {
         }
         if let [steps, x, y] = numbers("zoom")[..] {
             screen.view.wheel(Point::new(x, y), steps);
+        }
+        if word("testers").is_some() {
+            screen.view.call_now();
+            screen.view.write_now();
         }
         for _ in 0..numbers("time").first().map_or(60, |n| *n as usize / 50) {
             screen.frame(50);

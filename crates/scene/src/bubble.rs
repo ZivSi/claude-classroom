@@ -1,12 +1,18 @@
 //! The speech bubble over a robot's head: its current action, or moving dots while it thinks.
 
 use crate::paint;
+use classroom_core::{Session, Time};
 use classroom_gfx::{Canvas, Color, Matrix, Point, Rect, Text, Weight};
 
 /// How far the bubble pushes the label up.
 pub const SPACE: f64 = 50.0;
 /// Instead of an action, for whoever runs tests. Its dots move like those of somebody who thinks.
 pub const TESTING: &str = "testing...";
+
+/// What the bubble of somebody at work says.
+pub(crate) fn words(session: &Session, now: Time) -> &str {
+    if session.is_testing(now) { TESTING } else { session.action_at(now) }
+}
 const HEIGHT: f64 = 32.0;
 const MAX_TEXT: f64 = 142.0;
 const INK: Color = Color::hex("#3A0F2B");

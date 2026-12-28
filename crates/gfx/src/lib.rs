@@ -27,7 +27,7 @@ mod trace;
 
 pub use canvas::Canvas;
 pub use clock::Instant;
-pub use geom::{Brush, Color, Gradient, Matrix, Pen, PixelRect, Point, Rect, Size};
+pub use geom::{between, Brush, Color, Gradient, Matrix, Pen, PixelRect, Point, Rect, Size};
 pub use path::{Geometry, PathBuilder};
 pub use picture::Picture;
 pub use surface::Surface;

@@ -125,6 +125,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
             ReporterConfig::load(dir).is_ok_and(|config| quiet.send(program, &config, report) == Reply::Accepted)
         };
         threads.tend(tell);
+        room.follow_computers();
         room.show_notes();
         is_busy |= restarts.tend() | (room.viewers() > 0);
         // Only an app on another computer has to hear about its threads although nobody looks here.
@@ -137,7 +138,8 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
             log_once(format!("plugin: the sessions could not be saved: {e}"));
         }
         let rests = busy_at.elapsed() >= or_in_tests(REST_AFTER, "CLASSROOM_REST_AFTER");
-        if rests && !autostart::is_set() {
+        // Nothing of another computer could wake us up again.
+        if rests && !autostart::is_set() && room.remote().is_empty() {
             goes_on = true; // The next hook starts it again.
             break;
         }
@@ -157,6 +159,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     if let Err(e) = room.note_time(true).and(room.save(true)) {
         log_once(format!("plugin: the sessions could not be saved: {e}"));
     }
+    room.guide.finish(Duration::from_secs(5));
     drop((alone, only));
     // The new version, new settings, or after the plugin was removed the plain watcher, which ends by itself if there is no app.
     if !goes_on && file.exists() {

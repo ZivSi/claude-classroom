@@ -3,7 +3,7 @@
 
 use crate::iso::{p3, Camera, Outline, Sprite, P3};
 use crate::paint;
-use classroom_gfx::{Canvas, Color, Matrix, Rect};
+use classroom_gfx::{between, Canvas, Color, Matrix, Rect};
 use std::f64::consts::PI;
 
 const WHITE: Color = Color::hex("#F7F8FC");
@@ -80,7 +80,8 @@ impl Pad {
             self.at = self.at + out * least;
             self.bounce(out);
         }
-        let inside = p3(self.at.x.clamp(floor.x + RADIUS, floor.right() - RADIUS), self.at.y.clamp(floor.y + RADIUS, floor.bottom() - RADIUS), 0.0);
+        let x = between(self.at.x, floor.x + RADIUS, floor.right() - RADIUS);
+        let inside = p3(x, between(self.at.y, floor.y + RADIUS, floor.bottom() - RADIUS), 0.0);
         if inside != self.at {
             let out = (inside - self.at).unit();
             self.at = inside;

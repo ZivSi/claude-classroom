@@ -58,7 +58,9 @@ impl SceneView {
         let is_hit = |walk: &Walk| {
             let at = walk.position(time).0;
             let foot = self.camera.project(at);
-            (!walk.back && self.walker_tag(at).contains(point)) || Rect::new(foot.x - 32.0, foot.y - 130.0, 64.0, 130.0).contains(point)
+            (!walk.back && self.walker_tag(at).contains(point))
+                || self.is_on_label(walk, at, point)
+                || Rect::new(foot.x - 32.0, foot.y - 130.0, 64.0, 130.0).contains(point)
         };
         let find = |back| self.walks.iter().position(|w| w.back == back && is_hit(w));
         find(false).or_else(|| find(true))

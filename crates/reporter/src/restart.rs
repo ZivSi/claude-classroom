@@ -51,6 +51,36 @@ fn print_of(value: &str) -> String {
     fingerprint::of(value, 8)
 }
 
+fn settings_in(config_dir: &str) -> serde_json::Value {
+    std::fs::read(Path::new(config_dir).join("settings.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+/// The settings in this config folder choose a server of its own together with the key for it. Without that key, which is not ours to read,
+/// Claude Code would send the person's Claude login to that server.
+pub fn has_own_key(config_dir: &str) -> bool {
+    let settings = settings_in(config_dir);
+    let env = &settings["env"];
+    env["ANTHROPIC_BASE_URL"].is_string() && (["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].iter().any(|key| !env[*key].is_null()) || !settings["apiKeyHelper"].is_null())
+}
+
+/// What this process has from a session with this config folder, whose hook started it: Claude Code gives its hooks all that its settings set.
+/// Only the names. It is from there if it is the server that these settings choose.
+pub fn inherited_from(config_dir: &str) -> Vec<String> {
+    let is_proxy = |name: &str| name.to_ascii_lowercase().ends_with("proxy");
+    if !own_servers(config_dir).iter().any(|(name, value)| SERVERS.contains(name) && !is_proxy(name) && local_files::variable(name).as_ref() == Some(value)) {
+        return Vec::new();
+    }
+    // A proxy can be the one of the whole computer, and without its path Claude Code may not start.
+    let stays = |name: &str| is_proxy(name) || name.eq_ignore_ascii_case("path");
+    settings_in(config_dir)["env"].as_object().into_iter().flatten().map(|(name, _)| name.clone()).filter(|name| !stays(name) && !name.is_empty() && !name.contains(['=', '\0'])).collect()
+}
+
+/// Which servers the settings in this config folder of Claude Code choose, and which model is the small one there. No passwords.
+pub fn own_servers(config_dir: &str) -> Vec<(&'static str, String)> {
+    let settings = settings_in(config_dir);
+    SERVERS.iter().chain(&SILENCERS).chain(&["ANTHROPIC_DEFAULT_HAIKU_MODEL"]).filter_map(|name| Some((*name, settings["env"][*name].as_str()?.to_owned()))).collect()
+}
+
 impl Known {
     /// Of the session that this hook belongs to.
     pub fn of_hook(session_id: &str, installed_in: &str, folder: &str) -> Known {
@@ -323,11 +353,7 @@ fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
     if !Path::new(&known.folder).is_dir() {
         return Err(format!("Its folder {} does not exist any more.", known.folder));
     }
-    let home = local_files::home();
-    let mut places = vec![home.join(".local/bin"), home.join(".claude/local")];
-    places.extend(local_files::variable("APPDATA").map(|dir| Path::new(&dir).join("npm")));
-    places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    let program = find("claude", &places).ok_or("Claude Code was not found on that computer.")?;
+    let program = find_claude().ok_or("Claude Code was not found on that computer.")?;
     let mut command = quiet(&program);
     command.args(["--resume", &known.session_id, "--print"]).env(FROM_APP, &known.session_id).current_dir(&known.folder);
     match &known.claude_dir {
@@ -342,6 +368,15 @@ fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
     // Somebody has to take note of its end.
     let _ = std::thread::Builder::new().stack_size(64 * 1024).spawn(move || child.wait());
     Ok(())
+}
+
+/// Claude Code on this computer.
+pub fn find_claude() -> Option<PathBuf> {
+    let home = local_files::home();
+    let mut places = vec![home.join(".local/bin"), home.join(".claude/local")];
+    places.extend(local_files::variable("APPDATA").map(|dir| Path::new(&dir).join("npm")));
+    places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    find("claude", &places)
 }
 
 /// The first of these that exists: in the usual places, then where the system looks.

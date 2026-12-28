@@ -1,8 +1,10 @@
-//! Talks to the T3 Code server on this computer, the way its own window does: HTTP, and one WebSocket call at a time.
+//! Talks to the T3 Code server on this computer, the way its own window does: HTTP, and one WebSocket call at a time. Also to one on another
+//! computer in the same network, for which the person has made a pairing code (`plugin/remote.rs`).
 //! This way in is not a promise of T3 Code. So everything here may fail at any time, and nobody may depend on it.
 
 use crate::json::Json;
 use crate::{local_files, restart};
+use classroom_core::{near, time, Time};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -17,10 +19,20 @@ pub const NO_ANSWER: &str = "T3 Code did not answer";
 /// How long an answer may take, and how large it may be.
 const PATIENCE: Duration = Duration::from_secs(10);
 const MAX_ANSWER: u64 = 8 << 20;
+const JSON: &str = "application/json";
+pub const OTHER_VERSION: &str = "This version of T3 Code speaks another protocol.";
 
 pub struct T3Api {
-    port: u16,
+    address: SocketAddr,
     token: String,
+}
+
+/// Who answers at an address.
+pub struct About {
+    pub environment: String,
+    pub label: String,
+    /// So far that computer's clock is behind ours.
+    pub clock: i64,
 }
 
 /// Where a running server says that it runs.
@@ -38,7 +50,7 @@ impl T3Api {
     /// tabs run in a second, hidden Chromium.
     pub fn connect(home: &Path) -> Result<Option<T3Api>, String> {
         let Some(port) = port_in(&std::fs::read_to_string(runtime_file(home)).unwrap_or_default()) else { return Ok(None) };
-        let mut api = T3Api { port, token: String::new() };
+        let mut api = T3Api { address: (Ipv4Addr::LOCALHOST, port).into(), token: String::new() };
         // The file outlives a crash, and then the port can belong to anybody. So first see who is there, without the token.
         let ours = std::fs::read_to_string(home.join("userdata").join("environment-id")).unwrap_or_default();
         let Ok((200, about)) = api.http("GET", "/.well-known/t3/environment", "") else { return Ok(None) };
@@ -47,7 +59,7 @@ impl T3Api {
             return Ok(None);
         }
         if about.integer("orchestrationProtocolVersion").map(|v| v.to_string()).as_deref() != Some(PROTOCOL) {
-            return Err("This version of T3 Code speaks another protocol.".into());
+            return Err(OTHER_VERSION.into());
         }
         let Ok((200, session)) = api.http("GET", "/api/auth/session", "") else { return Ok(None) };
         let session = Json::parse(&session).unwrap_or(Json::Null);
@@ -59,31 +71,69 @@ impl T3Api {
         Ok(Some(api))
     }
 
+    /// The T3 Code of another computer. Empty token: for `about` and `exchange`.
+    pub fn at(address: SocketAddr, token: &str) -> T3Api {
+        T3Api { address, token: token.into() }
+    }
+
+    /// Who is there. Asked before anybody gets a key: an address can belong to somebody else tomorrow.
+    pub fn about(&self) -> Result<About, String> {
+        let (status, text, date) = T3Api::at(self.address, "").send("GET", "/.well-known/t3/environment", JSON, "")?;
+        let about = Json::parse(&text).unwrap_or(Json::Null);
+        let environment = about.text("environmentId").filter(|id| status == 200 && !id.is_empty()).ok_or("This is not T3 Code.")?;
+        if about.integer("orchestrationProtocolVersion").map(|v| v.to_string()).as_deref() != Some(PROTOCOL) {
+            return Err(OTHER_VERSION.into());
+        }
+        let label = classroom_core::text::clean(&about.text("label").unwrap_or_default(), 60);
+        // The date has no parts of a second, so a small difference means nothing.
+        let clock = date.map_or(0, |there| time::now() - there);
+        Ok(About { environment: environment.into_owned(), label, clock: if clock.abs() < 3 * time::SECOND { 0 } else { clock } })
+    }
+
+    /// Turns a pairing code into a key that can only read chats and write into them, and says for how many seconds it holds.
+    /// None: the code is wrong, used or too old.
+    pub fn exchange(&self, code: &str) -> Result<Option<(String, i64)>, String> {
+        let urn = "urn%3Aietf%3Aparams%3Aoauth%3A";
+        let body = format!(
+            "grant_type={urn}grant-type%3Atoken-exchange&subject_token={code}&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap\
+             &requested_token_type={urn}token-type%3Aaccess_token&scope=orchestration%3Aread%20orchestration%3Aoperate&client_label=Claude%20Classroom"
+        );
+        let (status, text, _) = self.send("POST", "/oauth/token", "application/x-www-form-urlencoded", &body)?;
+        let answer = Json::parse(&text).unwrap_or(Json::Null);
+        let token = answer.text("access_token").filter(|t| status == 200 && is_token(t));
+        Ok(token.map(|token| (token.into_owned(), answer.integer("expires_in").unwrap_or(0))))
+    }
+
     /// Status and body.
     pub fn http(&self, method: &str, path: &str, body: &str) -> Result<(u16, String), String> {
+        self.send(method, path, JSON, body).map(|(status, text, _)| (status, text))
+    }
+
+    /// Also the date that the other side writes on its answer.
+    fn send(&self, method: &str, path: &str, kind: &str, body: &str) -> Result<(u16, String, Option<Time>), String> {
         // With HTTP 1.0 the answer simply ends where the connection does.
         let mut stream = self.open(&format!(
-            "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\n{}x-t3-orchestration-protocol: {PROTOCOL}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-            self.port,
+            "{method} {path} HTTP/1.0\r\nHost: {}\r\n{}x-t3-orchestration-protocol: {PROTOCOL}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
+            self.address,
             self.authorization(),
             body.len()
         ))?;
-        let status = read_head(&mut stream)?;
+        let (status, date) = read_head(&mut stream)?;
         let mut text = String::new();
         stream.take(MAX_ANSWER).read_to_string(&mut text).map_err(explain)?;
-        Ok((status, text))
+        Ok((status, text, date))
     }
 
     /// Calls a method of T3 Code's WebSocket and returns its answer as JSON.
     pub fn call(&self, method: &str, payload: Json) -> Result<String, String> {
-        // The key only shows that the other side speaks WebSocket. We are on the same computer, so a fixed one will do.
+        // The key only shows that the other side speaks WebSocket. Nothing between us keeps answers, so a fixed one will do.
         let mut stream = self.open(&format!(
-            "GET /ws?orchestrationProtocol={PROTOCOL} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{}Upgrade: websocket\r\nConnection: Upgrade\r\n\
+            "GET /ws?orchestrationProtocol={PROTOCOL} HTTP/1.1\r\nHost: {}\r\n{}Upgrade: websocket\r\nConnection: Upgrade\r\n\
              Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: Y2xhdWRlLWNsYXNzcm9vbQ==\r\n\r\n",
-            self.port,
+            self.address,
             self.authorization()
         ))?;
-        let status = read_head(&mut stream)?;
+        let (status, _) = read_head(&mut stream)?;
         if status != 101 {
             return Err(format!("T3 Code refused the connection ({status})."));
         }
@@ -124,9 +174,12 @@ impl T3Api {
     }
 
     fn open(&self, request: &str) -> Result<BufReader<TcpStream>, String> {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        // The program is airgapped, whatever a pairing link says.
+        if !near::is_near(self.address.ip()) {
+            return Err(near::TOO_FAR.into());
+        }
         let connect = || {
-            let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
+            let mut stream = TcpStream::connect_timeout(&self.address, Duration::from_secs(2))?;
             stream.set_read_timeout(Some(PATIENCE))?;
             stream.set_write_timeout(Some(PATIENCE))?;
             stream.write_all(request.as_bytes())?;
@@ -167,9 +220,7 @@ fn new_token(home: &Path) -> Result<String, String> {
                 let mut text = String::new();
                 child.stdout.take().map(|out| out.take(10_000).read_to_string(&mut text));
                 let token = text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default();
-                // It goes into a header.
-                let is_token = token.len() > 20 && token.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-                return if is_token { Ok(token.to_owned()) } else { Err("T3 Code did not give out a key.".into()) };
+                return if is_token(token) { Ok(token.to_owned()) } else { Err("T3 Code did not give out a key.".into()) };
             }
             Err(_) => break,
         }
@@ -178,8 +229,21 @@ fn new_token(home: &Path) -> Result<String, String> {
     Err("T3 Code's command \"t3\" did not answer.".into())
 }
 
-/// The status. What follows the head stays in the reader.
-fn read_head(stream: &mut BufReader<TcpStream>) -> Result<u16, String> {
+/// It goes into a header.
+fn is_token(token: &str) -> bool {
+    (21..4000).contains(&token.len()) && token.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
+/// "Mon, 28 Dec 2026 14:26:45 GMT"
+fn read_date(text: &str) -> Option<Time> {
+    let words: Vec<&str> = text.split([' ', ':']).filter(|w| !w.is_empty()).collect();
+    let [_, day, month, year, hour, minute, second, "GMT"] = words[..] else { return None };
+    let month = time::MONTHS.iter().position(|m| m.get(..3) == Some(month))? as u32 + 1;
+    time::from_parts(year.parse().ok()?, month, day.parse().ok()?, hour.parse().ok()?, minute.parse().ok()?, second.parse().ok()?, 0)
+}
+
+/// The status, and the date if there is one. What follows the head stays in the reader.
+fn read_head(stream: &mut BufReader<TcpStream>) -> Result<(u16, Option<Time>), String> {
     let mut head = Vec::new();
     let mut limited = stream.take(64 << 10);
     loop {
@@ -192,7 +256,9 @@ fn read_head(stream: &mut BufReader<TcpStream>) -> Result<u16, String> {
         }
     }
     let head = String::from_utf8_lossy(&head);
-    head.split_ascii_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| "T3 Code gave an answer that is not HTTP.".into())
+    let status = head.split_ascii_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or("T3 Code gave an answer that is not HTTP.")?;
+    let date = head.lines().filter_map(|l| l.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case("date"));
+    Ok((status, date.and_then(|(_, date)| read_date(date.trim()))))
 }
 
 /// A client has to mask what it sends. A mask of zeros is one too, and changes nothing.
@@ -309,6 +375,21 @@ mod tests {
         let failed = r#"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Thread x\nexists."}}]}}"#;
         assert_eq!(Some(Err("Thread xexists.".into())), answer_in(failed));
         assert!(answer_in(r#"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[]}}"#).unwrap().is_err());
+    }
+
+    #[test]
+    fn dates_of_answers_are_understood() {
+        assert_eq!(time::parse("2026-12-28T14:26:45Z"), read_date("Mon, 28 Dec 2026 14:26:45 GMT"));
+        for bad in ["", "now", "Mon, 28 Dec 2026 14:26:45", "Mon, 99 Dec 2026 14:26:45 GMT", "Mon, 28 Dez 2026 14:26:45 GMT"] {
+            assert_eq!(None, read_date(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn never_calls_the_internet() {
+        let far = T3Api::at("8.8.8.8:80".parse().unwrap(), "");
+        assert_eq!(Err(near::TOO_FAR.into()), far.http("GET", "/", ""));
+        assert!(far.about().is_err_and(|e| e == near::TOO_FAR));
     }
 
     #[test]

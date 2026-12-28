@@ -1,6 +1,7 @@
 //! Points in the room, the camera, and small 3D models that are turned into flat shapes.
 
 use crate::paint;
+use crate::sorting::sort_by;
 use classroom_gfx::{Brush, Canvas, Color, Matrix, Pen, Picture, Point, Rect};
 use std::cell::{Cell, RefCell};
 use std::f64::consts::PI;
@@ -159,7 +160,7 @@ impl<K: PartialEq> Baked<K> {
     pub fn draw(&self, c: &mut Canvas, wanted: K, bake: impl FnOnce() -> Picture) {
         // Helpers and those on their way to the sofa are smaller than who sits at a table. Each size needs its own image.
         let m = c.transform();
-        let wanted = (wanted, m.m11.hypot(m.m12) < Picture::scale() * 0.95);
+        let wanted = (wanted, Point::new(m.m11, m.m12).length() < Picture::scale() * 0.95);
         let now = USES.with(|u| {
             u.set(u.get().wrapping_add(1));
             u.get()
@@ -281,7 +282,7 @@ impl Sprite {
 
     fn bake_into(&self, camera: Camera, picture: &Picture) {
         let mut order: Vec<(f64, &Part)> = self.parts.iter().map(|p| (camera.depth(p.center) + p.bias, p)).collect();
-        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        sort_by(&mut order, |a, b| a.0.total_cmp(&b.0));
         for (_, part) in order {
             part.bake(camera, picture);
             for mark in &part.marks {
