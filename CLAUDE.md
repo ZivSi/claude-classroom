@@ -62,7 +62,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`), never a model.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step".
-- Teacher says one short sentence, only what to do: "Allow or deny it." Never why, that is on the card. The user does not like it longer.
+- Teacher is short: a few words on what is wrong, then what to do: "The tests fail. Send it "No shortcuts"." Without the first part the user
+  asks why. What is clear by itself has none: "Allow or deny it.", "Nobody needs you." No long explanations and no alternatives.
 - The one who gives advice is called Teacher, with that name above its words, big round glasses and a pointer stick (`teacher.rs`).
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). This is the only thing in the

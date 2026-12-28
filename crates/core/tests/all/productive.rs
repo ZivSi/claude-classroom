@@ -65,7 +65,7 @@ fn advice() {
     session(&t, "a", Working, Some("Give me the login."));
     assert_eq!("Give it what it asks for.", of("a"));
     session(&t, "a", Working, Some("Nothing, I'm good"));
-    assert_eq!("Let it work.", of("a"));
+    assert_eq!("All good. Let it work.", of("a"));
     session(&t, "a", Working, None);
     session(&t, "a", NeedsYou, None);
     assert_eq!("Allow or deny it.", of("a"));
@@ -78,18 +78,18 @@ fn advice() {
     assert_eq!("Answer its question.", ask("question"));
     assert!(ask("plan").starts_with("Read its plan."));
     session(&t, "a", Finished, None);
-    assert_eq!("Read its answer.", of("a"));
+    assert_eq!("It is done. Read its answer.", of("a"));
     // Changes without a test, and with one
     let work = |action: &str| t.store.apply(&SessionReport { session_id: "a".into(), action: some(action), action_done: true, ..t.report(Some(Working), 0) });
     session(&t, "a", Working, None);
     work("edit a.rs");
     t.store.apply(&SessionReport { session_id: "a".into(), ..t.report(Some(Finished), 1) });
-    assert_eq!("Send it \"Prove it works\".", of("a"));
+    assert_eq!("It ran no tests. Send it \"Prove it works\".", of("a"));
     session(&t, "a", Working, None);
     work("edit a.rs");
     work("cargo test");
     t.store.apply(&SessionReport { session_id: "a".into(), ..t.report(Some(Finished), 1) });
-    assert_eq!("Look at its changes.", of("a"));
+    assert_eq!("It is done. Look at its changes.", of("a"));
 }
 
 fn find(t: &Test, id: &str) -> Arc<Session> {
@@ -165,7 +165,7 @@ fn a_finished_one_only_has_to_be_seen() {
     let (tables, now) = (t.store.look().tables, t.now());
     assert_eq!(NextStep::Go, mode.next_step(Some(&find(&t, "done")), false, &tables, now), "somebody else still needs help");
     assert_eq!(NextStep::Later, mode.next_step(Some(&find(&t, "wish")), false, &tables, now), "it asks for something");
-    assert!(find(&t, "done").is_just_done(now) && find(&t, "done").advice(now) == "Read its answer.");
+    assert!(find(&t, "done").is_just_done(now) && find(&t, "done").advice(now) == "It is done. Read its answer.");
 }
 
 #[test]
@@ -269,13 +269,13 @@ fn nobody_is_sent_to_a_ghost() {
     t.store.apply(&error);
     t.store.apply(&SessionReport { beat: true, happened_at: Some(t.now()), ..error });
     assert_eq!((Failed, "a"), (find(&t, "a").status_at(t.now()), &*next(&t, &mut mode)));
-    assert_eq!("Resume it.", find(&t, "a").advice(t.now()));
+    assert_eq!("The connection broke. Resume it.", find(&t, "a").advice(t.now()));
     // Its computer is off now, so nobody can resume it.
     t.pass(3 * MINUTE);
     let ghost = find(&t, "a");
     assert_eq!((Gone, ""), (ghost.status_at(t.now()), &*next(&t, &mut mode)));
     assert_eq!(NextStep::Nobody, mode.next_step(None, false, &t.store.look().tables, t.now()));
-    assert_eq!("Go on in its chat, or press ×.", ghost.advice(t.now()));
+    assert_eq!("It is not connected. Go on in its chat, or press ×.", ghost.advice(t.now()));
 }
 
 /// Two who are looked at for long and get no help are not always before the others.

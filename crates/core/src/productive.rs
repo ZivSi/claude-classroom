@@ -248,9 +248,36 @@ impl Session {
         }
     }
 
-    /// What the person can do for it: one short sentence. Why, is on its card.
+    /// What is going on in a few words, and what the person can do. Without the first part they ask themselves why. Only what is clear by itself
+    /// has none: "Allow or deny it."
     pub fn advice(&self, now: Time) -> String {
-        self.best_boost(now).map_or_else(|| self.plain_advice(now), |boost| format!("Send it \"{}\".", boost.name))
+        self.best_boost(now).map_or_else(|| self.plain_advice(now), |boost| format!("{} Send it \"{}\".", self.why(now), boost.name))
+    }
+
+    /// What is going on at work or at the end, for the advice.
+    #[inline(never)]
+    fn why(&self, now: Time) -> String {
+        let insight = self.insight(now);
+        let stuck = insight.as_ref().filter(|i| i.mood == Mood::Stuck);
+        let (done, all) = self.plan.progress();
+        match (stuck, self.status_at(now) == SessionStatus::Finished) {
+            // "Stopped with a problem", and then the problem
+            (Some(i), true) => return i.hint.clone(),
+            (Some(i), false) => return format!("{}.", i.head),
+            (None, true) if all > done => "Its plan is not finished.",
+            (None, true) if self.plan.is_tested() == Some(false) => "It ran no tests.",
+            (None, true) if self.has_little_room() => "Its memory is almost full.",
+            (None, true) if self.trail.changed_files() >= 4 => "It changed many files.",
+            (None, true) => "It is done.",
+            (None, false) if self.has_little_room() => "Its memory is almost full.",
+            (None, false) => match insight.as_ref().map_or("", |i| &i.head) {
+                "One step takes long" => "One step takes long.",
+                "Repeats the same step" => "It repeats one step.",
+                "Reading up first" => "It still reads a lot.",
+                _ => "All good.",
+            },
+        }
+        .into()
     }
 
     /// Without a boost.
@@ -264,12 +291,12 @@ impl Session {
                 _ => "Allow or deny it.",
             },
             SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()),
-            SessionStatus::Quiet => "See if it hangs.",
+            SessionStatus::Quiet => "No news for long. See if it hangs.",
             SessionStatus::Working | SessionStatus::Finished if self.wish().is_some() => "Give it what it asks for.",
-            SessionStatus::Finished => return self.advice_at_end(now),
-            SessionStatus::Working => return self.advice_at_work(now),
-            SessionStatus::Gone if self.completed_at.is_none() => "Go on in its chat, or press ×.",
-            _ => "Give it a new task.",
+            SessionStatus::Finished => return format!("{} {}", self.why(now), self.advice_at_end(now)),
+            SessionStatus::Working => return format!("{} {}", self.why(now), self.advice_at_work(now)),
+            SessionStatus::Gone if self.completed_at.is_none() => "It is not connected. Go on in its chat, or press ×.",
+            _ => "It rests. Give it a new task.",
         }
         .into()
     }
@@ -277,6 +304,7 @@ impl Session {
     fn advice_at_work(&self, now: Time) -> String {
         let insight = self.insight(now);
         match insight.as_ref().map_or("", |i| &i.head) {
+            _ if self.has_little_room() && insight.as_ref().is_none_or(|i| i.mood != Mood::Stuck) => "Repeat what matters most.",
             "One step takes very long" | "One step takes long" => "See if it hangs.",
             "Several steps went wrong" => "Ask it what goes wrong.",
             "Keeps changing one file" => "Tell it to stop and rethink.",
@@ -288,7 +316,6 @@ impl Session {
                 // Nothing is known that helps.
                 _ => insight.as_ref().map(|i| &*i.hint).filter(|hint| !hint.starts_with("It failed")).unwrap_or("Give it a hint."),
             },
-            _ if self.has_little_room() => "Repeat what matters most.",
             _ => "Let it work.",
         }
         .into()
@@ -330,33 +357,33 @@ fn advice_for_error(error: &str) -> &'static str {
     let has = |words: &[&str]| words.iter().any(|word| why.contains(word));
     // "API Error: 529 Overloaded", but not a line with 500 files in it.
     let has_code = |codes: &[&str]| codes.iter().any(|code| ["error: ", "error ", "status code ", "("].iter().any(|before| why.contains(&format!("{before}{code}"))));
-    const RESUME: &str = "Resume it.";
+    const BROKE: &str = "The connection broke. Resume it.";
     if has(&["not your usage limit"]) {
-        RESUME
+        BROKE
     } else if is_full(error) {
-        "Write \"/compact\" in its chat."
+        "Its chat is full. Write \"/compact\" in it."
     } else if has(&["output token maximum", "max output tokens", "max_output_tokens"]) {
-        "Ask it for smaller steps."
+        "Its answer got too long. Ask for smaller steps."
     } else if has(&["too large", "exceeds the maximum", "exceeds maximum", "too many pages"]) {
-        "Start a new chat without the big file."
+        "A file in its chat is too large. Start a new chat."
     } else if has(&["credit balance", "billing"]) {
-        "Add credit, then resume it."
+        "No credit left. Add some, then resume it."
     } else if has(&["usage limit", "rate limit", "rate_limit", "limit reached", "hit your", "session limit", "weekly limit", "spend limit", "extra usage"]) || has_code(&["429"]) {
-        "Resume it when its limit resets."
+        "Its limit is used up. Resume it when it resets."
     } else if has(&["usage policy"]) {
-        "Say it in other words."
+        "Claude refused this. Say it in other words."
     } else if has(&["selected model", "model not found", "model_not_found", "claude pro plan"]) {
-        "Choose another model in its chat."
+        "It can't use this model. Choose another one."
     } else if has(&["overloaded", "high load", "server error", "connection", "unable to connect", "timed out", "timeout", "stalled", "fetch failed", "unavailable", "bad gateway"])
         || has_code(&["500", "502", "503", "504", "529"])
     {
-        RESUME
+        BROKE
     } else if has(&["login", "logged in", "authenticat", "oauth", "api key"]) || has_code(&["401"]) {
-        "Sign in, then resume it."
+        "It is signed out. Sign in, then resume it."
     } else if has(&["invalid request", "invalid_request"]) || has_code(&["400"]) {
-        "Resume it, or start a new chat."
+        "It stopped with an error. Resume it, or start a new chat."
     } else {
-        RESUME
+        "It stopped with an error. Resume it."
     }
 }
 
@@ -373,38 +400,38 @@ mod tests {
     #[test]
     fn every_error_of_claude_code_has_its_own_advice() {
         for (said, advice) in [
-            ("Context limit reached \u{b7} /compact or /clear to continue", "/compact"),
-            ("API Error: 400 input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000", "/compact"),
-            ("Prompt is too long", "/compact"),
-            ("max output tokens", "smaller steps"),
-            ("API Error: Claude's response exceeded the 32000 output token maximum.", "smaller steps"),
-            ("Request too large (max 32MB).", "the big file"),
-            ("Credit balance is too low", "Add credit"),
-            ("billing error", "Add credit"),
-            ("rate limit", "limit resets"),
-            ("You've hit your session limit \u{b7} resets 3:45pm", "limit resets"),
-            ("Claude usage limit reached. Your limit will reset at 3pm.", "limit resets"),
-            ("This request would exceed your organization's rate limit of 8,000 output tokens per minute", "limit resets"),
-            ("API Error: Request rejected (429)", "limit resets"),
-            ("API Error: Server is temporarily limiting requests (not your usage limit)", "Resume it."),
-            ("API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy", "other words"),
-            ("There's an issue with the selected model (x). It may not exist or you may not have access to it.", "another model"),
-            ("model not found", "another model"),
-            ("API Error: 529 Overloaded.", "Resume it."),
-            ("API Error: 500 Internal server error", "Resume it."),
-            ("server error", "Resume it."),
-            ("Unable to connect to API (ECONNREFUSED)", "Resume it."),
-            ("Request timed out", "Resume it."),
-            ("Not logged in \u{b7} Please run /login", "Sign in"),
-            ("authentication failed", "Sign in"),
-            ("oauth org not allowed", "Sign in"),
-            ("API Error: 401 Unauthorized", "Sign in"),
-            ("invalid request", "start a new chat"),
-            ("API Error: 400 tool use concurrency issues", "start a new chat"),
-            ("API error", "Resume it."),
-            ("The author of 500 files hit a wall", "Resume it."),
+            ("Context limit reached \u{b7} /compact or /clear to continue", "chat is full"),
+            ("API Error: 400 input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000", "chat is full"),
+            ("Prompt is too long", "chat is full"),
+            ("max output tokens", "too long"),
+            ("API Error: Claude's response exceeded the 32000 output token maximum.", "too long"),
+            ("Request too large (max 32MB).", "too large"),
+            ("Credit balance is too low", "No credit"),
+            ("billing error", "No credit"),
+            ("rate limit", "limit is used up"),
+            ("You've hit your session limit \u{b7} resets 3:45pm", "limit is used up"),
+            ("Claude usage limit reached. Your limit will reset at 3pm.", "limit is used up"),
+            ("This request would exceed your organization's rate limit of 8,000 output tokens per minute", "limit is used up"),
+            ("API Error: Request rejected (429)", "limit is used up"),
+            ("API Error: Server is temporarily limiting requests (not your usage limit)", "connection broke"),
+            ("API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy", "refused"),
+            ("There's an issue with the selected model (x). It may not exist or you may not have access to it.", "this model"),
+            ("model not found", "this model"),
+            ("API Error: 529 Overloaded.", "connection broke"),
+            ("API Error: 500 Internal server error", "connection broke"),
+            ("server error", "connection broke"),
+            ("Unable to connect to API (ECONNREFUSED)", "connection broke"),
+            ("Request timed out", "connection broke"),
+            ("Not logged in \u{b7} Please run /login", "signed out"),
+            ("authentication failed", "signed out"),
+            ("oauth org not allowed", "signed out"),
+            ("API Error: 401 Unauthorized", "signed out"),
+            ("invalid request", "or start a new chat"),
+            ("API Error: 400 tool use concurrency issues", "or start a new chat"),
+            ("API error", "with an error. Resume it."),
+            ("The author of 500 files hit a wall", "with an error. Resume it."),
         ] {
-            assert!(advice_for_error(said).contains(advice) && advice_for_error(said).len() < 40, "{said}: {}", advice_for_error(said));
+            assert!(advice_for_error(said).contains(advice) && advice_for_error(said).len() < 60, "{said}: {}", advice_for_error(said));
         }
     }
 }
