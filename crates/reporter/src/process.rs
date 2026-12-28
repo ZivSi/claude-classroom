@@ -130,8 +130,8 @@ mod unix {
     pub fn claude_process() -> ProcessId {
         // SAFETY: cannot fail.
         let parent = unsafe { libc::getppid() };
-        match started(parent) {
-            Some(start) if names(parent).iter().any(|n| is_claude(n)) => (parent, start),
+        match about(parent) {
+            Some((start, names)) if names.iter().any(|n| is_claude(n)) => (parent, start),
             _ => (0, 0),
         }
     }
@@ -161,15 +161,20 @@ mod linux {
     /// Start time since boot, or None if the process is gone. The clock can be corrected, but not this,
     /// and dead processes that nobody collected still have a number.
     pub fn started(id: i32) -> Option<i64> {
-        let (_, fields) = stat(id)?;
+        start_in(&stat(id)?.1)
+    }
+
+    fn start_in(fields: &[String]) -> Option<i64> {
         if matches!(fields.first()?.as_str(), "Z" | "X") {
             return None;
         }
         fields.get(19)?.parse().ok()
     }
 
-    pub fn names(id: i32) -> Vec<String> {
-        let Some((name, _)) = stat(id) else { return Vec::new() };
+    /// When it started, and its names.
+    pub fn about(id: i32) -> Option<(i64, Vec<String>)> {
+        let (name, fields) = stat(id)?;
+        let start = start_in(&fields)?;
         let mut names = Vec::new();
         if name.len() >= 15 {
             let line = std::fs::read(format!("/proc/{id}/cmdline")).unwrap_or_default();
@@ -179,7 +184,7 @@ mod linux {
             }
         }
         names.push(name);
-        names
+        Some((start, names))
     }
 
     pub fn is_alive((id, start): ProcessId) -> bool {
@@ -232,7 +237,7 @@ mod macos {
         Some(TICKS_BEFORE_1970 + (info.pbi_start_tvsec as i64) * 10_000_000 + (info.pbi_start_tvusec as i64) * 10)
     }
 
-    pub fn names(id: i32) -> Vec<String> {
+    fn names(id: i32) -> Vec<String> {
         fn text(chars: &[libc::c_char]) -> String {
             chars.iter().take_while(|c| **c != 0).map(|c| *c as u8 as char).collect()
         }
@@ -247,6 +252,10 @@ mod macos {
             names.extend([text(&info.pbi_name), text(&info.pbi_comm)]);
         }
         names
+    }
+
+    pub fn about(id: i32) -> Option<(i64, Vec<String>)> {
+        started(id).map(|start| (start, names(id)))
     }
 
     pub fn is_alive((id, start): ProcessId) -> bool {

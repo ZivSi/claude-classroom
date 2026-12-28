@@ -33,7 +33,8 @@ pub fn write_file_quickly(path: &Path, text: &str, secret: bool) -> io::Result<(
 }
 
 fn write(path: &Path, text: &str, secret: bool, lasts: bool) -> io::Result<()> {
-    let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    // What is written quickly is ours alone, so nobody has put a link there.
+    let is_link = lasts && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     let target = if is_link { std::fs::canonicalize(path).unwrap_or_else(|_| path.into()) } else { path.into() };
     // Hooks run at the same time, so each needs its own temporary file.
     let temp = with_ending(&target, &format!(".{}.classroom-tmp", std::process::id()));
@@ -91,6 +92,14 @@ pub fn read_patiently(path: &Path) -> io::Result<Vec<u8>> {
             }
             result => return result,
         }
+    }
+}
+
+/// Like `lock_file`, in a folder that is nearly always there already.
+pub fn lock_in_folder(path: &Path) -> io::Result<Option<std::fs::File>> {
+    match (lock_file(path), path.parent()) {
+        (Err(e), Some(folder)) if e.kind() == io::ErrorKind::NotFound => std::fs::create_dir_all(folder).and_then(|()| lock_file(path)),
+        (result, _) => result,
     }
 }
 

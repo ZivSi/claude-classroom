@@ -42,6 +42,8 @@ struct Bells {
     named: bool,
     /// Pages that are open.
     viewers: usize,
+    /// The folder with the sessions that the helper watches. Empty: it is not known, or the helper is about to end.
+    watched: String,
     stopping: bool,
 }
 
@@ -630,6 +632,25 @@ impl Room {
 
     pub fn stop(&self) {
         self.ring(|state| state.stopping = true);
+    }
+
+    /// The helper looks after the sessions in the folder with this name.
+    pub fn watch(&self, folder: &str) {
+        lock(&self.bell.state).watched = folder.into();
+    }
+
+    /// Whether the helper looks after them, and goes on doing so.
+    pub fn watches(&self, folder: &str) -> bool {
+        lock(&self.bell.state).watched == folder
+    }
+
+    /// The helper wants to end, until the next hook starts it again. False if a session has just reported: that hook relies on it.
+    pub fn leave(&self) -> bool {
+        let mut state = lock(&self.bell.state);
+        if !state.heard {
+            state.watched.clear();
+        }
+        !state.heard
     }
 
     pub fn is_stopping(&self) -> bool {

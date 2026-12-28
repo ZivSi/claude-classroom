@@ -105,6 +105,25 @@ fn only_the_secret_opens_the_page() {
     assert_eq!(401, rig.post(&format!("/do?k={secret}"), "", br#"{"act":"dismiss","key":"a"}"#));
 }
 
+/// A hook that hears 202 does not look for a watcher, so it must be true.
+#[test]
+fn only_who_watches_the_same_sessions_and_stays_says_so() {
+    let rig = Rig::new();
+    let seal = |id: &str| {
+        let report = SessionReport { sent_at: time::now(), session_id: id.into(), status: Some(SessionStatus::Working), ..Default::default() };
+        envelope::seal(&report, &envelope::parse_key(&rig.settings.key).unwrap())
+    };
+    let tell = |query: &str| rig.post(&format!("/report{query}"), "", &seal("a"));
+    assert_eq!([204; 3], ["?folder=pc1", "?folder=", "?tips"].map(tell), "nobody watches yet");
+    rig.room.watch("pc1");
+    assert_eq!([202, 204, 204, 204], ["?folder=pc1", "?folder=pc2", "?tips", ""].map(tell));
+    assert!(!rig.room.leave(), "somebody relies on it");
+    assert_eq!(202, tell("?folder=pc1"));
+    assert!(rig.room.wait_for_nudge(Duration::from_secs(5), true));
+    assert!(rig.room.leave());
+    assert_eq!(204, tell("?folder=pc1"));
+}
+
 #[test]
 fn foreign_pages_and_names_are_refused_even_with_the_secret() {
     let rig = Rig::new();

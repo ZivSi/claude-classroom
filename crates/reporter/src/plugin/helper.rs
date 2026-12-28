@@ -67,6 +67,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     let is_current = || version_of(&file) == version && Settings::load(state_dir).is_some_and(|now| (now.port, &now.secret, &now.key) == (settings.port, &settings.secret, &settings.key));
 
     let room = Arc::new_cyclic(|me| Room::load(state_dir, me.clone()));
+    room.watch(watcher.name());
     let threads = Threads::new(watcher.folder());
     let quiet = Quiet::default();
     let mut last_problem = String::new();
@@ -139,7 +140,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         }
         let rests = busy_at.elapsed() >= or_in_tests(REST_AFTER, "CLASSROOM_REST_AFTER");
         // Nothing of another computer could wake us up again.
-        if rests && !autostart::is_set() && room.remote().is_empty() {
+        if rests && !autostart::is_set() && room.remote().is_empty() && room.leave() {
             goes_on = true; // The next hook starts it again.
             break;
         }

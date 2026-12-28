@@ -93,6 +93,11 @@ per computer. Hooks leave each session's latest state in `~/.claude-classroom/se
 Hooks that run at the same moment take turns on a session's file with a lock file, or they would lose each other's
 news. When Claude Code waits for the hook, it waits for its turn for at most a second.
 
+A hook opens as few files as it can: on Windows, that is most of its cost. The file of a session also keeps what its hooks have `learnt`: the
+account, with the date of the file it came from, and what was added up in the transcript up to some place. The next hook reads only what was
+written since. With the plugin, a report says in its address which folder has the session (`/report?folder=`). The helper answers 202 if it
+watches that one and stays, and then the hook need not look for a watcher. Any other answer is 204.
+
 Its files are kept per computer (and per container on Linux), because a home folder can be shared.
 
 If heartbeats stop for 2 minutes, that computer is off or asleep: its sessions become ghosts too, and return as they

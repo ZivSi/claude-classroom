@@ -31,7 +31,8 @@ use classroom_core::{time, Aside, Ask, AskDesk, SessionReport, SessionStatus};
 use files::{copy_to_stable_place, full_path, paths_equal};
 use hub_link::{HubLink, Problem};
 use json::Json;
-use local_files::variable;
+use local_files::{variable, Account, Counted, Transcript};
+use plugin::Told;
 use reporter_config::ReporterConfig;
 use restart::{Known, Restarts};
 use std::io::{self, Read, Write};
@@ -174,7 +175,7 @@ impl Running {
             Some(dir) => full_path(&dir).map_err(|e| e.to_string())?,
             None => installed.clone(),
         };
-        let installed_in = if ReporterConfig::path_in(&actual).exists() { actual.clone() } else { installed };
+        let installed_in = if actual == installed || ReporterConfig::path_in(&actual).exists() { actual.clone() } else { installed };
         let config = ReporterConfig::load(&installed_in).map_err(|e| e.to_string())?;
         Ok(Running { config_dir: actual, installed_in, config })
     }
@@ -413,7 +414,11 @@ impl Program {
         let Some(mut report) = hook_translator::translate(&hook, sent_at, &process::machine_name(), config.include_text) else { return Ok(()) };
         let event = hook.text("hook_event_name").unwrap_or_default();
         let is_turn = matches!(&*event, "SessionStart" | "UserPromptSubmit" | "Stop");
-        if let Some((environment, thread)) = local_files::t3_place() {
+        let watcher = Watcher::new(&self.state_dir);
+        let (mut learnt, place) = if report.ended { Default::default() } else { watcher.learnt(&report.session_id) };
+        // In the middle of a turn, it still is where it was.
+        let place = place.filter(|(_, thread)| !is_turn && variable("T3CODE_THREAD_ID").is_some_and(|now| now.trim() == thread));
+        if let Some((environment, thread)) = place.or_else(local_files::t3_place) {
             if matches!(&*event, "SessionStart" | "UserPromptSubmit") {
                 if let Some(known) = t3_threads::look_up(&local_files::t3_home(), &thread) {
                     (report.t3_parent, report.t3_title) = (known.parent, config.include_text.then_some(known.title));
@@ -434,20 +439,22 @@ impl Program {
         let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some() && config.include_text;
         let tool_use = hook.text("tool_use_id").unwrap_or_default();
         // To read a long one takes longer than all the rest, and the status must not wait for it.
-        let is_long = !local_files::is_small(&transcript);
+        let mut is_long = true;
         if !report.ended {
-            add_place(&mut report, &config_dir, &config);
-            if is_own_step {
-                add_words(&mut report, &transcript, &tool_use);
-            }
-            if !is_long {
-                add_facts(&mut report, &transcript, is_turn, &config);
+            add_place(&mut report, &config_dir, &config, &mut learnt.account);
+            if let Some(transcript) = Transcript::open(&transcript) {
+                is_long = !transcript.is_small();
+                if is_own_step {
+                    add_words(&mut report, &transcript, &tool_use);
+                }
+                if !is_long {
+                    add_facts(&mut report, &transcript, is_turn, &config, &mut learnt.counted);
+                }
             }
         }
         // Claude Code waits for these two.
         let blocking = report.ended || event == "Interrupt";
-        let delivered = self.tell(&config, &report, blocking);
-        let watcher = Watcher::new(&self.state_dir);
+        let (delivered, is_watched) = self.tell(&config, &report, blocking, watcher.name());
         let mut kept = Ok(());
         if config.allow_prompts && is_turn {
             kept = restart::remember(watcher.folder(), &Known::of_hook(&report.session_id, &installed_in, report.folder.as_deref().unwrap_or_default()));
@@ -456,9 +463,9 @@ impl Program {
             let known = Followed { session_id: report.session_id.clone(), installed_in: installed_in.clone(), t3_home: local_files::t3_home(), thread: thread.clone(), is_away: report.hidden == Some(true), is_archived: report.archived, title: report.t3_title.clone() };
             kept = kept.and(t3_threads::follow(watcher.folder(), known));
         }
-        let noted = watcher.note(&report, &installed_in, delivered, blocking);
+        let noted = watcher.note_with(&report, learnt, &installed_in, delivered, blocking);
         // Also if nothing can be written, for example because the disk is full: the page needs the helper all the same.
-        if !matches!(noted, Ok(false)) {
+        if !is_watched && !matches!(noted, Ok(false)) {
             watcher.ensure_running().map_err(|e| e.to_string())?;
         }
         kept.and(noted).map_err(|e| e.to_string())?;
@@ -466,12 +473,12 @@ impl Program {
         let (machine, session_id) = (report.machine.clone(), report.session_id.clone());
         let more = SessionReport { sent_at, rank: report.rank, machine, session_id, ..Default::default() };
         let tell_more = |more: &SessionReport| {
-            let delivered = self.tell(&config, more, false);
+            let (delivered, _) = self.tell(&config, more, false, watcher.name());
             watcher.note(more, &installed_in, delivered, false).map(drop).map_err(|e| e.to_string())
         };
         if is_turn && is_long {
             let mut facts = SessionReport { model: report.model.clone(), ..more.clone() };
-            if add_facts(&mut facts, &transcript, is_turn, &config) {
+            if Transcript::open(&transcript).is_some_and(|transcript| add_facts(&mut facts, &transcript, is_turn, &config, &mut None)) {
                 tell_more(&facts)?;
             }
         }
@@ -487,10 +494,12 @@ impl Program {
     }
 
     /// Tells the helper and the app about a session. The helper is on this computer, so it comes first. False if one of the two did not
-    /// get it: then the watcher tells both again.
-    fn tell(&self, config: &ReporterConfig, report: &SessionReport, blocking: bool) -> bool {
-        let is_told = !config.plugin || plugin::tell(self, report);
-        (config.hub.is_empty() || self.deliver(config, report, blocking)) && is_told
+    /// get it: then the watcher tells both again. The second: whether the helper watches the sessions in the folder with this name, so that
+    /// nobody has to look for a watcher.
+    fn tell(&self, config: &ReporterConfig, report: &SessionReport, blocking: bool, folder: &str) -> (bool, bool) {
+        let helper = config.plugin.then(|| plugin::tell_from(self, report, folder));
+        let is_told = !matches!(helper, Some(Told::Nobody));
+        ((config.hub.is_empty() || self.deliver(config, report, blocking)) && is_told, matches!(helper, Some(Told::Watcher)))
     }
 
     /// Sends a hook's report. Returns false if the app did not take it.
@@ -680,6 +689,13 @@ impl Program {
     }
 
     fn send(&self, config: &ReporterConfig, report: &SessionReport, timeout: Duration) -> Result<(), Undelivered> {
+        let status = self.post(config, report, REPORT_PATH_TIPS, timeout)?;
+        self.keep_tips(config, status == 204);
+        Ok(())
+    }
+
+    /// Returns 202 or 204.
+    fn post(&self, config: &ReporterConfig, report: &SessionReport, path: &str, timeout: Duration) -> Result<u16, Undelivered> {
         let link = self.link(config).map_err(Undelivered::Refused)?;
         let key = envelope::parse_key(&config.key).map_err(|e| Undelivered::Refused(e.into()))?;
         let mut packet = envelope::seal(report, &key);
@@ -688,11 +704,8 @@ impl Program {
             packet = envelope::seal(&SessionReport { docs: None, todo: None, questions: None, agents: None, running: None, ..report.clone() }, &key);
         }
         let refused = |why: &str| Err(Undelivered::Refused(why.into()));
-        match link.post(REPORT_PATH_TIPS, &packet, timeout) {
-            Ok((status @ (202 | 204), _)) => {
-                self.keep_tips(config, status == 204);
-                Ok(())
-            }
+        match link.post(path, &packet, timeout) {
+            Ok((status @ (202 | 204), _)) => Ok(status),
             Ok((409, _)) => refused("the clocks differ by more than 10 minutes. Turn on automatic time on both computers."),
             Ok((code, _)) => {
                 link.forget_address();
@@ -708,17 +721,21 @@ impl Program {
 }
 
 /// Adds whose session it is and where it was started, which the hook's input does not say.
-fn add_place(report: &mut SessionReport, config_dir: &str, config: &ReporterConfig) {
-    let (account_id, account_name) = local_files::read_account(config_dir, &report.machine).unzip();
+fn add_place(report: &mut SessionReport, config_dir: &str, config: &ReporterConfig, account: &mut Option<Account>) {
+    *account = Account::read(config_dir, account.take());
+    let (account_id, account_name) = account.as_ref().map(|account| account.who(&report.machine)).unzip();
     report.account_id = account_id;
     report.account_name = config.label.clone().or(account_name);
     // The hook's own "cwd" follows every "cd".
     report.folder = variable("CLAUDE_PROJECT_DIR").or(report.folder.take());
 }
 
-/// Adds what the transcript tells. False if it cannot be read.
-fn add_facts(report: &mut SessionReport, transcript: &str, is_turn: bool, config: &ReporterConfig) -> bool {
-    let Some(facts) = local_files::read_transcript(transcript, config.include_text && is_turn) else { return false };
+/// Adds what the transcript tells. False if it cannot be read. `counted`: what was read of it before, and then until now.
+fn add_facts(report: &mut SessionReport, transcript: &Transcript, is_turn: bool, config: &ReporterConfig, counted: &mut Option<Counted>) -> bool {
+    let known = counted.take();
+    let facts = if config.include_text && is_turn { transcript.facts_with_docs() } else { transcript.facts(known) };
+    let Some((facts, until_now)) = facts else { return false };
+    *counted = Some(until_now);
     report.started_at = facts.started_at;
     report.model = report.model.take().or(facts.model);
     report.tokens = facts.tokens;
@@ -731,8 +748,8 @@ fn add_facts(report: &mut SessionReport, transcript: &str, is_turn: bool, config
 }
 
 /// What Claude has written last. A report of its to-do list keeps that. Returns whether this call stands in the transcript already.
-fn add_words(report: &mut SessionReport, transcript: &str, tool_use: &str) -> bool {
-    let last = local_files::last_words(transcript, tool_use);
+fn add_words(report: &mut SessionReport, transcript: &Transcript, tool_use: &str) -> bool {
+    let last = transcript.last_words(tool_use);
     if let Some(said) = last.said {
         let words = hook_translator::sort_out(&said);
         (report.said, report.tip) = (hook_translator::in_short(&words.said), words.tip);
@@ -743,13 +760,16 @@ fn add_words(report: &mut SessionReport, transcript: &str, tool_use: &str) -> bo
 
 /// Looks now and then for words that were not there when the hook began. True if `late` has some.
 fn wait_for_words(late: &mut SessionReport, first: &SessionReport, transcript: &str, tool_use: &str) -> bool {
-    let size = || std::fs::metadata(transcript).map_or(0, |m| m.len());
+    let mut file = Transcript::open(transcript);
     let mut seen = None;
     for _ in 0..12 {
+        if file.is_none() {
+            file = Transcript::open(transcript);
+        }
         // Only its size, most of the time.
-        let now = size();
-        if seen != Some(now) {
-            seen = Some(now);
+        let now = file.as_ref().map(Transcript::size);
+        if let Some(transcript) = file.as_ref().filter(|_| seen != now) {
+            seen = now;
             (late.said, late.tip, late.todo) = (None, None, None);
             let has_call = add_words(late, transcript, tool_use);
             // It can also be nothing but a line for us.
@@ -917,7 +937,7 @@ mod tests {
         let before = say("I read it.\\nSTEPS: Read > Fix") + &call("a");
         std::fs::write(&path, &before).unwrap();
         let mut first = SessionReport::default();
-        assert!(!add_words(&mut first, &path, "b") && first.todo.is_some());
+        assert!(!add_words(&mut first, &Transcript::open(&path).unwrap(), "b") && first.todo.is_some());
         assert_eq!((None, false), look(&first), "nothing comes");
         let writer = std::thread::spawn({
             let (path, more) = (path.clone(), before.clone() + &say("Now I fix it.\\nSTEP: Fix"));

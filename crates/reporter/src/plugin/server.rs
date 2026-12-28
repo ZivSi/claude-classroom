@@ -177,8 +177,10 @@ impl Shared {
         };
         // What the hooks send is sealed with a key of its own, which proves more than the secret.
         if !is_get && request.path == REPORT_PATH {
+            let folder = from_query(&request.query, super::FOLDER);
             self.receive(&read_body(stream, request, MAX_BYTES)?)?;
-            send(stream, 204, "", b"");
+            let is_watched = !folder.is_empty() && self.room.watches(&folder);
+            send(stream, if is_watched { 202 } else { 204 }, "", b"");
             return Ok(());
         }
         if !self.knows_secret(&request, is_get) {
@@ -478,6 +480,7 @@ fn write_all(mut stream: &TcpStream, mut bytes: &[u8]) -> io::Result<()> {
 fn head(status: Status, more: &str, length: Option<usize>) -> String {
     let reason = match status {
         200 => "OK",
+        202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",

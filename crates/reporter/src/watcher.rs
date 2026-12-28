@@ -2,8 +2,9 @@
 //! something has to look whether its process still exists. It also repeats what the app missed while it was off.
 //! It ends by itself when no session is left.
 
-use crate::files::{is_settled, lock_file, write_file_quickly};
+use crate::files::{is_settled, lock_in_folder, write_file_quickly};
 use crate::fingerprint;
+use crate::local_files::{Account, Counted};
 use crate::process::{self, ProcessId};
 use crate::reporter_config::ReporterConfig;
 use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
@@ -37,6 +38,16 @@ struct WatchedSession {
     /// The app did not get a report, so the next heartbeat has to correct what it shows.
     #[serde(default)]
     missed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    learnt: Option<Learnt>,
+}
+
+/// What a hook has read elsewhere, so that the next one only has to look for what is new.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Learnt {
+    pub account: Option<Account>,
+    pub counted: Option<Counted>,
 }
 
 impl WatchedSession {
@@ -83,6 +94,11 @@ impl Watcher {
         Watcher { state_dir: state_dir.into(), folder: state_dir.join("sessions").join(computer + &process::namespace()), known: Mutex::default() }
     }
 
+    /// Another one for each computer and each container.
+    pub fn name(&self) -> &str {
+        self.folder.file_name().and_then(|name| name.to_str()).unwrap_or_default()
+    }
+
     /// Where the files of this computer's sessions are.
     pub fn folder(&self) -> &Path {
         &self.folder
@@ -95,19 +111,34 @@ impl Watcher {
     /// Remembers a hook's report. Returns false if there is nothing to watch.
     /// `hurry`: Claude Code waits for this hook.
     pub fn note(&self, report: &SessionReport, config_dir: &str, delivered: bool, hurry: bool) -> io::Result<bool> {
-        self.note_from(process::claude_process(), report, config_dir, delivered, hurry)
+        self.note_with(report, Learnt::default(), config_dir, delivered, hurry)
     }
 
-    fn note_from(&self, claude: ProcessId, report: &SessionReport, config_dir: &str, delivered: bool, hurry: bool) -> io::Result<bool> {
+    /// `learnt`: for the hook after this one.
+    pub fn note_with(&self, report: &SessionReport, learnt: Learnt, config_dir: &str, delivered: bool, hurry: bool) -> io::Result<bool> {
+        self.note_from(process::claude_process(), report, learnt, config_dir, delivered, hurry)
+    }
+
+    /// What the last hook of this session has learnt, and its place in T3 Code.
+    pub fn learnt(&self, session_id: &str) -> (Learnt, Option<(String, String)>) {
+        let Some(session) = read(&self.path_of(session_id)) else { return Default::default() };
+        (session.learnt.unwrap_or_default(), session.state.t3_environment.zip(session.state.t3_thread))
+    }
+
+    fn note_from(
+        &self, claude: ProcessId, report: &SessionReport, learnt: Learnt, config_dir: &str, delivered: bool, hurry: bool,
+    ) -> io::Result<bool> {
         let path = self.path_of(&report.session_id);
         let _turn = self.alone(&path, if hurry { 1 } else { 10 });
-        let watch = merge(&path, report, config_dir, delivered, claude)?;
+        let watch = merge(&path, report, learnt, config_dir, delivered, claude)?;
         // Also from a report that is too late for anything else.
-        if let (Some(news), Some(mut now)) = (&report.docs, read(&path)) {
-            let before = now.state.docs.take().unwrap_or_default();
-            if let Cow::Owned(docs) = ReadDoc::after(&before, news) {
-                now.state.docs = Some(docs);
-                write(&path, &now)?;
+        if let Some(news) = &report.docs {
+            if let Some(mut now) = read(&path) {
+                let before = now.state.docs.take().unwrap_or_default();
+                if let Cow::Owned(docs) = ReadDoc::after(&before, news) {
+                    now.state.docs = Some(docs);
+                    write(&path, &now)?;
+                }
             }
         }
         if !delivered {
@@ -121,7 +152,7 @@ impl Watcher {
     #[cfg(test)]
     pub fn note_for_test(&self, report: &SessionReport) {
         let me = std::process::id() as i32;
-        self.note_from((me, process::started_for_test(me)), report, "", false, false).unwrap();
+        self.note_from((me, process::started_for_test(me)), report, Learnt::default(), "", false, false).unwrap();
     }
 
     /// Whether a tool call can still wait for the person, as far as the hooks on this computer tell.
@@ -153,13 +184,12 @@ impl Watcher {
 
     /// Many hooks run at the same time, and each reads, changes and writes the file. So they take turns.
     fn alone(&self, path: &Path, seconds: u64) -> Option<File> {
-        std::fs::create_dir_all(&self.folder).ok()?;
         // A few locks for all sessions, so that none are left behind.
         let first = path.file_name()?.to_string_lossy().chars().next()?;
         let turn = self.folder.join(format!("turn-{first}.lock"));
         let until = Instant::now() + Duration::from_secs(seconds);
         while Instant::now() < until {
-            match lock_file(&turn) {
+            match lock_in_folder(&turn) {
                 Ok(Some(file)) => return Some(file),
                 Ok(None) => {} // Someone else's turn.
                 Err(_) => return None,
@@ -173,8 +203,7 @@ impl Watcher {
     }
 
     fn try_lock(&self) -> Option<File> {
-        std::fs::create_dir_all(&self.folder).ok()?;
-        lock_file(&self.folder.join("watcher.lock")).ok()?
+        lock_in_folder(&self.folder.join("watcher.lock")).ok()?
     }
 
     /// Only one process at a time watches. `patience`: how long to wait for another one to end. None if it does not.
@@ -365,7 +394,7 @@ pub fn version_of(program: &Path) -> Option<SystemTime> {
 }
 
 /// Merges a report into the file of its session, by the same rules as the app.
-fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool, claude: ProcessId) -> io::Result<bool> {
+fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, delivered: bool, claude: ProcessId) -> io::Result<bool> {
     let mut before = read(path);
     if let Some(before) = &mut before {
         let old = &mut before.state;
@@ -398,7 +427,9 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         return Ok(false);
     }
     let missed = before.as_ref().is_some_and(|b| b.missed);
-    let old = before.map(|b| b.state);
+    let (old, known) = before.map_or((None, None), |b| (Some(b.state), b.learnt));
+    let known = known.unwrap_or_default();
+    let learnt = Learnt { account: learnt.account.or(known.account), counted: learnt.counted.or(known.counted) };
     if report.if_working && old.as_ref().and_then(|o| o.status) != Some(SessionStatus::Working) {
         return Ok(old.is_some());
     }
@@ -467,7 +498,8 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         ..report
     };
     let done = state.ended && delivered;
-    write(path, &WatchedSession { state, config_dir: config_dir.into(), process_id: claude.0, process_started: claude.1, done, missed })?;
+    let (process_id, process_started) = claude;
+    write(path, &WatchedSession { state, config_dir: config_dir.into(), process_id, process_started, done, missed, learnt: Some(learnt) })?;
     Ok(!done)
 }
 
@@ -554,7 +586,7 @@ mod tests {
 
         fn note(&self, report: SessionReport) -> bool {
             let me = std::process::id() as i32;
-            self.1.note_from((me, process::started_for_test(me)), &report, &self.0.path(""), true, false).unwrap()
+            self.1.note_from((me, process::started_for_test(me)), &report, Learnt::default(), &self.0.path(""), true, false).unwrap()
         }
 
         fn state(&self) -> WatchedSession {
@@ -611,7 +643,7 @@ mod tests {
         let me = std::process::id() as i32;
         let start = time::now() - 1000;
         let claude = (me, process::started_for_test(me));
-        assert!(desk.1.note_from(claude, &tool(start, "PermissionRequest", "a", ""), &desk.0.path(""), false, false).unwrap());
+        assert!(desk.1.note_from(claude, &tool(start, "PermissionRequest", "a", ""), Learnt::default(), &desk.0.path(""), false, false).unwrap());
         assert!(desk.state().missed);
         let sent = RefCell::new(Vec::new());
         let mut send = |r: &SessionReport, _: &str| {
@@ -635,7 +667,7 @@ mod tests {
         let desk = Desk::new();
         let me = std::process::id() as i32;
         let claude = (me, process::started_for_test(me));
-        assert!(desk.1.note_from(claude, &tool(time::now(), "PreToolUse", "a", ""), &desk.0.path(""), true, false).unwrap());
+        assert!(desk.1.note_from(claude, &tool(time::now(), "PreToolUse", "a", ""), Learnt::default(), &desk.0.path(""), true, false).unwrap());
         let path = desk.1.path_of("s");
         let set = |text: &str, age: u64| {
             std::fs::write(&path, text).unwrap();
@@ -702,7 +734,7 @@ mod tests {
             (false, "Shall I go on?", "prompt_input_exit", SessionStatus::Finished),
         ] {
             let desk = Desk::new();
-            let note = |report: &SessionReport| desk.1.note_from((1, 1), report, &desk.0.path(""), false, false).unwrap();
+            let note = |report: &SessionReport| desk.1.note_from((1, 1), report, Learnt::default(), &desk.0.path(""), false, false).unwrap();
             note(&hook(start, r#""hook_event_name":"UserPromptSubmit","prompt":"go""#));
             let both = [bye(reason), stop(time::now() - 1040, said)];
             (if is_first { [0, 1] } else { [1, 0] }).iter().for_each(|i| assert!(note(&both[*i])));
@@ -712,7 +744,7 @@ mod tests {
         // Closed in the middle of the work.
         let desk = Desk::new();
         desk.note(tool(start, "PreToolUse", "a", ""));
-        desk.1.note_from((1, 1), &bye("prompt_input_exit"), &desk.0.path(""), false, false).unwrap();
+        desk.1.note_from((1, 1), &bye("prompt_input_exit"), Learnt::default(), &desk.0.path(""), false, false).unwrap();
         assert_eq!(Some(SessionStatus::Working), desk.state().state.status);
     }
 
@@ -725,7 +757,7 @@ mod tests {
         std::fs::write(ReporterConfig::path_in(&dir), "{}").unwrap();
         let me = std::process::id() as i32;
         let prompt = hook(time::now(), r#""hook_event_name":"UserPromptSubmit""#);
-        desk.1.note_from((me, process::started_for_test(me)), &prompt, &dir, true, false).unwrap();
+        desk.1.note_from((me, process::started_for_test(me)), &prompt, Learnt::default(), &dir, true, false).unwrap();
         let look = || desk.1.look(true, &mut |_, dir| ReporterConfig::load(dir).map(|_| Reply::Accepted), &mut |_| ());
         std::fs::rename(&dir, &away).unwrap();
         assert!(look());
@@ -747,6 +779,30 @@ mod tests {
         assert!(works(start + 1), "this one was started by the one that is there");
         assert!(!works(start - 1), "its script goes on while the person writes again");
         assert!(desk.1.works_for_another_as((0, 0), "other", "t"), "nobody knows");
+    }
+
+    #[test]
+    fn what_a_hook_has_learnt_stays_until_another_one_knows_more() {
+        let desk = Desk::new();
+        assert_eq!((Learnt::default(), None), desk.1.learnt("s"), "nobody was here");
+        let me = std::process::id() as i32;
+        std::fs::write(desk.0.path(".claude.json"), r#"{"oauthAccount":{"accountUuid":"u"}}"#).unwrap();
+        std::fs::write(desk.0.path("t"), format!("{{\"x\":\"{}\"}}\n", "y".repeat(80))).unwrap();
+        let account = Account::read(&desk.0.path(""), None);
+        let counted = crate::local_files::Transcript::open(&desk.0.path("t")).unwrap().facts(None).map(|(_, counted)| counted);
+        assert!(account.is_some() && counted.is_some());
+        let note = |at: Time, learnt: Learnt| {
+            desk.1.note_from((me, process::started_for_test(me)), &tool(at, "PreToolUse", "a", ""), learnt, &desk.0.path(""), true, false).unwrap();
+            desk.1.learnt("s").0
+        };
+        let at = time::now() - 1000;
+        assert_eq!(Learnt { account: account.clone(), counted: None }, note(at, Learnt { account: account.clone(), counted: None }));
+        let both = Learnt { account, counted: counted.clone() };
+        assert_eq!(both, note(at + 100, Learnt { account: None, counted }));
+        // Neither the watcher nor a report that was overtaken loses it.
+        note(at + 50, Learnt::default());
+        assert!(desk.1.look(true, &mut |_, _| Ok(Reply::Accepted), &mut |e| panic!("{e}")));
+        assert_eq!(both, desk.1.learnt("s").0);
     }
 
     #[test]
