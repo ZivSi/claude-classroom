@@ -1096,7 +1096,7 @@ function computers(all) {
     remove.type = 'button';
     remove.dataset.name = 'remove ' + one.id;
     remove.setAttribute('aria-label', 'Remove ' + one.name);
-    remove.onclick = () => sendTo(one.id, '', '', 'unlink');
+    remove.onclick = async () => say(await sendTo(one.id, '', '', 'unlink'));
     line.append(about, remove);
     list.append(line);
   }
@@ -1164,10 +1164,12 @@ function worker(r, longest) {
 /** One after the other: a switch that is pressed twice would otherwise end as the slower of the two says. */
 let sent = Promise.resolve();
 function send(act) {
-  const post = () => fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act), signal: AbortSignal.timeout(5000) });
+  const post = time => fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act), signal: AbortSignal.timeout(time) });
   // The chat comes to the front at once, also behind something slow.
-  if (act.act === 'uncover') post().catch(() => {});
-  else sent = sent.then(post).catch(() => {});
+  if (act.act === 'uncover') post(5000).catch(() => {});
+  // The way to the sofa also settles a chat, perhaps on a computer that is slow. Nothing else waits for that, but the person hears if it failed.
+  else if (act.act === 'dismiss') post(30000).then(answer => answer.ok ? answer.text() : '').then(words => words && say(words)).catch(() => {});
+  else sent = sent.then(() => post(5000)).catch(() => {});
 }
 
 /**

@@ -7,23 +7,27 @@ use super::room::{lock, Room};
 use crate::files::{read_patiently, write_file};
 use crate::guide::{readable, Problem, MAX_ANSWER};
 use crate::json::Json;
-use crate::t3_api::{self, T3Api};
+use crate::t3_api::{self, About, Answer, News, Silent, T3Api};
 use crate::{fingerprint, hook_translator, hub_link, local_files, log, plugin_t3, process};
 use classroom_core::room_state::Computer;
 use classroom_core::{near, text, time, Aside, SessionReport, Time, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Asked again and again, so without the old chats and without the fields that have their usual value.
 const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1&compactShell=1";
+/// T3 Code tells its own windows with this what changes in the list, as soon as it happens.
+const NEWS: &str = "orchestration.subscribeShell";
 /// So the chats begin in which a Claude there answers a question about this program. They are never shown.
 const QUESTION: &str = "classroom-guide-";
 const QUESTION_PATIENCE: Duration = Duration::from_secs(90);
+/// We look so often whether we are still needed.
+const A_BIT: Duration = Duration::from_millis(250);
 const FILE: &str = "computers.json";
 const MOST: usize = 8;
 /// T3 Code's own port, for a link without one.
@@ -31,12 +35,21 @@ const USUAL_PORT: u16 = 3773;
 /// Whose ports lead to another computer. T3 Code reaches one with SSH through such a port, which is another one after each start.
 /// The second one belongs to the Linux in Windows.
 const TUNNELS: [&str; 2] = ["ssh", "wslrelay"];
-/// How often we ask while somebody works and looks, while nobody works, and while nobody looks.
+/// How often we ask, if T3 Code does not tell by itself: while somebody works and looks, while nobody works, and while nobody looks.
 const SOON: Duration = Duration::from_millis(1000);
 const LATER: Duration = Duration::from_millis(2500);
 const SELDOM: Duration = Duration::from_secs(5);
 /// Whoever does not answer is asked less and less often.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(10);
+/// So long after a look comes the next one at the earliest, and always after as much time as the look itself took: a weak line is never full of us.
+const REST: Duration = Duration::from_millis(100);
+/// After so long without a word we ask whether it is still there: while somebody looks, and while nobody does.
+const QUIET: [Duration; 2] = [Duration::from_secs(if cfg!(test) { 1 } else { 3 }), Duration::from_secs(if cfg!(test) { 1 } else { 12 })];
+/// T3 Code does not tell every small step. Whoever works is looked at again after this time.
+const AGAIN: Duration = Duration::from_secs(5);
+/// If T3 Code does not want to tell, or its news end after a moment, we ask as before for so long.
+const NO_NEWS: Duration = Duration::from_secs(60);
+const A_MOMENT: Duration = Duration::from_secs(10);
 /// Whoever thinks for a long time is still there.
 const STILL_THERE: i64 = 5 * MINUTE;
 /// So the messages begin that T3 Code writes itself: an answer to a question from before a restart, the end of a limit, news of an agent or a pull request.
@@ -48,11 +61,12 @@ const LEAVE_ALONE: Duration = Duration::from_secs(60);
 const NO_CODE: &str = "This is no pairing link and no code. In T3 Code, a link begins with http.";
 /// Only a tunnel is found without an address.
 const NO_TUNNEL: &str = "No computer was found for this code. Put its address in front, as T3 Code shows it: 192.168.1.7:3773 ABCD1234";
-const NOT_FOUND: &str = "That computer was not found. Connect to it in T3 Code first, then try again.";
+pub const NOT_FOUND: &str = "That computer was not found. Connect to it in T3 Code first, then try again.";
 const USED_UP: &str = "T3 Code did not take this code. It works only once and for a short time, so make a new one.";
 const ENCRYPTED: &str = "Links with https do not work here. Connect through SSH in T3 Code, or use an address in your own network.";
 const THIS_ONE: &str = "This is the T3 Code of this computer. Its Claudes are here already.";
 const TOO_MANY: &str = "There are too many computers. Remove one first.";
+const NOT_FORGOTTEN: &str = "It is gone here, but the file could not be changed, so it comes back after a restart. Is the disk full?";
 const NOT_SAVED: &str = "The connection could not be saved. Is the disk full?";
 const NOT_NEAR: &str = "This address is not in your own network, and Classroom never goes further. SSH in T3 Code works.";
 
@@ -64,6 +78,8 @@ struct Link {
     label: String,
     /// Where it answered last.
     address: String,
+    /// The name and port that the person gave. In many networks a computer gets another address now and then.
+    place: String,
     key: String,
     until: Time,
 }
@@ -126,6 +142,7 @@ fn read_pairing(pasted: &str) -> Result<Pairing, &'static str> {
         return Err(NO_CODE);
     }
     let (name, port) = match place.rsplit_once(':') {
+        _ if place.parse::<Ipv6Addr>().is_ok() => (place, USUAL_PORT),
         Some((name, port)) if !port.contains(']') => (name, port.parse().map_err(|_| NO_CODE)?),
         _ => (place, USUAL_PORT),
     };
@@ -174,6 +191,18 @@ fn tunnels() -> Vec<SocketAddr> {
     ports.sort_unstable();
     ports.dedup();
     ports.into_iter().take(40).map(|port| (Ipv4Addr::LOCALHOST, port).into()).collect()
+}
+
+/// Asks all of them at once who they are, because one that is silent must not delay the others. They come in the order in which they answer.
+fn who_is_at(addresses: Vec<SocketAddr>) -> mpsc::Receiver<(SocketAddr, Result<About, String>)> {
+    let (send, receive) = mpsc::channel();
+    for address in addresses {
+        let send = send.clone();
+        // Nobody waits any more for whoever comes too late.
+        let work = move || drop(send.send((address, T3Api::at(address, "").about())));
+        let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn(work);
+    }
+    receive
 }
 
 /// The environment id of the T3 Code of this computer.
@@ -226,32 +255,29 @@ impl Remote {
         Some(self.reach(&link).map(|(api, _)| api))
     }
 
-    /// At its last address, or else at another tunnel. Also how far its clock is behind ours.
+    /// At its last address, or else at another tunnel or where its name leads now. Also how far its clock is behind ours.
     fn reach(&self, link: &Link) -> Result<(T3Api, i64), String> {
         let last = link.address.parse::<SocketAddr>().ok();
         let mut problem = String::from(NOT_FOUND);
-        let mut knock = |address: SocketAddr| match T3Api::at(address, "").about() {
-            Ok(about) if about.environment == link.environment => Some((T3Api::at(address, &link.key), about.clock)),
-            Ok(_) => None,
-            Err(e) => {
-                if e == t3_api::OTHER_VERSION {
-                    problem = e;
+        let mut find = |addresses: Vec<SocketAddr>| {
+            for (address, about) in who_is_at(addresses) {
+                match about {
+                    Ok(about) if about.environment == link.environment => return Some((address, about.clock)),
+                    Err(e) if e == t3_api::OTHER_VERSION => problem = e,
+                    _ => {}
                 }
-                None
             }
+            None
         };
-        if let Some(found) = last.and_then(&mut knock) {
-            return Ok(found);
-        }
-        if last.is_none_or(|a| a.ip().is_loopback()) {
-            for address in tunnels().into_iter().filter(|a| Some(*a) != last) {
-                if let Some(found) = knock(address) {
-                    self.change(&link.environment, |l| l.address = address.to_string());
-                    return Ok(found);
-                }
+        let mut found = find(last.into_iter().collect());
+        if found.is_none() {
+            let named = link.place.rsplit_once(':').and_then(|(name, port)| addresses(name, port.parse().ok()?).ok());
+            found = find(tunnels().into_iter().chain(named.unwrap_or_default()).filter(|a| Some(*a) != last).collect());
+            if let Some((address, _)) = found {
+                self.change(&link.environment, |l| l.address = address.to_string());
             }
         }
-        Err(problem)
+        found.map(|(address, clock)| (T3Api::at(address, &link.key), clock)).ok_or(problem)
     }
 
     fn change(&self, environment: &str, work: impl FnOnce(&mut Link)) {
@@ -289,8 +315,11 @@ impl Remote {
         let own = own_environment();
         let nobody = if pairing.place.is_some() { NOT_FOUND } else { NO_TUNNEL };
         let (mut problem, mut seen) = (nobody, HashSet::new());
-        for address in places.into_iter().chain(other) {
-            let about = match T3Api::at(address, "").about() {
+        let places: Vec<SocketAddr> = places.into_iter().chain(other).collect();
+        let mut answers: Vec<_> = who_is_at(places.clone()).into_iter().collect();
+        answers.sort_by_key(|(address, _)| places.iter().position(|p| p == address));
+        for (address, about) in answers {
+            let about = match about {
                 Ok(about) => about,
                 Err(e) if e == t3_api::OTHER_VERSION => {
                     problem = "The T3 Code there has another version. Update T3 Code on both computers.";
@@ -306,6 +335,11 @@ impl Remote {
             if !seen.insert(about.environment.clone()) {
                 continue;
             }
+            // Before the code is used up.
+            let is_new = |links: &Links| links.all.iter().all(|(l, _)| l.environment != about.environment);
+            if Some(&*lock(&self.links)).is_some_and(|links| links.all.len() >= MOST && is_new(links)) {
+                return Err(TOO_MANY);
+            }
             let api = T3Api::at(address, "");
             let Ok(Some((key, seconds))) = api.exchange(&pairing.code) else {
                 problem = USED_UP;
@@ -313,7 +347,8 @@ impl Remote {
             };
             let label = if about.label.is_empty() { "Other computer".into() } else { about.label };
             let until = time::now() + seconds.clamp(0, 400 * 86_400) * SECOND;
-            let link = Link { environment: about.environment, label, address: address.to_string(), key, until };
+            let place = pairing.place.as_ref().filter(|(name, _)| name.parse::<IpAddr>().is_err()).map(|(name, port)| format!("{name}:{port}"));
+            let link = Link { environment: about.environment, label, address: address.to_string(), place: place.unwrap_or_default(), key, until };
             let mut links = lock(&self.links);
             links.all.retain(|(l, _)| l.environment != link.environment);
             if links.all.len() >= MOST {
@@ -325,7 +360,6 @@ impl Remote {
         Err(problem)
     }
 
-    /// Forgets a computer and its key.
     /// A question about the program itself, for a Claude there. Its chat is gone again afterwards. None: nobody there can be asked.
     pub fn answer(&self, text: &str, is_wanted: &dyn Fn() -> bool) -> Option<Result<String, Problem>> {
         let links: Vec<Link> = lock(&self.links).all.iter().filter(|(_, state)| *state == State::Connected).map(|(link, _)| link.clone()).collect();
@@ -343,10 +377,11 @@ impl Remote {
         })
     }
 
-    pub fn unlink(&self, environment: &str) {
+    /// Forgets a computer and its key. The error is for the person.
+    pub fn unlink(&self, environment: &str) -> Result<(), &'static str> {
         let mut links = lock(&self.links);
         links.all.retain(|(l, _)| l.environment != environment);
-        let _ = self.save(&links);
+        self.save(&links).map_err(|_| NOT_FORGOTTEN)
     }
 
     /// A thread for each computer that has none yet. It ends when the person removes the computer.
@@ -384,6 +419,11 @@ struct Chat {
     title: String,
     /// When T3 Code could not give it.
     failed: Option<Instant>,
+    /// So often in a row the line broke while T3 Code gave it. Once is chance.
+    broke: u8,
+    /// When we looked closely last, and the mark of that answer.
+    looked: Option<Instant>,
+    answer: String,
 }
 
 /// Asks one computer again and again.
@@ -392,6 +432,22 @@ struct Reader {
     chats: HashMap<String, Chat>,
     /// The number of the last change there.
     sequence: Value,
+    /// So far its clock is behind ours. Each answer says it again: either clock can be corrected at any time.
+    clock: i64,
+    /// T3 Code tells by itself what happens.
+    has_news: bool,
+    /// Not before this time we ask for its news again.
+    no_news_until: Option<Instant>,
+}
+
+/// The way to a computer that answers.
+struct Way {
+    api: T3Api,
+    clock: i64,
+    /// What T3 Code tells by itself, and since when.
+    news: Option<(News, Instant)>,
+    /// The list as it is now, if there are news.
+    shell: Value,
 }
 
 /// An event as Claude Code would have given it to our hook.
@@ -468,12 +524,12 @@ fn hidden(link: &Link, thread: &str, hidden: bool, archived: bool) -> SessionRep
 
 impl Reader {
     fn new(environment: &str) -> Reader {
-        Reader { environment: environment.into(), chats: HashMap::new(), sequence: Value::Null }
+        Reader { environment: environment.into(), chats: HashMap::new(), sequence: Value::Null, clock: 0, has_news: false, no_news_until: None }
     }
 
     fn run(&mut self, room: &Room) {
         let remote = room.remote();
-        let mut way: Option<(T3Api, i64)> = None;
+        let mut way: Option<Way> = None;
         let mut failures = 0;
         let (mut last_problem, mut last_key) = (String::new(), String::new());
         while !room.is_stopping() {
@@ -484,21 +540,20 @@ impl Reader {
                 (way, *self) = (None, Reader::new(&link.environment));
                 last_key.clone_from(&link.key);
             }
-            let result = match way.take() {
-                Some(way) => Ok(way),
-                None => remote.reach(&link),
-            };
-            let asked = result.and_then(|(api, clock)| self.look(room, &link, &api, clock).map(|busy| (api, clock, busy)));
+            let found = way.take().map_or_else(|| remote.reach(&link).map(|(api, clock)| Way { api, clock, news: None, shell: Value::Null }), Ok);
+            let start = Instant::now();
+            let asked = found.and_then(|mut found| self.go_on(room, &link, &mut found).map(|busy| (found, busy)));
+            let took = start.elapsed();
             let (state, problem, wait) = match asked {
-                Ok((api, clock, busy)) => {
-                    way = Some((api, clock));
+                Ok((found, busy)) => {
+                    way = Some(found);
                     failures = 0;
                     let wait = if room.viewers() == 0 { SELDOM } else if busy { SOON } else { LATER };
                     (State::Connected, String::new(), wait)
                 }
                 Err(e) => {
-                    failures = (failures + 1).min(8);
                     let wait = (SOON * (1 << failures)).min(if room.viewers() > 0 { SELDOM } else { PATIENCE });
+                    failures = (failures + 1).min(8);
                     let state = if e == ENDED { State::Ended } else if e == t3_api::OTHER_VERSION { State::Strange } else { State::Away };
                     (state, e, wait)
                 }
@@ -514,12 +569,45 @@ impl Reader {
             }
             // The key of a new link, or its removal, should not have to wait.
             let start = Instant::now();
-            while start.elapsed() < wait && !room.is_stopping() && remote.find(&self.environment).is_some_and(|l| l.key == link.key) {
-                std::thread::sleep(Duration::from_millis(250).min(wait));
-                // Somebody has just opened the page.
-                if wait == SELDOM && room.viewers() > 0 {
-                    break;
+            let was_alone = room.viewers() == 0;
+            let goes_on = || !room.is_stopping() && remote.find(&self.environment).is_some_and(|l| l.key == link.key);
+            // Somebody has just opened the page.
+            let is_awaited = || was_alone && room.viewers() > 0;
+            if let Some((shell, (news, since))) = way.as_mut().and_then(|way| Some((&mut way.shell, way.news.as_mut()?))) {
+                let rest = took.max(if was_alone { LATER } else { REST }).min(SELDOM);
+                let mut end = None;
+                while start.elapsed() < wait.max(rest) && goes_on() && !is_awaited() {
+                    match news.wait(A_BIT, QUIET[usize::from(was_alone)]) {
+                        Ok(values) if values.is_empty() => {}
+                        Ok(values) => {
+                            if !values.iter().all(|value| take_in(shell, value)) {
+                                *shell = Value::Null;
+                            }
+                            // More can come at the same time. The first word after silence is heard at once.
+                            while start.elapsed() < rest && !is_awaited() && !room.is_stopping() {
+                                std::thread::sleep(rest.saturating_sub(start.elapsed()).min(A_BIT));
+                            }
+                            break;
+                        }
+                        Err(why) => {
+                            end = Some(why);
+                            break;
+                        }
+                    }
                 }
+                if let Some(why) = end {
+                    if why == Silent::Lost && remote.set_state(&self.environment, State::Away) {
+                        room.tell_page();
+                    }
+                    if matches!(why, Silent::Refused(_)) || since.elapsed() < A_MOMENT {
+                        self.no_news_until = Some(Instant::now() + NO_NEWS);
+                    }
+                    way = None; // First see who is there now.
+                }
+                continue;
+            }
+            while start.elapsed() < wait && goes_on() && !is_awaited() {
+                std::thread::sleep(A_BIT.min(wait));
             }
         }
         if !room.is_stopping() {
@@ -527,34 +615,73 @@ impl Reader {
         }
     }
 
+    /// Reads what has changed, and lets T3 Code tell what changes from now on. Returns whether somebody works there.
+    fn go_on(&mut self, room: &Room, link: &Link, way: &mut Way) -> Result<bool, String> {
+        if way.news.is_some() && !way.shell.is_null() {
+            self.has_news = true;
+            return self.look_over(room, link, &way.api, &way.shell);
+        }
+        (way.news, self.has_news) = (None, false);
+        way.shell = self.list(&way.api, way.clock)?;
+        let busy = self.look_over(room, link, &way.api, &way.shell)?;
+        if self.no_news_until.is_none_or(|at| Instant::now() >= at) {
+            // It begins with all that has happened since we got the list.
+            match way.shell["snapshotSequence"].as_i64().map(|from| way.api.follow(NEWS, from_there(from, &way.shell))) {
+                Some(Ok(news)) => way.news = Some((news, Instant::now())),
+                _ => self.no_news_until = Some(Instant::now() + NO_NEWS),
+            }
+        }
+        Ok(busy)
+    }
+
     /// Reads what has changed. Returns whether somebody works there.
+    #[cfg(test)]
     fn look(&mut self, room: &Room, link: &Link, api: &T3Api, clock: i64) -> Result<bool, String> {
-        let shell = ask(api, SHELL)?;
-        let all = || list(&shell, "threads").iter().chain(list(&shell, "archivedThreads"));
-        let busy = all().any(|t| is_busy(string(t, "status")));
+        let shell = self.list(api, clock)?;
+        self.look_over(room, link, api, &shell)
+    }
+
+    fn list(&mut self, api: &T3Api, clock: i64) -> Result<Value, String> {
+        let (shell, now) = read(api.get(SHELL, "")?)?;
+        self.clock = now.unwrap_or(clock);
+        Ok(shell)
+    }
+
+    fn look_over(&mut self, room: &Room, link: &Link, api: &T3Api, shell: &Value) -> Result<bool, String> {
+        let mut all: Vec<&Value> = list(shell, "threads").iter().chain(list(shell, "archivedThreads")).collect();
+        let is_at_work = |t: &Value| is_busy(string(t, "status"));
+        // There can be many after a long time. Those who need the person or work are seen first.
+        all.sort_by_key(|t| (t["pendingRuntimeRequest"].is_null(), !is_at_work(t)));
+        let busy = all.iter().any(|t| is_at_work(t));
         if !shell["threads"].is_array() {
             return Ok(false); // Not a list without chats: nobody has to leave.
         }
         let sequence = json!([shell["eventLogId"], shell["snapshotSequence"]]);
-        if shell["snapshotSequence"].is_null() || sequence != self.sequence {
-            let mut is_complete = true;
-            for thread in all() {
-                let Err(problem) = self.look_at(room, link, api, clock, thread, &shell) else { continue };
-                // Without the computer or the key, nobody else can be asked either.
-                if problem == ENDED || problem.starts_with(t3_api::NOT_REACHED) {
-                    return Err(problem);
-                }
-                is_complete = false;
+        let is_news = shell["snapshotSequence"].is_null() || sequence != self.sequence;
+        let is_due = |chat: &Chat| chat.is_shown && chat.looked.is_none_or(|at| at.elapsed() >= AGAIN);
+        let watches = self.has_news && room.viewers() > 0;
+        let mut is_complete = true;
+        for thread in &all {
+            if !is_news && !(watches && is_at_work(thread) && self.chats.get(string(thread, "id")).is_some_and(is_due)) {
+                continue;
             }
+            let Err(problem) = self.look_at(room, link, api, thread, shell) else { continue };
+            // Without the computer or the key, nobody else can be asked either.
+            if problem == ENDED || problem.starts_with(t3_api::NOT_REACHED) {
+                return Err(problem);
+            }
+            is_complete = false;
+        }
+        if is_news {
             // Archived, deleted or settled long ago, perhaps while this program was off.
-            let there: HashSet<&str> = all().map(|t| string(t, "id")).collect();
+            let there: HashSet<&str> = all.iter().map(|t| string(t, "id")).collect();
             for id in room.chats_of(&self.environment).into_iter().filter(|id| !there.contains(id.as_str())) {
                 room.apply(&hidden(link, &id, true, true));
                 self.chats.remove(&id);
             }
             self.sequence = if is_complete { sequence } else { Value::Null };
         }
-        for thread in all().filter(|t| is_busy(string(t, "status"))) {
+        for thread in all.into_iter().filter(|t| is_at_work(t)) {
             let id = string(thread, "id");
             let Some(chat) = self.chats.get_mut(id).filter(|c| c.is_shown && time::now() - c.last > STILL_THERE) else { continue };
             // The room forgets who has said nothing for a day, for example while this computer slept. The next look tells it everything again.
@@ -568,7 +695,7 @@ impl Reader {
         Ok(busy)
     }
 
-    fn look_at(&mut self, room: &Room, link: &Link, api: &T3Api, clock: i64, thread: &Value, shell: &Value) -> Result<(), String> {
+    fn look_at(&mut self, room: &Room, link: &Link, api: &T3Api, thread: &Value, shell: &Value) -> Result<(), String> {
         let (id, lineage) = (string(thread, "id"), &thread["lineage"]);
         // The agents that Claude Code itself starts have a chat there too. They belong to their Claude, as at home.
         let is_agent = lineage["relationshipToParent"] == "subagent";
@@ -598,7 +725,7 @@ impl Reader {
         let status = string(thread, "status");
         let touched = moment(thread, "latestRunCompletedAt").or(moment(thread, "latestRunRequestedAt"));
         // What was finished long before the computer was connected does not come to the table.
-        let is_old = !is_busy(status) && touched.is_none_or(|at| time::now() - at - clock > DAY);
+        let is_old = !is_busy(status) && touched.is_none_or(|at| time::now() - at - self.clock > DAY);
         if !chat.other.is_null() && chat.other == *instance(thread) || !chat.is_shown && (is_away || is_old) {
             return Ok(());
         }
@@ -608,17 +735,28 @@ impl Reader {
             room.apply(&SessionReport { sent_at: time::now(), t3_title: Some(title.clone()), if_working: true, ..about(link, id) });
         }
         let mark = ["updatedAt", "status", "latestRunId", "itemCount", "pendingRuntimeRequest", "runningSubagentCount", "hasActionableProposedPlan"].map(|name| thread[name].to_string()).concat();
-        if chat.mark == mark {
+        let is_due = self.has_news && is_busy(status) && chat.looked.is_some_and(|at| at.elapsed() >= AGAIN);
+        if chat.mark == mark && !is_due {
             return Ok(());
         }
         if chat.failed.is_some_and(|at| at.elapsed() < LEAVE_ALONE) {
             return Err("One chat cannot be read.".into());
         }
-        let start = Instant::now();
-        // If nobody is there at all, that is not because of this chat.
-        let is_its_own = |problem: &str| !problem.starts_with(t3_api::NOT_REACHED) || start.elapsed() > Duration::from_secs(5);
-        let whole = ask(api, &bounded(id)).inspect_err(|e| chat.failed = is_its_own(e).then(Instant::now))?;
-        (chat.mark, chat.failed) = (mark, None);
+        let answer = api.get(&bounded(id), if chat.mark.is_empty() { "" } else { &chat.answer }).and_then(|answer| match answer.status {
+            304 => Ok(None),
+            _ => Ok(Some((answer.mark.clone(), read(answer)?))),
+        });
+        let found = answer.inspect_err(|e| {
+            // If nobody is there at all, that is not because of this chat. But if it happens with this one each time, the others must not wait for it.
+            chat.broke = if e.starts_with(t3_api::NOT_REACHED) { chat.broke + 1 } else { 2 };
+            if chat.broke > 1 {
+                (chat.failed, chat.broke) = (Some(Instant::now()), 0);
+            }
+        })?;
+        (chat.mark, chat.failed, chat.broke, chat.looked) = (mark, None, 0, Some(Instant::now()));
+        let Some((answer, (whole, clock))) = found else { return Ok(()) };
+        chat.answer = answer;
+        self.clock = clock.unwrap_or(self.clock);
         let projection = &whole["projection"];
         if let Some(driver) = driver(thread, projection).filter(|d| *d != "claudeAgent") {
             if !driver.is_empty() {
@@ -633,7 +771,7 @@ impl Reader {
             room.apply(&hidden(link, id, false, false));
         }
         let mut events = events(thread, projection);
-        events.iter_mut().for_each(|e| e.at = (e.at + clock).min(time::now()));
+        events.iter_mut().for_each(|e| e.at = (e.at + self.clock).min(time::now()));
         put_in_order(&mut events);
         if is_new {
             // What the room knows already, or what belongs to earlier tasks.
@@ -718,11 +856,73 @@ fn bounded(thread: &str) -> String {
 const ENDED: &str = "Its link has ended.";
 
 fn ask(api: &T3Api, path: &str) -> Result<Value, String> {
-    match api.http("GET", path, "")? {
-        (200, text) => serde_json::from_str(&text).map_err(|_| "T3 Code gave an answer that is no JSON.".into()),
-        (401 | 403, _) => Err(ENDED.into()),
-        (status, _) => Err(format!("T3 Code answered with {status}.")),
+    read(api.get(path, "")?).map(|(value, _)| value)
+}
+
+/// Also how far its clock is behind ours, if it says so.
+fn read(answer: Answer) -> Result<(Value, Option<i64>), String> {
+    match answer.status {
+        200 => serde_json::from_str(&answer.text).map(|value| (value, answer.clock)).map_err(|_| "T3 Code gave an answer that is no JSON.".into()),
+        401 | 403 => Err(ENDED.into()),
+        status => Err(format!("T3 Code answered with {status}.")),
     }
+}
+
+/// Asks for all that changes in this list. If T3 Code cannot say what has happened since then, we read the list again.
+fn from_there(sequence: i64, shell: &Value) -> Json<'_> {
+    let text = |name: &str| Json::string(string(shell, name));
+    let mut payload = vec![("afterSequence".into(), Json::Number(sequence.to_string().into())), ("eventLogId".into(), text("eventLogId"))];
+    if !string(shell, "projectIdentities").is_empty() {
+        payload.push(("knownProjectIdentities".into(), text("projectIdentities")));
+    }
+    payload.extend(["httpSnapshotFallback", "omitOlderSettled", "compactShell", "acceptShellDeltas"].map(|name| (name.into(), Json::Bool(true))));
+    Json::Object(payload)
+}
+
+/// Does to the list what T3 Code says has changed. False: this is not enough, and the list has to be read again.
+fn take_in(shell: &mut Value, change: &Value) -> bool {
+    if change["kind"] == "snapshot" {
+        // With this mark, it has only more about the projects, and we know where they are.
+        if change["resolvedRepositoryIdentityRoots"].is_null() {
+            shell.clone_from(&change["snapshot"]);
+        }
+        return shell["threads"].is_array();
+    }
+    let Some(all) = shell.as_object_mut() else { return false };
+    let mut put = |name: &str, id: &Value, new: Option<&Value>| {
+        let Some(rows) = all.get_mut(name).and_then(Value::as_array_mut) else { return false };
+        match (rows.iter().position(|row| row["id"] == *id), new) {
+            (Some(at), Some(new)) => rows[at] = new.clone(),
+            (Some(at), None) => drop(rows.remove(at)),
+            (None, Some(new)) => rows.push(new.clone()),
+            (None, None) => {}
+        }
+        true
+    };
+    let is_active = change["location"] != "archive";
+    let is_done = match string(change, "kind") {
+        "thread.updated" => put("threads", &change["thread"]["id"], Some(&change["thread"]).filter(|_| is_active)),
+        "thread.removed" if is_active => put("threads", &change["threadId"], None),
+        "project.updated" => put("projects", &change["project"]["id"], Some(&change["project"])),
+        "project.removed" => put("projects", &change["projectId"], None),
+        "thread.patched" if is_active => {
+            let rows = all.get_mut("threads").and_then(Value::as_array_mut);
+            let row = rows.and_then(|rows| rows.iter_mut().find(|row| row["id"] == change["threadId"])).and_then(Value::as_object_mut);
+            match (row, change["patch"].as_object()) {
+                (Some(row), Some(patch)) => {
+                    row.extend(patch.clone());
+                    true
+                }
+                _ => false,
+            }
+        }
+        "thread.removed" | "thread.patched" | "cursor" | "synchronized" => true,
+        _ => false,
+    };
+    if change["sequence"].is_number() {
+        all.insert("snapshotSequence".into(), change["sequence"].clone());
+    }
+    is_done
 }
 
 /// The name of the AI in the settings of T3 Code.
@@ -962,6 +1162,7 @@ mod tests {
         assert_eq!(Ok((at("192.168.1.7", 3773), "ABCD1234".into())), place("http://192.168.1.7:3773/pair#token=ABCD1234"));
         assert_eq!(Ok((at("my-linux.local", USUAL_PORT), "ABCD1234".into())), place("http://my-linux.local/pair?token=ABCD1234"));
         assert_eq!(Ok((at("fd12::1", 80), "ABCD1234".into())), place("http://[fd12::1]:80/pair#token=ABCD1234"));
+        assert_eq!(Ok((at("fd12::1", USUAL_PORT), "ABCD1234".into())), place("fd12::1 ABCD1234"));
         // The website of T3 Code only stands in the link. Nobody opens it.
         assert_eq!(Ok((at("10.0.0.5", 3773), "ABCD1234".into())), place("https://app.example/pair?host=http%3A%2F%2F10.0.0.5%3A3773#token=ABCD1234"));
         assert_eq!(Ok((at("10.0.0.5", 3773), "ABCD1234".into())), place("10.0.0.5:3773 ABCD1234"));
@@ -995,9 +1196,134 @@ mod tests {
         /// All that was asked, with the keys.
         asked: Vec<String>,
         is_revoked: bool,
+        /// What it does with a request for something with this in its path.
+        ill: Option<(&'static str, Ill)>,
+        /// So far its clock is behind.
+        behind: i64,
+        /// It tells by itself what happens, and this is all that it has told.
+        tells: bool,
+        news: Vec<Value>,
+        /// The connection stands, but nothing comes through any more.
+        is_mute: bool,
+        /// It takes the next command, but the line breaks before it can say so.
+        breaks: bool,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Ill {
+        Silent,
+        Drips,
+        Half,
+        Huge,
+        Endless,
     }
 
     const KEY: &str = "abcdefghijklmnopqrstuvwxyz.123";
+
+    fn serve(stream: std::net::TcpStream, mine: &Mutex<Says>) {
+        let mut reader = BufReader::new(stream);
+        let mut head = String::new();
+        while reader.read_line(&mut head).is_ok_and(|n| n > 2) {}
+        let length = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|l| l.trim().parse().ok()).unwrap_or(0);
+        let mut body = String::new();
+        let _ = (&mut reader).take(length).read_to_string(&mut body);
+        let mut says = lock(mine);
+        let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+        let has_key = head.contains(&format!("Authorization: Bearer {KEY}\r\n"));
+        says.asked.push(format!("{path} {has_key} {body}"));
+        let (status, answer) = match path.split('?').next().unwrap() {
+            "/.well-known/t3/environment" => (200, json!({ "environmentId": says.environment, "label": "linux-box", "orchestrationProtocolVersion": 2 })),
+            "/oauth/token" if body.contains("subject_token=GOODCODE") => (200, json!({ "access_token": KEY, "expires_in": 2_592_000 })),
+            "/oauth/token" => (400, json!({})),
+            _ if !has_key || says.is_revoked => (401, json!({})),
+            "/ws" => {
+                drop(says);
+                return converse(reader, mine);
+            }
+            "/api/orchestration/shell" => (200, says.shell.clone()),
+            chat => says.chats.iter().find(|(id, _)| chat.contains(&escaped(id))).map_or((404, json!({})), |(_, c)| (200, json!({ "projection": c }))),
+        };
+        let (ill, date) = (says.ill.filter(|(part, _)| path.contains(part)).map(|(_, ill)| ill), written(time::now() - says.behind));
+        drop(says);
+        let (answer, to) = (answer.to_string(), &mut reader.get_ref());
+        let head = |length: usize| format!("HTTP/1.1 {status} x\r\nDate: {date}\r\nContent-Length: {length}\r\n\r\n");
+        let slowly = |mut to: &std::net::TcpStream, text: &str, times: usize| (0..times).all(|_| to.write_all(text.as_bytes()).is_ok_and(|()| {
+            std::thread::sleep(Duration::from_millis(100));
+            true
+        }));
+        match ill {
+            None => drop(write!(to, "{}{answer}", head(answer.len()))),
+            Some(Ill::Silent) => std::thread::sleep(Duration::from_secs(20)),
+            Some(Ill::Drips) => _ = slowly(to, "H", 200),
+            Some(Ill::Endless) => _ = write!(to, "HTTP/1.1 200 x\r\n\r\n[").is_ok() && slowly(to, "1,", 200),
+            Some(Ill::Half) => drop(write!(to, "{}{}", head(answer.len()), &answer[..answer.len() / 2])),
+            Some(Ill::Huge) => drop(write!(to, "{}{answer}", head(1 << 30))),
+        }
+    }
+
+    /// "Mon, 28 Dec 2026 14:26:45 GMT"
+    fn written(at: Time) -> String {
+        let text = time::format(at);
+        let month = time::MONTHS[text[5..7].parse::<usize>().unwrap() - 1];
+        format!("Mon, {} {} {} {} GMT", &text[8..10], &month[..3], &text[..4], &text[11..19])
+    }
+
+    /// The WebSocket: news, signs of life and commands.
+    fn converse(mut reader: BufReader<std::net::TcpStream>, mine: &Mutex<Says>) {
+        let say = |mut to: &std::net::TcpStream, words: Value| {
+            let words = words.to_string();
+            let mut out = vec![0x81, 126];
+            out.extend((words.len() as u16).to_be_bytes());
+            out.extend(words.as_bytes());
+            let _ = to.write_all(&out);
+        };
+        if !lock(mine).tells && !lock(mine).breaks {
+            let _ = write!(reader.get_mut(), "HTTP/1.1 404 x\r\n\r\n");
+            return;
+        }
+        let _ = write!(reader.get_mut(), "HTTP/1.1 101 x\r\n\r\n");
+        reader.get_ref().set_read_timeout(Some(Duration::from_millis(10))).unwrap();
+        let (mut told, mut follows) = (0, false);
+        loop {
+            let there = if reader.buffer().is_empty() { reader.get_ref().peek(&mut [0]) } else { Ok(1) };
+            if there.as_ref().is_ok_and(|n| *n > 0) {
+                let mut head = [0; 2];
+                reader.read_exact(&mut head).unwrap();
+                let mut size = usize::from(head[1] & 127);
+                if size == 126 {
+                    let mut long = [0; 2];
+                    reader.read_exact(&mut long).unwrap();
+                    size = u16::from_be_bytes(long).into();
+                }
+                let mut words = vec![0; size + 4];
+                reader.read_exact(&mut words).unwrap();
+                let words = String::from_utf8(words[4..].to_vec()).unwrap();
+                let mut says = lock(mine);
+                says.asked.push(format!("ws {words}"));
+                if words.contains("dispatchCommand") {
+                    if std::mem::take(&mut says.breaks) {
+                        return;
+                    }
+                    say(reader.get_ref(), json!({ "_tag": "Exit", "requestId": "1", "exit": { "_tag": "Success" } }));
+                } else if words.contains("Ping") && !says.is_mute {
+                    say(reader.get_ref(), json!({ "_tag": "Pong" }));
+                }
+                if words.contains(NEWS) {
+                    (told, follows) = (says.news.len(), true);
+                }
+            } else if there.is_ok() {
+                return; // They hung up.
+            }
+            let says = lock(mine);
+            if says.is_revoked {
+                return;
+            }
+            if follows && !says.is_mute && says.news.len() > told {
+                say(reader.get_ref(), json!({ "_tag": "Chunk", "requestId": "1", "values": says.news[told..] }));
+                told = says.news.len();
+            }
+        }
+    }
 
     impl There {
         fn new() -> There {
@@ -1007,26 +1333,8 @@ mod tests {
             let mine = says.clone();
             std::thread::spawn(move || {
                 for stream in listener.incoming().flatten() {
-                    let mut reader = BufReader::new(stream);
-                    let mut head = String::new();
-                    while reader.read_line(&mut head).is_ok_and(|n| n > 2) {}
-                    let length = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|l| l.trim().parse().ok()).unwrap_or(0);
-                    let mut body = String::new();
-                    let _ = (&mut reader).take(length).read_to_string(&mut body);
-                    let mut says = lock(&mine);
-                    let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
-                    let has_key = head.contains(&format!("Authorization: Bearer {KEY}\r\n"));
-                    says.asked.push(format!("{path} {has_key} {body}"));
-                    let (status, answer) = match path.split('?').next().unwrap() {
-                        "/.well-known/t3/environment" => (200, json!({ "environmentId": says.environment, "label": "linux-box", "orchestrationProtocolVersion": 2 })),
-                        "/oauth/token" if body.contains("subject_token=GOODCODE") => (200, json!({ "access_token": KEY, "expires_in": 2_592_000 })),
-                        "/oauth/token" => (400, json!({})),
-                        _ if !has_key || says.is_revoked => (401, json!({})),
-                        "/api/orchestration/shell" => (200, says.shell.clone()),
-                        chat => says.chats.iter().find(|(id, _)| chat.contains(&escaped(id))).map_or((404, json!({})), |(_, c)| (200, json!({ "projection": c }))),
-                    };
-                    let answer = answer.to_string();
-                    let _ = write!(reader.get_mut(), "HTTP/1.1 {status} x\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
+                    let mine = mine.clone();
+                    std::thread::spawn(move || serve(stream, &mine));
                 }
             });
             There { port, says }
@@ -1074,6 +1382,20 @@ mod tests {
         let link = room.remote().find("env-far").unwrap();
         let (api, clock) = room.remote().reach(&link)?;
         reader.look(room, &link, &api, clock)
+    }
+
+    /// Not so exact: other work can be going on.
+    fn soon(what: &str, is_so: impl Fn() -> bool) -> Duration {
+        let start = Instant::now();
+        while !is_so() {
+            assert!(start.elapsed() < Duration::from_secs(15), "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        start.elapsed()
+    }
+
+    fn how(room: &Room) -> String {
+        room.remote().list()[0].state.clone()
     }
 
     /// Connected, but without the thread that asks.
@@ -1446,5 +1768,259 @@ mod tests {
         look(&room, &mut reader).unwrap();
         let one = only(&room);
         assert_eq!((SessionStatus::Working, "Make the search faster"), (one.status, &*one.task));
+    }
+
+    #[test]
+    fn half_an_answer_is_a_broken_line_and_no_broken_chat() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        lock(&there.says).ill = Some(("threads/t/", Ill::Half));
+        assert!(look(&room, &mut reader).unwrap_err().starts_with(t3_api::NOT_REACHED));
+        lock(&there.says).ill = None;
+        look(&room, &mut reader).unwrap();
+        only(&room); // At once, and not after a minute.
+    }
+
+    /// Also if the connection ends each time: the other chats must not wait for this one.
+    #[test]
+    fn a_chat_that_always_breaks_does_not_stop_the_others() {
+        for ill in [Ill::Half, Ill::Silent, Ill::Endless, Ill::Huge] {
+            let (there, temp) = (There::new(), TempDir::new());
+            let (room, mut reader) = connected(&there, &temp);
+            set(&there, vec![(thread("bad", "running"), chat("bad", "running", vec![prompt()])), (thread("good", "running"), chat("good", "running", vec![prompt()]))]);
+            lock(&there.says).ill = Some(("threads/bad/", ill));
+            let looks = (0..3).map(|_| look(&room, &mut reader)).collect::<Vec<_>>();
+            assert_eq!(Some(&Ok(true)), looks.last(), "{looks:?}");
+            assert_eq!(Some("good"), only(&room).t3_thread.as_deref());
+        }
+    }
+
+    #[test]
+    fn nobody_keeps_us_waiting() {
+        for ill in [Ill::Silent, Ill::Drips, Ill::Endless, Ill::Huge] {
+            let there = There::new();
+            lock(&there.says).ill = Some(("t3/environment", ill));
+            let start = Instant::now();
+            assert!(T3Api::at((Ipv4Addr::LOCALHOST, there.port).into(), "").about().is_err());
+            assert!(start.elapsed() < Duration::from_secs(5));
+        }
+    }
+
+    /// T3 Code tells by itself what happens, and the list is read only once.
+    #[test]
+    fn news_come_at_once() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let step = |name: &str| json!({ "id": name, "type": "command_execution", "status": "running", "input": name, "startedAt": ago(0), "completedAt": null });
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        {
+            let mut says = lock(&there.says);
+            (says.tells, says.shell["snapshotSequence"], says.shell["eventLogId"]) = (true, 7.into(), "log".into());
+        }
+        let room = room(&temp);
+        let _page = room.enter().unwrap();
+        assert_eq!(None, room.act(RoomAct::Link { text: there.link() }));
+        soon("it comes", || !state(&room).tables.is_empty());
+        soon("it wants the news", || lock(&there.says).asked.iter().any(|a| a.contains(NEWS) && a.contains(r#""afterSequence":7"#) && a.contains(r#""eventLogId":"log""#)));
+        let mut times = Vec::new();
+        for (number, name) in ["ls", "npm test", "git diff"].into_iter().enumerate() {
+            let mut says = lock(&there.says);
+            says.chats.insert("t".into(), chat("t", "running", vec![prompt(), step(name)]));
+            // The list itself is not told about it, so this can only come from the news.
+            says.news.push(json!({ "kind": "thread.patched", "sequence": 8 + number, "location": "active", "threadId": "t", "patch": { "itemCount": 10 + number } }));
+            drop(says);
+            times.push(soon(name, || state(&room).tables[0].action == name));
+        }
+        assert!(times.iter().min().unwrap() < &Duration::from_millis(800), "{times:?}");
+        assert_eq!(1, lock(&there.says).asked.iter().filter(|a| a.starts_with("/api/orchestration/shell")).count());
+
+        // The person takes the key back.
+        lock(&there.says).is_revoked = true;
+        soon("it has ended", || how(&room).starts_with("Its link has ended"));
+        assert_eq!(1, state(&room).tables.len(), "as it was seen last");
+        room.stop();
+    }
+
+    /// The connection stands, but nobody is there any more. Nothing says so by itself.
+    #[test]
+    fn who_falls_silent_does_not_answer_and_comes_back() {
+        let (there, temp) = (There::new(), TempDir::new());
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        {
+            let mut says = lock(&there.says);
+            (says.tells, says.shell["snapshotSequence"]) = (true, 7.into());
+        }
+        let room = room(&temp);
+        let _page = room.enter().unwrap();
+        room.act(RoomAct::Link { text: there.link() });
+        soon("it is connected", || how(&room) == "Connected" && lock(&there.says).asked.iter().any(|a| a.contains("Ping")));
+        {
+            let mut says = lock(&there.says);
+            (says.is_mute, says.ill) = (true, Some(("/", Ill::Silent)));
+        }
+        soon("it is away", || how(&room).starts_with("Does not answer"));
+        assert_eq!(1, state(&room).tables.len(), "as it was seen last");
+        {
+            // It has gone on meanwhile.
+            let mut says = lock(&there.says);
+            (says.is_mute, says.ill) = (false, None);
+            let mut shell = thread("t", "completed");
+            shell["itemCount"] = 9.into();
+            (says.shell["threads"], says.shell["snapshotSequence"]) = (json!([shell]), 20.into());
+            says.chats.insert("t".into(), chat("t", "completed", vec![prompt()]));
+        }
+        soon("it is back", || how(&room) == "Connected" && state(&room).tables[0].status == SessionStatus::Finished);
+        room.stop();
+    }
+
+    /// A T3 Code that does not tell anything by itself is asked again and again, as before.
+    #[test]
+    fn without_news_we_ask() {
+        let (there, temp) = (There::new(), TempDir::new());
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        lock(&there.says).shell["snapshotSequence"] = 7.into();
+        let room = room(&temp);
+        let _page = room.enter().unwrap();
+        room.act(RoomAct::Link { text: there.link() });
+        soon("it comes", || !state(&room).tables.is_empty());
+        let mut done = thread("t", "completed");
+        done["itemCount"] = 9.into();
+        set(&there, vec![(done, chat("t", "completed", vec![prompt()]))]);
+        soon("it is done", || state(&room).tables[0].status == SessionStatus::Finished);
+        assert_eq!(1, lock(&there.says).asked.iter().filter(|a| a.starts_with("/ws")).count(), "not again and again");
+        room.stop();
+    }
+
+    #[test]
+    fn a_list_follows_what_is_told() {
+        let mut shell = json!({ "eventLogId": "log", "snapshotSequence": 1, "projects": [{ "id": "p" }], "threads": [{ "id": "a", "status": "running" }, { "id": "b" }] });
+        let mut tell = |change: Value| (take_in(&mut shell, &change), shell["snapshotSequence"].as_i64(), shell["threads"].clone());
+        assert_eq!((true, Some(2), json!([{ "id": "a", "status": null, "itemCount": 5 }, { "id": "b" }])), tell(json!({ "kind": "thread.patched", "sequence": 2, "location": "active", "threadId": "a", "patch": { "status": null, "itemCount": 5 } })));
+        assert_eq!((true, Some(3), json!([{ "id": "a", "title": "x" }, { "id": "b" }])), tell(json!({ "kind": "thread.updated", "sequence": 3, "location": "active", "thread": { "id": "a", "title": "x" } })));
+        assert_eq!((true, Some(4), json!([{ "id": "b" }])), tell(json!({ "kind": "thread.removed", "sequence": 4, "location": "active", "threadId": "a" })));
+        assert_eq!((true, Some(5), json!([{ "id": "b" }, { "id": "c" }])), tell(json!({ "kind": "thread.updated", "sequence": 5, "location": "active", "thread": { "id": "c" } })));
+        assert_eq!((true, Some(6), json!([{ "id": "c" }])), tell(json!({ "kind": "thread.updated", "sequence": 6, "location": "archive", "thread": { "id": "b" } })));
+        assert_eq!((true, Some(7), json!([{ "id": "c" }])), tell(json!({ "kind": "cursor", "sequence": 7 })));
+        assert_eq!((true, Some(7), json!([{ "id": "c" }])), tell(json!({ "kind": "snapshot", "snapshot": { "threads": [] }, "resolvedRepositoryIdentityRoots": ["/x"] })));
+        // Then the list is read again.
+        for strange in [json!({ "kind": "snapshot-required" }), json!({ "kind": "thread.patched", "threadId": "nobody", "patch": {} }), json!({ "kind": "thread.patched", "threadId": "c", "patch": 5 }), json!({ "kind": "new" }), json!(null), json!([1])] {
+            assert!(!tell(strange.clone()).0, "{strange}");
+        }
+        assert_eq!((true, Some(9), json!([{ "id": "z" }])), tell(json!({ "kind": "snapshot", "snapshot": { "snapshotSequence": 9, "threads": [{ "id": "z" }] } })));
+        for mut nonsense in [json!(null), json!([]), json!({}), json!({ "threads": 5 }), json!({ "threads": [null, 5] })] {
+            assert!(!take_in(&mut nonsense, &json!({ "kind": "thread.patched", "threadId": "a", "patch": {} })));
+        }
+    }
+
+    /// Seven of eight computers accept the call and say nothing.
+    #[test]
+    fn who_hangs_delays_nobody() {
+        let (there, temp) = (There::new(), TempDir::new());
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        let hanging: Vec<TcpListener> = (0..7).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+        let link = |name: &str, port: u16| Link { environment: name.into(), label: "same name".into(), address: format!("127.0.0.1:{port}"), key: KEY.into(), until: Time::MAX, ..Default::default() };
+        let mut links: Vec<Link> = hanging.iter().enumerate().map(|(n, l)| link(&format!("env-{n}"), l.local_addr().unwrap().port())).collect();
+        links.push(link("env-far", there.port));
+        std::fs::create_dir_all(temp.path("plugin")).unwrap();
+        std::fs::write(temp.path("plugin/computers.json"), serde_json::to_string(&links).unwrap()).unwrap();
+        let room = room(&temp);
+        room.follow_computers();
+        let time = soon("the good one comes", || !state(&room).tables.is_empty());
+        assert!(time < Duration::from_millis(2500), "{time:?}");
+        soon("the others are away", || state(&room).computers.iter().filter(|c| c.state.starts_with("Does not answer")).count() == 7);
+        assert_eq!("Connected", state(&room).computers[7].state);
+        // The code of a new one is not used up in vain.
+        let ninth = There::new();
+        lock(&ninth.says).environment = "env-ninth".into();
+        assert_eq!(Some(TOO_MANY), room.act(RoomAct::Link { text: ninth.link() }));
+        assert!(!lock(&ninth.says).asked.iter().any(|a| a.starts_with("/oauth")));
+        room.stop();
+    }
+
+    /// The router gave the computer another address, but its name still leads there.
+    #[test]
+    fn who_moved_is_found_by_name() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let room = room(&temp);
+        room.remote().link(&there.link().replace("127.0.0.1", "localhost")).unwrap();
+        room.remote().change("env-far", |link| {
+            assert_eq!(format!("localhost:{}", there.port), link.place);
+            link.address = "127.0.0.1:1".into();
+        });
+        assert_eq!(Ok(false), look(&room, &mut Reader::new("env-far")));
+        assert_eq!(format!("127.0.0.1:{}", there.port), room.remote().find("env-far").unwrap().address);
+    }
+
+    /// The line breaks when T3 Code has the words, but has not said so yet. It gets them again under the same name, and takes that only once.
+    #[test]
+    fn a_word_arrives_once_if_the_line_breaks() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        for id in ["mark", ""] {
+            {
+                let mut says = lock(&there.says);
+                (says.tells, says.breaks) = (true, true);
+                says.asked.clear();
+            }
+            assert_eq!(None, room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(), id: id.into() }));
+            let sent: Vec<String> = lock(&there.says).asked.iter().filter(|a| a.contains("dispatchCommand")).cloned().collect();
+            assert_eq!((2, &sent[0]), (sent.len(), &sent[1]));
+        }
+        // Without a line, the person hears that nothing was sent.
+        lock(&there.says).environment = "somebody-else".into();
+        assert!(room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(), id: "x".into() }).is_some_and(|words| words.contains("did not take it")));
+    }
+
+    /// Its clock is five hours behind, and somebody sets it while we are connected.
+    #[test]
+    fn a_clock_can_be_set_at_any_time() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let ask = |id: &str, words: &str, seconds: i64| json!({ "id": id, "type": "user_message", "status": "completed", "text": words, "startedAt": ago(seconds), "completedAt": ago(seconds) });
+        lock(&there.says).behind = 5 * 3600 * SECOND;
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![ask("a", "First", 5 * 3600 + 10)]))]);
+        let link = room.remote().find("env-far").unwrap();
+        let (api, clock) = room.remote().reach(&link).unwrap();
+        reader.look(&room, &link, &api, clock).unwrap();
+        let began = |room: &Room| (time::now() - only(room).task_sent_at) / SECOND;
+        assert!((9..14).contains(&began(&room)), "{}", began(&room));
+        lock(&there.says).behind = 0;
+        let mut shell = thread("t", "running");
+        shell["itemCount"] = 9.into();
+        set(&there, vec![(shell, chat("t", "running", vec![ask("a", "First", 5 * 3600 + 10), ask("b", "Second", 3)]))]);
+        // On the same connection.
+        reader.look(&room, &link, &api, clock).unwrap();
+        assert_eq!("Second", only(&room).task);
+        assert!((2..7).contains(&began(&room)), "{}", began(&room));
+    }
+
+    /// After a weekend there can be hundreds of chats. The one that asks comes first.
+    #[test]
+    fn who_needs_the_person_is_seen_first() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let mut all: Vec<(Value, Value)> = (0..400).map(|n| (thread(&format!("t{n}"), "completed"), chat(&format!("t{n}"), "completed", vec![prompt()]))).collect();
+        (all[200].0["status"], all[300].0["status"], all[300].0["pendingRuntimeRequest"]) = ("running".into(), "waiting".into(), json!({}));
+        set(&there, all);
+        lock(&there.says).asked.clear();
+        look(&room, &mut reader).unwrap();
+        let asked = lock(&there.says).asked.clone();
+        assert!(asked[2].contains("/t300/") && asked[3].contains("/t200/"), "{:?}", &asked[..5]);
+        assert_eq!(402, asked.len(), "each only once");
+    }
+
+    #[test]
+    fn a_full_disk_is_no_secret() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, _) = connected(&there, &temp);
+        // Nobody can write a file where a folder is.
+        std::fs::remove_file(temp.path("plugin/computers.json")).unwrap();
+        std::fs::create_dir_all(temp.path("plugin/computers.json/x")).unwrap();
+        assert_eq!(Some(NOT_FORGOTTEN), room.act(RoomAct::Unlink { key: "env-far".into() }));
+        assert!(state(&room).computers.is_empty());
+        assert_eq!(Some(NOT_SAVED), room.act(RoomAct::Link { text: there.link() }));
+        room.stop();
     }
 }
