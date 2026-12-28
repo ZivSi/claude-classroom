@@ -564,8 +564,9 @@ impl Reader {
         let is_away = archived || thread["settledOverride"] == "settled";
         let key = session_id(&self.environment, id);
         let known = room.last_word(&key);
-        let is_new = !self.chats.contains_key(id);
         let chat = self.chats.entry(id.to_owned()).or_default();
+        // It can be in the list for a long time before it is read.
+        let is_new = chat.mark.is_empty();
         if let Some((last, was_away, _)) = known.filter(|_| is_new) {
             // From before the helper has started again.
             (chat.is_shown, chat.last, chat.is_away) = (true, last, was_away);
@@ -1303,5 +1304,28 @@ mod tests {
         set(&there, vec![(thread("broken", "running"), Value::Null), (thread("good", "running"), chat("good", "running", vec![prompt()]))]);
         assert_eq!(Ok(true), look(&room, &mut reader));
         assert_eq!(Some("good"), only(&room).t3_thread.as_deref());
+    }
+
+    fn turn(name: &str, words: &str, seconds: i64) -> Vec<Value> {
+        vec![
+            json!({ "id": format!("{name}-ask"), "type": "user_message", "status": "completed", "text": words, "startedAt": ago(seconds), "completedAt": ago(seconds) }),
+            json!({ "id": format!("{name}-do"), "type": "command_execution", "status": "completed", "input": format!("run {name}"), "startedAt": ago(seconds - 2), "completedAt": ago(seconds - 1) }),
+        ]
+    }
+
+    #[test]
+    fn an_old_chat_that_goes_on_tells_only_its_new_task() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let mut old = thread("t", "completed");
+        old["latestRunCompletedAt"] = ago(90_000).into();
+        set(&there, vec![(old, chat("t", "completed", turn("a", "Write the parser", 95_000)))]);
+        look(&room, &mut reader).unwrap();
+        assert!(state(&room).tables.is_empty());
+        let all = [turn("a", "Write the parser", 95_000), turn("b", "Fix the login page", 20)].concat();
+        set(&there, vec![(thread("t", "running"), chat("t", "running", all))]);
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!(("Fix the login page", "Fix the login page"), (&*one.task, &*one.goal));
     }
 }
