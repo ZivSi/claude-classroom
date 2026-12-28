@@ -299,6 +299,7 @@ function showHeader(news) {
 
 let card = null, waiting; // The card that has to wait until the mouse button is let go
 let isPressing = false, isComposing = false;
+let leftAt = 0; // So far the card was scrolled when the text of a file took its place
 // Japanese, accents and the like are put together letter by letter, and a card made anew would break that off.
 cardBox.addEventListener('compositionstart', () => { isComposing = true; });
 cardBox.addEventListener('compositionend', () => { isComposing = false; setTimeout(showWaiting); });
@@ -352,7 +353,9 @@ function showCard(news) {
   }
   waiting = undefined;
   // The same card stays scrolled where it was, and what was written stays too.
-  const same = id(card) === id(news), top = same ? cardBox.scrollTop : 0;
+  const same = id(card) === id(news), isBack = card?.kind === 'doc' && news?.kind === 'session' && news.key === card.key;
+  const top = same ? cardBox.scrollTop : isBack ? leftAt : 0;
+  if (!same && news?.kind === 'doc') leftAt = cardBox.scrollTop;
   // What was said about another one is over.
   if (!same && news && hint && !going) say('');
   // Reading goes on while the session works.
@@ -562,62 +565,73 @@ function replyBox(key, tip) {
 }
 
 /** Messages that make this Claude work better: the one that fits, and the others behind a button. Nothing goes out without a click. */
-let boosting = { key: '' };
+const boosting = new Map(); // What is chosen, sent or went wrong, by the key of the session
 function boostBox(key, boosts) {
-  if (boosting.key !== key) boosting = { key, id: '', all: false, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` };
-  const mine = boosting, box = make('div', 'boost');
+  if (!boosting.has(key)) {
+    // What is on its way, or did not arrive, is still told when the person comes back.
+    for (const [other, { busy, wrong }] of boosting) if (!busy && !wrong) boosting.delete(other);
+    boosting.set(key, { id: '', all: false, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` });
+  }
+  const mine = boosting.get(key), box = make('div', 'boost');
   // The card can have been made anew since then.
   Object.assign(mine, { box, boosts });
   const set = news => {
     Object.assign(mine, news);
-    if (mine === boosting && mine.box.isConnected) mine.box.replaceWith(boostBox(key, mine.boosts));
+    if (!mine.box.isConnected) return;
+    const active = document.activeElement, focused = mine.box.contains(active) ? nameOf(active) : '';
+    mine.box.replaceWith(boostBox(key, mine.boosts));
+    focusAgain(focused);
+    cover();
   };
   const one = boosts.all.find(b => b.id === mine.id) || boosts.all.find(b => b.id === boosts.first);
   const line = make('div', 'line');
   box.append(make('h4', '', 'Boost this Claude'));
   if (boosts.sent) {
+    Object.assign(mine, { id: '', all: false, said: '' });
     box.append(make('small', '', 'Sent to Claude'));
     return box;
   }
+  // The first click can bring another button under the mouse. The second one of a double-click is not meant for that.
+  const button = (name, words, click) => {
+    const b = make('button', name, words);
+    b.type = 'button';
+    b.onclick = e => { if (e.detail < 2) click(); };
+    return b;
+  };
   if (one) {
-    const send = make('button', 'main', boosts.canSend ? 'Send to Claude' : 'Copy for Claude');
-    send.type = 'button';
-    send.title = one.text;
-    send.disabled = mine.busy;
-    send.onclick = async () => {
-      set({ busy: true, said: '' });
+    const send = button('main', boosts.canSend ? 'Send to Claude' : 'Copy for Claude', async () => {
+      if (mine.busy) return;
+      set({ busy: true, said: '', wrong: false });
       const problem = boosts.canSend ? await sendTo(key, one.text, mine.mark + one.id) : await copy(one.text);
-      const said = problem || (boosts.canSend ? '' : 'Copied. Paste it into its chat.');
-      set({ busy: false, said, wrong: !!problem });
-      if (problem || !boosts.canSend) return;
-      mine.mark = `${Date.now()} ${Math.random()}`;
-      command({ do: 'answered', key, tip: card?.key === key && card.insight?.tip || '' });
-    };
-    box.append(make('b', '', one.name), make('p', '', one.why), make('small', '', one.from));
+      if (!problem && boosts.canSend) {
+        mine.mark = `${Date.now()} ${Math.random()}`;
+        command({ do: 'answered', key });
+      }
+      set({ busy: false, said: problem || (boosts.canSend ? '' : 'Copied. Paste it into its chat.'), wrong: !!problem });
+    });
+    send.title = one.text;
+    // Not `disabled`, which would take the keyboard away from it.
+    send.setAttribute('aria-disabled', mine.busy);
+    // How it went stands where it comes from, so that no button moves.
+    const about = make('div', 'about'), said = make('small', mine.wrong ? 'wrong' : '', mine.said || one.from);
+    if (mine.said) said.setAttribute('role', 'status');
+    about.append(make('p', '', one.why), said);
+    box.append(make('b', '', one.name), about);
     line.append(send);
   }
-  const others = boosts.all.filter(b => b !== one), more = make('button', '', mine.all ? 'Fewer ways' : `${others.length} ${one ? 'more ' : ''}ways`);
-  more.type = 'button';
+  const others = `${boosts.all.length - !!one} ${one ? 'more ' : ''}ways`;
+  const more = button('', mine.all ? 'Fewer ways' : others, () => set({ all: !mine.all }));
   more.dataset.name = 'ways';
   more.setAttribute('aria-expanded', mine.all);
-  more.onclick = () => {
-    set({ all: !mine.all });
-    focusAgain('ways');
-  };
   line.append(more);
   box.append(line);
-  if (mine.said) {
-    const said = make('small', mine.wrong ? 'wrong' : '', mine.said);
-    said.setAttribute('role', 'status');
-    box.append(said);
-  }
   if (mine.all) {
     const list = make('div', 'ways');
-    for (const b of others) {
-      const pick = make('button', '', b.name);
-      pick.type = 'button';
+    // Also the chosen one, so that each stays in its place.
+    for (const b of boosts.all) {
+      const pick = button('', b.name, () => { if (!mine.busy) set({ id: b.id, said: '', wrong: false }); });
       pick.title = b.why;
-      pick.onclick = () => set({ id: b.id, said: '' });
+      pick.setAttribute('aria-pressed', b === one);
       list.append(pick);
     }
     box.append(list);
