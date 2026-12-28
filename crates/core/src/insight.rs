@@ -200,7 +200,7 @@ impl Trail {
     /// Whether it can get further by itself, or else needs something that only the person has.
     pub(crate) fn can_think_about_it(&self) -> bool {
         // With a missing program or folder, a hint from the person helps more.
-        !self.open.iter().any(|o| o.trouble.needs_person()) && matches!(self.worst_kind(), "" | "file" | "tests" | "build")
+        !self.open.iter().any(|o| o.trouble.needs_person()) && self.worst(|o| o.times >= o.trouble.patience()).is_none_or(|o| o.trouble.help().is_empty())
     }
 
     pub(crate) fn changed_files(&self) -> usize {

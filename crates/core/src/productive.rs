@@ -244,7 +244,10 @@ impl Session {
         if let Some(boost) = self.best_boost(now) {
             let why = if self.status_at(now) == SessionStatus::Finished { self.advice_at_end(now, is_full) } else { self.advice_at_work(now, is_full) };
             // What is wrong, and then the message that helps.
-            return format!("{}. Send it \"{}\".", why.split(". ").next().unwrap_or_default().trim_end_matches('.'), boost.name);
+            let what = why.split(". ").next().unwrap_or_default().trim_end_matches('.');
+            // Its card shows this hint too, so both are said.
+            let help = self.insight(now).filter(|_| boost.id == "offline").map_or(String::new(), |i| format!(" {} Or", i.hint));
+            return format!("{what}.{help} {} it \"{}\".", if help.is_empty() { "Send" } else { "send" }, boost.name);
         }
         match self.status_at(now) {
             SessionStatus::NeedsYou => self.advice_for_question(),
@@ -312,7 +315,8 @@ impl Session {
 
     fn advice_at_end(&self, now: Time, is_full: bool) -> String {
         if let Some(wish) = self.wish() {
-            return format!("It is done, but it asks for something: {wish}");
+            let is_stuck = self.insight(now).is_some_and(|i| i.mood == Mood::Stuck);
+            return format!("{} asks for something: {wish}", if is_stuck { "It stopped with a problem, and" } else { "It is done, but it" });
         }
         if let Some(i) = self.insight(now).filter(|i| i.mood == Mood::Stuck) {
             return format!("It stopped with a problem. {} Tell it how to go on.", i.hint);
@@ -322,7 +326,7 @@ impl Session {
             let rest = all - done;
             return format!("{rest} step{} of its list {} not done yet. Tell it to go on.", if rest == 1 { "" } else { "s" }, if rest == 1 { "is" } else { "are" });
         }
-        if is_full {
+        if is_full && self.plan.is_tested() != Some(false) {
             return "Its memory is almost full. Start a new chat for the next task.".into();
         }
         match self.plan.is_tested() {

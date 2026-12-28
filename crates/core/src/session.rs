@@ -1,3 +1,4 @@
+use crate::boost::is_boost;
 use crate::plain_task::{plain_task, GO_ON};
 use crate::plan::is_order;
 use crate::text::{clean, len, short_number as short};
@@ -436,7 +437,7 @@ impl Session {
             set(&mut self.folder, &report.folder, 400);
         }
         set(&mut self.cwd, &report.cwd, 400);
-        let task = report.task.as_deref().map(|t| plain_task(t).into_owned()).filter(|t| t != GO_ON || self.task.is_empty());
+        let task = report.task.as_deref().map(|t| plain_task(t).into_owned()).filter(|t| t != GO_ON && !is_boost(t) || self.task.is_empty());
         // "Yes, the blue one" is an answer. A longer text or an order is a new task: many turns end with "Shall I push it?".
         // But "Show 20 results" is what a tip asked for, in the middle of the work.
         let task = task.filter(|t| !(was_asked && len(t) <= ANSWER && (has_wish || !is_order(t))));

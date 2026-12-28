@@ -1,3 +1,4 @@
+use crate::boost::is_boost;
 use crate::listeners::Listeners;
 use crate::room_state::hash_without_beats;
 use crate::session::clean_agents;
@@ -739,7 +740,9 @@ impl Room {
         } else {
             // The prompt is only in this one report, so keep it even if a tool was quicker.
             let Some(task) = report.task.as_deref().filter(|_| at > old.task_sent_at) else { return false };
-            late.task = clean(&plain_task(task), 300);
+            if !is_boost(task) || late.task.is_empty() {
+                late.task = clean(&plain_task(task), 300);
+            }
             late.task_sent_at = at;
             if late.goal.is_empty() {
                 late.goal.clone_from(&late.task);

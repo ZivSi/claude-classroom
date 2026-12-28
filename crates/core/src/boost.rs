@@ -108,6 +108,13 @@ const THINK: Boost = Boost {
     from: "Anthropic: Claude Code best practices",
 };
 
+const ALL: [&Boost; 14] = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &STEPS, &ASK, &NOTES, &PARALLEL, &LOOK, &LIST, &OFFLINE, &THINK];
+
+/// Such a prompt helps with the task that is there. It is no new one.
+pub(crate) fn is_boost(prompt: &str) -> bool {
+    ALL.iter().any(|boost| boost.text == prompt.trim())
+}
+
 /// From here on, Claude's memory counts as full.
 const FULL: f64 = 0.85;
 
@@ -191,12 +198,11 @@ mod tests {
 
     #[test]
     fn each_is_short_and_complete() {
-        let all = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &STEPS, &ASK, &NOTES, &PARALLEL, &LOOK, &LIST, &OFFLINE, &THINK];
         let guide = include_str!("../../../docs/BOOSTS.md");
-        for (i, boost) in all.iter().enumerate() {
+        for (i, boost) in ALL.iter().enumerate() {
             assert!(boost.name.split(' ').count() <= 3 && boost.why.len() <= 90 && boost.text.len() <= 260, "{}", boost.id);
             assert!(!boost.text.contains("  ") && boost.text.ends_with('.') && boost.why.ends_with('.') && !boost.from.is_empty(), "{}", boost.id);
-            assert!(all[..i].iter().all(|other| other.id != boost.id && other.name != boost.name));
+            assert!(ALL[..i].iter().all(|other| other.id != boost.id && other.name != boost.name));
             let says = boost.text.to_lowercase();
             assert!(boost.id == "offline" || !["web", "internet", "online", "download", "install", "http"].iter().any(|w| says.contains(w)), "{}", boost.id);
             assert!(guide.contains(&format!("**{}**", boost.name)), "docs/BOOSTS.md says where \"{}\" comes from", boost.name);

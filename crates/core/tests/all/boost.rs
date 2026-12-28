@@ -38,14 +38,23 @@ fn nobody_who_does_well_gets_one_first() {
 
 #[test]
 fn what_failed_decides() {
-    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", ""), ("gitRepo", ""), ("network", "offline"), ("package", "offline")] {
+    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", ""), ("gitRepo", ""), ("network", "offline"), ("package", "offline"), ("file", ""), ("edit", "rethink")] {
         let t = start();
         for _ in 0..4 {
             step(&t, "npm run x", Some(kind));
         }
         assert_eq!(id, first(&t), "{kind}");
-        assert_eq!(!id.is_empty(), t.only().advice(t.now()).contains("Send it \""), "{kind}");
+        assert_eq!(!id.is_empty(), t.only().advice(t.now()).contains("end it \""), "{kind}");
     }
+}
+
+#[test]
+fn the_guide_and_the_card_say_the_same() {
+    let t = start();
+    for _ in 0..4 {
+        step(&t, "curl x", Some("network"));
+    }
+    assert_eq!("Can't reach a server. Check that the server is running. Or send it \"Use what's here\".", t.only().advice(t.now()));
 }
 
 #[test]
@@ -90,6 +99,27 @@ fn a_question_and_a_wish_come_before_all_boosts() {
     assert_eq!("", first(&t));
     t.apply(Some(NeedsYou), 0);
     assert_eq!(classroom_core::Boosts::default(), t.only().boosts(t.now()));
+}
+
+#[test]
+fn a_boost_is_no_new_task() {
+    let t = start();
+    for _ in 0..4 {
+        step(&t, "npm test", Some("tests"));
+    }
+    let boost = t.only().boosts(t.now()).first.unwrap();
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { task: some(boost.text), ..t.report(Some(Working), 0) });
+    assert_eq!(("Fix it", ""), (&*t.only().task, first(&t)), "it starts anew with the same task");
+}
+
+#[test]
+fn an_untested_one_with_a_full_memory_is_told_the_right_reason() {
+    let t = start();
+    t.store.apply(&SessionReport { context: Some(190_000), context_size: Some(200_000), ..t.report(Some(Working), 0) });
+    step(&t, "edit a.rs", None);
+    finish(&t);
+    assert_eq!("It changed files, but ran no tests after that. Send it \"Prove it works\".", t.only().advice(t.now()));
 }
 
 #[test]
