@@ -46,7 +46,7 @@ pub enum Command {
     Monitoring { on: bool },
     /// To the next one who needs the person.
     NextStep,
-    /// The answer to this tip has arrived in the chat of its session.
+    /// The answer to this tip has arrived in the chat of its session, or a boost, also without a tip.
     Answered { key: String, tip: String },
     WholeRoom,
 }
@@ -527,7 +527,7 @@ impl Page {
                 self.refresh();
             }
             Command::Answered { key, tip } => {
-                if let Some(asked) = self.find(&key).filter(|s| !tip.is_empty() && s.tip == tip).map(|s| s.task_sent_at) {
+                if let Some(asked) = self.find(&key).filter(|s| s.tip == tip).map(|s| s.task_sent_at) {
                     self.answered.insert(key, (tip, asked));
                     self.refresh();
                 }
@@ -625,7 +625,7 @@ mod tests {
         for (ago, said_so) in [(0, "1 finished today"), (24 * 60 * MINUTE, "")] {
             let at = iso(now() - ago);
             let state = json!({ "tables": [{ "sessionId": "a", "folder": "/code/blog", "status": "Finished", "completedAt": at, "firstSeen": at, "lastSeen": at, "lastSentAt": at }] });
-            assert_eq!(said_so, said(&mut page(&state))["header"]["summary"]);
+            assert_eq!(said_so, page(&state).header.summary);
         }
     }
 
@@ -832,6 +832,30 @@ mod tests {
         assert_eq!((json!(true), json!(true)), (look_at(&mut page, "b"), look_at(&mut page, "a")), "also after another one was answered");
         assert!(page.set_state(state(1).as_bytes()));
         assert_eq!((json!(true), json!(false)), (look_at(&mut page, "b"), look_at(&mut page, "a")), "the same words, but a new wish");
+    }
+
+    #[test]
+    fn a_boost_is_sent_once_and_then_it_is_time_for_the_next_step() {
+        // It failed again and again, and has asked for nothing.
+        let one = |id: &str, thread: Option<&str>| {
+            let open = json!([{ "trouble": { "kind": "tests" }, "action": "npm test", "times": 4, "since": 0 }]);
+            json!({ "sessionId": id, "status": "Working", "lastSeen": iso(now()), "t3Environment": thread.map(|_| "e"), "t3Thread": thread,
+                "trail": { "steps": 9, "open": open } })
+        };
+        let mut page = Page::new();
+        assert!(page.set_state(json!({ "monitoring": true, "tables": [one("a", Some("t")), one("b", None)] }).to_string().as_bytes()));
+        let boosts = |page: &mut Page, key: &str| {
+            page.command(json!({ "do": "select", "key": key }).to_string().as_bytes());
+            serde_json::to_value(&page.card).unwrap()["boosts"].clone()
+        };
+        let of_b = boosts(&mut page, "b");
+        assert_eq!((json!("cause"), json!(false)), (of_b["first"].clone(), of_b["canSend"].clone()), "it runs in a terminal, so the person copies it");
+        let of_a = boosts(&mut page, "a");
+        assert_eq!((json!("cause"), json!(true), json!(false)), (of_a["first"].clone(), of_a["canSend"].clone(), of_a["sent"].clone()));
+        assert!(of_a["all"].as_array().unwrap().len() >= 6 && page.header.next == NextStep::Later);
+        page.command(br#"{"do":"answered","key":"a","tip":""}"#);
+        assert_eq!(json!(true), boosts(&mut page, "a")["sent"]);
+        assert!(page.header.next == NextStep::Go);
     }
 
     #[test]

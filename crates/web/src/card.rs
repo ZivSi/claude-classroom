@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_core::{in_view, Boost, Boosts, Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, DAY, HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -61,6 +61,8 @@ pub struct Details {
     /// Only with advanced monitoring, like its steps.
     insight: Option<How>,
     way: Option<Way>,
+    /// Messages that make it work better.
+    boosts: Option<Help>,
     /// What Claude wrote last. It stands out.
     said: String,
     /// Titles with a text each.
@@ -81,13 +83,36 @@ pub struct Details {
 }
 
 impl Card {
-    /// Whether the person has answered the tip on it.
+    /// Whether the person has answered the tip on it, or has sent it a boost.
     pub fn answered(mut self, answered: bool) -> Card {
-        if let Some(how) = match &mut self { Card::Session(card) => card.insight.as_mut(), _ => None } {
-            how.answered = answered;
+        if let Card::Session(card) = &mut self {
+            if let Some(how) = &mut card.insight {
+                how.answered = answered;
+            }
+            if let Some(help) = &mut card.boosts {
+                help.sent = answered;
+            }
         }
         self
     }
+}
+
+/// Messages that make a Claude work better.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Help {
+    /// The id of the one that fits best, or empty.
+    first: &'static str,
+    all: Vec<&'static Boost>,
+    /// They go into its chat. Otherwise the person copies them.
+    can_send: bool,
+    sent: bool,
+}
+
+fn help(s: &Session, now: Time) -> Option<Help> {
+    let Boosts { first, more } = s.boosts(now);
+    let all: Vec<_> = first.into_iter().chain(more).collect();
+    (!all.is_empty()).then(|| Help { first: first.map_or("", |b| b.id), all, can_send: s.takes_words(now), sent: false })
 }
 
 /// How it goes: a sign for the mood, a few words, one short line, and whether each of the latest steps went well.
@@ -184,7 +209,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, monitoring: b
         has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), ..Details::default()
     };
     if monitoring {
-        (card.insight, card.way) = (how(s, now), Some(way(s, now)));
+        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now));
     }
     if !s.waits_for_reply() {
         card.said.clone_from(&s.said);

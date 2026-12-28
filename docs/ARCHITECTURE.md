@@ -156,7 +156,10 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   there once at the start (`go`) and after each "Next step" (`step`), never by itself. `next_step` says how that button is. It is green when the one in view needs
   nothing more, or has just finished without a wish, or its tip was just answered, or nobody is in view, and somebody else waits.
   Otherwise it is gray and off.
-  In the picture, `spotlight.rs` draws the light on the one in view and the darker room around it, and tells the figures when to wave.
+- `boost.rs`: messages that make a Claude work better, from Anthropic's guides and from papers (docs/BOOSTS.md). `Session::boosts` chooses the first one
+  from the reported steps, and lists the others that make sense. Whoever needs nothing but has a first one comes last in "Next step", and only once.
+  A click sends it on the way of an answer to a tip. Without such a way, the card copies it. Nothing is sent by itself.
+- In the picture, `spotlight.rs` draws the light on the one in view and the darker room around it, and tells the figures when to wave.
   `coach.rs` draws the small Claude with the advice, always at the top left. `SceneView::set_has_coach` keeps that strip free of the room.
   Meanwhile notes and problems stand at the bottom left instead of under the title, so that nothing covers it or moves it.
 
@@ -307,6 +310,7 @@ rounded corners. It is on in small views and, for speed, while the room turns.
 
 When other windows hide the app completely, it draws nothing and looks twice per second whether that is still so
 (`window_cover.rs`). When minimised, it draws nothing either, and lets go of its images.
+While the person works in another window and the mouse is not on ours, it draws only 8 pictures per second (`ASIDE_FRAME`). News still shows at once.
 
 Whoever is selected comes close (`follow_selected`): the view glides until they are in the middle, and follows them if they walk. When nobody is
 selected any more, it goes back to the whole room, but only if it came closer by itself. Dragging or the wheel frees it.

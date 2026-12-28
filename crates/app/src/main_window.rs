@@ -14,7 +14,7 @@ use crate::ui::field;
 use crate::ui::node::*;
 use crate::ui::window::{open_folder, App, Area, Cursor, Event, HeldButton, Key, MouseButton, Waker, Window};
 use classroom_core::time::{local, now};
-use classroom_core::{AskDesk, NextStep, Progress, Productive, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
+use classroom_core::{Boost, AskDesk, NextStep, Progress, Productive, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
 use classroom_gfx::{Brush, Color, Point, Rect, Size, Surface, Weight};
 use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
@@ -31,6 +31,8 @@ use details::Shown;
 const PROBLEM: Color = Color::hex("#B3261E");
 /// Faster than the screen shows anyway.
 const SHORTEST_FRAME: Duration = Duration::from_millis(15);
+/// While the person works in another window and only sees this one beside it. News still shows at once.
+const ASIDE_FRAME: Duration = Duration::from_millis(125);
 /// At most one update in this time, however many reports arrive.
 const GATHER: Duration = Duration::from_millis(80);
 
@@ -62,6 +64,10 @@ pub enum Act {
     Evenings,
     Monitoring,
     NextStep,
+    /// Shows this message that makes a Claude work better, or the names of all of them.
+    Boost(&'static str),
+    AllBoosts,
+    SendBoost(&'static Boost),
     /// The sentence of a step.
     Why((String, usize)),
     /// The steps above or below those in view.
@@ -172,6 +178,10 @@ pub struct MainWindow {
     in_room: bool,
     minimized: bool,
     covered: bool,
+    /// The person works in another window.
+    aside: bool,
+    /// The mouse is somewhere on this window.
+    pointed: bool,
     dirty: bool,
     drawn: Option<Instant>,
 
@@ -243,7 +253,7 @@ impl MainWindow {
             header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())), notes,
             selected: None, shown: None, naming: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, opened: Default::default(), steps_at: None, productive: None,
             drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
-            late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, dirty: true, drawn: None, second_at: start,
+            late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, aside: false, pointed: false, dirty: true, drawn: None, second_at: start,
             refresh_at: None, refreshed: start, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
             saver: Saver::new(), save_at: start + Duration::from_secs(3), wake_at: start + Duration::from_secs(60), closed: false,
         };
@@ -547,6 +557,15 @@ impl MainWindow {
             }
             Act::Monitoring => self.turn_monitoring(),
             Act::NextStep => self.next_step(),
+            Act::Boost(id) => {
+                self.opened.boost = id;
+                self.refresh();
+            }
+            Act::AllBoosts => {
+                self.opened.all_boosts = !self.opened.all_boosts;
+                self.refresh();
+            }
+            Act::SendBoost(boost) => self.send_boost(boost),
             Act::Why(why) => {
                 self.opened.turn(why);
                 self.refresh();
@@ -727,7 +746,7 @@ impl MainWindow {
             self.draw(window);
             self.follow_caret(window);
             self.drawn = Some(now);
-            self.frame_at = self.scene.next_frame().map(|wait| now + wait.max(SHORTEST_FRAME));
+            self.frame_at = self.scene.next_frame().map(|wait| now + wait.max(if self.aside && !self.pointed { ASIDE_FRAME } else { SHORTEST_FRAME }));
             // The view only starts to glide with a picture, and then "Whole room" has something to do.
             if self.scene.is_moved() != self.header.moved {
                 self.update_header();
@@ -773,6 +792,7 @@ impl App for MainWindow {
                 self.dirty = true;
             }
             Event::Moved { x, y } => {
+                self.pointed = true;
                 let p = Point::new(x, y);
                 if self.holds_room {
                     self.scene.pointer_moved(p);
@@ -820,6 +840,7 @@ impl App for MainWindow {
                 self.update_cursor(window);
             }
             Event::Left => {
+                self.pointed = false;
                 if !self.holds_room {
                     self.leave_room();
                 }
@@ -852,8 +873,15 @@ impl App for MainWindow {
                 }
             }
             Event::Typed(c) => self.cards.write(c.encode_utf8(&mut [0; 4])),
-            Event::Activated => self.cards.activated(),
-            Event::Deactivated => self.cards.deactivated(),
+            Event::Activated => {
+                self.aside = false;
+                self.dirty = true;
+                self.cards.activated();
+            }
+            Event::Deactivated => {
+                self.aside = true;
+                self.cards.deactivated();
+            }
             Event::Woken => {}
             Event::Resumed => self.second_at = Instant::now(),
             Event::Closing => {

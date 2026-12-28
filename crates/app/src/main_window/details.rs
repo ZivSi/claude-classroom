@@ -10,7 +10,7 @@ use crate::ui::node::*;
 use crate::ui::window::Key;
 use classroom_core::text::short_number;
 use classroom_core::time::{local, now, DateTime, MONTHS, WEEKDAYS};
-use classroom_core::{Ask, Insight, Progress, Prompt, ReadDoc, Session, SessionStatus, SessionStore, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_core::{Ask, Boost, Boosts, Insight, Progress, Prompt, ReadDoc, Session, SessionStatus, SessionStore, SubAgent, Time, DAY, HOUR, MINUTE};
 use classroom_gfx::{Color, Weight};
 use classroom_scene::failure::Offer;
 use classroom_scene::label;
@@ -31,6 +31,8 @@ pub(super) struct Shown {
     steps: Option<Opened>,
     naming: bool,
     writing: Writing,
+    /// How the last message went.
+    progress: Option<Progress>,
 }
 
 impl Shown {
@@ -65,7 +67,8 @@ pub(super) enum Sent {
     /// Whether it has worked since, and whether it came from the box and not from a button.
     Prompt { worked: bool, written: bool },
     /// To this tip, while it works.
-    Answer { tip: String },
+    /// Or a boost, also without a tip. `asked`: when its last prompt came, which the next one changes.
+    Answer { tip: String, asked: Time, written: bool },
 }
 
 impl Sent {
@@ -78,11 +81,11 @@ impl Sent {
             }
             // An answer is over with the tip, which its next prompt takes away. But Claude also changes its tip by itself while it
             // works, so one that failed stays, with what was written.
-            Sent::Answer { tip } => session.is_none_or(|s| s.tip != *tip && !matches!(progress, Some(Progress::Failed(_)))),
+            Sent::Answer { tip, asked, .. } => session.is_none_or(|s| (s.tip != *tip || s.task_sent_at != *asked) && !matches!(progress, Some(Progress::Failed(_)))),
         };
         // Until its computer has told how it went, it can still fail.
         let is_known = progress != Some(&Progress::Sending);
-        let is_written = !matches!(self, Sent::Prompt { written: false, .. });
+        let is_written = !matches!(self, Sent::Prompt { written: false, .. } | Sent::Answer { written: false, .. });
         (is_written && is_known && (has_worked || progress == Some(&Progress::Started)), has_worked && is_known)
     }
 }
@@ -120,6 +123,9 @@ const GO_ON: &str = "Continue";
 /// The way to the chat, also when it needs the person.
 const ORANGE: Look = Look { fill: Color::hex("#BF4A06"), over: Color::hex("#A23E04"), pressed: Color::hex("#863303"), border: None };
 const RED: Look = Look { fill: Color::hex("#C81E1E"), over: Color::hex("#A81818"), pressed: Color::hex("#8C1313"), border: None };
+
+/// The names of the boosts.
+const SAND: Look = Look { fill: Color::hex("#FBE9C2"), over: Color::hex("#F7DDA4"), pressed: Color::hex("#F2D08A"), border: None };
 
 /// Between two parts of a card. Inside of a part, everything is closer together.
 const APART: f64 = 14.0;
@@ -235,6 +241,7 @@ impl MainWindow {
             status: session.status_at(now), minute: now.div_euclid(MINUTE), agent: self.agent.clone(), doc: self.doc.clone(),
             asks: asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(" "), session: session.clone(),
             more: self.more, steps: self.settings.monitoring.then(|| self.opened.clone()), naming: self.naming.is_some(), writing: writing.clone(),
+            progress: self.prompts.progress(session.key()),
         };
         let open = self.cards.is_open(Layer::Details);
         if self.cards.pressing || (open && self.late.is_none() && self.shown.as_ref() == Some(&content)) {
@@ -284,6 +291,9 @@ impl MainWindow {
                 let answer = if is_answer { std::mem::take(&mut writes) } else { Vec::new() };
                 parts.push(Part::Box(show_insight(&insight, &session.tip, answer)));
             }
+        }
+        if let (true, Some(boosts)) = (self.settings.monitoring, self.show_boosts(&session, &writing, now)) {
+            parts.push(boosts);
         }
         if !session.said.is_empty() && !session.waits_for_reply() {
             let words = vec![text("Claude wrote", 15.0, Color::hex("#1B45B0"), Weight::Bold), selectable(&session.said, 15.0, false)];
@@ -353,6 +363,45 @@ impl MainWindow {
         panel
     }
 
+    /// Messages that make this Claude work better: the one that fits, and the others behind a button. Nothing goes out without a click.
+    fn show_boosts(&self, session: &Session, writing: &Writing, now: Time) -> Option<Part> {
+        let Boosts { first, more } = session.boosts(now);
+        let all: Vec<_> = first.into_iter().chain(more).collect();
+        let one = all.iter().find(|b| b.id == self.opened.boost).copied().or(first);
+        let small = |words: &str| text(words, 12.0, MUTED, Weight::Regular);
+        let mut lines = vec![heading("Boost this Claude")];
+        let progress = self.prompts.progress(session.key()).filter(|_| self.sent.contains_key(session.key()));
+        if all.is_empty() {
+            return None;
+        } else if let Some(Progress::Sending | Progress::Started) = progress {
+            lines.push(small(if progress == Some(Progress::Sending) { "Sending…" } else { "Sent to Claude" }));
+        } else {
+            let mut buttons = Vec::new();
+            if let Some(boost) = one {
+                // Only T3 Code takes words for one that works. A finished one can also go on without it.
+                let is_open = matches!(writing, Writing::Open(_)) || session.takes_words(now) && self.prompts.can_send(session.key());
+                let (words, act) = if is_open { ("Send to Claude", Act::SendBoost(boost)) } else { ("Copy for Claude", Act::Copy(boost.text.into())) };
+                lines.extend([
+                    text(boost.name, 14.0, INK, Weight::SemiBold), text(boost.why, 13.0, INK, Weight::Regular), small(boost.from),
+                ]);
+                buttons.push(primary_button(words, act).tip(boost.text));
+            }
+            let others = all.iter().filter(|b| one != Some(**b));
+            let is_open = self.opened.all_boosts;
+            let words = if is_open { "Fewer ways".into() } else { format!("{} {}ways", others.clone().count(), if one.is_some() { "more " } else { "" }) };
+            let chip = |words: &str, act| button_with(text(words, 13.0, INK, Weight::SemiBold), SAND, Edges::both(11.0, 4.0), act);
+            buttons.push(chip(&words, Act::AllBoosts));
+            lines.push(row(9.0, buttons).margin(Edges::both(0.0, 3.0)));
+            if let Some(Progress::Failed(problem)) = progress {
+                lines.push(text(&problem, 13.0, PROBLEM, Weight::SemiBold));
+            }
+            if is_open {
+                lines.push(Node::new(Kind::Wrap { gap: 7.0, children: others.map(|b| chip(b.name, Act::Boost(b.id)).tip(b.why)).collect() }));
+            }
+        }
+        Some(Part::Box(frame(column(6.0, lines), Color::hex("#FFF8E8"), Some((1.0, Color::hex("#F3D9A4"))), 10.0, INSIDE)))
+    }
+
     /// Opens the box for a new name on the card that is open.
     pub(super) fn start_naming(&mut self) {
         let Some(session) = self.shown.as_ref().map(|s| s.session.clone()) else { return };
@@ -375,9 +424,20 @@ impl MainWindow {
         let Some(text): Option<String> = self.drafts.get(key).map(|e| e.borrow().text().trim().to_owned()).filter(|t| !t.is_empty()) else { return };
         let now = now();
         let answered = self.shown.as_ref().map(|s| &s.session).filter(|s| s.key() == key && s.takes_answer(now) && s.status_at(now) != SessionStatus::Finished);
-        let sent = answered.map_or(Sent::Prompt { worked: false, written: true }, |s| Sent::Answer { tip: s.tip.clone() });
+        let sent = answered.map_or(Sent::Prompt { worked: false, written: true }, |s| Sent::Answer { tip: s.tip.clone(), asked: s.task_sent_at, written: true });
         if self.prompts.send(key, &text) {
             self.sent.insert(key.to_owned(), sent);
+        }
+        self.refresh();
+    }
+
+    /// The person has chosen this message, so it goes to the session on the card. What they have written there stays.
+    pub(super) fn send_boost(&mut self, boost: &Boost) {
+        let Some(session) = self.shown.as_ref().map(|s| s.session.clone()) else { return };
+        let is_done = session.status_at(now()) == SessionStatus::Finished;
+        if self.prompts.send(session.key(), boost.text) {
+            let sent = if is_done { Sent::Prompt { worked: false, written: false } } else { Sent::Answer { tip: session.tip.clone(), asked: session.task_sent_at, written: false } };
+            self.sent.insert(session.key().to_owned(), sent);
         }
         self.refresh();
     }
@@ -670,12 +730,17 @@ mod tests {
     fn what_was_written_stays_until_it_has_arrived() {
         let failed = Progress::Failed("No".into());
         let at_work = Session { status: SessionStatus::Working, last_seen: 5, tip: "Something new".into(), ..Default::default() };
-        let mut answer = Sent::Answer { tip: "Give me access".into() };
+        let mut answer = Sent::Answer { tip: "Give me access".into(), asked: at_work.task_sent_at, written: true };
         // Claude goes on and says something else before the answer is there.
         assert_eq!(answer.settle(Some(&at_work), Some(&Progress::Sending), 5), (false, false));
         assert_eq!(answer.settle(Some(&at_work), Some(&failed), 5), (false, false), "the person has to see that");
         assert_eq!(answer.settle(Some(&at_work), Some(&Progress::Started), 5), (true, true));
         assert_eq!(answer.settle(None, Some(&failed), 5), (true, true), "it has left");
+        // A boost for one that has asked for nothing: over with the prompt that it is.
+        let mut boost = Sent::Answer { tip: String::new(), asked: 1, written: false };
+        let quiet = |asked| Session { tip: String::new(), task_sent_at: asked, ..at_work.clone() };
+        assert_eq!(boost.settle(Some(&quiet(1)), Some(&Progress::Started), 5), (false, false));
+        assert_eq!(boost.settle(Some(&quiet(2)), Some(&Progress::Started), 5), (false, true));
         let mut prompt = Sent::Prompt { worked: false, written: true };
         assert_eq!(prompt.settle(Some(&Session::default()), Some(&Progress::Started), 5), (true, false));
         assert_eq!(prompt.settle(Some(&at_work), Some(&Progress::Sending), 5), (false, false));

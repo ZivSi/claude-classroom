@@ -430,6 +430,7 @@ function sessionCard(c) {
   head.append(status);
   if (c.leader) head.append(make('p', '', 'Agent of ' + c.leader));
   if (c.insight) all.push(howBox(key, c.insight));
+  if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
     const said = make('div', 'said');
     said.append(make('b', '', 'Claude wrote'), make('p', 'text', c.said));
@@ -543,12 +544,7 @@ function replyBox(key, tip) {
     if (!input.value.trim() || button.disabled) return;
     button.disabled = input.readOnly = true;
     const tip = mine.tip;
-    let problem = 'The classroom does not answer. Try again.';
-    try {
-      const body = JSON.stringify({ act: 'say', key, text: input.value, id });
-      const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-      problem = answer.ok ? await answer.text() : 'This did not work. Try again.';
-    } catch {}
+    const problem = await sendTo(key, input.value, id);
     button.disabled = input.readOnly = false;
     words.hidden = false;
     words.textContent = problem || 'Sent to Claude';
@@ -563,6 +559,90 @@ function replyBox(key, tip) {
   };
   box.append(input, button, words);
   return box;
+}
+
+/** Messages that make this Claude work better: the one that fits, and the others behind a button. Nothing goes out without a click. */
+let boosting = { key: '' };
+function boostBox(key, boosts) {
+  if (boosting.key !== key) boosting = { key, id: '', all: false, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` };
+  const mine = boosting, box = make('div', 'boost');
+  // The card can have been made anew since then.
+  Object.assign(mine, { box, boosts });
+  const set = news => {
+    Object.assign(mine, news);
+    if (mine === boosting && mine.box.isConnected) mine.box.replaceWith(boostBox(key, mine.boosts));
+  };
+  const one = boosts.all.find(b => b.id === mine.id) || boosts.all.find(b => b.id === boosts.first);
+  const line = make('div', 'line');
+  box.append(make('h4', '', 'Boost this Claude'));
+  if (boosts.sent) {
+    box.append(make('small', '', 'Sent to Claude'));
+    return box;
+  }
+  if (one) {
+    const send = make('button', 'main', boosts.canSend ? 'Send to Claude' : 'Copy for Claude');
+    send.type = 'button';
+    send.title = one.text;
+    send.disabled = mine.busy;
+    send.onclick = async () => {
+      set({ busy: true, said: '' });
+      const problem = boosts.canSend ? await sendTo(key, one.text, mine.mark + one.id) : await copy(one.text);
+      const said = problem || (boosts.canSend ? '' : 'Copied. Paste it into its chat.');
+      set({ busy: false, said, wrong: !!problem });
+      if (problem || !boosts.canSend) return;
+      mine.mark = `${Date.now()} ${Math.random()}`;
+      command({ do: 'answered', key, tip: card?.key === key && card.insight?.tip || '' });
+    };
+    box.append(make('b', '', one.name), make('p', '', one.why), make('small', '', one.from));
+    line.append(send);
+  }
+  const others = boosts.all.filter(b => b !== one), more = make('button', '', mine.all ? 'Fewer ways' : `${others.length} ${one ? 'more ' : ''}ways`);
+  more.type = 'button';
+  more.dataset.name = 'ways';
+  more.setAttribute('aria-expanded', mine.all);
+  more.onclick = () => {
+    set({ all: !mine.all });
+    focusAgain('ways');
+  };
+  line.append(more);
+  box.append(line);
+  if (mine.said) {
+    const said = make('small', mine.wrong ? 'wrong' : '', mine.said);
+    said.setAttribute('role', 'status');
+    box.append(said);
+  }
+  if (mine.all) {
+    const list = make('div', 'ways');
+    for (const b of others) {
+      const pick = make('button', '', b.name);
+      pick.type = 'button';
+      pick.title = b.why;
+      pick.onclick = () => set({ id: b.id, said: '' });
+      list.append(pick);
+    }
+    box.append(list);
+  }
+  return box;
+}
+
+/** Puts words into the chat of a session. The answer is what went wrong, or empty. T3 Code takes the same `id` only once. */
+async function sendTo(key, text, id) {
+  try {
+    const body = JSON.stringify({ act: 'say', key, text, id });
+    const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    return answer.ok ? await answer.text() : 'This did not work. Try again.';
+  } catch {
+    return 'The classroom does not answer. Try again.';
+  }
+}
+
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return '';
+  } catch {
+    return 'It cannot be copied here. It says: ' + text;
+  }
 }
 
 const SIGNS = { done: 'Done', now: 'Now', next: 'Next', guess: 'A guess' };

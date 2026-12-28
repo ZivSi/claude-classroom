@@ -1,3 +1,4 @@
+mod boost;
 mod core;
 mod golden;
 mod hostile;

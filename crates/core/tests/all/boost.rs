@@ -1,0 +1,109 @@
+//! Which message helps a session, and when none is offered.
+
+use crate::*;
+use classroom_core::Trouble;
+use SessionStatus::*;
+
+fn step(t: &Test, action: &str, trouble: Option<&str>) {
+    t.clock.add(SECOND);
+    let trouble = trouble.map(|kind| Trouble { kind: kind.into(), ..Default::default() });
+    t.store.apply(&SessionReport { action: some(action), action_done: true, trouble, ..t.report(Some(Working), 0) });
+}
+
+fn start() -> Test {
+    let t = test();
+    t.store.apply(&SessionReport { task: some("Fix it"), ..t.report(Some(Working), 0) });
+    t
+}
+
+fn finish(t: &Test) {
+    t.clock.add(SECOND);
+    t.apply(Some(Finished), 0);
+}
+
+fn first(t: &Test) -> &'static str {
+    t.only().boosts(t.now()).first.map_or("", |b| b.id)
+}
+
+#[test]
+fn nobody_who_does_well_gets_one_first() {
+    let t = start();
+    step(&t, "edit a.rs", None);
+    assert_eq!("", first(&t));
+    assert!(t.only().boosts(t.now()).more.len() > 5, "but the person can choose one");
+    step(&t, "npm test", None);
+    finish(&t);
+    assert_eq!("", first(&t), "it has tested its work, and checking again would only cost time");
+}
+
+#[test]
+fn what_failed_decides() {
+    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", "")] {
+        let t = start();
+        for _ in 0..4 {
+            step(&t, "npm run x", Some(kind));
+        }
+        assert_eq!(id, first(&t), "{kind}");
+        assert_eq!(!id.is_empty(), t.only().advice(t.now()).contains("Send it \""), "{kind}");
+    }
+}
+
+#[test]
+fn a_step_that_hangs_needs_no_words() {
+    let t = start();
+    for _ in 0..4 {
+        step(&t, "npm test", Some("tests"));
+    }
+    t.store.apply(&SessionReport { action: some("npm test"), ..t.report(Some(Working), 1000) });
+    assert_eq!("cause", first(&t));
+    t.clock.add(16 * MINUTE);
+    t.store.apply(&t.beat());
+    assert!(t.only().insight(t.now()).is_some_and(|i| i.head == "One step takes very long") && first(&t).is_empty());
+}
+
+#[test]
+fn a_finished_one_proves_its_work_or_gets_fresh_eyes() {
+    let t = start();
+    for file in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+        step(&t, &format!("edit {file}"), None);
+    }
+    finish(&t);
+    assert_eq!("test", first(&t));
+    assert_eq!("It changed files, but ran no tests after that. Send it \"Prove it works\".", t.only().advice(t.now()));
+    step(&t, "npm test", None);
+    let t = start();
+    for file in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+        step(&t, &format!("edit {file}"), None);
+    }
+    step(&t, "npm test", None);
+    finish(&t);
+    assert_eq!("review", first(&t));
+}
+
+#[test]
+fn a_question_and_a_wish_come_before_all_boosts() {
+    let t = start();
+    for _ in 0..4 {
+        step(&t, "npm test", Some("tests"));
+    }
+    t.store.apply(&SessionReport { tip: some("Give me the login"), ..t.report(Some(Working), 0) });
+    assert_eq!("", first(&t));
+    t.apply(Some(NeedsYou), 0);
+    assert_eq!(classroom_core::Boosts::default(), t.only().boosts(t.now()));
+}
+
+#[test]
+fn next_step_leads_to_one_who_would_work_better_only_once() {
+    let t = start();
+    t.store.apply(&SessionReport { context: Some(190_000), context_size: Some(200_000), ..t.report(Some(Working), 0) });
+    step(&t, "edit a.rs", None);
+    assert_eq!("notes", first(&t));
+    let (all, mut mode) = (t.store.snapshot(), Productive::default());
+    assert_eq!(NextStep::Go, mode.next_step(None, false, &all, t.now()));
+    assert!(mode.nobody(&all, t.now()).starts_with("Somebody could work better."));
+    assert!(mode.go(&all, t.now()).is_some());
+    mode.left(&all[0], false);
+    assert_ne!(NextStep::Go, mode.next_step(None, false, &all, t.now()));
+    t.clock.add(10 * MINUTE);
+    assert!(mode.next(&all, t.now()).is_none());
+}

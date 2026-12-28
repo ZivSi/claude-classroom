@@ -197,6 +197,15 @@ impl Trail {
         self.worst(|o| o.times >= o.trouble.patience()).map_or("", |o| &o.trouble.kind)
     }
 
+    /// Whether it can get further by itself, or else needs something that only the person has.
+    pub(crate) fn can_think_about_it(&self) -> bool {
+        !self.open.iter().any(|o| o.trouble.needs_person())
+    }
+
+    pub(crate) fn changed_files(&self) -> usize {
+        self.files.len()
+    }
+
     /// Whether each of the latest steps went well, the newest last.
     fn latest(&self) -> Vec<bool> {
         (0..self.steps.min(8)).rev().map(|i| self.recent >> i & 1 == 0).collect()

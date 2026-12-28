@@ -2,6 +2,7 @@
 
 #[cfg(not(target_family = "wasm"))]
 pub mod envelope;
+mod boost;
 mod hidden;
 mod insight;
 mod json;
@@ -31,6 +32,7 @@ pub mod time;
 mod timeline;
 mod trouble;
 
+pub use boost::{Boost, Boosts};
 pub use insight::{Insight, Mood, Trail};
 pub use permission::{Answer, Ask, AskDesk};
 pub use plain_task::plain_task;

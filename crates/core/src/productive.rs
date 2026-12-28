@@ -13,6 +13,9 @@ const AGAIN_AFTER: i64 = 2 * MINUTE;
 /// How much one needs the person that is just finished: once seen, it needs nothing.
 const DONE: u8 = 6;
 
+/// It needs nothing, but would work better with a boost. It comes last, and once is enough.
+const BOOST: u8 = 7;
+
 /// How the button "Next step" is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,7 +72,7 @@ impl Productive {
     /// `is_answered`: the person has just given it something, and it has not read that yet.
     pub fn next_step(&self, shown: Option<&Session>, is_answered: bool, tables: &[Arc<Session>], now: Time) -> NextStep {
         self.date(now);
-        let is_done = is_answered || shown.is_none_or(|s| s.need(now).is_none() || s.is_just_done(now));
+        let is_done = is_answered || shown.is_none_or(|s| s.need(now).is_none_or(|need| need >= DONE));
         let key = shown.map_or("", |s| s.key());
         if is_done && self.follower(tables, now, key).is_some() {
             NextStep::Go
@@ -124,7 +127,8 @@ impl Productive {
                 // News: whoever needs the person most, and then whoever waits longest.
                 None if need < DONE => (0, need, s.waits_since()),
                 // Those without help come again, but not always before everybody else, or somebody would never have their turn.
-                None => (1, 0, s.waits_since()),
+                None if need == DONE => (1, 0, s.waits_since()),
+                None => (2, 0, s.waits_since()),
                 Some(_) if need >= DONE => return None,
                 Some(left) => (1, 0, left.at.get().filter(|at| !(0..AGAIN_AFTER).contains(&(now - at)))?),
             };
@@ -136,7 +140,11 @@ impl Productive {
     /// What to say while nobody is looked at.
     pub fn nobody(&self, tables: &[Arc<Session>], now: Time) -> &'static str {
         if self.next_step(None, false, tables, now) == NextStep::Go {
-            "Somebody needs you. Click me or \"Next step\"."
+            if tables.iter().any(|s| s.need(now).is_some_and(|need| need < BOOST)) {
+                "Somebody needs you. Click me or \"Next step\"."
+            } else {
+                "Somebody could work better. Click me or \"Next step\"."
+            }
         } else {
             "Nobody needs you. Good time for a coffee."
         }
@@ -219,6 +227,7 @@ impl Session {
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(4),
             SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || is_stuck() { 5 } else { DONE }),
+            SessionStatus::Working if self.best_boost(now).is_some() => Some(BOOST),
             _ => None,
         }
     }
@@ -232,6 +241,11 @@ impl Session {
     /// One or two short sentences: what the person can do now to get this session on. Only from what is known about it.
     pub fn advice(&self, now: Time) -> String {
         let is_full = self.fullness().is_some_and(|full| full >= 0.85);
+        if let Some(boost) = self.best_boost(now) {
+            let why = if self.status_at(now) == SessionStatus::Finished { self.advice_at_end(now, is_full) } else { self.advice_at_work(now, is_full) };
+            // What is wrong, and then the message that helps.
+            return format!("{}. Send it \"{}\".", why.split(". ").next().unwrap_or_default().trim_end_matches('.'), boost.name);
+        }
         match self.status_at(now) {
             SessionStatus::NeedsYou => self.advice_for_question(),
             SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()).into(),
@@ -309,7 +323,7 @@ impl Session {
             return format!("{rest} step{} of its list {} not done yet. Tell it to go on.", if rest == 1 { "" } else { "s" }, if rest == 1 { "is" } else { "are" });
         }
         if is_full {
-            return "It is done. Start a new chat for the next task, because its memory is almost full.".into();
+            return "Its memory is almost full. Start a new chat for the next task.".into();
         }
         match self.plan.is_tested() {
             Some(false) => "It changed files, but ran no tests after that. Ask it to test its work.".into(),
