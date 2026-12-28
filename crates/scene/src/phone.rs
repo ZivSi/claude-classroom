@@ -91,10 +91,11 @@ impl Call {
         // From wherever the hand is when it is over.
         let longest = self.ends - self.start - if who == 0 { 0.0 } else { ANSWERS };
         let up = smooth((since.min(longest) / LIFT).clamp(0.0, 1.0)) * smooth((left / LIFT).clamp(0.0, 1.0));
-        if left <= 0.0 || (who == 1 && t < RINGS) {
+        if left <= 0.0 {
             return None;
         }
-        let mut pose = Pose { up, rings: who == 1 && t < ANSWERS && time < self.ends, ..Pose::default() };
+        // Before it rings there is nothing to see yet, but whoever is called already has something to do.
+        let mut pose = Pose { up, rings: who == 1 && (RINGS..ANSWERS).contains(&t) && time < self.ends, ..Pose::default() };
         let talk = t - ANSWERS - LIFT;
         if talk < 0.0 || time >= self.ends {
             return Some(pose);
@@ -149,6 +150,9 @@ thread_local! {
 
 /// `at`: the hand that holds it, or the table.
 pub(crate) fn draw(c: &mut Canvas, at: Point, pose: &Pose, time: f64) {
+    if !pose.rings && pose.up <= 0.0 {
+        return;
+    }
     // Upright at the head, and flat before that. On the table it trembles.
     let tilt = if pose.rings { 1.2 + (time * 60.0).sin() * 0.16 } else { 0.16 + (1.0 - pose.up) * 1.0 };
     let jump = if pose.rings { (time * 47.0).sin().abs() * 3.0 } else { 0.0 };

@@ -93,6 +93,27 @@ fn two_who_only_work_and_are_no_neighbours_talk_and_go_on() {
     }
 }
 
+/// When it is time for both at once. Whoever is called has no phone in sight yet.
+#[test]
+fn nobody_goes_to_the_board_who_is_just_being_called() {
+    let mut people = common::people(12, 3);
+    for session in &mut people.tables {
+        let mut new = (**session).clone();
+        new.status = if ["crowd-0", "crowd-9"].contains(&&*new.session_id) { SessionStatus::Working } else { SessionStatus::Idle };
+        *session = Arc::new(new);
+    }
+    // Each start has another one whose turn it is.
+    for start in 0..8 {
+        let mut screen = open(&people);
+        screen.start += start * 4 * MINUTE;
+        change(&mut screen, &mut people, "", |_| {});
+        screen.view.call_now();
+        screen.view.write_now();
+        wait(&mut screen, 5000);
+        assert_eq!((callers(&screen).len(), writer(&screen)), (2, None));
+    }
+}
+
 #[test]
 fn both_hang_up_when_one_has_something_else_to_do() {
     for (i, how) in CHANGES[..4].iter().enumerate() {
