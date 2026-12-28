@@ -6,7 +6,6 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,10 +42,20 @@ const TABLE_INNER: u8 = 5;
 const INDEX_LEAF: u8 = 10;
 const TABLE_LEAF: u8 = 13;
 
+/// In one step. The log has a thousand places to read.
+#[cfg(unix)]
 fn read_at(file: &File, at: u64, into: &mut [u8]) -> Option<()> {
-    let mut file = file;
-    file.seek(SeekFrom::Start(at)).ok()?;
-    file.read_exact(into).ok()
+    std::os::unix::fs::FileExt::read_exact_at(file, into, at).ok()
+}
+
+#[cfg(windows)]
+fn read_at(file: &File, mut at: u64, mut into: &mut [u8]) -> Option<()> {
+    while !into.is_empty() {
+        let count = std::os::windows::fs::FileExt::seek_read(file, into, at).ok().filter(|count| *count > 0)?;
+        into = into.get_mut(count..)?;
+        at += count as u64;
+    }
+    Some(())
 }
 
 fn number(bytes: &[u8], at: usize, size: usize) -> Option<usize> {
