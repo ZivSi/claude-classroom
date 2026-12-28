@@ -67,7 +67,8 @@ fn main() -> std::io::Result<()> {
     }
     if args.get(1).is_some_and(|a| a == "room") {
         let count = numbers("people").first().map_or(12, |n| *n as usize);
-        let people = room(count, &word("doing").unwrap_or("cargo test".to_owned()), numbers("testers").first().map_or(count, |n| *n as usize), true);
+        let testers = numbers("testers").first().map_or(count, |n| *n as usize);
+        let people = room(count, &word("doing").unwrap_or("cargo test".to_owned()), testers, true);
         let mut screen = Screen::new(&people, 1280, 800, 1.0);
         if let Some(theme) = word("theme").and_then(|t| FigureTheme::parse(&t)) {
             screen.view.set_characters(theme);
@@ -86,10 +87,13 @@ fn main() -> std::io::Result<()> {
             screen.view.wheel(Point::new(x, y), steps);
         }
         if word("testers").is_some() {
-            screen.view.call_now();
             screen.view.write_now();
         }
-        for _ in 0..numbers("time").first().map_or(60, |n| *n as usize / 50) {
+        let steps = numbers("time").first().map_or(60, |n| *n as usize / 50);
+        for i in 0..steps {
+            if word("testers").is_some() && i + 110 == steps {
+                screen.view.call_now(); // In the middle of the talk at the end
+            }
             screen.frame(50);
         }
         return common::save_png(file, screen.width, screen.height, &screen.pixels);
