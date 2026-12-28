@@ -467,23 +467,25 @@ impl Reader {
 
     fn run(&mut self, room: &Room) {
         let remote = room.remote();
-        let mut way: Option<(T3Api, i64, String)> = None;
+        let mut way: Option<(T3Api, i64)> = None;
         let mut failures = 0;
-        let mut last_problem = String::new();
+        let (mut last_problem, mut last_key) = (String::new(), String::new());
         while !room.is_stopping() {
             let Some(link) = remote.find(&self.environment) else { break };
             // A new link brings a new key.
-            if way.as_ref().is_none_or(|(_, _, key)| *key != link.key) {
-                way = None;
+            if last_key != link.key {
+                // The person can have removed the computer in between, and everybody with it.
+                (way, *self) = (None, Reader::new(&link.environment));
+                last_key.clone_from(&link.key);
             }
             let result = match way.take() {
                 Some(way) => Ok(way),
-                None => remote.reach(&link).map(|(api, clock)| (api, clock, link.key.clone())),
+                None => remote.reach(&link),
             };
-            let asked = result.and_then(|(api, clock, key)| self.look(room, &link, &api, clock).map(|busy| (api, clock, key, busy)));
+            let asked = result.and_then(|(api, clock)| self.look(room, &link, &api, clock).map(|busy| (api, clock, busy)));
             let (state, problem, wait) = match asked {
-                Ok((api, clock, key, busy)) => {
-                    way = Some((api, clock, key));
+                Ok((api, clock, busy)) => {
+                    way = Some((api, clock));
                     failures = 0;
                     let wait = if room.viewers() == 0 { SELDOM } else if busy { SOON } else { LATER };
                     (State::Connected, String::new(), wait)
@@ -549,6 +551,11 @@ impl Reader {
         for thread in all().filter(|t| is_busy(string(t, "status"))) {
             let id = string(thread, "id");
             let Some(chat) = self.chats.get_mut(id).filter(|c| c.is_shown && time::now() - c.last > STILL_THERE) else { continue };
+            // The room forgets who has said nothing for a day, for example while this computer slept. The next look tells it everything again.
+            if room.last_word(&session_id(&self.environment, id)).is_none() {
+                self.sequence = Value::Null;
+                continue;
+            }
             chat.last = time::now();
             room.apply(&SessionReport { sent_at: chat.last, ..about(link, id) });
         }
@@ -567,6 +574,9 @@ impl Reader {
         let key = session_id(&self.environment, id);
         let known = room.last_word(&key);
         let chat = self.chats.entry(id.to_owned()).or_default();
+        if chat.is_shown && known.is_none() && is_busy(string(thread, "status")) {
+            *chat = Chat::default();
+        }
         // It can be in the list for a long time before it is read.
         let is_new = chat.mark.is_empty();
         if let Some((last, was_away, _)) = known.filter(|_| is_new) {
@@ -1344,5 +1354,21 @@ mod tests {
         let again = self::room(&temp);
         look(&again, &mut Reader::new("env-far")).unwrap();
         assert!(state(&again).tables.is_empty());
+    }
+
+    /// The computer slept over the weekend, and who waited there left the room.
+    #[test]
+    fn who_was_forgotten_comes_back_whole() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let question = json!({ "id": "i3", "type": "user_input_request", "status": "waiting", "questions": [{ "question": "Red or blue?" }], "startedAt": ago(10), "completedAt": null, "updatedAt": ago(10) });
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt(), question]))]);
+        look(&room, &mut reader).unwrap();
+        room.forget_computer("env-far");
+        reader.chats.values_mut().for_each(|c| c.last -= 2 * DAY);
+        look(&room, &mut reader).unwrap();
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!((SessionStatus::NeedsYou, "Make the search faster", "Faster search"), (one.status, &*one.task, &*one.t3_title));
     }
 }
