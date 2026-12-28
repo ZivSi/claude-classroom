@@ -438,7 +438,8 @@ impl Session {
         set(&mut self.cwd, &report.cwd, 400);
         let task = report.task.as_deref().map(|t| plain_task(t).into_owned()).filter(|t| t != GO_ON || self.task.is_empty());
         // "Yes, the blue one" is an answer. A longer text or an order is a new task: many turns end with "Shall I push it?".
-        let task = task.filter(|t| !(was_asked && len(t) <= ANSWER && !is_order(t)));
+        // But "Show 20 results" is what a tip asked for, in the middle of the work.
+        let task = task.filter(|t| !(was_asked && len(t) <= ANSWER && (has_wish || !is_order(t))));
         set(&mut self.task, &task, 300);
         if self.goal.is_empty() {
             set(&mut self.goal, &task, 300);

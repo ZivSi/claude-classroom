@@ -750,7 +750,7 @@ fn a_short_answer_is_no_new_task() {
     }
     // The same for its tip while it works.
     let t = test();
-    for (tip, prompt, task) in [(None, "Paint the page", "Paint the page"), (Some("Tell me the colour."), "Blue", "Paint the page"), (None, "Fix the menu", "Fix the menu")] {
+    for (tip, prompt, task) in [(None, "Paint the page", "Paint the page"), (Some("Tell me the colour."), "Make it blue", "Paint the page"), (None, "Fix the menu", "Fix the menu")] {
         t.clock.add(SECOND);
         if tip.is_some() {
             t.store.apply(&SessionReport { tip: tip.map(Into::into), ..t.by(Some(Working), "") });
