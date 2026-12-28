@@ -361,6 +361,8 @@ what the settings file holds.
 - `Canvas` only records what is drawn. `Surface::finish` gives each tile of the screen a number for all that touches it, compares it
   with the last picture, and paints only the tiles that changed, with up to 4 threads. In such a tile, only the rectangle around the
   operations that are not in both pictures is painted. A still picture costs almost nothing.
+- What lies in such a tile below everything new is kept as pixels (`Below`), and the next picture goes on from there: a hand that moves in front of a
+  table does not need the table painted anew. At most 256 tiles have that, and it goes after 100 pictures without use.
 - Shapes, brushes and pens follow the rules of Avalonia: gradients are relative to the bounds, and `a * b` applies `a` first.
 - The typeface is Inter (SIL Open Font License), Regular and Bold in one file, with the weights between them worked out. To make
   `fonts/inter.bin` anew, use `fonts/make.py`. Monospaced text and characters that Inter does not have, such as Hebrew, Chinese and

@@ -25,6 +25,10 @@ impl Clip {
     pub fn and(self, o: Clip) -> Clip {
         Clip { x0: self.x0.max(o.x0), y0: self.y0.max(o.y0), x1: self.x1.min(o.x1), y1: self.y1.min(o.y1) }
     }
+    /// The smallest one with both in it.
+    pub fn with(self, o: Clip) -> Clip {
+        Clip { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
+    }
 }
 
 /// Edges are cut at `top` and `bottom`, and those that do not touch the rows from `first` to `last` or are right of `right` are left out.

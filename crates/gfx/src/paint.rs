@@ -7,7 +7,7 @@ use crate::picture::Image;
 use crate::raster::{Clip, Raster, TILE};
 use crate::text::{self, Mask};
 
-type Row = [u32; TILE];
+pub(crate) type Row = [u32; TILE];
 
 pub(crate) struct Painter {
     pub tile: Box<[Row]>,
@@ -19,9 +19,16 @@ impl Painter {
         Painter { tile: vec![[0; TILE]; TILE].into(), raster: Raster::new() }
     }
 
-    /// The tile whose first pixel is at `left`, `top`. Only the pixels in `needed` are right afterwards.
-    pub fn paint<'a>(&mut self, frame: &Frame, ops: impl Iterator<Item = &'a Op>, left: i32, top: i32, needed: Clip, background: u32) {
-        self.tile.fill([background; TILE]);
+    /// Nothing but this colour, or what was painted there before. Only in the rows of `needed`.
+    pub fn begin(&mut self, needed: Clip, background: u32) {
+        self.tile[needed.y0..needed.y1].fill([background; TILE]);
+    }
+    pub fn go_on(&mut self, needed: Clip, before: &[Row]) {
+        self.tile[needed.y0..needed.y1].copy_from_slice(&before[needed.y0..needed.y1]);
+    }
+
+    /// Paints over what is in the tile, whose first pixel is at `left`, `top`. Only the pixels in `needed` are right afterwards.
+    pub fn paint<'a>(&mut self, frame: &Frame, ops: impl Iterator<Item = &'a Op>, left: i32, top: i32, needed: Clip) {
         for op in ops {
             let part = |v: i32, from: i32| (v - from).clamp(0, TILE as i32) as usize;
             let clip = Clip { x0: part(op.area.x0, left), y0: part(op.area.y0, top), x1: part(op.area.x1, left), y1: part(op.area.y1, top) };
@@ -96,7 +103,8 @@ pub(crate) fn image(frame: &Frame, w: usize, h: usize) -> Image {
     let (mut rows, mut pixels) = (Vec::with_capacity(h), Vec::new());
     for top in (0..h).step_by(TILE) {
         for left in (0..w).step_by(TILE) {
-            painter.paint(frame, frame.ops.iter(), left as i32, top as i32, Clip::ALL, 0);
+            painter.begin(Clip::ALL, 0);
+            painter.paint(frame, frame.ops.iter(), left as i32, top as i32, Clip::ALL);
             let width = TILE.min(w - left);
             for (y, row) in painter.tile.iter().enumerate() {
                 strip[y * w + left..][..width].copy_from_slice(&row[..width]);
