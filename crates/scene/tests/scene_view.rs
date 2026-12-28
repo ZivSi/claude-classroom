@@ -35,6 +35,14 @@ fn drag(screen: &mut Screen, from: Point, by: Point, right: bool) {
     screen.view.pointer_moved(from + by);
 }
 
+/// Where a click does something, found with the mouse.
+fn find(screen: &mut Screen, wanted: impl Fn(SceneEvent) -> bool) -> Option<Point> {
+    (0..130 * 210).map(|i| Point::new((i % 210) as f64 * 6.0, (i / 210) as f64 * 6.0)).find(|at| {
+        screen.later(451); // Never a double-click
+        click(screen, *at).is_some_and(&wanted)
+    })
+}
+
 /// Everything that someone can click, found with the mouse.
 fn everybody(screen: &mut Screen) -> Vec<String> {
     let mut found = Vec::new();
@@ -86,7 +94,11 @@ fn everybody_on_a_full_sofa_can_be_clicked() {
 #[test]
 fn a_ghost_leaves_with_its_cross_and_the_sofa_opens_the_list() {
     let mut screen = open(&demo());
-    assert!(matches!(click(&mut screen, Point::new(1064.0, 477.0)), Some(SceneEvent::RemoveClicked(s)) if s.key() == "demo-ghost"));
+    let cross = find(&mut screen, |e| matches!(e, SceneEvent::RemoveClicked(s) if s.key() == "demo-ghost")).expect("it has one");
+    // It is on its label, beside its name.
+    screen.later(451);
+    assert!(matches!(click(&mut screen, cross + Point::new(-30.0, 8.0)), Some(SceneEvent::SessionClicked(Some(s), None)) if s.key() == "demo-ghost"));
+    screen.later(451);
     assert!(matches!(click(&mut screen, Point::new(890.0, 110.0)), Some(SceneEvent::SofaClicked)));
     screen.view.pointer_moved(Point::new(890.0, 110.0));
     assert_eq!(SceneCursor::Hand, screen.view.cursor());
@@ -927,4 +939,32 @@ fn the_small_claude_never_moves() {
     screen.view.teacher = Some("Answer its question.".into());
     wait(&mut screen, 1000);
     assert_eq!(place, screen.view.teacher_areas());
+}
+
+#[test]
+fn a_lesson_is_there_once_and_leaves_with_a_click_or_by_itself() {
+    let mut screen = open(&demo());
+    let someone = find(&mut screen, |e| matches!(e, SceneEvent::SessionClicked(Some(_), _))).expect("there are many");
+    screen.view.teach("What the sofa is for");
+    wait(&mut screen, 1000);
+    let shown = screen.pixels.clone();
+    // The same one again does not begin anew.
+    screen.view.teach("What the sofa is for");
+    screen.frame(0);
+    assert!(shown == screen.pixels);
+    assert_eq!(Some("What the sofa is for"), screen.view.lesson());
+    // The first click is only for the lesson, whatever is below it.
+    screen.view.pointer_moved(someone);
+    assert_eq!(SceneCursor::Hand, screen.view.cursor());
+    assert!(click(&mut screen, someone).is_none());
+    assert_eq!(None, screen.view.lesson());
+    assert!(!screen.view.end_lesson());
+    wait(&mut screen, 1000);
+    assert!(matches!(click(&mut screen, someone), Some(SceneEvent::SessionClicked(Some(_), _))));
+
+    screen.view.teach("Something else");
+    wait(&mut screen, 14_000);
+    assert_eq!(Some("Something else"), screen.view.lesson());
+    wait(&mut screen, 2000);
+    assert_eq!(None, screen.view.lesson());
 }

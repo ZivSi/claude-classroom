@@ -534,6 +534,9 @@ impl SceneView {
 
     /// The teacher explains this once, in front of everything else, until the person clicks.
     pub fn teach(&mut self, words: &str) {
+        if self.lesson() == Some(words) {
+            return;
+        }
         (self.lesson, self.is_stale) = (Some(Lesson::new(words)), true);
     }
 

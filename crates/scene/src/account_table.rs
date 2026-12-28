@@ -17,8 +17,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 const TOP_Z: f64 = 82.0;
-/// Name and number of sessions.
-const PLATE_HEIGHT: f64 = 62.0;
+/// The number of sessions, and the name above it if there is one.
+const LINE_HEIGHT: f64 = 30.0;
+const TITLE_HEIGHT: f64 = 32.0;
 const DRINKS_X: f64 = -58.0;
 const WOOD: Color = Color::hex("#F0BC80");
 const METAL: Color = Color::hex("#B9798F");
@@ -88,6 +89,8 @@ impl Seat {
             1.0
         } else if self.session.status_at(now) == SessionStatus::Gone {
             0.6 // Its halo
+        } else if self.asks() {
+            0.5 // The circle around it
         } else {
             0.0
         }
@@ -225,6 +228,10 @@ impl AccountTable {
         for _ in 0..4 {
             self.grow(1000.0);
         }
+    }
+
+    fn plate_height(&self) -> f64 {
+        LINE_HEIGHT + if self.title.is_empty() { 0.0 } else { TITLE_HEIGHT }
     }
 
     fn crew(&self, seat: &Seat) -> Option<&Crew> {
@@ -493,6 +500,11 @@ impl AccountTable {
         self.label_center(camera, seat, now) + self.state.chair(seat.number).and_then(|c| c.label_shift.get()).unwrap_or_default()
     }
 
+    /// What that label covers.
+    fn label_area(&self, camera: Camera, seat: &Seat, now: Time) -> Rect {
+        label::shown(self.shown_label(camera, seat, now), &seat.session, seat.session.status_at(now))
+    }
+
     /// Labels glide to where they do not cover each other. The way out can change its side while the room turns.
     fn move_labels(&self, scene: &Scene) {
         let step = 1.0 - (-(scene.time - self.state.labels_at.replace(scene.time)).clamp(0.0, 1.0) * 10.0).exp();
@@ -516,38 +528,50 @@ impl AccountTable {
             number: usize,
             natural: Point,
             center: Point,
+            high: f64,
+            is_above: bool,
         }
         // Not those whose part of the table is still coming.
         let seats = || self.seats.iter().filter(|s| self.is_settled(s));
         let mut tags: Vec<Tag> = seats()
             .map(|s| {
                 let natural = self.label_center(camera, s, now);
-                Tag { number: s.number, natural, center: natural }
+                Tag { number: s.number, natural, center: natural, high: label::shown(natural, &s.session, s.session.status_at(now)).h, is_above: natural.y < camera.project(s.position).y }
             })
             .collect();
         if self.shape.wings.len() > 1 || camera.angle() != 0.0 {
-            // Bubbles, and whoever waves, with the raised arm
-            let bubbles = seats().filter(|s| s.has_bubble(now) || s.has_sign(now)).map(|s| (self.bubble_tip(camera, s) + Point::new(0.0, -27.0), Size::new(84.0, 40.0)));
+            // Bubbles, faces, and whoever waves, with the raised arm
+            let bubbles = seats().filter(|s| s.has_bubble(now) || s.has_sign(now)).map(|s| {
+                let wide = if s.has_sign(now) { 84.0 } else { bubble::area(Point::default(), s.session.action_at(now), s.asks()).w.max(84.0) };
+                (self.bubble_tip(camera, s) + Point::new(0.0, -27.0), Size::new(wide, 40.0))
+            });
+            let is_seen = |s: &&Seat| camera.turned(s.turn.angle()).facing(AHEAD) > -0.2;
+            let faces = seats().filter(is_seen).map(|s| (camera.project(s.position) + Point::new(-2.0, -112.0), Size::new(60.0, 54.0)));
             let waves = |s: &&Seat| {
                 matches!(s.session.status_at(now), SessionStatus::NeedsYou | SessionStatus::Finished) || spotlight::is_on(&s.session)
             };
             let arms = seats().filter(waves).map(|s| (camera.project(s.position) + Point::new(0.0, -100.0), Size::new(132.0, 110.0)));
-            let fixed: Vec<(Point, Size)> = bubbles.chain(arms).collect();
-            let size = label::area(Point::default()).size();
-            for _ in 0..24 {
+            let mut fixed: Vec<(Point, Size)> = bubbles.collect();
+            let words = fixed.len();
+            fixed.extend(faces.chain(arms));
+            for round in 0..24 {
                 let mut moved = false;
+                // Where there is not enough room for everything, words count more than faces.
+                let fixed = if round < 16 { &fixed[..] } else { &fixed[..words] };
                 for i in 0..tags.len() {
                     for j in 0..i {
-                        if let Some(push) = apart(tags[i].center - tags[j].center, size.w + 4.0, size.h + 5.0) {
+                        if let Some(push) = apart(tags[i].center - tags[j].center, label::WIDTH + 4.0, (tags[i].high + tags[j].high) / 2.0 + 5.0) {
                             tags[i].center += push * 0.5;
                             tags[j].center -= push * 0.5;
                             moved = true;
                         }
                     }
                     let tag = &mut tags[i];
-                    for (center, room) in &fixed {
-                        if let Some(push) = apart(tag.center - *center, (size.w + room.w) / 2.0, (size.h + room.h) / 2.0) {
-                            tag.center += push;
+                    for (center, room) in fixed {
+                        let (between, high) = (tag.center - *center, (tag.high + room.h) / 2.0);
+                        if let Some(push) = apart(between, (label::WIDTH + room.w) / 2.0, high) {
+                            // Whoever is stuck between two of them goes on past both, away from the table.
+                            tag.center += if round < 16 { push } else { Point::new(0.0, if tag.is_above { -high } else { high } - between.y) };
                             moved = true;
                         }
                     }
@@ -581,7 +605,7 @@ impl AccountTable {
     /// The subagent of a session under a point. The session's own label and figure come first.
     pub fn hit_helper(&self, camera: Camera, key: &str, point: Point, now: Time) -> Option<String> {
         let seat = self.seats.iter().find(|s| s.session.key() == key)?;
-        if label::area(self.shown_label(camera, seat, now)).contains(point) {
+        if self.label_area(camera, seat, now).contains(point) {
             return None;
         }
         let agent = self.helper_at(camera, seat, point)?;
@@ -615,12 +639,12 @@ impl Place for AccountTable {
     /// Space the table and its labels need on screen, before scaling. The soft shadow is left out, so shadows of
     /// neighbouring tables may overlap.
     fn bounds(&self, camera: Camera) -> Rect {
-        bounds(camera, &self.shape)
+        bounds(camera, &self.shape, self.plate_height())
     }
 
     fn final_bounds(&self, camera: Camera) -> Rect {
         let state = &self.state;
-        bounds(camera, self.final_shape.get_or_init(|| TableShape::new(&state.account_id, state.target_columns as f64, |seat| state.room_of(seat, true))))
+        bounds(camera, self.final_shape.get_or_init(|| TableShape::new(&state.account_id, state.target_columns as f64, |seat| state.room_of(seat, true))), self.plate_height())
     }
 
     fn is_lively(&self, now: Time, time: f64) -> bool {
@@ -681,7 +705,7 @@ impl Place for AccountTable {
             let opacity = visit.filter(|v| v.second.number == seat.number).map_or(1.0, |v| 1.0 - 0.85 * v.presence());
             let key = Some(seat.session.key());
             let at = self.shown_label(camera, seat, now);
-            let opacity = opacity * scene.shows(label::area(at).y);
+            let opacity = opacity * scene.shows(self.label_area(camera, seat, now).y);
             c.with_opacity(opacity, |c| label::draw(c, at, &seat.session, now, time, key == selected, key == hovered, ghosts_stay_for));
         }
         // Over the labels, which can pass in front while the room is turned.
@@ -728,15 +752,15 @@ impl Place for AccountTable {
         let line = Text::new(&summary, 16.0, night::subtitle(), Weight::Medium, bounds.w);
         // In a turned room, the name can end up in front of another table.
         if camera.angle() != 0.0 {
-            c.rect(night::floor().with_alpha(0xD8), None, Rect::new(bounds.x - 10.0, bounds.y - 6.0, title.width().max(line.width()) + 20.0, 64.0), 14.0, 14.0);
+            c.rect(night::floor().with_alpha(0xD8), None, Rect::new(bounds.x - 10.0, bounds.y - 6.0, title.width().max(line.width()) + 20.0, self.plate_height() + 2.0), 14.0, 14.0);
         }
         c.text(&title, bounds.top_left());
-        c.text(&line, bounds.top_left() + Point::new(0.0, 32.0));
+        c.text(&line, bounds.top_left() + Point::new(0.0, self.plate_height() - LINE_HEIGHT));
     }
 
     fn plate_area(&self, camera: Camera) -> Rect {
         let bounds = self.bounds(camera);
-        Rect::new(bounds.x, bounds.y, (self.title.chars().count() as f64 * 14.0).max(240.0).min(bounds.w), 54.0)
+        Rect::new(bounds.x, bounds.y, (self.title.chars().count() as f64 * 14.0).max(240.0).min(bounds.w), self.plate_height() - 8.0)
     }
 
     fn taken(&self, camera: Camera, now: Time, out: &mut Vec<Rect>) {
@@ -778,7 +802,7 @@ impl Place for AccountTable {
         let seat = if labels {
             let sign = |s: &Seat| s.has_sign(now) && Rect::new(-30.0, -56.0, 60.0, 56.0).translate(self.bubble_tip(camera, s)).contains(point);
             let bubble = |s: &Seat| sign(s) || s.has_bubble(now) && bubble::area(self.bubble_tip(camera, s), s.session.action_at(now), s.asks()).contains(point);
-            self.nearest(camera, bubble).or_else(|| self.nearest(camera, |s| label::area(self.shown_label(camera, s, now)).contains(point)))
+            self.nearest(camera, bubble).or_else(|| self.nearest(camera, |s| self.label_area(camera, s, now).contains(point)))
         } else {
             let moment = self.state.together.borrow().current;
             self.nearest(camera, |s| {
@@ -802,7 +826,7 @@ impl Place for AccountTable {
 
     fn mission_tip(&self, camera: Camera, key: &str, now: Time) -> Option<Point> {
         let seat = self.seats.iter().find(|s| s.session.key() == key)?;
-        let label = label::area(self.shown_label(camera, seat, now));
+        let label = self.label_area(camera, seat, now);
         let above = if seat.has_bubble(now) || seat.has_sign(now) { bubble::SPACE - 6.0 } else { 0.0 };
         let head = camera.project(seat.position) + Point::new(-6.0, -167.0 - above);
         // Above its label if that is over the head, too.
@@ -810,7 +834,7 @@ impl Place for AccountTable {
     }
 }
 
-fn bounds(camera: Camera, shape: &TableShape) -> Rect {
+fn bounds(camera: Camera, shape: &TableShape, plate: f64) -> Rect {
     let mut all = [f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN];
     for w in &shape.wings {
         let full = if w.shown > 0.0 { w.length / w.shown } else { 0.0 }; // Once it is out. What is there already is taken into account below.
@@ -846,8 +870,8 @@ fn bounds(camera: Camera, shape: &TableShape) -> Rect {
         }
     }
     let [left, top, right, bottom, corners] = all;
-    // The name goes on top, where even a long email address covers nothing.
-    Rect::new(left - 22.0, top - PLATE_HEIGHT, right - left + 50.0, bottom.max(corners) - top + PLATE_HEIGHT + 5.0)
+    // The name goes on top, where even a long one covers nothing.
+    Rect::new(left - 22.0, top - plate, right - left + 50.0, bottom.max(corners) - top + plate + 5.0)
 }
 
 fn build_part(w: &Wing) -> Sprite {
@@ -973,4 +997,88 @@ fn draw_helper(c: &mut Canvas, camera: Camera, own: Camera, seat: &Seat, m: &Mem
         }
         helper(c, camera, seat, m, |c| m.figure.draw_at_table(c, own, seat.status_of(m), time));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::figure::FigureTheme;
+    use classroom_core::{Question, SubAgent, MINUTE};
+
+    const NOW: Time = 1_800_000_000_000;
+
+    /// People with long names, in all situations. `team`: how many agents some of them have.
+    fn table(account: &str, count: usize, team: usize) -> AccountTable {
+        use SessionStatus::{Finished, Idle, NeedsYou, Working};
+        let names = ["Fix the login page on mobile", "Make the parser accept empty lines", "Internationalizationconfigurationmanager", "תקן את דף הכניסה לנייד", "Docs"];
+        let one = |i: usize| {
+            let status = [Working, Finished, NeedsYou, Working, Finished, NeedsYou, Finished, Working, Finished, NeedsYou, Working, Finished, Working, Idle][i % 14];
+            let error = (i % 14 == 5).then(|| Question { agent: String::new(), call: String::new(), at: NOW, activity: None, action: None, error: Some("API Error".into()), reply: false });
+            let agent = |a: usize| SubAgent { id: format!("{i}-{a}"), name: String::new(), at: NOW, done: false };
+            Arc::new(Session {
+                session_id: format!("{account}-{i}"),
+                account_id: account.into(),
+                status,
+                nickname: names[i % 5].into(),
+                action: ["read main.rs", "", "cargo test", ""][i % 4].into(),
+                first_seen: NOW + i as i64,
+                last_seen: NOW,
+                ended_at: (i == 7).then_some(NOW - MINUTE),
+                completed_at: (status == Finished).then_some(NOW - MINUTE),
+                questions: error.into_iter().collect(),
+                agents: (0..if i % 7 == 3 { team } else { 0 }).map(agent).collect(),
+                ..Session::default()
+            })
+        };
+        let all: Vec<_> = (0..count).map(one).collect();
+        let mut table = AccountTable::new(TableState::new(account), &all, &mut |s, agent| Rc::new(Figure::create(FigureTheme::Robots, &format!("{}{agent}", s.key()))), &HashSet::new());
+        table.settle();
+        table
+    }
+
+    /// How often labels cover each other, a bubble or a face, and how many labels there are.
+    fn covered(t: &AccountTable, camera: Camera) -> (usize, usize) {
+        let goals = t.label_goals(camera, NOW);
+        let at = |s: &Seat| t.label_center(camera, s, NOW) + goals.iter().find(|g| g.0 == s.number).map_or(Point::default(), |g| g.1);
+        let labels: Vec<Rect> = t.seats.iter().map(|s| label::shown(at(s), &s.session, s.session.status_at(NOW)).inflate(-1.0)).collect();
+        let bubbles = t.seats.iter().filter(|s| s.has_bubble(NOW)).map(|s| bubble::area(t.bubble_tip(camera, s), s.session.action_at(NOW), s.asks()));
+        let seen = t.seats.iter().filter(|s| camera.turned(s.turn.angle()).facing(AHEAD) > -0.2).map(|s| camera.project(s.position));
+        let others: Vec<Rect> = bubbles.chain(seen.map(|foot| Rect::new(foot.x - 32.0, foot.y - 138.0, 60.0, 50.0))).map(|r| r.inflate(-1.0)).collect();
+        let hits = |i: usize, a: &Rect| labels[..i].iter().chain(&others).filter(|b| a.intersects(**b)).count();
+        if camera.angle() == 0.0 {
+            // Below the line above the table, and in the part of the window that is kept for it.
+            let (all, line) = (t.bounds(camera), t.plate_area(camera));
+            assert!(labels.iter().all(|a| a.y > line.bottom() && a.x > all.x && a.right() < all.right() && a.bottom() < all.bottom()), "{all:?} {labels:?}");
+        }
+        (labels.iter().enumerate().map(|(i, a)| hits(i, a)).sum(), labels.len())
+    }
+
+    #[test]
+    fn wide_labels_leave_each_other_and_the_faces_alone() {
+        let (mut hidden, mut all) = (0, 0);
+        for (account, count, team) in [("a", 8, 0), ("b", 12, 0), ("c", 14, 4), ("d", 14, 0), ("e", 10, 3), ("f", 11, 0), ("g", 4, 0), ("h", 13, 2)] {
+            let mut t = table(account, count, team);
+            assert_eq!(0, covered(&t, Camera::new(0.0)).0, "{account}");
+            t.title.clear();
+            assert_eq!(0, covered(&t, Camera::new(0.0)).0, "{account} without a name");
+            for step in 0..24 {
+                let (h, n) = covered(&t, Camera::new(0.13 + step as f64 * 0.26));
+                (hidden, all) = (hidden + h, all + n);
+            }
+        }
+        // Seen from the end of a full table, there is not enough room for all of them.
+        assert!(hidden * 12 < all, "{hidden} of {all}");
+    }
+
+    #[test]
+    fn a_table_without_a_name_has_no_hole_above_its_line() {
+        let mut t = table("a", 6, 0);
+        let camera = Camera::new(0.0);
+        let (named, line) = (t.bounds(camera), t.plate_area(camera));
+        t.title.clear();
+        let bare = t.bounds(camera);
+        assert_eq!((named.bottom(), named.y + TITLE_HEIGHT), (bare.bottom(), bare.y));
+        assert_eq!((bare.y, line.h - TITLE_HEIGHT), (t.plate_area(camera).y, t.plate_area(camera).h));
+        assert_eq!(bare, t.final_bounds(camera));
+    }
 }
