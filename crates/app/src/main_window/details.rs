@@ -210,9 +210,9 @@ impl MainWindow {
         self.refresh();
     }
 
-    fn set_room(&mut self, card: bool) {
+    pub(super) fn set_room(&mut self, card: bool) {
         // Move the tables aside so that the card covers nothing.
-        self.scene.set_insets(24.0, 96.0, if card { 408.0 } else { 24.0 }, 24.0);
+        self.scene.set_insets(24.0, self.cards.top() + 4.0, if card { 408.0 } else { 24.0 }, 24.0);
     }
 
     pub(super) fn show_details(&mut self, session: Option<Arc<Session>>) {
@@ -493,7 +493,7 @@ impl MainWindow {
         }
         self.set_room(true);
         // Rebuilding loses the scroll position, so only do it when the list changed.
-        let listed: String = self.resting.iter().map(|s| format!("{}{:?}\n", s.key(), s.completed_at)).collect();
+        let listed: String = self.resting.iter().map(|s| format!("{} {} {:?}\n", s.key(), s.name(), s.completed_at)).collect();
         if listed == self.listed || self.cards.pressing {
             return;
         }

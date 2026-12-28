@@ -88,6 +88,13 @@ impl Selection {
     }
 }
 
+/// What the person did with a card, by the words where it was.
+#[derive(Default)]
+pub struct Kept {
+    chosen: Option<(Vec<Rc<str>>, Selection)>,
+    scrolled: Vec<(Vec<Rc<str>>, f64)>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Look {
     pub fill: Color,
@@ -292,6 +299,44 @@ impl Node {
             Kind::Timeline(ref mut view) => Some(view),
             _ => self.children_mut().into_iter().find_map(Node::timeline),
         }
+    }
+
+    /// What can be selected in it.
+    fn said(&self) -> Option<Vec<Rc<str>>> {
+        match &self.kind {
+            Kind::Selectable { parts, .. } => Some(parts.iter().map(|p| p.text.clone()).collect()),
+            _ => self.children().into_iter().find_map(Node::said),
+        }
+    }
+
+    /// What the person has selected and scrolled in it, but not how far it is scrolled as a whole.
+    pub fn list_kept(&self, is_inside: bool, kept: &mut Kept) {
+        match &self.kind {
+            Kind::Selectable { selection, .. } if selection.from != selection.to => kept.chosen = self.said().map(|said| (said, *selection)),
+            Kind::Scroll { offset, .. } if is_inside && *offset > 0.0 => kept.scrolled.extend(self.said().map(|said| (said, *offset))),
+            _ => {}
+        }
+        let is_inside = is_inside || matches!(self.kind, Kind::Scroll { .. });
+        self.children().into_iter().for_each(|c| c.list_kept(is_inside, kept));
+    }
+
+    /// The same in a card that was made anew, where the same words are still there. Before `arrange`. Returns where something is selected.
+    pub fn take_kept(&mut self, kept: &mut Kept) -> Option<u32> {
+        let (id, said) = (self.id, self.said());
+        match &mut self.kind {
+            Kind::Selectable { selection, .. } => {
+                let (_, chosen) = kept.chosen.take_if(|c| Some(&c.0) == said.as_ref())?;
+                *selection = chosen;
+                return Some(id);
+            }
+            Kind::Scroll { offset, .. } => {
+                if let Some(at) = kept.scrolled.iter().position(|s| Some(&s.0) == said.as_ref()) {
+                    *offset = kept.scrolled.remove(at).1;
+                }
+            }
+            _ => {}
+        }
+        self.children_mut().into_iter().fold(None, |found, c| c.take_kept(kept).or(found))
     }
 
     /// How far everything around one of its parts is scrolled.

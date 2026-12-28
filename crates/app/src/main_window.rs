@@ -260,6 +260,7 @@ impl MainWindow {
         self.size = Size::new(width as f64 / scale, height as f64 / scale);
         self.scene.resize(self.size, scale);
         self.cards.resize(self.size, scale);
+        self.set_room(self.cards.is_open(Layer::Details));
         self.dirty = true;
     }
 
@@ -347,6 +348,7 @@ impl MainWindow {
         let parts = self.demo.then(|| "Demo data".to_owned()).into_iter().chain(counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")));
         self.summary = parts.collect::<Vec<_>>().join("  ·  ");
         self.update_header();
+        self.scene.set_has_coach(self.productive.is_some());
         if self.lists_finished {
             self.scene.coach = None;
             self.show_finished();
@@ -362,7 +364,6 @@ impl MainWindow {
                     }
                 }
             }
-            self.scene.set_has_coach(self.productive.is_some());
             self.scene.coach = self.coach(&look.tables, session.as_deref(), now);
             self.show_details(session);
         }
@@ -423,7 +424,10 @@ impl MainWindow {
         let name = if new.nameless { "" } else if new.tiny { "Classroom" } else { "Claude Classroom" };
         let height = if new.narrow { 17.0 } else { 24.0 };
         let title = text(name, height, on_floor(INK, INK, "#FFFFFF"), Weight::Bold);
-        let mut texts = vec![text(&new.summary, 14.0, on_floor(MUTED, INK, "#F6DCE8"), Weight::Regular)];
+        let mut texts = Vec::new();
+        if !new.summary.is_empty() || new.problem.is_empty() {
+            texts.push(text(&new.summary, 14.0, on_floor(MUTED, INK, "#F6DCE8"), Weight::Regular));
+        }
         if !new.problem.is_empty() {
             // The room is behind it, so it brings its own ground.
             let words = text(&new.problem, 13.0, on_floor(PROBLEM, Color::hex("#8C1712"), "#FFB9AE"), Weight::SemiBold);
@@ -439,6 +443,7 @@ impl MainWindow {
             dock(buttons(gap), column(2.0, [title].into_iter().chain(texts).collect()).upright(Side::Left))
         };
         self.cards.set(Layer::Header, Some(header), true);
+        self.set_room(self.cards.is_open(Layer::Details));
         if dark_changed && self.cards.is_open(Layer::Empty) {
             self.show_empty_room();
         }
@@ -677,7 +682,7 @@ impl MainWindow {
         // Keeps the header readable when the room is moved behind it. In the usual view, nothing is there.
         let floor = night::floor();
         let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
-        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, 104.0));
+        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, cards.top() + 12.0));
         cards.draw(c);
         window.paint(|pixels, kept| {
             let areas = surface.finish(pixels, kept);
