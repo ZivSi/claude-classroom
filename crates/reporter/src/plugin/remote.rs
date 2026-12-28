@@ -38,6 +38,8 @@ const SELDOM: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Whoever thinks for a long time is still there.
 const STILL_THERE: i64 = 5 * MINUTE;
+/// So long a chat that T3 Code cannot give is left alone.
+const LEAVE_ALONE: Duration = Duration::from_secs(60);
 
 const NO_CODE: &str = "This is no pairing link and no code. In T3 Code, a link begins with http.";
 /// Only a tunnel is found without an address.
@@ -376,6 +378,8 @@ struct Chat {
     /// Not of Claude, but of another AI.
     is_other: bool,
     title: String,
+    /// When T3 Code could not give it.
+    failed: Option<Instant>,
 }
 
 /// Asks one computer again and again.
@@ -522,8 +526,14 @@ impl Reader {
         let busy = all().any(|t| is_busy(string(t, "status")));
         let sequence = json!([shell["eventLogId"], shell["snapshotSequence"]]);
         if shell["snapshotSequence"].is_null() || sequence != self.sequence {
+            let mut is_complete = true;
             for thread in all() {
-                self.look_at(room, link, api, clock, thread, &shell)?;
+                let Err(problem) = self.look_at(room, link, api, clock, thread, &shell) else { continue };
+                // Without the computer or the key, nobody else can be asked either.
+                if problem == ENDED || problem.starts_with(t3_api::NOT_REACHED) {
+                    return Err(problem);
+                }
+                is_complete = false;
             }
             // Deleted there, or settled long ago.
             let there: HashSet<&str> = all().map(|t| string(t, "id")).collect();
@@ -532,7 +542,7 @@ impl Reader {
                 room.apply(&hidden(link, &id, true, true));
                 self.chats.remove(&id);
             }
-            self.sequence = sequence;
+            self.sequence = if is_complete { sequence } else { Value::Null };
         }
         for thread in all().filter(|t| is_busy(string(t, "status"))) {
             let id = string(thread, "id");
@@ -582,8 +592,14 @@ impl Reader {
         if chat.mark == mark {
             return Ok(());
         }
-        let whole = ask(api, &bounded(id))?;
-        chat.mark = mark;
+        if chat.failed.is_some_and(|at| at.elapsed() < LEAVE_ALONE) {
+            return Err("One chat cannot be read.".into());
+        }
+        let start = Instant::now();
+        // If nobody is there at all, that is not because of this chat.
+        let is_its_own = |problem: &str| !problem.starts_with(t3_api::NOT_REACHED) || start.elapsed() > Duration::from_secs(5);
+        let whole = ask(api, &bounded(id)).inspect_err(|e| chat.failed = is_its_own(e).then(Instant::now))?;
+        (chat.mark, chat.failed) = (mark, None);
         let projection = &whole["projection"];
         if let Some(driver) = driver(thread, projection).filter(|d| *d != "claudeAgent") {
             chat.is_other = !driver.is_empty();
@@ -1277,5 +1293,15 @@ mod tests {
         set(&there, vec![(shell, chat("t", "failed", vec![prompt(), later]))]);
         look(&room, &mut reader).unwrap();
         assert_eq!(SessionStatus::Failed, only(&room).status_at(time::now()));
+    }
+
+    #[test]
+    fn a_broken_chat_is_only_its_own_problem() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        // T3 Code cannot give the first one.
+        set(&there, vec![(thread("broken", "running"), Value::Null), (thread("good", "running"), chat("good", "running", vec![prompt()]))]);
+        assert_eq!(Ok(true), look(&room, &mut reader));
+        assert_eq!(Some("good"), only(&room).t3_thread.as_deref());
     }
 }
