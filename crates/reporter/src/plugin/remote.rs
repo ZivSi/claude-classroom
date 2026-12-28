@@ -19,7 +19,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1";
+/// Asked again and again, so without the old chats and without the fields that have their usual value.
+const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1&compactShell=1";
 /// So the chats begin in which a Claude there answers a question about this program. They are never shown.
 const QUESTION: &str = "classroom-guide-";
 const QUESTION_PATIENCE: Duration = Duration::from_secs(90);
@@ -595,7 +596,7 @@ impl Reader {
         let touched = moment(thread, "latestRunCompletedAt").or(moment(thread, "latestRunRequestedAt"));
         // What was finished long before the computer was connected does not come to the table.
         let is_old = !is_busy(status) && touched.is_none_or(|at| time::now() - at - clock > DAY);
-        if !chat.other.is_null() && chat.other == thread["providerInstanceId"] || !chat.is_shown && (is_away || is_old) {
+        if !chat.other.is_null() && chat.other == *instance(thread) || !chat.is_shown && (is_away || is_old) {
             return Ok(());
         }
         let title = text::clean(string(thread, "title"), 200);
@@ -618,7 +619,7 @@ impl Reader {
         let projection = &whole["projection"];
         if let Some(driver) = driver(thread, projection).filter(|d| *d != "claudeAgent") {
             if !driver.is_empty() {
-                chat.other = thread["providerInstanceId"].clone();
+                chat.other = instance(thread).clone();
                 if chat.is_shown {
                     room.apply(&hidden(link, id, true, false));
                 }
@@ -719,6 +720,12 @@ fn ask(api: &T3Api, path: &str) -> Result<Value, String> {
         (401 | 403, _) => Err(ENDED.into()),
         (status, _) => Err(format!("T3 Code answered with {status}.")),
     }
+}
+
+/// The name of the AI in the settings of T3 Code.
+fn instance(thread: &Value) -> &Value {
+    let (own, wanted) = (&thread["providerInstanceId"], &thread["modelSelection"]["instanceId"]);
+    if own.is_null() { wanted } else { own }
 }
 
 /// Which AI it is. The list itself does not say.
@@ -918,7 +925,7 @@ fn end_of_turn(thread: &Value, projection: &Value, said: &str, agents: Vec<Value
     let (hook, kind) = match status {
         "completed" if thread["hasActionableProposedPlan"] == true => (json!({ "hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode", "tool_input": {} }), "plan".to_owned()),
         // Again when the last of its agents in the background is done.
-        "completed" | "idle" => (json!({ "hook_event_name": "Stop", "last_assistant_message": said, "background_tasks": agents }), format!("done{}", agents.len())),
+        "completed" | "idle" | "" => (json!({ "hook_event_name": "Stop", "last_assistant_message": said, "background_tasks": agents }), format!("done{}", agents.len())),
         "failed" => {
             let class = thread["lastErrorClass"].as_str().unwrap_or("unknown");
             (json!({ "hook_event_name": "StopFailure", "error": class, "last_assistant_message": thread["lastError"] }), "failed".to_owned())
