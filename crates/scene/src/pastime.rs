@@ -5,9 +5,10 @@ use crate::account_table::Seat;
 use crate::spotlight;
 use classroom_core::{Session, SessionStatus, Time, MINUTE, SECOND};
 
-/// So much later or earlier it can be, and for so long somebody may still be found for it. Nobody catches up on what was missed.
+/// So much later or earlier it can be, and for so long somebody may still be found for it: longer than a call takes, because
+/// the one whose turn it is at the board may be on the phone. Nobody catches up on what was missed.
 const SPREAD: u64 = MINUTE as u64;
-const CHANCE: i64 = 10 * SECOND;
+const CHANCE: i64 = 20 * SECOND;
 
 pub(crate) struct Pastime {
     every: i64,
