@@ -537,7 +537,8 @@ impl SceneView {
                 let (place, visible) = (self.place(*which)?, window.transform(matrix.invert()?));
                 let reach = place.bounds(camera);
                 let reach = Rect::new(reach.x - 90.0, reach.y - 90.0, reach.w + 180.0, reach.h + 200.0);
-                visible.intersects(reach).then_some((*which, place, *matrix, Scene { camera, time, now, visible }))
+                let strip = self.strip_end().and_then(|end| Some(matrix.invert()?.apply(Point::new(0.0, end)).y));
+                visible.intersects(reach).then_some((*which, place, *matrix, Scene { camera, time, now, visible, strip }))
             })
             .collect();
         for (_, place, matrix, _) in &shown {

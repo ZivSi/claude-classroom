@@ -14,6 +14,15 @@ pub struct Scene {
     pub now: Time,
     /// What the window shows, in the screen coordinates of the place that is drawn. The rest can be left out.
     pub visible: Rect,
+    /// Where the strip of the small Claude ends, in the same coordinates. Words above it are left out: half of them says nothing.
+    pub strip: Option<f64>,
+}
+
+impl Scene {
+    /// How much of a label or bubble is shown: none that is partly behind the strip.
+    pub fn shows(&self, top: f64) -> f64 {
+        self.strip.map_or(1.0, |end| ((top - end) / 12.0 + 1.0).clamp(0.0, 1.0))
+    }
 }
 
 /// Something that stands on the floor of the room and has sessions on it: a table, or the sofa.
@@ -53,4 +62,16 @@ pub trait Place {
     fn middle_of(&self, camera: Camera, key: &str) -> Option<Point>;
     /// Where a bubble with the mission of a session points, or none if it is not here.
     fn mission_tip(&self, camera: Camera, key: &str, now: Time) -> Option<Point>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_not_cut_by_the_strip() {
+        let scene = Scene { camera: Camera::new(0.0), time: 0.0, now: 0, visible: Rect::default(), strip: Some(100.0) };
+        assert_eq!([0.0, 0.0, 0.5, 1.0, 1.0], [40.0, 88.0, 94.0, 100.0, 300.0].map(|top| scene.shows(top)));
+        assert_eq!(1.0, Scene { strip: None, ..scene }.shows(40.0));
+    }
 }

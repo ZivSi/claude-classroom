@@ -684,7 +684,8 @@ impl Place for Lounge {
     fn draw_labels(&self, c: &mut Canvas, scene: &Scene, selected: Option<&str>, hovered: Option<&str>, _: Option<i64>) {
         for (g, spot) in self.here() {
             let key = Some(g.session.key());
-            draw_tag(c, tag_area(scene.camera, &SPOTS[spot]), &g.session, scene.now, key == selected, key == hovered);
+            let area = tag_area(scene.camera, &SPOTS[spot]);
+            c.with_opacity(scene.shows(area.y), |c| draw_tag(c, area, &g.session, scene.now, key == selected, key == hovered));
         }
     }
 

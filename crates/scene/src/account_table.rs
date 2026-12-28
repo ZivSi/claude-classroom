@@ -662,13 +662,16 @@ impl Place for AccountTable {
             // Whoever comes for a high five may stand right under it.
             let opacity = visit.filter(|v| v.second.number == seat.number).map_or(1.0, |v| 1.0 - 0.85 * v.presence());
             let key = Some(seat.session.key());
-            c.with_opacity(opacity, |c| label::draw(c, self.shown_label(camera, seat, now), &seat.session, now, time, key == selected, key == hovered, ghosts_stay_for));
+            let at = self.shown_label(camera, seat, now);
+            let opacity = opacity * scene.shows(label::area(at).y);
+            c.with_opacity(opacity, |c| label::draw(c, at, &seat.session, now, time, key == selected, key == hovered, ghosts_stay_for));
         }
         // Over the labels, which can pass in front while the room is turned.
         for seat in &seats {
             // Whoever visits a neighbour left the chair that the bubble belongs to.
             if seat.has_bubble(now) && visit.is_none_or(|v| v.first.number != seat.number) {
-                bubble::draw(c, self.bubble_tip(camera, seat), seat.session.action_at(now), seat.asks(), time);
+                let (tip, action) = (self.bubble_tip(camera, seat), seat.session.action_at(now));
+                c.with_opacity(scene.shows(bubble::area(tip, action, seat.asks()).y), |c| bubble::draw(c, tip, action, seat.asks(), time));
             } else if seat.has_sign(now) {
                 failure::draw_sign(c, self.bubble_tip(camera, seat), time);
             }

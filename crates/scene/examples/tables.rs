@@ -91,7 +91,7 @@ impl Album {
         let (camera, now) = (Camera::new(look.angle), self.now);
         night::set_level(look.night);
         let b = t.bounds(camera).inflate(60.0);
-        let scene = Scene { camera, time: look.time, now, visible: b.inflate(1000.0) };
+        let scene = Scene { camera, time: look.time, now, visible: b.inflate(1000.0), strip: None };
         let (width, height) = ((b.w * self.scale).ceil() as u32, (b.h * self.scale).ceil() as u32);
         let mut surface = Surface::new();
         let c = surface.begin(width, height, self.scale);
