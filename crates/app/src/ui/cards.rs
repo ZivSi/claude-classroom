@@ -1043,7 +1043,9 @@ mod tests {
         let card = |time: &str, said: &str| {
             let command = scroll(selectable(&command, 13.0, true)).with_max_height(100.0);
             let content = scroll(column(5.0, vec![words(time), selectable(said, 13.0, false), command]));
-            Some(Node::new(Kind::Frame { child: Some(Box::new(content)), fill: Color::WHITE, border: None, radius: 0.0, padding: Edges::default(), shadow: false }))
+            Some(Node::new(Kind::Frame {
+                child: Some(Box::new(content)), fill: Color::WHITE, border: None, radius: 0.0, padding: Edges::default(), shadow: false,
+            }))
         };
         cards.set(Layer::Details, card("1 min", "All done"), true);
         let place = |cards: &Cards, n: u32| cards.node((Layer::Details, n)).unwrap().bounds;
