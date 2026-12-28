@@ -74,6 +74,8 @@ struct Header {
     empty: bool,
     monitoring: bool,
     next: NextStep,
+    /// What the small Claude says, for screen readers.
+    advice: String,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -330,7 +332,7 @@ impl Page {
         let next = self.next_step(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), dim: night::is_dim(), empty,
-            monitoring: self.monitoring, next,
+            monitoring: self.monitoring, next, advice: self.scene.coach.clone().unwrap_or_default(),
         };
         if header != self.header {
             self.header.clone_from(&header);
