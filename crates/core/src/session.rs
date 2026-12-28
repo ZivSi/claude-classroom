@@ -177,6 +177,9 @@ impl Default for Session {
     }
 }
 
+/// An answer to a question of Claude's is seldom longer.
+const ANSWER: usize = 80;
+
 impl Session {
     /// How full the conversation is, from 0 to 1. Older versions of Claude Code do not tell how much fits.
     pub fn fullness(&self) -> Option<f64> {
@@ -416,6 +419,7 @@ impl Session {
     /// Merges a report that is news.
     pub(crate) fn update(&mut self, report: &SessionReport, at: Time, now: Time) {
         let was = self.status;
+        let was_asked = self.waits_for_reply() && !self.task.is_empty();
         let questions = if self.ended_at.is_none() { &self.questions[..] } else { &[] };
         let (next, mut open) = Question::after(Some(was), questions, report, at);
         let status = next.unwrap_or(was);
@@ -431,6 +435,8 @@ impl Session {
         }
         set(&mut self.cwd, &report.cwd, 400);
         let task = report.task.as_deref().map(|t| plain_task(t).into_owned()).filter(|t| t != GO_ON || self.task.is_empty());
+        // "Yes, the blue one" is an answer. A longer text can be a new task.
+        let task = task.filter(|t| !(was_asked && len(t) <= ANSWER));
         set(&mut self.task, &task, 300);
         if self.goal.is_empty() {
             set(&mut self.goal, &task, 300);

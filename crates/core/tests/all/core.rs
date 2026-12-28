@@ -726,6 +726,23 @@ fn going_on_after_a_restart_is_no_new_task() {
 }
 
 #[test]
+fn a_short_answer_is_no_new_task() {
+    let long = "Forget the page. Please write a small program that sorts all my photos by year, and put it on the desktop.";
+    for (reply, prompt, task) in [(true, "Blue", "Paint the page"), (true, long, long), (false, "Blue", "Blue")] {
+        let t = test();
+        let say = |report: SessionReport| {
+            t.clock.add(SECOND);
+            t.store.apply(&SessionReport { sent_at: t.by(None, "").sent_at, ..report });
+        };
+        say(SessionReport { task: some("Paint the page"), ..t.by(Some(Working), "") });
+        let status = if reply { NeedsYou } else { Finished };
+        say(SessionReport { reply, activity: some("Red or blue?"), ..t.by(Some(status), "") });
+        say(SessionReport { task: some(prompt), ..t.by(Some(Working), "") });
+        assert_eq!((Working, task), (t.status(), &*t.only().task));
+    }
+}
+
+#[test]
 fn t3_code_keeps_a_question_when_it_starts_again() {
     for (call, thread, wanted) in [("AskUserQuestion", true, NeedsYou), ("AskUserQuestion", false, Gone), ("Bash", true, Gone)] {
         let t = test();
