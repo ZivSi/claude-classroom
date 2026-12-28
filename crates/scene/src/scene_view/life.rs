@@ -7,7 +7,7 @@ use crate::iso::P3;
 use crate::pastime::{has_other_work, is_in_plain_work, lot, Pastime};
 use crate::phone::Phone;
 use crate::walk::{Errand, Walk};
-use crate::{alert_bubble, bubble, label, path_finder};
+use crate::{alert_bubble, bubble, label, path_finder, place};
 use classroom_core::{SessionStatus, Time, MINUTE};
 use classroom_gfx::{Canvas, Matrix, Point, Rect};
 
@@ -160,15 +160,21 @@ impl SceneView {
     /// The label and the bubble go with them. At the board there is no bubble: it would be over what they write.
     pub(super) fn draw_stroller(&self, c: &mut Canvas, view: Matrix, walk: &Walk, at: P3, time: f64, now: Time) {
         let is_it = |key: &Option<String>| key.as_deref() == Some(walk.session.key());
+        // As with the others, there are no words behind the strip of the teacher.
+        let shows = |top: f64| self.strip_end().map_or(1.0, |end| 1.0 - self.adviser.presence() * (1.0 - place::below(view.apply(Point::new(0.0, top)).y, end)));
         c.with_transform(view, |c| {
             let foot = self.camera.project(at);
             let status = walk.session.status_at(now);
             if status == SessionStatus::NeedsYou {
                 alert_bubble::draw(c, foot + Point::new(0.0, 30.0), time);
             }
-            label::draw(c, self.label_of(walk, at, now), &walk.session, now, time, is_it(&self.selected_key), is_it(&self.hovered), None);
+            let middle = self.label_of(walk, at, now);
+            c.with_opacity(shows(label::shown(middle, &walk.session, status).y), |c| {
+                label::draw(c, middle, &walk.session, now, time, is_it(&self.selected_key), is_it(&self.hovered), None)
+            });
             if walk.stand.is_none() && status == SessionStatus::Working {
-                bubble::draw(c, foot + Point::new(-4.0, -132.0), bubble::words(&walk.session, now), false, time);
+                let (tip, action) = (foot + Point::new(-4.0, -132.0), bubble::words(&walk.session, now));
+                c.with_opacity(shows(bubble::area(tip, action, false).y), |c| bubble::draw(c, tip, action, false, time));
             }
         });
     }
