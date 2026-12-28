@@ -83,18 +83,27 @@ pub struct Details {
 }
 
 impl Card {
-    /// Whether the person has answered the tip on it, or has sent it a boost.
-    pub fn answered(mut self, answered: bool) -> Card {
+    /// What the person has sent to it since its latest prompt.
+    pub fn sent(mut self, sent: Option<Sent>) -> Card {
         if let Card::Session(card) = &mut self {
-            if let Some(how) = &mut card.insight {
-                how.answered = answered;
-            }
-            if let Some(help) = &mut card.boosts {
-                help.sent = answered;
+            match sent {
+                Some(Sent::Answer) => {
+                    card.insight.iter_mut().for_each(|how| how.answered = true);
+                    card.boosts = None;
+                }
+                Some(Sent::Boost) => card.boosts.iter_mut().for_each(|help| help.sent = true),
+                None => {}
             }
         }
         self
     }
+}
+
+/// A boost says nothing about what Claude has asked for, so the line for the answer stays. After an answer, no boost is needed.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sent {
+    Answer,
+    Boost,
 }
 
 /// Messages that make a Claude work better.

@@ -1,6 +1,6 @@
 //! Everybody in the room, what the mouse does there, and which card is open. The rules are those of the desktop app (`main_window.rs`).
 
-use crate::card::{self, Card, Themes};
+use crate::card::{self, Card, Sent, Themes};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
 use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND};
@@ -46,8 +46,8 @@ pub enum Command {
     Monitoring { on: bool },
     /// To the next one who needs the person.
     NextStep,
-    /// The answer to this tip has arrived in the chat of its session, or a boost, also without a tip.
-    Answered { key: String, tip: String },
+    /// The answer to this tip has arrived in the chat of its session, or a boost, which answers no tip.
+    Answered { key: String, tip: Option<String> },
     WholeRoom,
 }
 
@@ -115,8 +115,8 @@ pub struct Page {
     monitoring: bool,
     /// Goes from one who needs the person to the next. None: the person goes where they want.
     productive: Option<Productive>,
-    /// Whose tip was answered here, which, and after which prompt Claude had asked for that.
-    answered: HashMap<String, (String, Time)>,
+    /// Whose tip was answered here or who got a boost, which it was, and after which prompt Claude had asked for that.
+    answered: HashMap<String, (String, Time, Sent)>,
     /// The switch as the helper told it last, and when the person pressed it here.
     told: bool,
     switched: Time,
@@ -150,7 +150,7 @@ impl Page {
         self.look = state.look();
         // The same words after another prompt are a new wish.
         let mut answered = std::mem::take(&mut self.answered);
-        answered.retain(|key, (tip, asked)| self.find(key).is_some_and(|s| s.tip == *tip && s.task_sent_at == *asked));
+        answered.retain(|key, (tip, asked, _)| self.find(key).is_some_and(|s| s.tip == *tip && s.task_sent_at == *asked));
         self.answered = answered;
         self.scene.table_order = state.order;
         self.notes = state.notes;
@@ -359,8 +359,8 @@ impl Page {
                 }
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
-                let answered = self.answered.contains_key(s.key());
-                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, self.monitoring, now).answered(answered), |a| card::agent(s, a))
+                let sent = self.answered.get(s.key()).map(|a| a.2);
+                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, self.monitoring, now).sent(sent), |a| card::agent(s, a))
             }),
         };
         if card != self.card {
@@ -527,8 +527,10 @@ impl Page {
                 self.refresh();
             }
             Command::Answered { key, tip } => {
-                if let Some(asked) = self.find(&key).filter(|s| s.tip == tip).map(|s| s.task_sent_at) {
-                    self.answered.insert(key, (tip, asked));
+                let sent = if tip.is_some() { Sent::Answer } else { Sent::Boost };
+                if let Some(s) = self.find(&key).filter(|s| tip.is_none_or(|tip| s.tip == tip)) {
+                    let about = (s.tip.clone(), s.task_sent_at, sent);
+                    self.answered.insert(key, about);
                     self.refresh();
                 }
             }
@@ -857,9 +859,27 @@ mod tests {
             page.command(json!({ "do": "monitoring", "on": on }).to_string().as_bytes());
             assert_eq!(on, !boosts(&mut page, "a").is_null(), "only with advanced monitoring");
         }
-        page.command(br#"{"do":"answered","key":"a","tip":""}"#);
+        page.command(br#"{"do":"answered","key":"a"}"#);
         assert_eq!(json!(true), boosts(&mut page, "a")["sent"]);
         assert!(page.header.next == NextStep::Go);
+    }
+
+    #[test]
+    fn a_boost_does_not_answer_the_tip() {
+        let one = json!({ "sessionId": "a", "status": "Working", "lastSeen": iso(now()), "t3Environment": "e", "t3Thread": "a",
+            "trail": { "steps": 9 }, "tip": "Tell me the port" });
+        let mut page = Page::new();
+        assert!(page.set_state(json!({ "monitoring": true, "tables": [one] }).to_string().as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        let sent = |page: &Page| {
+            let card = serde_json::to_value(&page.card).unwrap();
+            (card["insight"]["answered"].clone(), card["boosts"]["sent"].clone())
+        };
+        assert_eq!((json!(false), json!(false)), sent(&page));
+        page.command(br#"{"do":"answered","key":"a"}"#);
+        assert_eq!((json!(false), json!(true)), sent(&page), "Claude still waits for the port");
+        page.command(br#"{"do":"answered","key":"a","tip":"Tell me the port"}"#);
+        assert_eq!((json!(true), Value::Null), sent(&page), "it has enough to read for now");
     }
 
     #[test]
