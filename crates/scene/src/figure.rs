@@ -186,6 +186,11 @@ impl Figure {
         self.look.accent
     }
 
+    /// How high its blanket reaches: below its chin. The mouth of a goof is lower than those of others.
+    pub(crate) fn chin(&self) -> f64 {
+        if matches!(self.look.face, Face::Goof) { 45.0 } else { 64.0 }
+    }
+
     pub fn sole(&self) -> Color {
         paint::shade(self.look.sleeve, -0.3)
     }
@@ -226,6 +231,7 @@ impl Figure {
     /// On the sofa or a beanbag. It only wakes up to wave.
     pub fn draw_resting(&self, c: &mut Canvas, camera: Camera, time: f64) {
         let up = self.greeting().1;
+        let camera = self.turned(camera).unwrap_or(camera);
         if up > 0.0 {
             self.draw_arm(c, camera, &self.waving_arm(camera, raised_side(camera), up, time), true, true);
         }
