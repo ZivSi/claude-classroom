@@ -304,7 +304,8 @@ Everything is code, with no image files.
 - `failure.rs`: the sign, the eyes and the card of a session that an error stopped.
 - `typing.rs`: the moves of someone who works, shared by hands, head and computer. One round takes 4 minutes: a slam, then typing with short rests.
 - `laboratory.rs`: what stands on the table while somebody tests, the coat and the glasses. Four acts of 8 seconds by time and seat, so neighbours
-  differ. Everything is in lists of small numbers, because the page has to stay small. `Figure::is_testing` and `Seat::is_testing` tell the others.
+  differ. Rack and flask stay, and go further away while it writes. The rest is only there during its act. It is drawn with the hands
+  (`Figure::draw_hands`), so a body seen from behind covers it. Everything is in lists of small numbers, because the page has to stay small. `Figure::is_testing` and `Seat::is_testing` tell the others.
 - `ghost.rs`: someone whose session is gone.
 - `together.rs`: a high five when `table_state.rs` sees that a session has just finished (with agents: when they are done too),
   and now and then tossing something. No words.

@@ -82,7 +82,7 @@ pub fn draw(c: &mut Canvas, tip: Point, action: &str, asking: bool, time: f64) {
         let left = middle.x - text.width() / 2.0;
         let tests = action == TESTING;
         if tests {
-            (right, step, size) = (text.width() * 0.35, text.width() * 0.09, 2.1);
+            (right, step, size) = (30.0, 7.5, 2.1);
             text = Text::mono(&TESTING[..7], 14.5, INK, Weight::Bold, MAX_TEXT);
         }
         c.text(&text, Point::new(left, middle.y - text.height() / 2.0));

@@ -1,6 +1,6 @@
-//! Whoever runs tests works in a small laboratory instead of at the laptop: test tubes in a rack, a flask, a pipette, a ruler and a notepad.
-//! White coat, square glasses. They let colours drip into the tubes, write that down, measure, and swirl the flask.
-//! All shapes and places are lists of small numbers, because the page has to stay small.
+//! Whoever runs tests works in a small laboratory instead of at the laptop: a rack with test tubes and a flask. What is only needed for one of the
+//! four acts, comes and goes with it: a pipette that lets colours drip into the tubes, a notepad and a pen, a ruler.
+//! White coat, square glasses. All shapes and places are lists of small numbers, because the page has to stay small.
 
 use crate::figure::{Face, Look, INK};
 use crate::iso::{p3, Camera, Sprite, P3};
@@ -27,37 +27,39 @@ const WRITE: i8 = 1;
 const MEASURE: i8 = 2;
 const SWIRL: i8 = 3;
 
-// What stands there. 0 is the stand of the tubes, and 6 the bar in front of them.
-const PAD: usize = 1;
-const PEN: usize = 2;
-const FLASK: usize = 3;
+// What there is. 1 is the bar of the rack, in front of the tubes. From PAD to RULER, it is only there during its act.
+const RACK: usize = 0;
+const PAD: usize = 2;
+const PEN: usize = 3;
 const PIPETTE: usize = 4;
 const RULER: usize = 5;
-/// The first of the four.
+const FLASK: usize = 6;
+/// The first of the three.
 const TUBE: usize = 7;
-const THINGS: usize = 11;
+const THINGS: usize = 10;
+/// How far the others go away while it writes, to the side and ahead.
+const AWAY: P3 = p3(12.0, 28.0, 0.0);
 /// Seen from the middle of the bench: its place, where it is during its act, and that act. Then how far it goes on with each quarter of the act,
 /// and how wide the circles are that it makes. The pipette goes from tube to tube, the pen from line to line.
-/// At last: so much nearer it counts. The tubes are in their stand, and the pen is on the pad.
+/// At last: so much nearer it counts. The tubes are in their rack, and the pen is on the pad.
 static PLACES: [[i8; 11]; THINGS] = [
-    [0, 0, 0, 0, 0, 0, -1, 0, 0, 0, -20],
-    [-22, -17, 1, -12, -6, 21, WRITE, 0, 0, 0, 0],
-    [-14, -11, 2, -12, 1, 22, WRITE, 0, -4, 6, 9],
-    [-23, 2, 0, -20, -4, 18, SWIRL, 0, 0, 4, 0],
-    [38, 2, 3, 27, 4, 36, DRIP, -10, 0, 0, 0],
-    [-11, 7, 0, 3, -6, 27, MEASURE, 0, 0, 2, 0],
-    [0, 6, 0, 0, 0, 0, -1, 0, 0, 0, 20],
-    [-3, 4, 3, 0, 0, 0, -1, 0, 0, 0, 0],
-    [7, 4, 3, 13, -6, 33, MEASURE, 0, 0, 0, 0],
-    [17, 4, 3, 0, 0, 0, -1, 0, 0, 0, 0],
-    [27, 4, 3, 0, 0, 0, -1, 0, 0, 0, 0],
+    [12, 6, 0, 0, 0, 0, -1, 0, 0, 0, -20],
+    [12, 14, 0, 0, 0, 0, -1, 0, 0, 0, 20],
+    [-26, -13, 0, -26, -13, 0, WRITE, 0, 0, 0, -20],
+    [-26, -7, 2, -26, -7, 2, WRITE, 0, -5, 6, 20],
+    [27, 6, 48, 27, 6, 48, DRIP, -15, 0, 0, 0],
+    [-4, 4, 4, 10, -2, 24, MEASURE, 0, 0, 1, 0],
+    [-27, 4, 0, -27, -2, 10, SWIRL, 0, 0, 4, 0],
+    [-3, 6, 4, 0, 0, 0, -1, 0, 0, 0, 0],
+    [12, 6, 4, 25, 0, 30, MEASURE, 0, 0, 0, 0],
+    [27, 6, 4, 0, 0, 0, -1, 0, 0, 0, 0],
 ];
-/// What the first and the second hand hold in each act, and where. -1: nothing.
-static GRIPS: [[[i8; 4]; 2]; 4] = [
-    [[PIPETTE as i8, 0, 0, 21], [-1; 4]],
-    [[PEN as i8, 3, -3, 8], [PAD as i8, -14, 0, 0]],
-    [[TUBE as i8 + 1, 0, 0, 24], [RULER as i8, -2, 0, 3]],
-    [[-1; 4], [FLASK as i8, 0, 0, 23]],
+/// What the first and the second hand hold in each act, and where.
+static GRIPS: [[(usize, [i8; 3]); 2]; 4] = [
+    [(PIPETTE, [0, 0, 24]), (FLASK, [0, 0, 30])],
+    [(PEN, [3, -3, 9]), (PAD, [-14, 2, 4])],
+    [(TUBE + 1, [0, 0, 30]), (RULER, [0, 0, 6])],
+    [(RACK, [23, 0, 25]), (FLASK, [0, 0, 30])],
 ];
 
 pub(crate) const GLASS: Color = Color::hex("#40E8F6FF");
@@ -69,30 +71,32 @@ static COLORS: [Color; 12] = [
     INK, SEAM, Color::hex("#F4FAFF"), Color::hex("#3E9C93"), Color::hex("#8A5A33"), COAT,
 ];
 
-/// Lines with round ends: colour, thickness in fifths, from and to. -1: the liquid, up to its height.
-type Lines = &'static [[i8; 8]];
-const GLASS_LINES: Lines = &[[7, 43, 0, 0, 4, 0, 0, 24], [8, 33, 0, 0, 4, 0, 0, 24], [-1, 29, 0, 0, 4, 0, 0, 0], [7, 12, -4, 0, 28, 4, 0, 28]];
+/// Lines with round ends, as they look from every side: colour, thickness in quarters, from and to, each to the side and up.
+/// The liquid: -1 its lower end, -2 a column with a flat top, -3 its surface.
+type Lines = &'static [[i8; 6]];
+const TUBE_LINES: Lines = &[
+    [7, 52, 0, 7, 0, 33], [8, 41, 0, 7, 0, 33], [-1, 41, 0, 7, 0, 7], [-2, 41, 0, 7, 0, 0],
+    [-3, 9, -4, 0, 4, 0], [11, 7, -2, 10, -2, 29], [7, 13, -6, 39, 6, 39],
+];
 static LINES: [Lines; THINGS] = [
     &[],
-    &[[4, 8, 8, 6, 1, -8, 6, 1], [3, 8, 8, 2, 1, -5, 2, 1], [5, 8, 8, -2, 1, -8, -2, 1], [1, 8, 8, -6, 1, -1, -6, 1]],
-    &[[0, 13, 0, 0, 0, 5, 1, 9]],
+    &[],
+    &[],
+    &[[0, 15, 0, 0, 5, 14]],
+    &[[7, 26, 0, 3, 0, 22], [8, 15, 0, 3, 0, 22], [-1, 15, 0, 3, 0, 13], [0, 42, 0, 25, 0, 30]],
+    &[[2, 36, 0, 4, 0, 36], [6, 6, 0, 6, 4, 6], [6, 6, 0, 13, 4, 13], [6, 6, 0, 20, 4, 20], [6, 6, 0, 27, 4, 27], [6, 6, 0, 34, 4, 34]],
     &[
-        [7, 38, 0, 0, 9, 0, 0, 25], [7, 104, 0, 0, 10, 0, 0, 10], [8, 92, 0, 0, 10, 0, 0, 10], [8, 28, 0, 0, 10, 0, 0, 25],
-        [-1, 74, 0, 0, 8, 0, 0, 0], [7, 12, -3, 0, 28, 3, 0, 28],
+        [7, 40, 0, 14, 0, 34], [7, 120, 0, 15, 0, 15], [8, 108, 0, 15, 0, 15], [8, 28, 0, 14, 0, 34], [-1, 48, -5, 8, 5, 8], [-3, 9, -11, 0, 11, 0],
+        [11, 9, -8, 17, -5, 22], [7, 13, -5, 37, 5, 37],
     ],
-    &[[7, 18, 0, 0, 3, 0, 0, 20], [-1, 11, 0, 0, 1, 0, 0, 0], [0, 37, 0, 0, 23, 0, 0, 26]],
-    &[
-        [2, 32, 0, 0, 3, 0, 0, 28], [6, 5, -3, 0, 5, 1, 0, 5], [6, 5, -3, 0, 10, 0, 0, 10], [6, 5, -3, 0, 15, 1, 0, 15], [6, 5, -3, 0, 20, 0, 0, 20],
-        [6, 5, -3, 0, 25, 1, 0, 25],
-    ],
-    &[[9, 18, -9, 0, 16, 33, 0, 16]],
-    GLASS_LINES, GLASS_LINES, GLASS_LINES, GLASS_LINES,
+    TUBE_LINES, TUBE_LINES, TUBE_LINES,
 ];
-/// Boxes: colour, place, size and how round. A stand, a pad, and the coats of robots, goofs, ninjas and smirks, and Claudes: each with a seam and a
-/// belt at the back.
-static MODELS: [&[[i8; 8]]; 6] = [
-    &[[9, -10, 10, 0, 44, 12, 4, 2], [9, -10, 7, 3, 3, 6, 17, 1], [9, 31, 7, 3, 3, 6, 17, 1]],
-    &[[10, -13, 10, -2, 26, 20, 2, 1], [8, -11, 9, 0, 22, 18, 1, 1]],
+/// Boxes: colour, place, size and how round. The rack and its bar, a pad, and the coats of robots, goofs, ninjas and smirks, and Claudes: each with
+/// a seam and a belt at the back.
+static MODELS: [&[[i8; 8]]; 7] = [
+    &[[9, -25, 9, 0, 50, 18, 5, 2], [9, -25, 9, 5, 4, 18, 17, 1], [9, 21, 9, 5, 4, 18, 17, 1]],
+    &[[9, -25, 2, 18, 50, 3, 4, 1]],
+    &[[10, -15, 12, 0, 30, 24, 2, 1], [8, -13, 10, 2, 26, 20, 1, 1]],
     &[[11, -27, 16, 44, 54, 43, 41, 9], [7, -1, 17, 46, 1, 1, 28, 0], [7, -16, -27, 58, 32, 1, 5, 2]],
     &[[11, -37, 14, 44, 74, 38, 34, 9], [7, -22, -24, 58, 44, 1, 5, 2]],
     &[[11, -24, 15, 44, 48, 31, 43, 9], [7, -1, 16, 46, 1, 1, 28, 0], [7, -14, -16, 58, 28, 1, 5, 2]],
@@ -101,8 +105,8 @@ static MODELS: [&[[i8; 8]]; 6] = [
 /// By face, the round ones at last: how far in front it is, the height of the eyes, where a glass begins and ends, half its height,
 /// where the frame ends, and the coat.
 static FACES: [[i8; 7]; 8] = [
-    [26, 114, 2, 21, 8, 35, 2], [30, 112, 2, 20, 8, 27, 2], [24, 113, 3, 32, 13, 36, 2], [26, 98, 2, 25, 10, 32, 3], [24, 112, 3, 21, 8, 28, 4],
-    [22, 106, 5, 30, 11, 36, 5], [27, 112, 3, 19, 7, 27, 4], [25, 100, 2, 21, 10, 27, 0],
+    [26, 114, 2, 21, 8, 35, 3], [30, 112, 2, 20, 8, 27, 3], [24, 113, 3, 32, 13, 36, 3], [26, 98, 2, 25, 10, 32, 4], [24, 112, 3, 21, 8, 28, 5],
+    [22, 106, 5, 30, 11, 36, 6], [27, 112, 3, 19, 7, 27, 5], [25, 100, 2, 21, 10, 27, 0],
 ];
 
 /// Its number in the list.
@@ -157,13 +161,14 @@ impl Lab {
         let all = time / ACT + number as f64 * AHEAD;
         let part = all.fract();
         let (edge, ready) = (part.min(1.0 - part) * ACT / REACH, (1.0 - calm) * level);
-        let aside = (-camera.facing(p3(0.0, 1.0, 0.0)) / 0.6).clamp(0.0, 1.0);
-        let bench = p3(16.0 * aside, 68.0 + 22.0 * aside, 82.0);
+        let aside = ease(-camera.facing(p3(0.0, 1.0, 0.0)) / 0.6);
+        let bench = p3(14.0 * aside, 68.0, 82.0);
         self.0.set(Now { level, time, act: all as usize, part, reach: ease(edge) * ready, lift: ease(edge - 1.0) * ready, bench });
     }
 
+    #[inline(never)]
     pub fn leave(&self) {
-        self.0.take();
+        self.0.set(Now::default());
     }
 
     pub fn level(&self) -> f64 {
@@ -173,11 +178,8 @@ impl Lab {
     /// How far a hand is from where it lies otherwise.
     pub fn hand(&self, side: f64, rest: P3) -> P3 {
         let now = self.0.get();
-        let [thing, x, y, z] = GRIPS[now.act % 4][(side < 0.0) as usize];
-        match usize::try_from(thing) {
-            Ok(thing) => (now.place(thing) + small([x, y, z]) - rest) * now.reach,
-            Err(_) => P3::default(),
-        }
+        let (thing, at) = GRIPS[now.act % 4][(side < 0.0) as usize];
+        (now.place(thing) + small(at) - rest) * now.reach
     }
 }
 
@@ -191,8 +193,12 @@ impl Now {
     #[inline(never)]
     fn place(&self, thing: usize) -> P3 {
         let [x, y, z, up_x, up_y, up_z, act, on_x, on_y, round, _] = PLACES[thing];
-        let home = self.bench + small([x, y, z]);
-        if act != (self.act % 4) as i8 {
+        let mut home = self.bench + small([x, y, z]);
+        let acts = act == (self.act % 4) as i8;
+        if !acts && self.act % 4 == WRITE as usize {
+            home = home + AWAY * self.lift;
+        }
+        if !acts {
             return home;
         }
         // Quickly on to the next quarter, but not after the last.
@@ -207,13 +213,13 @@ impl Now {
         let progress = (self.act % 4) as f64 + self.part;
         let since = (progress - 0.75 + i as f64 / 6.0) * ACT;
         // In the end it is poured away, but for a little.
-        (COLORS[(self.act / 4 * 2 + i + if since < 0.0 { 4 } else { 0 }) % 6], 8.0 + 9.0 * (ease(since) - ease(progress * 2.0 - 7.0)), since)
+        (COLORS[(self.act / 4 * 2 + i + if since < 0.0 { 4 } else { 0 }) % 6], 14.0 + 12.0 * (ease(since) - ease(progress * 2.0 - 7.0)), since)
     }
 }
 
 thread_local! {
     /// What does not move is kept, from each side.
-    static KEPT: [Sprite; 6] = std::array::from_fn(|i| {
+    static KEPT: [Sprite; 7] = std::array::from_fn(|i| {
         let mut all = Sprite::new();
         for b in MODELS[i] {
             let [color, x, y, z, w, d, h, r] = b.map(f64::from);
@@ -223,20 +229,21 @@ thread_local! {
     });
 }
 
-/// What whoever tests wears, before (0) and after the head (1), and on the face (2). Goofs are little more than a head.
-pub(crate) fn wear(c: &mut Canvas, look: &Look, camera: Camera, level: f64, step: u8) {
+/// What whoever tests wears: the coat, before the head is drawn, and later the glasses.
+pub(crate) fn wear(c: &mut Canvas, look: &Look, camera: Camera, level: f64, glasses: bool) {
     if level <= 0.0 {
         return;
     }
     let (ahead, i) = (camera.facing(p3(0.0, 1.0, 0.0)), number(&look.face));
     let [y, z, near, far, half, ear, model] = FACES[i];
     c.with_opacity(level, |c| {
-        if step < 2 {
-            if model > 0 && step == (model == 3 && ahead <= 0.0) as u8 {
+        let (sin, cos) = if i == 6 { smirk::front(camera) } else { pips::front(camera) }.sin_cos();
+        if !glasses {
+            // Pips have a coat of their own.
+            if model > 0 {
                 KEPT.with(|all| all[model as usize].draw(c, camera));
             }
-        } else if ahead > 0.05 {
-            let (sin, cos) = if i == 6 { smirk::front(camera) } else { pips::front(camera) }.sin_cos();
+        } else if if i == 6 { cos } else { ahead } > 0.05 {
             // On the dark screen of a robot, a dark frame would be lost.
             let pen = paint::pen(if i < 2 { COLORS[2] } else { INK }, 2.8).round_join();
             for side in [-1, 1] {
@@ -276,38 +283,58 @@ impl Now {
     fn draw(&self, c: &mut Canvas, camera: Camera, thing: usize) {
         let (place, round) = (self.place(thing), self.act / 4);
         let acts = PLACES[thing][6] == (self.act % 4) as i8;
-        let (work, tilt) = if acts { (self.work(), (self.time * TURNS).sin() * 0.14 * self.lift) } else { (-1.0, 0.0) };
-        if thing <= PAD {
-            let at = camera.project(place);
-            c.with_transform(Matrix::translate(at.x, at.y), |c| KEPT.with(|all| all[thing].draw(c, camera)));
+        let stays = !(PAD..FLASK).contains(&thing);
+        if !stays && !acts {
+            return;
         }
+        let (work, tilt) = if acts { (self.work(), (self.time * TURNS).sin() * 0.12 * self.lift) } else { (-1.0, 0.0) };
         // The liquid, small dots of it or of air, how far they are on their way, and how far that is
-        let (mut lines, mut liquid, mut high, mut dots, mut way, mut to) = (LINES[thing], WHITE, 13.0, WHITE, -1.0, 16.0);
+        let (mut liquid, mut high, mut way, mut to) = (WHITE, 13.0, -1.0, 22.0);
         match thing {
-            // Line by line
-            PAD if acts => lines = &lines[..work as usize + 1],
             // What is swirled turns into another colour.
-            FLASK => (liquid, high, way) = (COLORS[(round + 3 + (work > 2.0) as usize) % 6], 8.0, work),
+            FLASK => (liquid, way) = (COLORS[(round + 3 + (work > 2.0) as usize) % 6], work),
             // They fall into the tube, and then bubbles rise there.
             PIPETTE => {
-                liquid = COLORS[(round * 2 + 3 - work as usize) % 6];
-                (dots, way, to) = (liquid, work.fract() * 5.0 - 1.0, -22.0);
+                liquid = COLORS[(round * 2 + 2 - work as usize % 3) % 6];
+                (way, to) = (work.fract() * 5.0 - 1.0, -24.0);
             }
             TUBE.. => (liquid, high, way) = self.filled(thing - TUBE),
             _ => {}
         }
-        let near = |[x, y, z]: [f64; 3]| camera.project(place + p3(x + z * tilt, y, z));
-        for line in lines {
-            let [color, width, x, y, z, to_x, to_y, to_z] = line.map(f64::from);
-            let (color, to_z) = if color < 0.0 { (liquid, high) } else { (COLORS[color as usize], to_z) };
-            c.line(paint::round_pen(color, width * 0.2), near([x, y, z]), near([to_x, to_y, to_z]));
-        }
-        for i in 0..3 {
-            let way = way - f64::from(i) * 0.3;
-            if (0.0..1.0).contains(&way) {
-                c.ellipse(dots, None, near([0.0, 0.0, way * to]), 1.7, 1.7);
+        c.with_opacity(if stays { 1.0 } else { self.reach }, |c| {
+            let at = camera.project(place);
+            if thing <= PAD {
+                c.with_transform(Matrix::translate(at.x, at.y), |c| KEPT.with(|all| all[thing].draw(c, camera)));
             }
-        }
+            if thing == PAD {
+                // Line by line
+                for i in 0..=work as i32 {
+                    let long = (work - f64::from(i)).min(1.0) * 18.0;
+                    let start = place + p3(10.0, 6.0 - f64::from(i) * 5.0, 3.0);
+                    c.line(paint::pen(COLORS[i as usize], 2.2), camera.project(start), camera.project(start - p3(long, 0.0, 0.0)));
+                }
+            }
+            let near = |x: f64, z: f64| at + Point::new(x + z * tilt, -z);
+            for line in LINES[thing] {
+                let [kind, width, x, mut z, to_x, mut to_z] = line.map(f64::from);
+                let mut pen = paint::round_pen(if kind < 0.0 { liquid } else { COLORS[kind as usize] }, width * 0.25);
+                if kind < -1.0 {
+                    to_z = high;
+                    pen.round_cap = false;
+                }
+                if kind < -2.0 {
+                    z = high;
+                    pen.color = paint::shade(liquid, 0.4);
+                }
+                c.line(pen, near(x, z), near(to_x, to_z));
+            }
+            for i in 0..3 {
+                let way = way - f64::from(i) * 0.3;
+                if (0.0..1.0).contains(&way) {
+                    c.ellipse(if to < 0.0 { liquid } else { WHITE }, None, near(0.0, way * to), 2.0, 2.0);
+                }
+            }
+        });
     }
 }
 
@@ -354,7 +381,7 @@ mod tests {
                 let way = a.place(thing) - b.place(thing);
                 assert!(way.dot(way).sqrt() < 1.8, "{thing} {i}: {way:?}");
             }
-            for tube in 0..4 {
+            for tube in 0..3 {
                 assert!((a.filled(tube).1 - b.filled(tube).1).abs() < 0.3, "{i}");
             }
         }

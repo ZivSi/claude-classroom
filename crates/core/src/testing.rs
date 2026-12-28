@@ -1,6 +1,6 @@
 //! Whether a session runs tests right now. The page then shows it in a laboratory.
 
-use crate::{trouble, Session, SessionStatus, Time, DAY, SECOND};
+use crate::{time, trouble, Session, SessionStatus, Time, DAY, SECOND};
 
 /// Tests are often quick, and between two of them Claude thinks for a moment. The look stays for so long, or it would flicker.
 const HOLD: i64 = 20 * SECOND;
@@ -16,7 +16,8 @@ const TESTS: [&str; 23] = [
 const RUNNERS: [&str; 41] = [
     "npm", "pnpm", "yarn", "bun", "deno", "npx", "pnpx", "bunx", "nx", "turbo", "node", "cargo", "cross", "go", "dotnet", "python", "python3", "py",
     "uv", "uvx",
-    "poetry", "pipenv", "hatch", "ruby", "bundle", "rails", "php", "composer", "artisan", "mix", "swift", "flutter", "dart", "zig", "bazel", "stack", "cabal",
+    "poetry", "pipenv", "hatch", "ruby", "bundle", "rails", "php", "composer", "artisan", "mix", "swift",
+    "flutter", "dart", "zig", "bazel", "stack", "cabal",
     "bash", "sh",
     "pwsh", "powershell",
 ];
@@ -84,22 +85,21 @@ fn is_test_step(words: &str) -> bool {
 impl Session {
     /// It runs tests, or has just done so and thinks about them. Over at once when it needs the person, has finished or is gone.
     pub fn is_testing(&self, now: Time) -> bool {
-        self.testing_until.is_some_and(|until| now < until) && self.status_at(now) == SessionStatus::Working
+        now < self.testing_until && self.status_at(now) == SessionStatus::Working
     }
 
     /// After a report. Worked out here and not in the page, which is small and does not know these words.
     pub(crate) fn note_test(&mut self, is_new_task: bool, has_action: bool, now: Time) {
         let is_last = is_test(&self.action);
         self.testing_until = if self.status != SessionStatus::Working || is_new_task {
-            None
+            time::MIN
         } else if is_last && !self.action_done || self.plan.present().is_some_and(is_test_step) {
-            Some(now.saturating_add(DAY)) // Until something else is told
-        } else if is_last {
-            // What it says meanwhile makes that no longer.
-            let until = now.saturating_add(HOLD_WHILE_IT_THINKS);
-            Some(self.testing_until.filter(|_| !has_action).map_or(until, |before| before.min(until)))
+            now.saturating_add(DAY) // Until something else is told
+        } else if is_last && has_action {
+            now.saturating_add(HOLD_WHILE_IT_THINKS)
         } else {
-            self.testing_until.map(|until| until.min(now.saturating_add(HOLD)))
+            // What it says or does meanwhile makes that no longer.
+            self.testing_until.min(now.saturating_add(if is_last { HOLD_WHILE_IT_THINKS } else { HOLD }))
         };
     }
 }
@@ -112,14 +112,16 @@ mod tests {
     #[test]
     fn knows_a_test_by_its_name() {
         for action in [
-            "npm test", "npm run test:unit", "cargo test", "cargo nextest", "gradlew test", "cd · npm ci · dotnet test", "pytest", "python test_login.py", "npx playwright",
+            "npm test", "npm run test:unit", "cargo test", "cargo nextest", "gradlew test",
+            "cd · npm ci · dotnet test", "pytest", "python test_login.py", "npx playwright",
             "go test", "test.sh",
             "run-tests.sh", "run_tests", "Invoke-Pester", "make test · tail", "gradlew testDebugUnitTest", "bash e2e.sh", "yarn e2e",
         ] {
             assert!(is_test(action), "{action}");
         }
         for action in [
-            "", "bash", "latest", "contest", "npm run", "npm install", "git commit", "read test.rs", "edit test_a.py", "write tests.md", "cat · head", "test", "Test-Path",
+            "", "bash", "latest", "contest", "npm run", "npm install", "git commit", "read test.rs",
+            "edit test_a.py", "write tests.md", "cat · head", "test", "Test-Path",
             "test-connection", "node latest.js",
             "start agent", "cargo build", "grep", "attest",
         ] {

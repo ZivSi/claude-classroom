@@ -365,10 +365,10 @@ impl Figure {
         // Whoever types bends over the keys, the head more than the body.
         let lean = typing.map_or_else(|| Point::new(0.0, bob(status, time + self.phase)), |now| camera.project(p3(0.0, 6.0, -3.0) * now.bend));
         let body = if typing.is_some() { lean * 0.4 } else { Point::default() };
-        let wear = |c: &mut Canvas, step: u8| laboratory::wear(c, &self.look, camera, self.lab.level(), step);
+        let wear = |c: &mut Canvas, glasses: bool| laboratory::wear(c, &self.look, camera, self.lab.level(), glasses);
         c.with_transform(Matrix::translate(body.x, body.y), |c| {
             self.look.torso.draw(c, camera);
-            wear(c, 0);
+            wear(c, false);
         });
         c.with_transform(Matrix::translate(lean.x, lean.y), |c| {
             if let Face::Pip(both) = &self.look.face {
@@ -377,12 +377,11 @@ impl Figure {
                 smirk::draw_head(c, head, &Eyes { camera, status: face, t: time + self.phase });
             } else {
                 self.look.head.draw(c, camera);
-                wear(c, 1);
                 if camera.facing(p3(0.0, 1.0, 0.0)) > 0.05 {
                     self.draw_face(c, camera, face, time);
                 }
             }
-            wear(c, 2);
+            wear(c, true);
         });
     }
 
@@ -411,13 +410,15 @@ impl Figure {
         for side in [-1.0, 1.0] {
             let arm = self.arm(camera, side, status, time);
             if !arm.behind && (!hidden || self.reach.get().is_some()) {
-                self.draw_arm(c, camera, &arm, !arm.is_far(camera, side) || self.reach.get().is_some(), true);
+                // Of the far one, only the lower half is in front of the body. Of a tester seen from behind, the body comes later and hides it.
+                let whole = !arm.is_far(camera, side) || self.reach.get().is_some() || self.is_testing() && camera.facing(AHEAD) <= 0.0;
+                self.draw_arm(c, camera, &arm, whole, true);
             }
         }
         lab(c, false);
         if let Face::Pip(both) = &self.look.face {
-            // In a team there is company enough, and the table is full.
-            if !self.has_mouse.get() {
+            // In a team there is company enough, and the table is full. So it is while it tests.
+            if !self.has_mouse.get() && !self.is_testing() {
                 pips::draw_helper(c, &both[1], camera, status, time + self.phase + 1.9);
             }
         }

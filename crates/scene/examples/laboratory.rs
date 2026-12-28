@@ -1,5 +1,6 @@
 //! Whoever runs tests: `cargo run --release --example laboratory -- out.png` draws everybody at the bench from several sides, in all four acts.
-//! `-- out.png room [theme=Smirks] [turn=0.6] [zoom=4,640,400] [people=12] [time=3000]` draws a room of them, and `-- speed` measures it.
+//! `turns=` takes 8 angles. `-- out.png room [theme=Smirks] [turn=0.6] [zoom=4,640,400] [people=12] [time=3000]
+//! [doing=read a.rs]` draws a room of them, and `-- speed` measures it.
 
 mod common;
 
@@ -19,7 +20,7 @@ fn room(count: usize, action: &str, teams: bool) -> People {
         status: SessionStatus::Working,
         folder: format!("/code/project-{i}"),
         action: action.into(),
-        testing_until: classroom_core::is_test(action).then_some(now + time::DAY),
+        testing_until: if classroom_core::is_test(action) { now + time::DAY } else { time::MIN },
         first_seen: now + i as i64,
         last_seen: now,
         last_sent_at: now,
@@ -64,7 +65,7 @@ fn main() -> std::io::Result<()> {
     }
     if args.get(1).is_some_and(|a| a == "room") {
         let count = numbers("people").first().map_or(12, |n| *n as usize);
-        let people = room(count, "cargo test", true);
+        let people = room(count, &word("doing").unwrap_or("cargo test".to_owned()), true);
         let mut screen = Screen::new(&people, 1280, 800, 1.0);
         if let Some(theme) = word("theme").and_then(|t| FigureTheme::parse(&t)) {
             screen.view.set_characters(theme);
@@ -87,6 +88,7 @@ fn main() -> std::io::Result<()> {
         }
         return common::save_png(file, screen.width, screen.height, &screen.pixels);
     }
+    let turns = Some(numbers("turns")).filter(|t| t.len() == 8).unwrap_or(vec![0.0, 0.0, 0.0, 0.0, 0.9, -0.8, 2.6, 3.1]);
     let (wide, high) = (190.0, 210.0);
     let themes: Vec<FigureTheme> = FigureTheme::ALL.into_iter().filter(|t| word("theme").is_none_or(|w| w == t.name())).collect();
     let scale = numbers("scale").first().copied().unwrap_or(1.0);
@@ -96,15 +98,22 @@ fn main() -> std::io::Result<()> {
     let c = surface.begin(width, height, scale);
     c.fill_rect(Color::hex("#FFD9E1"), Rect::new(0.0, 0.0, 9999.0, 9999.0));
     for (row, theme) in themes.into_iter().enumerate() {
-        for i in 0..8 {
-            let (figure, camera) = (Figure::create(theme, &format!("session-{i}")), Camera::new([0.0, 0.0, 0.0, 0.0, 0.9, -0.8, 2.6, 3.1][i]));
+        for (i, turn) in turns.iter().enumerate() {
+            let (figure, camera) = (Figure::create(theme, &format!("session-{i}")), Camera::new(*turn));
             // The seats are 1.4 acts apart.
             let time = 100.0 * 8.0 - 1.4 * 8.0 * i as f64 + 8.0 * (i % 4) as f64 + numbers("at").first().copied().unwrap_or(3.4);
             figure.dress(true, camera, time - 1.0, i); // It takes a moment
             figure.dress(true, camera, time, i);
             c.with_transform(Matrix::translate(wide * i as f64 + 80.0, high * row as f64 + 185.0), |c| {
-                figure.draw_at_table(c, camera, SessionStatus::Working, time);
-                figure.draw_hands(c, camera, SessionStatus::Working, time);
+                // As in the room: the table with all that is on it comes before those who look away from the viewer.
+                let ahead = camera.facing(classroom_scene::iso::p3(0.0, 1.0, 0.0)) > 0.0;
+                for body in [ahead, !ahead] {
+                    if body {
+                        figure.draw_at_table(c, camera, SessionStatus::Working, time);
+                    } else {
+                        figure.draw_hands(c, camera, SessionStatus::Working, time);
+                    }
+                }
             });
         }
     }
