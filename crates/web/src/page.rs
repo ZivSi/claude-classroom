@@ -44,6 +44,7 @@ pub enum Command {
     Theme { name: String },
     Notes { on: bool },
     Monitoring { on: bool },
+    Suggestions { on: bool },
     /// To the next one who needs the person.
     NextStep,
     /// The answer to this tip has arrived in the chat of its session, or a boost, which answers no tip.
@@ -73,8 +74,9 @@ struct Header {
     dim: bool,
     empty: bool,
     monitoring: bool,
+    suggestions: bool,
     next: NextStep,
-    /// What the small Claude says, for screen readers.
+    /// What the teacher says, for screen readers.
     advice: String,
 }
 
@@ -113,12 +115,14 @@ pub struct Page {
     notes: Option<bool>,
     /// The cards say how it goes, and with which steps.
     monitoring: bool,
+    /// The boosts too.
+    suggests: bool,
     /// Goes from one who needs the person to the next. None: the person goes where they want.
     productive: Option<Productive>,
     /// Whose tip was answered here or who got a boost, which it was, and after which prompt Claude had asked for that.
     answered: HashMap<String, (String, Time, Sent)>,
-    /// The switch as the helper told it last, and when the person pressed it here.
-    told: bool,
+    /// Both switches as the helper told them last, and when the person pressed one here.
+    told: (bool, bool),
     switched: Time,
     /// A mouse button is down in the room.
     is_pressed: bool,
@@ -129,8 +133,8 @@ impl Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
-            news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false,
-            productive: None, answered: Default::default(), told: false, switched: time::MIN, is_pressed: false,
+            news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false, suggests: true,
+            productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false,
         }
     }
 
@@ -154,7 +158,7 @@ impl Page {
         self.answered = answered;
         self.scene.table_order = state.order;
         self.notes = state.notes;
-        self.told = state.monitoring;
+        self.told = (state.monitoring, !state.no_suggestions);
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
             self.scene.set_characters(theme);
@@ -193,7 +197,7 @@ impl Page {
             return REFRESH as f64;
         }
         let now = now();
-        if !(0..REFRESH).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != self.monitoring {
+        if !(0..REFRESH).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != (self.monitoring, self.suggests) {
             self.refresh();
         }
         let size = self.size();
@@ -201,8 +205,8 @@ impl Page {
         self.scene.draw(c);
         // Keeps the header readable when the room is moved behind it.
         let floor = night::floor();
-        // The small Claude begins right below.
-        let end = if self.scene.coach_areas()[0].w > 0.0 { TOP } else { 104.0 };
+        // The teacher begins right below.
+        let end = if self.scene.teacher_areas()[0].w > 0.0 { TOP } else { 104.0 };
         let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
         c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, end));
         self.areas = self.surface.finish(&mut self.pixels, self.is_kept);
@@ -231,10 +235,11 @@ impl Page {
         let now = now();
         self.refreshed = now;
         if !self.waits_for_echo(now) {
-            self.monitoring = self.told;
+            (self.monitoring, self.suggests) = self.told;
         }
         self.turn_productive(now);
         if let Some(mode) = &mut self.productive {
+            mode.no_boosts = !self.suggests;
             mode.answers(|key, _| self.answered.contains_key(key));
         }
         self.scene.update_light();
@@ -257,7 +262,7 @@ impl Page {
             };
             self.show(leader.map_or(Shown::Nothing, |key| Shown::Session(key, None)));
         }
-        self.scene.set_has_coach(self.productive.is_some());
+        self.scene.set_has_teacher(self.productive.is_some());
         self.be_productive(now);
         self.update_header(now);
         self.update_card(now);
@@ -273,7 +278,7 @@ impl Page {
             self.productive = None;
         } else if self.productive.is_none() {
             // It goes to whoever needs the person most, whoever is on the card now. Not while the person reads or writes there.
-            let mut mode = Productive::default();
+            let mut mode = Productive::new(!self.suggests);
             for session in self.look.tables.iter().filter(|s| self.answered.contains_key(s.key())) {
                 mode.left(session, true);
             }
@@ -287,7 +292,7 @@ impl Page {
         }
     }
 
-    /// With advanced monitoring: goes to whoever needs the person most, at the start and with each "Next step", and has the small Claude say what
+    /// With advanced monitoring: goes to whoever needs the person most, at the start and with each "Next step", and has the teacher say what
     /// would help.
     fn be_productive(&mut self, now: Time) {
         if self.shown == Shown::Nothing && !self.is_pressed {
@@ -296,17 +301,18 @@ impl Page {
             }
         }
         let invites = self.next_step(now) == NextStep::Go;
-        self.scene.coach_leads = invites;
-        let Some(mode) = &mut self.productive else {
-            self.scene.coach = None;
+        self.scene.teacher_leads = invites;
+        let Some(mode) = &self.productive else {
+            self.scene.teacher = None;
             return;
         };
-        self.scene.coach = match &self.shown {
+        let words = match &self.shown {
             Shown::Session(key, _) => {
-                self.find(key).map(|s| if invites && !s.is_just_done(now) { Productive::GO_ON.to_owned() } else { s.advice(now) })
+                self.find(key).map(|s| if invites && !s.is_just_done(now) { Productive::GO_ON.to_owned() } else { mode.advice(s, now) })
             }
             _ => Some(mode.nobody(&self.look.tables, now).to_owned()),
         };
+        self.scene.teacher = words;
     }
 
     /// Whether it is time for the next step.
@@ -332,7 +338,7 @@ impl Page {
         let next = self.next_step(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), dim: night::is_dim(), empty,
-            monitoring: self.monitoring, next, advice: self.scene.coach.clone().unwrap_or_default(),
+            monitoring: self.monitoring, suggestions: self.suggests, next, advice: self.scene.teacher.clone().unwrap_or_default(),
         };
         if header != self.header {
             self.header.clone_from(&header);
@@ -360,7 +366,7 @@ impl Page {
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
                 let sent = self.answered.get(s.key()).map(|a| a.2);
-                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, self.monitoring, now).sent(sent), |a| card::agent(s, a))
+                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, (self.monitoring, self.suggests), now).sent(sent), |a| card::agent(s, a))
             }),
         };
         if card != self.card {
@@ -440,7 +446,7 @@ impl Page {
                     self.select(Shown::Nothing);
                 }
             }
-            SceneEvent::CoachClicked => self.go_on(),
+            SceneEvent::TeacherClicked => self.go_on(),
             SceneEvent::SofaClicked => self.select(if self.look.sofa.is_empty() { Shown::Nothing } else { Shown::Finished }),
             SceneEvent::OfferClicked(session) => self.open(&session),
             SceneEvent::RenameClicked(session, agent) => {
@@ -524,6 +530,11 @@ impl Page {
                     self.show(Shown::Nothing);
                 }
                 self.news.acts.push(RoomAct::Monitoring { on });
+                self.refresh();
+            }
+            Command::Suggestions { on } => {
+                (self.suggests, self.switched) = (on, now());
+                self.news.acts.push(RoomAct::Suggestions { on });
                 self.refresh();
             }
             Command::Answered { key, tip } => {
@@ -745,17 +756,17 @@ mod tests {
         let chosen = |page: &Page| page.scene.selected_key.clone().unwrap_or_default();
         let mut page = Page::new();
         assert!(page.set_state(state(false, waiting.clone()).as_bytes()));
-        assert!(page.productive.is_none() && page.scene.coach.is_none() && page.shown == Shown::Nothing);
+        assert!(page.productive.is_none() && page.scene.teacher.is_none() && page.shown == Shown::Nothing);
         page.command(br#"{"do":"monitoring","on":true}"#);
         assert_eq!(json!([{ "act": "monitoring", "on": true }]), said(&mut page)["acts"]);
         assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
         let first = chosen(&page);
-        assert!(["a", "b"].contains(&&*first) && page.scene.coach.as_ref().is_some_and(|c| !c.is_empty()));
+        assert!(["a", "b"].contains(&&*first) && page.scene.teacher.as_ref().is_some_and(|c| !c.is_empty()));
         // It stays there until the person leaves.
         assert!(page.set_state(state(true, waiting.clone()).as_bytes()));
         assert_eq!(first, chosen(&page));
         page.command(br#"{"do":"close"}"#);
-        assert!(page.shown == Shown::Nothing && page.scene.coach.as_ref().is_some_and(|c| c.starts_with("Somebody needs you.")), "it does not jump");
+        assert!(page.shown == Shown::Nothing && page.scene.teacher.as_ref().is_some_and(|c| c.starts_with("Somebody needs you.")), "it does not jump");
         page.command(br#"{"do":"nextStep"}"#);
         let second = chosen(&page);
         assert!(["a", "b"].contains(&&*second) && second != first);
@@ -764,7 +775,7 @@ mod tests {
         page.command(br#"{"do":"nextStep"}"#);
         assert_eq!((second, NextStep::Later), (chosen(&page), page.header.next));
         page.command(br#"{"do":"close"}"#);
-        assert!(page.header.next == NextStep::Go && page.scene.coach_leads);
+        assert!(page.header.next == NextStep::Go && page.scene.teacher_leads);
         page.command(br#"{"do":"nextStep"}"#);
         assert_eq!(first, chosen(&page));
         // The person looks at somebody else, and at the settings.
@@ -772,7 +783,7 @@ mod tests {
         assert!(page.set_state(state(true, waiting).as_bytes()));
         assert_eq!("c", chosen(&page));
         page.command(br#"{"do":"showThemes"}"#);
-        assert!(page.shown == Shown::Themes && page.scene.coach.as_ref().is_some_and(|c| c.starts_with("Somebody")), "it is always there");
+        assert!(page.shown == Shown::Themes && page.scene.teacher.as_ref().is_some_and(|c| c.starts_with("Somebody")), "it is always there");
         // Not while a button is down.
         page.shown = Shown::Nothing;
         page.pressed(Point::new(1.0, 1.0), false, false);
@@ -780,10 +791,10 @@ mod tests {
         assert!(page.shown == Shown::Nothing);
         page.lost();
         assert!(page.set_state(state(true, json!([one("c", SessionStatus::Idle)])).as_bytes()));
-        assert_eq!((Some("Nobody needs you. Good time for a coffee."), ""), (page.scene.coach.as_deref(), &*chosen(&page)));
+        assert_eq!((Some("Nobody needs you. Good time for a coffee."), ""), (page.scene.teacher.as_deref(), &*chosen(&page)));
         page.switched = time::MIN;
         assert!(page.set_state(state(false, json!([])).as_bytes()));
-        assert!(page.productive.is_none() && page.scene.coach.is_none());
+        assert!(page.productive.is_none() && page.scene.teacher.is_none());
     }
 
     #[test]
@@ -795,7 +806,7 @@ mod tests {
         assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
         page.command(br#"{"do":"select","key":"a"}"#);
         assert_eq!(json!("later"), invites(&mut page));
-        assert!(!page.scene.coach_leads, "a click on the small Claude does nothing yet");
+        assert!(!page.scene.teacher_leads, "a click on the teacher does nothing yet");
         page.command(br#"{"do":"answered","key":"a","tip":"What it asked before"}"#);
         assert!(page.header.next == NextStep::Later, "it has asked for something else since then");
         page.command(br#"{"do":"answered","key":"a","tip":"Give me a card"}"#);
@@ -804,7 +815,7 @@ mod tests {
         assert_eq!(json!("later"), invites(&mut page), "it asks for something else");
         assert!(page.set_state(state(one("a", "")).as_bytes()));
         assert_eq!(json!("go"), invites(&mut page));
-        assert!(page.scene.coach_leads);
+        assert!(page.scene.teacher_leads);
         page.command(br#"{"do":"nextStep"}"#);
         assert_eq!((json!("nobody"), Some("b")), (invites(&mut page), page.scene.selected_key.as_deref()));
         // Nobody else needs the person.
@@ -862,6 +873,25 @@ mod tests {
         page.command(br#"{"do":"answered","key":"a"}"#);
         assert_eq!(json!(true), boosts(&mut page, "a")["sent"]);
         assert!(page.header.next == NextStep::Go);
+    }
+
+    #[test]
+    fn without_suggestions_nothing_speaks_of_a_boost() {
+        let one = json!({ "sessionId": "a", "status": "Working", "lastSeen": iso(now()), "t3Environment": "e", "t3Thread": "a",
+            "context": 190_000, "contextSize": 200_000 });
+        let state = |no: bool| json!({ "monitoring": true, "noSuggestions": no, "tables": [one] }).to_string();
+        let mut page = Page::new();
+        assert!(page.set_state(state(false).as_bytes()));
+        assert!(page.header.suggestions && page.shown == Shown::Session("a".into(), None), "it could work better");
+        page.command(br#"{"do":"suggestions","on":false}"#);
+        assert!(page.news.acts.contains(&RoomAct::Suggestions { on: false }));
+        let card = serde_json::to_value(&page.card).unwrap();
+        assert_eq!((false, true, Value::Null), (page.header.suggestions, card["insight"].is_object(), card["boosts"].clone()), "the rest stays");
+        assert!(!page.header.advice.contains("Send it"), "{}", page.header.advice);
+        // Another page has switched them off: nobody is worth a visit now.
+        let mut page = Page::new();
+        assert!(page.set_state(state(true).as_bytes()));
+        assert!(page.shown == Shown::Nothing && page.header.next == NextStep::Nobody);
     }
 
     #[test]
@@ -1011,7 +1041,7 @@ mod tests {
                 if page.productive.is_some() && !matches!(page.shown, Shown::Session(..)) {
                     let needy = page.look.tables.iter().any(|s| s.status_at(now()) == SessionStatus::NeedsYou || s.failure().is_some());
                     assert!(!needy || header["next"] == "go", "{said}");
-                    assert!(page.scene.coach.is_some(), "{said}");
+                    assert!(page.scene.teacher.is_some(), "{said}");
                 }
                 // Whoever is in view needs nothing and somebody else has a question: time to go on.
                 if let (true, Shown::Session(key, _)) = (page.productive.is_some(), &page.shown) {
@@ -1034,7 +1064,7 @@ mod tests {
                 assert_eq!(shown, page.scene.selected_key, "{said}");
                 assert_eq!(shown.is_some(), card["kind"] == "session" || card["kind"] == "doc", "{said}");
                 assert!(shown.is_none_or(|key| page.find(&key).is_some() && card["key"] == *key), "{said}");
-                assert!(page.productive.is_some() || page.scene.coach.is_none(), "{said}");
+                assert!(page.productive.is_some() || page.scene.teacher.is_none(), "{said}");
                 // News and the mouse never take somebody away who is there, nor what is read or written.
                 if (what == 3 || what == 6 || what == 9 || what == 12 || what == 17 || what > 20) && was.0 != page.shown {
                     let is_gone = match &was.0 {

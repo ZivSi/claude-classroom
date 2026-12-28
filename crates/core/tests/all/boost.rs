@@ -102,6 +102,14 @@ fn a_question_and_a_wish_come_before_all_boosts() {
 }
 
 #[test]
+fn both_programs_explain_the_suggestions_alike() {
+    let page = include_str!("../../../../plugin/page/index.html");
+    for words in classroom_core::ABOUT_SUGGESTIONS {
+        assert!(page.contains(&format!("<p>{words}</p>")), "{words}");
+    }
+}
+
+#[test]
 fn a_boost_is_no_new_task() {
     let t = start();
     for _ in 0..4 {

@@ -6,7 +6,7 @@ mod walking;
 
 use crate::account_table::AccountTable;
 use crate::cast::Cast;
-use crate::coach::Coach;
+use crate::teacher::Teacher;
 use crate::failure::{Card, Offer};
 use crate::figure::FigureTheme;
 use crate::floor_plan::{self, Layout, Which};
@@ -36,8 +36,8 @@ pub enum SceneEvent {
     OfferClicked(Arc<Session>),
     /// Someone was clicked with the right button, and if it was on one of the subagents, which one.
     RenameClicked(Arc<Session>, Option<String>),
-    /// The small Claude, while it leads to the next one.
-    CoachClicked,
+    /// The teacher, while it leads to the next one.
+    TeacherClicked,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,10 +103,10 @@ struct Focus {
 
 pub struct SceneView {
     pub selected_key: Option<String>,
-    /// What the person can do for whoever is selected. While it is there, a small Claude says it, and whoever is selected is in a spotlight.
-    pub coach: Option<String>,
-    /// The one in view has what it needs, so a click on the small Claude leads to the next one. Otherwise it is only there to be read.
-    pub coach_leads: bool,
+    /// What the person can do for whoever is selected. While it is there, the teacher says it, and whoever is selected is in a spotlight.
+    pub teacher: Option<String>,
+    /// The one in view has what it needs, so a click on the teacher leads to the next one. Otherwise it is only there to be read.
+    pub teacher_leads: bool,
     /// Account ids in the order of their tables. Takes effect with the next `set_sessions`.
     pub table_order: Vec<String>,
     /// For the countdown on ghosts, in milliseconds. None: they stay.
@@ -122,7 +122,7 @@ pub struct SceneView {
     pixels: f64,
     /// Room for the header and, when details are open, for the card on the right: left, top, right, bottom.
     insets: [f64; 4],
-    has_coach: bool,
+    has_teacher: bool,
     cast: Cast,
     tables: Vec<AccountTable>,
     /// In the room as soon as there is anybody.
@@ -145,7 +145,7 @@ pub struct SceneView {
     anchor: Option<Anchor>,
     focus: Focus,
     spotlight: Spotlight,
-    adviser: Coach,
+    adviser: Teacher,
     drawn_at: i64,
     /// Seconds since the picture before, but not more than fades can use.
     passed: f64,
@@ -199,8 +199,8 @@ impl SceneView {
     pub fn new() -> SceneView {
         SceneView {
             selected_key: None,
-            coach: None,
-            coach_leads: false,
+            teacher: None,
+            teacher_leads: false,
             table_order: Vec::new(),
             ghosts_stay_for: None,
             has_evenings: true,
@@ -209,7 +209,7 @@ impl SceneView {
             size: Size::default(),
             pixels: 1.0,
             insets: [24.0, 96.0, 24.0, 24.0],
-            has_coach: false,
+            has_teacher: false,
             cast: Cast::new(FigureTheme::Robots),
             tables: Vec::new(),
             sofa: None,
@@ -228,7 +228,7 @@ impl SceneView {
             anchor: None,
             focus: Focus::default(),
             spotlight: Spotlight::default(),
-            adviser: Coach::default(),
+            adviser: Teacher::default(),
             drawn_at: 0,
             passed: 0.0,
             plan: Vec::new(),
@@ -278,10 +278,10 @@ impl SceneView {
         self.insets = insets;
     }
 
-    /// Whether the small Claude has its own place at the top of the window, also while it says nothing.
-    pub fn set_has_coach(&mut self, on: bool) {
-        self.is_stale |= self.has_coach != on;
-        self.has_coach = on;
+    /// Whether the teacher has its own place at the top of the window, also while it says nothing.
+    pub fn set_has_teacher(&mut self, on: bool) {
+        self.is_stale |= self.has_teacher != on;
+        self.has_teacher = on;
     }
 
     /// The size of the window, and how many pixels a unit has.
@@ -291,8 +291,8 @@ impl SceneView {
         (self.size, self.pixels) = (size, scale);
     }
 
-    /// Where the small Claude and its bubble are in the window. Empty while they are not there.
-    pub fn coach_areas(&self) -> [Rect; 2] {
+    /// Where the teacher and its bubble are in the window. Empty while they are not there.
+    pub fn teacher_areas(&self) -> [Rect; 2] {
         self.adviser.areas()
     }
 
@@ -473,7 +473,7 @@ impl SceneView {
         let window = Rect::from_size(self.size);
         c.fill_rect(night::DAY, window);
         let (time, now) = (self.seconds(), self.now());
-        self.update_coach();
+        self.update_teacher();
         self.update_frame();
         self.keep_place();
         self.follow_selected();
@@ -518,15 +518,15 @@ impl SceneView {
         }
     }
 
-    /// The light and the small Claude come, change or leave.
-    fn update_coach(&mut self) {
+    /// The light and the teacher come, change or leave.
+    fn update_teacher(&mut self) {
         let now = self.ticks();
         // After a long time without pictures, they still fade.
         let seconds = 0.05f64.min((now - self.drawn_at) as f64 / 1000.0).max(0.0);
         (self.drawn_at, self.passed) = (now, seconds);
-        let chosen = self.selected_key.as_deref().filter(|_| self.coach.is_some());
+        let chosen = self.selected_key.as_deref().filter(|_| self.teacher.is_some());
         self.spotlight.update(chosen, seconds);
-        self.adviser.update(self.coach.as_deref(), seconds, now as f64 / 1000.0);
+        self.adviser.update(self.teacher.as_deref(), seconds, now as f64 / 1000.0);
     }
 
     fn draw_room(&self, c: &mut Canvas, window: Rect, places: &[(Which, Matrix)], time: f64, now: Time) {
@@ -592,10 +592,10 @@ impl SceneView {
         }
     }
 
-    /// Where the strip of the small Claude ends in the window. None: it is not there.
+    /// Where the strip of the teacher ends in the window. None: it is not there.
     fn strip_end(&self) -> Option<f64> {
         let part = self.window_part();
-        (self.adviser.areas()[0].w > 0.0).then(|| part.y + Coach::strip(part))
+        (self.adviser.areas()[0].w > 0.0).then(|| part.y + Teacher::strip(part))
     }
 
     /// Who is on the way, and where. The farthest first.
@@ -722,7 +722,7 @@ impl SceneView {
     /// The part of the window for the room.
     fn space(&self) -> Rect {
         let part = self.window_part();
-        part.deflate_sides(0.0, if self.has_coach { Coach::strip(part) } else { 0.0 }, 0.0, 0.0)
+        part.deflate_sides(0.0, if self.has_teacher { Teacher::strip(part) } else { 0.0 }, 0.0, 0.0)
     }
 
     /// The part of the window that nothing covers.
@@ -832,7 +832,7 @@ impl SceneView {
         };
     }
 
-    /// A card opens or closes, or the small Claude comes: the room is where it was, and glides aside from there instead of jumping.
+    /// A card opens or closes, or the teacher comes: the room is where it was, and glides aside from there instead of jumping.
     fn stay_put(&mut self, middle: Point) {
         let (size, before) = std::mem::replace(&mut self.middle, (self.size, middle));
         let zoom = self.zoom;
@@ -998,7 +998,7 @@ impl SceneView {
 
     /// Whether something changed since the last picture, so that it should not wait for `next_frame`.
     pub fn needs_draw(&self) -> bool {
-        self.is_stale || !self.adviser.says(self.coach.as_deref())
+        self.is_stale || !self.adviser.says(self.teacher.as_deref())
     }
 
     /// When the window is minimised, nobody needs images of anything.

@@ -60,6 +60,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`), never a model.
+- "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
+  (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step".
+- The one who gives advice is called Teacher, with that name above its words, big round glasses and a pointer stick (`teacher.rs`).
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). This is the only thing in the
   program that costs tokens, so keep it short.
@@ -69,13 +72,13 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The parts of the card are clearly apart: boxes for how it goes, what Claude wrote and its plan, then the task, the files, "More"
   and the buttons, with a thin soft line between them. Never a box around a part that already has boxes in it. The app and the
   page look the same. The user loves its colours.
-- There is only this one switch. With it on, the program goes to the one who needs the person most, who is in a spotlight and waves to the
+- There is no switch of its own for going to people. With monitoring on, the program goes to the one who needs the person most, who is in a spotlight and waves to the
   camera, while the rest of the room is a bit darker (`spotlight.rs`). "Next step", the
   button beside the switch, goes to the next one. It never jumps by itself. That button is gray and off, so a click does nothing,
   while nobody else needs the person or the one in view still needs something. When it is time to go on, it turns bright green and beats by itself, so that nobody
-  misses it. A small Claude says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
+  misses it. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
   while that is green: otherwise it does nothing. It always stands at the top left, below the title,
-  whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`coach.rs`).
+  whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`teacher.rs`).
 - Everyone works on a tiny computer.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any

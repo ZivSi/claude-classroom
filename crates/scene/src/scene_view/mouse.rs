@@ -32,12 +32,12 @@ impl SceneView {
         self.find_in(point, |place, p| place.hit_close(self.camera, p, now))
     }
 
-    /// The small Claude is in front of everything, and a click on it does nothing.
-    fn is_on_coach(&self, point: Point) -> bool {
-        self.coach.is_some() && self.adviser.contains(point)
+    /// The teacher is in front of everything, and a click on it does nothing.
+    fn is_on_teacher(&self, point: Point) -> bool {
+        self.teacher.is_some() && self.adviser.contains(point)
     }
 
-    /// Under the header and behind the words of the small Claude, nobody can be seen.
+    /// Under the header and behind the words of the teacher, nobody can be seen.
     fn is_under_header(&self, point: Point) -> bool {
         point.y < self.strip_end().unwrap_or(74.0)
     }
@@ -104,9 +104,9 @@ impl SceneView {
             self.is_stale |= self.dragging;
         }
         self.last_pointer = at;
-        if !self.dragging && self.is_on_coach(at) {
+        if !self.dragging && self.is_on_teacher(at) {
             self.is_stale |= self.hovered.take().is_some();
-            self.cursor = if self.coach_leads { SceneCursor::Hand } else { SceneCursor::Default };
+            self.cursor = if self.teacher_leads { SceneCursor::Hand } else { SceneCursor::Default };
             return;
         }
         // The card belongs to the one below it, so that the mouse can get to its button.
@@ -149,12 +149,12 @@ impl SceneView {
         }
         let event = match self.pressed_at {
             Some(_) if self.dragging => None,
-            Some(start) if self.is_on_coach(at) => {
+            Some(start) if self.is_on_teacher(at) => {
                 let ticks = self.ticks();
                 // The second click of a double-click is not for the one after the next.
                 let is_second = self.click.take().is_some_and(|c| ticks - c.time < 450 && c.at.distance(at) < 8.0);
                 self.click = Some(Click { time: ticks, at, on_floor: false });
-                (self.coach_leads && !right && !is_second && self.is_on_coach(start)).then_some(SceneEvent::CoachClicked)
+                (self.teacher_leads && !right && !is_second && self.is_on_teacher(start)).then_some(SceneEvent::TeacherClicked)
             }
             Some(_) if right => self.hit(at).map(|session| {
                 self.look_at_walker(at);

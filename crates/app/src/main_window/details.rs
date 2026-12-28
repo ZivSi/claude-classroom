@@ -310,7 +310,8 @@ impl MainWindow {
         let is_answer = matches!(writing, Writing::Answer(_) | Writing::Answering | Writing::Answered);
         let has_no_place = is_answer && !self.settings.monitoring;
         // Each says how its own message went, and nothing is said twice.
-        let is_boost = !failed && self.settings.monitoring && self.sent.get(session.key()).is_some_and(|sent| !sent.is_written());
+        let suggests = self.settings.monitoring && self.settings.suggestions;
+        let is_boost = !failed && suggests && self.sent.get(session.key()).is_some_and(|sent| !sent.is_written());
         let writing = if is_boost { writing.after_boost() } else { writing };
         let mut writes = if has_no_place { Vec::new() } else { self.show_writing(session.key(), &writing) };
         if self.settings.monitoring {
@@ -319,7 +320,7 @@ impl MainWindow {
                 parts.push(Part::Box(show_insight(&insight, &session.tip, answer)));
             }
         }
-        if let (true, Some(boosts)) = (self.settings.monitoring, self.show_boosts(&session, &writing, now)) {
+        if let (true, Some(boosts)) = (suggests, self.show_boosts(&session, &writing, now)) {
             parts.push(boosts);
         }
         if !session.said.is_empty() && !session.waits_for_reply() {

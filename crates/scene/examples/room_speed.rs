@@ -78,12 +78,12 @@ fn main() {
                 screen.frame(50);
             }
             measure("select", &mut screen, 50, |_, _| {});
-            screen.view.coach = Some("Answer its question about the plan. Then it can go on by itself.".into());
+            screen.view.teacher = Some("Answer its question about the plan. Then it can go on by itself.".into());
             for _ in 0..20 {
                 screen.frame(50);
             }
-            measure("coach", &mut screen, 50, |_, _| {});
-            (screen.view.selected_key, screen.view.coach) = (None, None);
+            measure("teacher", &mut screen, 50, |_, _| {});
+            (screen.view.selected_key, screen.view.teacher) = (None, None);
             for _ in 0..80 {
                 screen.frame(50);
             }

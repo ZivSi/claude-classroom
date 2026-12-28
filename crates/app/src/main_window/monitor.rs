@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 /// The same colours as on the page in T3 Code.
 const BLUE: Look = Look { fill: Color::hex("#2457D6"), over: Color::hex("#1D48B4"), pressed: Color::hex("#183C98"), border: None };
 
+const AMBER: Look = Look { fill: Color::hex("#F7D88C"), over: Color::hex("#F2CB6C"), pressed: Color::hex("#E9BC50"), border: None };
+
 /// "Next step" while there is nobody to go to, or the one in view still needs something.
 const GRAY: Look = Look { fill: Color::hex("#E4DEE3"), over: Color::hex("#E4DEE3"), pressed: Color::hex("#E4DEE3"), border: None };
 /// "Next step", once the one in view has what it needs.
@@ -50,7 +52,7 @@ impl Opened {
 impl MainWindow {
     /// The switch in the header, with fewer words in a small window. "Next step" comes and goes at its left:
     /// what is right of it stays in place, so the second click of a double-click hits the same switch.
-    pub(super) fn monitor_buttons(monitoring: bool, next: NextStep, small: bool) -> Vec<Node> {
+    pub(super) fn monitor_buttons(monitoring: bool, suggests: bool, next: NextStep, small: bool) -> Vec<Node> {
         // As high as the buttons beside them.
         let wide = Edges::both(12.0, 7.0);
         let ink = if monitoring { Color::WHITE } else { INK };
@@ -58,7 +60,7 @@ impl MainWindow {
         if !small {
             parts.push(text("Advanced monitoring", 13.0, ink, Weight::SemiBold));
         }
-        parts.push(Node::new(Kind::Switch(monitoring)).upright(Side::Center));
+        parts.push(Node::new(Kind::Switch(monitoring.then_some(BLUE.fill))).upright(Side::Center));
         let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
         let switch = button_with(content, if monitoring { BLUE } else { PLAIN }, wide, Act::Monitoring);
         let mut all = Vec::new();
@@ -76,6 +78,17 @@ impl MainWindow {
                 NextStep::Later | NextStep::Nobody => (Color::hex("#766C78"), GRAY),
             };
             all.push(button_with(text(words, 13.0, ink, Weight::SemiBold), look, wide, Act::NextStep).tip(if is_time { "To the next Claude who needs you" } else { "It turns green when it is time to go on" }).beating(is_time));
+            // The same colour as the box of the boosts on the card.
+            let mut parts = vec![Node::new(Kind::Icon(Icon::Bulb, INK)).margin(Edges::both(-2.0, -3.0)).upright(Side::Center)];
+            if !small {
+                parts.push(text("Suggestions", 13.0, INK, Weight::SemiBold));
+            }
+            parts.push(Node::new(Kind::Switch(suggests.then_some(Color::hex("#B7791F")))).upright(Side::Center));
+            let content = row(7.0, parts).margin(Edges::both(0.0, -2.0));
+            let switch = button_with(content, if suggests { AMBER } else { PLAIN }, wide, Act::Suggestions);
+            let mut ask = button_with(centered("?", 13.0, INK, Weight::Bold), PLAIN, Edges::default(), Act::AboutSuggestions).tip("What are suggestions?");
+            (ask.width, ask.height) = (Some(26.0), Some(26.0));
+            all.push(row(5.0, vec![if small { switch.tip("Suggestions") } else { switch }, ask.upright(Side::Center)]));
         }
         all.push(if small { switch.tip("Advanced monitoring") } else { switch });
         all
@@ -90,6 +103,13 @@ impl MainWindow {
             self.close_middle();
             self.lists_finished = false;
         }
+        self.match_productive();
+        self.refresh();
+    }
+
+    pub(super) fn turn_suggestions(&mut self) {
+        self.settings.suggestions = !self.settings.suggestions;
+        self.settings.save();
         self.match_productive();
         self.refresh();
     }
@@ -146,9 +166,9 @@ impl MainWindow {
     /// Advanced monitoring takes the person to whoever needs them most.
     pub(super) fn match_productive(&mut self) {
         if !self.settings.monitoring {
-            (self.productive, self.scene.coach) = (None, None);
+            (self.productive, self.scene.teacher) = (None, None);
         } else if self.productive.is_none() {
-            let mut mode = Productive::default();
+            let mut mode = Productive::new(!self.settings.suggestions);
             let tables = self.store.look().tables;
             for session in tables.iter().filter(|s| self.is_answered(s.key())) {
                 mode.left(session, true);
@@ -162,6 +182,9 @@ impl MainWindow {
             } else if let (Some(mode), Some(_)) = (&mut self.productive, &self.selected) {
                 mode.stay(); // It does not jump later, when that one leaves.
             }
+        }
+        if let Some(mode) = &mut self.productive {
+            mode.no_boosts = !self.settings.suggestions;
         }
     }
 
@@ -197,14 +220,14 @@ impl MainWindow {
         }
     }
 
-    /// What the small Claude says while advanced monitoring is on.
-    pub(super) fn coach(&mut self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
+    /// What the teacher says while advanced monitoring is on.
+    pub(super) fn teacher(&mut self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
         let invites = self.how_next() == NextStep::Go;
-        self.scene.coach_leads = invites;
+        self.scene.teacher_leads = invites;
         let mode = self.productive.as_mut()?;
         match session {
             Some(session) if invites && !session.is_just_done(now) => Some(Productive::GO_ON.to_owned()),
-            Some(session) => Some(session.advice(now)),
+            Some(session) => Some(mode.advice(session, now)),
             None => Some(mode.nobody(tables, now).to_owned()),
         }
     }

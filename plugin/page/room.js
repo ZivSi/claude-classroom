@@ -268,6 +268,7 @@ $('whole').onclick = () => command({ do: 'wholeRoom' });
 $('timeline').onclick = () => command({ do: 'showTimeline' });
 $('themes').onclick = () => command({ do: 'showThemes' });
 $('next').onclick = () => { if (header.next === 'go') command({ do: 'nextStep' }); };
+$('suggestions').onclick = () => command({ do: 'suggestions', on: !header.suggestions });
 $('monitoring').onclick = () => command({ do: 'monitoring', on: !header.monitoring });
 
 let header = { empty: true }, isKnown = false, guided = false, hint = '', problem = '';
@@ -280,7 +281,8 @@ function showHeader(news) {
     cover();
   }
   $('whole').disabled = !header.moved;
-  $('next').hidden = !header.monitoring;
+  $('next').hidden = $('ideas').hidden = !header.monitoring;
+  $('suggestions').setAttribute('aria-pressed', !!header.suggestions);
   $('next').classList.toggle('inviting', header.next === 'go');
   // Gray means off. Not `disabled`, which would take the keyboard away from it for good.
   $('next').setAttribute('aria-disabled', header.next !== 'go');
@@ -288,7 +290,7 @@ function showHeader(news) {
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
   // Its words are in the picture, where a screen reader does not see them.
-  canvas.setAttribute('aria-label', 'The room. ' + (header.advice || ''));
+  canvas.setAttribute('aria-label', 'The room. ' + (header.advice ? 'Teacher: ' + header.advice : ''));
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
   $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || problem;
@@ -385,7 +387,7 @@ function showCard(news) {
   cover();
 }
 
-/** Moves the room aside so that the card covers nothing, and the small Claude below the buttons, which can take several rows. */
+/** Moves the room aside so that the card covers nothing, and the teacher below the buttons, which can take several rows. */
 function cover() {
   const isNarrow = matchMedia('(max-width: 819px)').matches;
   const covered = card ? (isNarrow ? innerHeight - cardBox.offsetTop + 12 : cardBox.offsetWidth + 48) : 0;

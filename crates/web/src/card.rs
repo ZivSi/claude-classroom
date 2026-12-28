@@ -207,8 +207,8 @@ fn way(s: &Session, now: Time) -> Way {
     Way { own: s.has_plan(), runs, view: [view.start, view.end], steps: steps.into_iter().map(step).collect() }
 }
 
-/// `monitoring`: also how it goes, and its steps.
-pub fn session(s: &Session, rests: bool, naming: bool, more: bool, monitoring: bool, now: Time) -> Card {
+/// `monitoring`: also how it goes, and its steps. `suggests`: and the boosts.
+pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, suggests): (bool, bool), now: Time) -> Card {
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
     let (words, color) = label::describe(if rests { SessionStatus::Finished } else { status });
@@ -218,7 +218,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, monitoring: b
         has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), ..Details::default()
     };
     if monitoring {
-        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now));
+        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| suggests));
     }
     if !s.waits_for_reply() {
         card.said.clone_from(&s.said);

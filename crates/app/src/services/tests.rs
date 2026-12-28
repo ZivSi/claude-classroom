@@ -63,7 +63,7 @@ fn settings_of_the_first_version_are_kept() {
     assert_eq!(folder.text("settings.json"), text, "reading changes nothing");
     s.save();
     // "Productive" was a switch of its own once.
-    assert_eq!(folder.text("settings.json"), text.replace("\r\n", "\n").replace(",\n  \"Productive\": true", ""));
+    assert_eq!(folder.text("settings.json"), text.replace("\r\n", "\n").replace("\"Productive\": true", "\"Suggestions\": true"));
     assert!(!folder.0.join("settings.json.tmp").exists());
 }
 

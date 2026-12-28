@@ -6,7 +6,7 @@ use crate::timeline_view::{self, TimelineView};
 use crate::ui::cards::Layer;
 use crate::ui::node::*;
 use classroom_core::time::now;
-use classroom_core::HOUR;
+use classroom_core::{ABOUT_SUGGESTIONS, HOUR};
 use classroom_gfx::{Color, Weight};
 use classroom_scene::figure::FigureTheme;
 use classroom_scene::figure_preview::FigurePreview;
@@ -115,6 +115,14 @@ impl MainWindow {
             ]),
         ]);
         self.cards.set(Layer::Settings, Some(long_card(content, 460.0)), true);
+    }
+
+    /// What the "?" beside the switch says.
+    pub(super) fn show_about_suggestions(&mut self) {
+        self.show_only(Layer::Settings);
+        let words = ABOUT_SUGGESTIONS.iter().map(|words| text(words, 14.0, INK, Weight::Regular));
+        let content = [title_row("Suggestions", Act::CloseCard)].into_iter().chain(words).collect();
+        self.cards.set(Layer::Settings, Some(long_card(column(12.0, content), 420.0)), false);
     }
 
     fn install_arguments(&self) -> Vec<String> {

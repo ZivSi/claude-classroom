@@ -6,6 +6,8 @@ sent by itself, and choosing one costs no tokens: `crates/core/src/boost.rs` wor
 "Next step" also leads to a Claude who needs nothing but would work better with a boost. Those come last, and only once.
 
 Boosts are a part of advanced monitoring. While that is off, nothing of them is shown, and "Next step" is not there either.
+With it comes the switch **Suggestions**, which turns only the boosts off and on. It is on at first, and both programs remember it. The **?** beside it
+explains it (`ABOUT_SUGGESTIONS` in `boost.rs`, and the same words in `plugin/page/index.html`; a test compares them).
 
 ## Without the internet
 

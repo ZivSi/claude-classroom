@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layer {
     Header,
-    /// Something is wrong, and the place below the header belongs to the small Claude.
+    /// Something is wrong, and the place below the header belongs to the teacher.
     Problem,
     Empty,
     Details,

@@ -4,7 +4,7 @@
 use crate::figure::{Eyes, Face, Look, Picks, INK, SEAT_HEIGHT};
 use crate::iso::p3;
 use crate::paint::{self, WHITE};
-use classroom_gfx::{Canvas, Color};
+use classroom_gfx::{Canvas, Color, Point};
 use std::f64::consts::PI;
 
 const HEAD_Z: f64 = 72.0;
@@ -60,4 +60,19 @@ pub(crate) fn build(picks: Picks) -> Look {
 
 pub(crate) fn draw_face(c: &mut Canvas, face: &Eyes) {
     face.eyes(c, p3(0.0, 22.0, HEAD_Z + 34.0), 17.0, 10.5, INK, Some(0.5));
+}
+
+/// With big round glasses.
+pub(crate) fn draw_teacher(c: &mut Canvas, face: &Eyes) {
+    const APART: f64 = 18.5;
+    const LENS: f64 = 17.0;
+    const MIDDLE: f64 = HEAD_Z + 33.0;
+    let frame = paint::round_pen(INK, 3.4);
+    c.with_transform(face.camera.surface(22.0, false), |c| {
+        for side in [-1.0, 1.0] {
+            c.line(frame, Point::new(side * (APART + LENS), MIDDLE + 2.0), Point::new(side * 38.0, MIDDLE + 3.0));
+            c.ellipse(Color::hex("#D8FFFFFF"), Some(frame), Point::new(side * APART, MIDDLE), LENS, LENS);
+        }
+    });
+    face.eyes(c, p3(0.0, 22.0, MIDDLE), APART, 9.5, INK, Some(3.0));
 }

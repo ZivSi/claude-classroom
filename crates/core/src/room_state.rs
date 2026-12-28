@@ -31,6 +31,8 @@ pub struct RoomState<S = Session> {
     pub notes: Option<bool>,
     /// The cards say how it goes, and with which steps.
     pub monitoring: bool,
+    /// Without the boosts, which are there otherwise.
+    pub no_suggestions: bool,
 }
 
 /// What the person did on the page. `key` is that of the session.
@@ -49,6 +51,8 @@ pub enum RoomAct {
     Notes { on: bool },
     /// How it goes and the steps on the cards.
     Monitoring { on: bool },
+    /// The boosts, while advanced monitoring is on.
+    Suggestions { on: bool },
     /// What the person answers to a tip. The helper gives it to the thread in T3 Code.
     /// `id`: the page's own mark for this answer, the same one for each attempt to send it.
     Say { key: String, text: String, #[serde(default)] id: String },
@@ -72,6 +76,7 @@ impl<'a> RoomState<&'a Session> {
             theme,
             notes: None,
             monitoring: false,
+            no_suggestions: false,
         }
     }
 }

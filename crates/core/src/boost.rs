@@ -110,6 +110,14 @@ const THINK: Boost = Boost {
 
 const ALL: [&Boost; 14] = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &STEPS, &ASK, &NOTES, &PARALLEL, &LOOK, &LIST, &OFFLINE, &THINK];
 
+/// What the "?" beside the switch "Suggestions" says. The page in T3 Code has the same words (`plugin/page/index.html`).
+pub const ABOUT_SUGGESTIONS: [&str; 4] = [
+    "Short messages that help a Claude work better. For example: prove that it works, or stop and rethink.",
+    "The card of a Claude offers the one that fits best, and more behind a button. Nothing is sent until you click.",
+    "They come from Anthropic's guides and from research papers, also those on GLM, Qwen and DeepSeek. Each one says where it is from.",
+    "Fixed rules pick them, no AI and no internet. Only a message that you send costs tokens.",
+];
+
 /// Such a prompt helps with the task that is there. It is no new one.
 pub(crate) fn is_boost(prompt: &str) -> bool {
     ALL.iter().any(|boost| boost.text == prompt.trim())

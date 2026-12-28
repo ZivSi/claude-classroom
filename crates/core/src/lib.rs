@@ -32,7 +32,7 @@ pub mod time;
 mod timeline;
 mod trouble;
 
-pub use boost::{Boost, Boosts};
+pub use boost::{Boost, Boosts, ABOUT_SUGGESTIONS};
 pub use insight::{Insight, Mood, Trail};
 pub use permission::{Answer, Ask, AskDesk};
 pub use plain_task::plain_task;

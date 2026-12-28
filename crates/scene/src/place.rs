@@ -14,7 +14,7 @@ pub struct Scene {
     pub now: Time,
     /// What the window shows, in the screen coordinates of the place that is drawn. The rest can be left out.
     pub visible: Rect,
-    /// Where the strip of the small Claude ends, in the same coordinates, and how much of it is there already, from 0 to 1.
+    /// Where the strip of the teacher ends, in the same coordinates, and how much of it is there already, from 0 to 1.
     /// Words above it are left out: half of them says nothing.
     pub strip: Option<(f64, f64)>,
 }

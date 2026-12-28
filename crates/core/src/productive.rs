@@ -37,6 +37,8 @@ pub struct Productive {
     rests: bool,
     /// Who was in view when the person asked for the next step, or empty.
     from: String,
+    /// The person wants no suggestions, so nobody is worth a visit for a boost alone.
+    pub no_boosts: bool,
 }
 
 /// A session that the person has looked at.
@@ -51,6 +53,10 @@ struct Left {
 }
 
 impl Productive {
+    pub fn new(no_boosts: bool) -> Self {
+        Productive { no_boosts, ..Default::default() }
+    }
+
     /// Where to go now: only once after the start, and once after each `step`.
     pub fn go(&mut self, tables: &[Arc<Session>], now: Time) -> Option<String> {
         if self.rests {
@@ -72,18 +78,18 @@ impl Productive {
     /// `is_answered`: the person has just given it something, and it has not read that yet.
     pub fn next_step(&self, shown: Option<&Session>, is_answered: bool, tables: &[Arc<Session>], now: Time) -> NextStep {
         self.date(now);
-        let is_done = is_answered || shown.is_none_or(|s| s.need(now).is_none_or(|need| need >= DONE));
+        let is_done = is_answered || shown.is_none_or(|s| self.need(s, now).is_none_or(|need| need >= DONE));
         let key = shown.map_or("", |s| s.key());
         if is_done && self.follower(tables, now, key).is_some() {
             NextStep::Go
-        } else if tables.iter().any(|s| !s.is_all_about(key) && s.need(now).is_some()) {
+        } else if tables.iter().any(|s| !s.is_all_about(key) && self.need(s, now).is_some()) {
             NextStep::Later
         } else {
             NextStep::Nobody
         }
     }
 
-    /// What the small Claude says while the next step invites.
+    /// What the teacher says while the next step invites.
     pub const GO_ON: &str = "All good here. Click me or \"Next step\".";
 
     /// The person has chosen for themselves.
@@ -114,7 +120,7 @@ impl Productive {
         self.first(tables, now, except).or_else(|| {
             let still = tables.iter().filter(|s| !s.is_all_about(except)).filter_map(|s| {
                 let left = self.left.get(s.key()).filter(|left| !left.is_answered)?;
-                Some((left.at.get(), s.need(now).filter(|need| *need < DONE)?, s.key()))
+                Some((left.at.get(), self.need(s, now).filter(|need| *need < DONE)?, s.key()))
             });
             still.min().map(|(.., key)| key.to_owned())
         })
@@ -122,7 +128,7 @@ impl Productive {
 
     fn first(&self, tables: &[Arc<Session>], now: Time, except: &str) -> Option<String> {
         let wanting = tables.iter().filter(|s| !s.is_all_about(except)).filter_map(|s| {
-            let need = s.need(now)?;
+            let need = self.need(s, now)?;
             let turn = match self.left.get(s.key()).filter(|left| left.how == s.how_it_is()) {
                 // News: whoever needs the person most, and then whoever waits longest.
                 None if need < DONE => (0, need, s.waits_since()),
@@ -137,10 +143,19 @@ impl Productive {
         wanting.min().map(|(_, key)| key.to_owned())
     }
 
+    fn need(&self, session: &Session, now: Time) -> Option<u8> {
+        session.need(now).filter(|need| *need != BOOST || !self.no_boosts)
+    }
+
+    /// What the teacher says about the one in view.
+    pub fn advice(&self, session: &Session, now: Time) -> String {
+        if self.no_boosts { session.plain_advice(now) } else { session.advice(now) }
+    }
+
     /// What to say while nobody is looked at.
     pub fn nobody(&self, tables: &[Arc<Session>], now: Time) -> &'static str {
         if self.next_step(None, false, tables, now) == NextStep::Go {
-            if tables.iter().any(|s| s.need(now).is_some_and(|need| need < BOOST)) {
+            if tables.iter().any(|s| self.need(s, now).is_some_and(|need| need < BOOST)) {
                 "Somebody needs you. Click me or \"Next step\"."
             } else {
                 "Somebody could work better. Click me or \"Next step\"."
@@ -217,6 +232,7 @@ impl Session {
     }
 
     /// How much it needs the person: 0 is the most. None: it does not.
+    #[inline(never)]
     fn need(&self, now: Time) -> Option<u8> {
         let is_stuck = || self.insight(now).is_some_and(|i| i.mood == Mood::Stuck);
         match self.status_at(now) {
@@ -249,6 +265,13 @@ impl Session {
             let help = self.insight(now).filter(|_| boost.id == "offline").map_or(String::new(), |i| format!(" {} Or", i.hint));
             return format!("{what}.{help} {} it \"{}\".", if help.is_empty() { "Send" } else { "send" }, boost.name);
         }
+        self.plain_advice(now)
+    }
+
+    /// Without a boost.
+    #[inline(never)]
+    fn plain_advice(&self, now: Time) -> String {
+        let is_full = self.fullness().is_some_and(|full| full >= 0.85);
         match self.status_at(now) {
             SessionStatus::NeedsYou => self.advice_for_question(),
             SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()).into(),
@@ -279,6 +302,7 @@ impl Session {
         }
     }
 
+    #[inline(never)] // Smaller, which counts on the page.
     fn advice_at_work(&self, now: Time, is_full: bool) -> String {
         if let Some(wish) = self.wish() {
             return format!("Give it what it asks for: {wish}");
@@ -313,6 +337,7 @@ impl Session {
         self.one_of(&["It goes well. Let it work.", "All is well here. Write the next task meanwhile.", "Nothing to do for you here. It is on its way."])
     }
 
+    #[inline(never)]
     fn advice_at_end(&self, now: Time, is_full: bool) -> String {
         if let Some(wish) = self.wish() {
             let is_stuck = self.insight(now).is_some_and(|i| i.mood == Mood::Stuck);

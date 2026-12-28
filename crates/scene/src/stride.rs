@@ -49,7 +49,12 @@ pub fn at(distance: f64, swing: f64) -> Step {
 }
 
 /// `legs`: 0 as on a chair, 1 on its feet. `wave`: how far an arm is up to wave, and where the hand swings. `body` draws the body as it sits on a chair.
-pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Colors, (up, sway): (f64, f64), body: impl FnOnce(&mut Canvas)) {
+/// Where the raised hand of someone who stands still is.
+pub fn raised_hand(camera: Camera, up: f64) -> P3 {
+    raise(p3(raised_side(camera) * 36.0, 5.0, 66.0), beside(camera, 58.0) + p3(0.0, 0.0, 118.0), up) + p3(0.0, 0.0, HIP - SEAT)
+}
+
+pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Colors, (up, sway): (f64, f64), body: &dyn Fn(&mut Canvas)) {
     let hip = HIP + (SEAT - HIP) * (1.0 - legs);
     if legs > 0.05 {
         let mut feet = [(-11.0, step.lift.0, step.reach.0), (11.0, step.lift.1, step.reach.1)];

@@ -104,6 +104,8 @@ pub(crate) enum Face {
     /// The big one, and the tiny one on the table.
     Pip(Box<[Drop; 2]>),
     Claude,
+    /// The same with glasses.
+    Teacher,
 }
 
 impl Look {
@@ -146,9 +148,9 @@ impl Figure {
         Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0) }
     }
 
-    /// The one that gives advice (`coach.rs`). It has a look of its own, so that its images are not those of somebody in the room.
-    pub(crate) fn coach() -> Figure {
-        Figure { phase: 0.0, look: Rc::new(critters::build([0, 1, 2, 0, 0])), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0) }
+    /// The one that gives advice (`teacher.rs`). It has a look of its own, so that its images are not those of somebody in the room.
+    pub(crate) fn teacher() -> Figure {
+        Figure { phase: 0.0, look: Rc::new(Look { face: Face::Teacher, ..critters::build([0, 1, 2, 0, 0]) }), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0) }
     }
 
     fn look(theme: FigureTheme, picks: Picks) -> Rc<Look> {
@@ -362,6 +364,7 @@ impl Figure {
             Face::Goof => goofs::draw_face(c, &face),
             Face::Ninja => ninja::draw_face(c, &face),
             Face::Claude => critters::draw_face(c, &face),
+            Face::Teacher => critters::draw_teacher(c, &face),
             Face::Pip(_) | Face::Smirk(_) => {}
         }
     }
@@ -402,7 +405,23 @@ impl Figure {
         let wave = (up, spotlight::sway(time) * up);
         let face = if looks { SessionStatus::NeedsYou } else { SessionStatus::Finished };
         let colors = stride::Colors { leg: self.look.sleeve, sole: self.sole(), sleeve: self.look.sleeve, hand: self.look.hand };
-        stride::draw(c, camera, stride::at(distance, swing), legs, colors, wave, |c| self.draw_with_face(c, camera, SessionStatus::Finished, face, time));
+        stride::draw(c, camera, stride::at(distance, swing), legs, colors, wave, &|c| self.draw_with_face(c, camera, SessionStatus::Finished, face, time));
+    }
+}
+
+impl Figure {
+    /// The teacher stands there with open eyes, and points at its words with a stick.
+    pub(crate) fn draw_teaching(&self, c: &mut Canvas, camera: Camera, time: f64) {
+        const UP: f64 = 0.8;
+        let hand = camera.project(stride::raised_hand(camera, UP));
+        let colors = stride::Colors { leg: self.look.sleeve, sole: self.sole(), sleeve: self.look.sleeve, hand: self.look.hand };
+        stride::draw(c, camera, stride::at(0.0, 0.0), 1.0, colors, (UP, 0.0), &|c| {
+            self.draw_with_face(c, camera, SessionStatus::Finished, SessionStatus::NeedsYou, time)
+        });
+        let along = Point::new(0.8, -0.6);
+        c.line(paint::round_pen(Color::hex("#8A5A33"), 4.6), hand - along * 14.0, hand + along * 48.0);
+        c.line(paint::round_pen(Color::hex("#FFF6E4"), 4.6), hand + along * 45.0, hand + along * 49.0);
+        c.ellipse(self.look.hand, None, hand, 6.0, 5.8);
     }
 }
 

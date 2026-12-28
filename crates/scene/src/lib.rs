@@ -5,7 +5,7 @@ pub mod account_table;
 pub mod alert_bubble;
 pub mod bubble;
 mod cast;
-mod coach;
+mod teacher;
 pub mod computer;
 mod crew;
 mod critters;

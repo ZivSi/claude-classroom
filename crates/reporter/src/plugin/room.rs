@@ -65,6 +65,7 @@ pub struct Room {
     wants_notes: AtomicBool,
     /// Advanced monitoring is on.
     monitoring: AtomicBool,
+    no_suggestions: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
     /// What the page says about a problem, and whether it stays there.
@@ -88,6 +89,8 @@ pub struct Room {
 const NO_NOTES: &str = "no-notes";
 /// This file is there while advanced monitoring is on.
 pub const MONITORING: &str = "monitoring";
+/// This file is there if the person wants no boosts.
+const NO_SUGGESTIONS: &str = "no-suggestions";
 /// The sessions at the last start, if the file with those of now is damaged. Names are given for good.
 pub const COPY: &str = "sessions.json.before";
 /// Sessions change by themselves as time passes, for example ghosts leave.
@@ -166,8 +169,9 @@ impl Room {
         }));
         let wants_notes = AtomicBool::new(!folder.join(NO_NOTES).exists());
         let monitoring = AtomicBool::new(folder.join(MONITORING).exists());
+        let no_suggestions = AtomicBool::new(folder.join(NO_SUGGESTIONS).exists());
         Room {
-            notes, wants_notes, monitoring,
+            notes, wants_notes, monitoring, no_suggestions,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say,
@@ -255,6 +259,7 @@ impl Room {
                 self.ring(|state| state.news += 1);
             }
             RoomAct::Monitoring { on } => self.switch(&self.monitoring, MONITORING, on),
+            RoomAct::Suggestions { on } => self.switch(&self.no_suggestions, NO_SUGGESTIONS, !on),
         }
         self.show_notes();
         self.ring(|state| state.named = true);
@@ -403,6 +408,7 @@ impl Room {
             let mut state = RoomState::new(&look, self.store.table_order(), lock(&self.theme).clone());
             state.notes = Notes::WORK.then(|| self.wants_notes.load(Ordering::Relaxed));
             state.monitoring = self.monitoring.load(Ordering::Relaxed);
+            state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             told.text = serde_json::to_string(&state).unwrap_or_default().into();
             let looks = looks(&look, &told.text, time::now());
@@ -568,6 +574,11 @@ mod tests {
         for on in [true, false] {
             room.act(RoomAct::Monitoring { on });
             assert_eq!((on, on), (state(&room).monitoring, state(&Room::load(&dir, Weak::new())).monitoring));
+        }
+        assert!(!now.no_suggestions, "they are on until the person wants none");
+        for on in [false, true] {
+            room.act(RoomAct::Suggestions { on });
+            assert_eq!((!on, !on), (state(&room).no_suggestions, state(&Room::load(&dir, Weak::new())).no_suggestions));
         }
         assert_eq!((1, 1, "Pips"), (now.tables.len(), now.sofa.len(), &*now.theme));
         assert_eq!(Some("Rosie"), now.names.get("b").map(|n| n.trim()));

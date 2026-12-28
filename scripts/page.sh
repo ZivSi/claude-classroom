@@ -6,10 +6,12 @@ out=${1:-dist/page}
 target=${CARGO_TARGET_DIR:-target}
 cargo build --locked -j "${JOBS:-2}" --profile web --target wasm32-unknown-unknown -p classroom-web
 # One mistake in it, and the page stays empty. No test in Rust sees that.
-if command -v node >/dev/null; then node --check plugin/page/room.js; else echo "Without node, nobody checks room.js" >&2; fi
+if command -v node >/dev/null; then sed '/^ *\/\/ /d' plugin/page/room.js | node --check -; else echo "Without node, nobody checks room.js" >&2; fi
 mkdir -p "$out"
 rm -f "$out"/*.gz
 cp plugin/page/* "$out/"
+# Lines that are only a comment are for us, not for the browser.
+sed '/^ *\/\/ /d' plugin/page/room.js > "$out/room.js"
 cp "$target/wasm32-unknown-unknown/web/classroom_web.wasm" "$out/room.wasm"
 size=$(cat "$out"/index.html "$out"/room.* | wc -c)
 # The helper has only these in it, and sends them as they are. No names or times, so the same page is always the same file.

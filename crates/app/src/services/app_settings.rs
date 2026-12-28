@@ -27,6 +27,8 @@ pub struct AppSettings {
     pub notify_finished: bool,
     /// The card of a character shows how it goes, step by step.
     pub monitoring: bool,
+    /// With it, also messages that make a Claude work better.
+    pub suggestions: bool,
 
     #[serde(skip)]
     problem: String,
@@ -73,6 +75,7 @@ impl AppSettings {
             notify_needs_you: true,
             notify_finished: true,
             monitoring: false,
+            suggestions: true,
             problem: String::new(),
             may_not_save: false,
             folder,
@@ -140,6 +143,7 @@ impl AppSettings {
         self.notify_needs_you = get(&values, "NotifyNeedsYou", true);
         self.notify_finished = get(&values, "NotifyFinished", true);
         self.monitoring = get(&values, "Monitoring", false);
+        self.suggestions = get(&values, "Suggestions", true);
     }
 
     pub fn save(&self) {

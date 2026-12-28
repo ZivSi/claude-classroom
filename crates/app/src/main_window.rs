@@ -63,6 +63,8 @@ pub enum Act {
     GhostMinutes(usize),
     Evenings,
     Monitoring,
+    Suggestions,
+    AboutSuggestions,
     NextStep,
     /// Shows this message that makes a Claude work better, or the names of all of them.
     Boost(&'static str),
@@ -110,6 +112,7 @@ struct HeaderText {
     tiny: bool,
     nameless: bool,
     monitoring: bool,
+    suggests: bool,
     next: NextStep,
     dark: bool,
     /// Around a spotlight, by day.
@@ -365,9 +368,9 @@ impl MainWindow {
         let parts = self.demo.then(|| "Demo data".to_owned()).into_iter().chain(counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")));
         self.summary = parts.collect::<Vec<_>>().join("  ·  ");
         self.update_header();
-        self.scene.set_has_coach(self.productive.is_some());
+        self.scene.set_has_teacher(self.productive.is_some());
         if self.lists_finished {
-            self.scene.coach = self.coach(&look.tables, None, now);
+            self.scene.teacher = self.teacher(&look.tables, None, now);
             self.show_finished();
         } else {
             let mut session = look.tables.iter().chain(&self.resting).chain(&self.helpers).find(|s| Some(s.key()) == self.selected.as_deref()).cloned();
@@ -381,7 +384,7 @@ impl MainWindow {
                     }
                 }
             }
-            self.scene.coach = self.coach(&look.tables, session.as_deref(), now);
+            self.scene.teacher = self.teacher(&look.tables, session.as_deref(), now);
             self.show_details(session);
         }
     }
@@ -419,11 +422,13 @@ impl MainWindow {
     /// The header stands in the room, so its colours follow the light there.
     fn update_header(&mut self) {
         // A narrow window needs the space for the summary.
-        let words = if self.settings.monitoring { 90.0 } else { 0.0 }; // The second switch
+        // "Next step" and the second switch
+        let more = if self.settings.monitoring { 200.0 } else { 0.0 };
         let new = HeaderText {
             summary: self.summary.clone(), problem: self.problem.clone(), moved: self.scene.is_moved(),
-            narrow: self.size.w < 860.0, below: self.size.w < 980.0 + words * 0.7, small: self.size.w < 1180.0 + words / 3.0, tiny: self.size.w < 690.0 + words, nameless: self.size.w < 600.0 + words,
-            monitoring: self.settings.monitoring, next: self.how_next(), dark: night::is_dark(), dim: night::is_dim(), floor: night::floor(),
+            narrow: self.size.w < 860.0, below: self.size.w < 980.0 + more * 1.95, small: self.size.w < if more > 0.0 { 1210.0 } else { 1180.0 },
+            tiny: self.size.w < 690.0 + more, nameless: self.size.w < 600.0 + more,
+            monitoring: self.settings.monitoring, suggests: self.settings.suggestions, next: self.how_next(), dark: night::is_dark(), dim: night::is_dim(), floor: night::floor(),
         };
         if new == self.header && self.cards.is_open(Layer::Header) {
             return;
@@ -431,7 +436,7 @@ impl MainWindow {
         let on_floor = |day, dim, at_night| if new.dark { Color::hex(at_night) } else if new.dim { dim } else { day };
         let mut buttons = Vec::new();
         buttons.push(button("Timeline", Act::ShowTimeline));
-        buttons.extend(Self::monitor_buttons(new.monitoring, new.next, new.small));
+        buttons.extend(Self::monitor_buttons(new.monitoring, new.suggests, new.next, new.small));
         buttons.push(button("Settings", Act::ShowSettings));
         buttons.push(button("Connect", Act::ShowConnect));
         // Always there and faint while it has nothing to do, so that the others never move.
@@ -459,7 +464,7 @@ impl MainWindow {
         let dark_changed = new.dark != self.header.dark;
         self.header = new;
         let buttons = |gap| row(gap, buttons).upright(Side::Left);
-        let gap = if self.header.narrow { 6.0 } else if self.header.small { 8.0 } else if self.header.monitoring { 10.0 } else { 14.0 };
+        let gap = if self.header.nameless && self.header.monitoring { 3.0 } else if self.header.narrow { 6.0 } else if self.header.small { 8.0 } else if self.header.monitoring { 10.0 } else { 14.0 };
         let header = if self.header.below {
             column(4.0, [dock(buttons(gap), title)].into_iter().chain(texts).collect())
         } else {
@@ -558,6 +563,8 @@ impl MainWindow {
                 self.saved_setting();
             }
             Act::Monitoring => self.turn_monitoring(),
+            Act::Suggestions => self.turn_suggestions(),
+            Act::AboutSuggestions => self.show_about_suggestions(),
             Act::NextStep => self.next_step(),
             Act::Boost(id) => {
                 self.opened.boost = id;
@@ -647,7 +654,7 @@ impl MainWindow {
                     self.refresh();
                 }
             }
-            SceneEvent::CoachClicked => self.next_step(),
+            SceneEvent::TeacherClicked => self.next_step(),
             SceneEvent::SofaClicked => {
                 self.leave();
                 (self.selected, self.scene.selected_key, self.shown) = (None, None, None);
@@ -716,8 +723,8 @@ impl MainWindow {
         scene.draw(c);
         // Keeps the header readable when the room is moved behind it. In the usual view, nothing is there.
         let floor = night::floor();
-        // The small Claude begins right below.
-        let end = cards.top() + if scene.coach_areas()[0].w > 0.0 { 4.0 } else { 12.0 };
+        // The teacher begins right below.
+        let end = cards.top() + if scene.teacher_areas()[0].w > 0.0 { 4.0 } else { 12.0 };
         let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
         c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, end));
         cards.draw(c);

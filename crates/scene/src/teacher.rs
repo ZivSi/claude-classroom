@@ -1,4 +1,4 @@
-//! A small Claude below the title, always in the same place, that says what the person can do for whoever they look at.
+//! The teacher, a small Claude with round glasses and a stick below the title, always in the same place, that says what the person can do for whoever they look at.
 
 use crate::figure::Figure;
 use crate::iso::Camera;
@@ -17,8 +17,10 @@ const WIDTH: f64 = 56.0;
 const HEIGHT: f64 = 64.0;
 /// Its hat reaches a little higher.
 const HAT: f64 = 6.0;
-/// Between the figure and the box of the bubble.
-const GAP: f64 = 9.0;
+/// Between the figure and the box of the bubble. The stick reaches across.
+const GAP: f64 = 27.0;
+/// Its name above the words.
+const NAME: f64 = 16.0;
 const PAD: Point = Point::new(13.0, 9.0);
 /// How wide the words can be, and in how many lines. A narrow window has more lines.
 const MAX_WIDTH: f64 = 440.0;
@@ -33,7 +35,7 @@ const LINE: f64 = 20.0;
 const LONGEST: f64 = 840.0;
 
 #[derive(Default)]
-pub struct Coach {
+pub struct Teacher {
     words: String,
     level: f64,
     /// How long these words are there.
@@ -47,7 +49,7 @@ pub struct Coach {
     areas: [Rect; 2],
 }
 
-impl Coach {
+impl Teacher {
     /// Before each picture.
     pub fn update(&mut self, words: Option<&str>, seconds: f64, time: f64) {
         if words.is_none() && self.figure.is_none() {
@@ -58,9 +60,9 @@ impl Coach {
         match words {
             Some(words) if words != self.words || self.figure.is_none() => {
                 (self.words, self.text, self.age) = (words.to_owned(), None, 0.0);
-                self.figure.get_or_insert_with(Figure::coach);
+                self.figure.get_or_insert_with(Figure::teacher);
             }
-            None if self.level <= 0.0 => *self = Coach::default(),
+            None if self.level <= 0.0 => *self = Teacher::default(),
             _ => {}
         }
     }
@@ -91,13 +93,13 @@ impl Coach {
     /// How much of the top of `space` belongs to it, so that nobody sits there: the same for all words.
     pub fn strip(space: Rect) -> f64 {
         let least = if space.w < NARROW { LINES_IF_NARROW } else { LINES } as f64;
-        let fit = ((space.h - FOR_ROOM - PAD.y * 2.0) / LINE).floor();
+        let fit = ((space.h - FOR_ROOM - PAD.y * 2.0 - NAME) / LINE).floor();
         if space.w < WIDTH + GAP + 70.0 || fit < least {
             return 0.0;
         }
         // Beside an open card in a small window, it is narrow and gets higher.
-        let lines = (LONGEST / Coach::text_width(space)).ceil().min(fit).max(least);
-        lines * LINE + PAD.y * 2.0
+        let lines = (LONGEST / Teacher::text_width(space)).ceil().min(fit).max(least);
+        lines * LINE + PAD.y * 2.0 + NAME
     }
 
     fn text_width(space: Rect) -> f64 {
@@ -106,18 +108,18 @@ impl Coach {
 
     /// `space`: the part of the window that nothing covers. It stands at its top left, which neither the card nor the room ever moves.
     pub fn place(&mut self, space: Rect) {
-        let strip = Coach::strip(space);
+        let strip = Teacher::strip(space);
         if strip <= 0.0 || self.figure.is_none() {
             self.areas = [Rect::default(); 2];
             return;
         }
         let stand = Rect::new(space.x, space.y + HAT, WIDTH, HEIGHT);
-        let width = Coach::text_width(space);
-        let lines = ((strip - PAD.y * 2.0) / LINE) as usize;
+        let width = Teacher::text_width(space);
+        let lines = ((strip - PAD.y * 2.0 - NAME) / LINE) as usize;
         if self.text.as_ref().is_none_or(|t| (t.1, t.2) != (width, lines)) {
             self.text = Some((wrap(&self.words, width, lines), width, lines));
         }
-        let size = self.text.as_ref().map_or(Size::default(), |(text, ..)| Size::new(text.width(), text.height()));
+        let size = self.text.as_ref().map_or(Size::default(), |(text, ..)| Size::new(text.width().max(name().width()), text.height() + NAME));
         // One line stands beside its face, and more grow downwards.
         let height = size.h + PAD.y * 2.0;
         let bubble = Rect::new(stand.right() + GAP, space.y + ((HEIGHT + HAT - height) / 2.0).clamp(0.0, 12.0), size.w + PAD.x * 2.0, height);
@@ -133,7 +135,7 @@ impl Coach {
     pub fn draw_ground(&self, c: &mut Canvas, space: Rect, width: f64) {
         /// Before the end of the strip, and after it.
         const FADE_OUT: (f64, f64) = (16.0, 24.0);
-        let bottom = space.y + Coach::strip(space);
+        let bottom = space.y + Teacher::strip(space);
         if self.areas[0].w <= 0.0 {
             return;
         }
@@ -158,17 +160,21 @@ impl Coach {
             let lift = (hop * PI).sin();
             c.ellipse(Color::hex("#38A0205F"), None, foot - Point::new(0.0, 3.0), 19.0 - lift * 4.0, 4.0);
             c.with_transform(Matrix::scale(SIZE, SIZE) * Matrix::translate(foot.x + 1.0, foot.y - 4.0 - lift * 7.0), |c| {
-                // With open eyes
-                figure.draw_walking(c, Camera::new(0.0), 0.0, 0.0, self.time, 1.0, true)
+                figure.draw_teaching(c, Camera::new(0.0), self.time)
             });
             let Some((text, ..)) = self.text.as_ref().filter(|_| area.w > 0.0) else { return };
             // It points at the figure.
             let tail = Point::new(area.x, (foot.y - 32.0).clamp(area.y + 14.0, (area.bottom() - 14.0).max(area.y + 14.0)));
             draw_box(c, area.translate(Point::new(0.0, 3.0)), tail + Point::new(0.0, 3.0), Color::hex("#2AA0205F"));
             draw_box(c, area, tail, Color::WHITE);
-            c.with_opacity((self.age / NEW_WORDS).clamp(0.0, 1.0), |c| c.text(text, area.top_left() + PAD));
+            c.text(&name(), area.top_left() + PAD - Point::new(0.0, 1.0));
+            c.with_opacity((self.age / NEW_WORDS).clamp(0.0, 1.0), |c| c.text(text, area.top_left() + PAD + Point::new(0.0, NAME)));
         });
     }
+}
+
+fn name() -> Text {
+    Text::new("Teacher", 12.0, Color::hex("#C2255C"), Weight::Bold, 200.0)
 }
 
 /// The tail points at the figure, to the left.
@@ -209,10 +215,10 @@ mod tests {
         for (width, height) in [(1280.0, 800.0), (900.0, 600.0), (640.0, 520.0)] {
             // As wide as in the app, with a card on the right.
             let space = Rect::new(24.0, 96.0, width - 24.0 - 408.0, height - 120.0);
-            let lines = ((Coach::strip(space) - PAD.y * 2.0) / LINE) as usize;
-            let whole = Text::wrapped(advice, LETTERS, Color::WHITE, Weight::Medium, Coach::text_width(space));
+            let lines = ((Teacher::strip(space) - PAD.y * 2.0 - NAME) / LINE) as usize;
+            let whole = Text::wrapped(advice, LETTERS, Color::WHITE, Weight::Medium, Teacher::text_width(space));
             assert!(whole.line_count() <= lines, "{width}: {} lines in {lines}", whole.line_count());
-            assert!(space.h - Coach::strip(space) >= FOR_ROOM);
+            assert!(space.h - Teacher::strip(space) >= FOR_ROOM);
         }
         // Where there is no room for all of it, it ends with a whole sentence.
         let short = "It wants to use \"NotebookEdit\". Allow it if that looks right.";

@@ -15,6 +15,12 @@
   <h1>Claude Classroom</h1>
   <div id="tools">
     <button id="next" title="To the next Claude who needs you" hidden><span class="long">Next step</span><span class="short">Next</span></button>
+    <span id="ideas" hidden>
+      <button id="suggestions" class="switch" title="Suggestions" aria-label="Suggestions" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17C9 14.5 5.5 13.5 5.5 9.5 5.5 5.8 8.4 3 12 3S18.5 5.8 18.5 9.5C18.5 13.5 15 14.5 15 17ZM9.8 20.4H14.2"/></svg>
+        <span class="long">Suggestions</span></button>
+      <button class="ask" popovertarget="about" title="What are suggestions?" aria-label="What are suggestions?">?</button>
+    </span>
     <button id="monitoring" class="switch" title="Advanced monitoring" aria-label="Advanced monitoring" aria-pressed="false">
       <svg class="chip" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.2" y="2.2" width="19.6" height="19.6" rx="4.5"/><path d="M8 .2V2.2M8 23.8V21.8M.2 8H2.2M23.8 8H21.8M16 .2V2.2M16 23.8V21.8M.2 16H2.2M23.8 16H21.8"/>
         <path class="brain" d="M12 5.95C11.55 4.16 8.86 3.94 8.08 5.84 6.06 5.95 5.17 7.97 6.06 9.54 4.16 10.54 4.16 13.23 5.84 14.24 5.28 16.37 6.85 18.05 8.64 17.82 9.31 19.84 11.66 19.84 12 18.05V5.95M9.65 8.86C9.09 9.98 7.86 10.32 6.29 9.65M9.54 14.91C9.09 13.79 7.74 13.34 6.06 14.13"/>
@@ -29,5 +35,12 @@
 </header>
 <main id="empty" hidden><h2></h2><p></p></main>
 <section id="card" hidden></section>
+<div id="about" popover>
+  <h3>Suggestions</h3>
+  <p>Short messages that help a Claude work better. For example: prove that it works, or stop and rethink.</p>
+  <p>The card of a Claude offers the one that fits best, and more behind a button. Nothing is sent until you click.</p>
+  <p>They come from Anthropic's guides and from research papers, also those on GLM, Qwen and DeepSeek. Each one says where it is from.</p>
+  <p>Fixed rules pick them, no AI and no internet. Only a message that you send costs tokens.</p>
+</div>
 </body>
 </html>

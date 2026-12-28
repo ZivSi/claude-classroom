@@ -1,6 +1,6 @@
 //! Draws the room with the people of `--demo` into a PNG file:
 //! `cargo run --example room -- out.png [width height scale] [people=30] [rest=14] [night=1] [turn=0.6] [zoom=2,640,400] [hover=640,400] [time=3000]
-//! [walk] [theme=Claude] [insets=24,96,24,24] [select=demo-3] [coach="What to do"]`
+//! [walk] [theme=Claude] [insets=24,96,24,24] [select=demo-3] [teacher="What to do"]`
 //! `walk`: someone goes to the sofa, and after 60% of the time someone else comes back.
 
 mod common;
@@ -47,8 +47,8 @@ fn main() -> std::io::Result<()> {
     if let Some([left, top, right, bottom]) = option("insets").as_deref() {
         screen.view.set_insets(*left, *top, *right, *bottom);
     }
-    (screen.view.selected_key, screen.view.coach) = (word("select"), word("coach"));
-    screen.view.set_has_coach(screen.view.coach.is_some());
+    (screen.view.selected_key, screen.view.teacher) = (word("select"), word("teacher"));
+    screen.view.set_has_teacher(screen.view.teacher.is_some());
     let frames = option("time").and_then(|n| n.first().copied()).unwrap_or(3000.0) as usize / 50;
     let mut people = people;
     if args.iter().any(|a| a == "walk") {

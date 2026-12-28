@@ -160,7 +160,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   from the reported steps, and lists the others that make sense. Whoever needs nothing but has a first one comes last in "Next step", and only once.
   A click sends it on the way of an answer to a tip. Without such a way, the card copies it. Nothing is sent by itself.
 - In the picture, `spotlight.rs` draws the light on the one in view and the darker room around it, and tells the figures when to wave.
-  `coach.rs` draws the small Claude with the advice, always at the top left. `SceneView::set_has_coach` keeps that strip free of the room.
+  `teacher.rs` draws the teacher with the advice, always at the top left. `SceneView::set_has_teacher` keeps that strip free of the room.
   Meanwhile notes and problems stand at the bottom left instead of under the title, so that nothing covers it or moves it.
 
 To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.

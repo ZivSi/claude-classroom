@@ -129,7 +129,7 @@ pub enum Kind {
     Step { child: Box<Node>, state: Option<StepState>, is_first: bool, is_last: bool },
     Icon(Icon, Color),
     /// On or off. It is a part of a button.
-    Switch(bool),
+    Switch(Option<Color>),
     Timeline(TimelineView),
 }
 
@@ -137,6 +137,8 @@ pub enum Kind {
 pub enum Icon {
     /// A brain in a chip.
     Chip,
+    /// A light bulb.
+    Bulb,
 }
 
 pub struct Node {
@@ -826,7 +828,7 @@ impl Node {
             }
             Kind::Icon(icon, color) => c.with_transform(Matrix::translate(b.x, b.y), |c| draw_icon(c, *icon, *color)),
             Kind::Switch(on) => {
-                let (fill, knob, x) = if *on { (Color::WHITE, Color::hex("#2457D6"), b.right() - 8.0) } else { (Color::hex("#C9A3B5"), Color::WHITE, b.x + 8.0) };
+                let (fill, knob, x) = if let Some(knob) = *on { (Color::WHITE, knob, b.right() - 8.0) } else { (Color::hex("#C9A3B5"), Color::WHITE, b.x + 8.0) };
                 c.rect(fill, None, b, 8.0, 8.0);
                 c.ellipse(knob, None, Point::new(x, b.y + 8.0), 5.5, 5.5);
             }
@@ -937,6 +939,16 @@ fn draw_icon(c: &mut Canvas, icon: Icon, color: Color) {
                 c.geometry(Color::TRANSPARENT, Some(pen), &brain.build());
             });
         }
+        Icon::Bulb => c.with_transform(Matrix::scale(25.0 / 24.0, 25.0 / 24.0), |c| {
+            let pen = Pen::new(color, 1.6).round();
+            let mut glass = PathBuilder::new();
+            glass.begin(p(9.0, 17.0), false);
+            for [a, b, d, e, x, y] in [[9.0, 14.5, 5.5, 13.5, 5.5, 9.5], [5.5, 5.8, 8.4, 3.0, 12.0, 3.0], [15.6, 3.0, 18.5, 5.8, 18.5, 9.5], [18.5, 13.5, 15.0, 14.5, 15.0, 17.0]] {
+                glass.cubic_to(p(a, b), p(d, e), p(x, y));
+            }
+            c.geometry(Color::TRANSPARENT, Some(pen), &glass.end(true).build());
+            c.line(pen, p(9.8, 20.4), p(14.2, 20.4));
+        }),
     }
 }
 
