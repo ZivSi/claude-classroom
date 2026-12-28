@@ -1,6 +1,7 @@
 use crate::*;
 use classroom_core::envelope::{self, Refusal};
 use classroom_core::{mission, text, time};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use SessionStatus::*;
 
@@ -91,6 +92,34 @@ fn tables_keep_their_order_after_a_restart_and_when_an_account_returns() {
     assert_eq!(["home", "work", "new"], *next.table_order());
     next.load(r#"{"savedAt":"2026-01-01T00:00:00Z","sessions":[],"ended":{},"accounts":[null,"work"]}"#);
     assert_eq!(3, next.table_order().len());
+}
+
+#[test]
+fn a_heartbeat_is_only_told_if_it_changes_somebody() {
+    let t = test();
+    let told = Arc::new(AtomicUsize::new(0));
+    let count = told.clone();
+    t.store.on_changed(Box::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    let beat = |more: SessionReport| {
+        assert!(t.store.apply(&SessionReport { beat: true, happened_at: Some(NOON), ..more }));
+        told.swap(0, Ordering::Relaxed)
+    };
+    t.store.apply(&t.by(Some(Working), ""));
+    assert_eq!([2, 0], [beat(t.beat()), beat(t.beat())], "the report and the first one");
+    let hash = t.store.save_with_hash().1;
+    t.clock.add(20 * SECOND);
+    assert_eq!(0, beat(t.beat()));
+    assert_eq!((hash, Some(t.now())), (t.store.save_with_hash().1, t.only().last_beat), "but it counts");
+    t.pass(5 * MINUTE);
+    assert_eq!(Gone, t.status());
+    assert_ne!(hash, t.store.save_with_hash().1);
+    assert_eq!(1, beat(t.beat()), "it is back");
+    assert_eq!(1, beat(SessionReport { docs: Some(vec![doc("/a/one.md", t.now())]), ..t.beat() }));
+    let news = SessionReport { happened_at: Some(t.now()), status: Some(NeedsYou), ..t.beat() };
+    assert!(t.store.apply(&news));
+    assert_eq!((1, NeedsYou), (told.load(Ordering::Relaxed), t.status()), "the app has missed that");
 }
 
 #[test]

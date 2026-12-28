@@ -3,9 +3,10 @@
 use super::settings::{folder, Settings};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
-use classroom_core::room_state::{RoomAct, RoomState};
+use classroom_core::room_state::{hash_without_beats, RoomAct, RoomState};
 use classroom_core::links::{self, Opened};
-use classroom_core::{duration, local_doc, text, time, Session, SessionReport, SessionStatus, SessionStore, Share, SystemClock, Time, Timeline, HOUR, SECOND};
+use classroom_core::{duration, local_doc, text, time, Share, SystemClock, Time, Timeline, HOUR, SECOND};
+use classroom_core::{Look, Session, SessionReport, SessionStatus, SessionStore};
 use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -34,6 +35,8 @@ struct Bells {
     nudged: bool,
     /// A session has reported.
     heard: bool,
+    /// Somebody waits, has finished or goes on, so the entry in T3 Code can need another name.
+    named: bool,
     /// Pages that are open.
     viewers: usize,
     stopping: bool,
@@ -66,9 +69,10 @@ pub struct Room {
     timeline: Mutex<(Timeline, Instant)>,
     /// What the page says about a problem, and whether it stays there.
     trouble: Mutex<(String, bool)>,
-    /// Something happened that is not in the file yet.
+    /// Something happened that is not in the file yet. `is_urgent`: more than the next step of somebody who works.
     unsaved: AtomicBool,
-    /// A hash of what the file holds, and when it was compared last.
+    is_urgent: Arc<AtomicBool>,
+    /// A number for what the file holds, and when it was compared last.
     saved: Mutex<(u64, Instant)>,
     /// The link that was opened last, and when.
     opened: Mutex<Option<(String, Instant)>>,
@@ -88,8 +92,10 @@ pub const MONITORING: &str = "monitoring";
 pub const COPY: &str = "sessions.json.before";
 /// Sessions change by themselves as time passes, for example ghosts leave.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
-/// Heartbeats alone are not worth more than this.
-const SAVE_EVERY: Duration = Duration::from_secs(60);
+/// Steps are not worth more than this: the next report tells them anyway. A new status is saved at once.
+const SAVE_EVERY: Duration = Duration::from_secs(20);
+/// So often it looks whether time itself has changed somebody.
+const SAVE_WITHOUT_NEWS_EVERY: Duration = Duration::from_secs(60);
 /// Whoever ends the helper by force loses no more than this of the timeline.
 const SAVE_TIMELINE_EVERY: Duration = Duration::from_secs(5 * 60);
 const MAX_VIEWERS: usize = 16;
@@ -145,6 +151,13 @@ impl Room {
             lock(&ring.state).news += 1;
             ring.rung.notify_all();
         }));
+        let is_urgent: Arc<AtomicBool> = Arc::default();
+        let (ring, urgent) = (bell.clone(), is_urgent.clone());
+        store.on_status_changed(Box::new(move |_| {
+            urgent.store(true, Ordering::Relaxed);
+            lock(&ring.state).named = true;
+            ring.rung.notify_all();
+        }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
         let notes = Notes::new(Some(folder.join("notes.json")), Box::new(move |key| {
             let (room, key) = (me.clone(), key.map(str::to_owned));
@@ -156,7 +169,7 @@ impl Room {
         Room {
             notes, wants_notes, monitoring,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
-            trouble: Mutex::default(), unsaved: AtomicBool::new(false),
+            trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say,
         }
     }
@@ -168,7 +181,13 @@ impl Room {
     pub fn apply(&self, report: &SessionReport) {
         if self.store.apply(report) && !report.beat {
             self.unsaved.store(true, Ordering::Relaxed);
-            self.ring(|state| state.heard = true);
+            if report.ended {
+                self.is_urgent.store(true, Ordering::Relaxed);
+            }
+            self.ring(|state| {
+                state.heard = true;
+                state.named |= report.ended;
+            });
             self.show_notes();
         }
     }
@@ -238,8 +257,9 @@ impl Room {
             RoomAct::Monitoring { on } => self.switch(&self.monitoring, MONITORING, on),
         }
         self.show_notes();
+        self.ring(|state| state.named = true);
         // What a person did is never done again by itself.
-        self.unsaved.store(true, Ordering::Relaxed);
+        self.is_urgent.store(true, Ordering::Relaxed);
         let _ = self.save(false); // Tried again soon.
         None
     }
@@ -360,17 +380,15 @@ impl Room {
     pub fn save(&self, all: bool) -> io::Result<()> {
         // One at a time: they would share the temporary file.
         let mut saved = lock(&self.saved);
-        if !self.unsaved.swap(false, Ordering::Relaxed) && !all && (saved.1.elapsed() < SAVE_EVERY || self.store.sizes().0 == 0) {
+        let patience = if self.unsaved.load(Ordering::Relaxed) { SAVE_EVERY } else { SAVE_WITHOUT_NEWS_EVERY };
+        if !self.is_urgent.swap(false, Ordering::Relaxed) && !all && (saved.1.elapsed() < patience || self.store.sizes().0 == 0) {
             return Ok(());
         }
-        let json = self.store.save();
-        // It begins with the time of saving, which alone is no news.
-        let mut hasher = DefaultHasher::new();
-        json.find(',').and_then(|at| json.get(at..)).unwrap_or(&json).hash(&mut hasher);
-        let hash = hasher.finish();
+        self.unsaved.store(false, Ordering::Relaxed);
+        let (json, hash) = self.store.save_with_hash();
         saved.1 = Instant::now();
         if hash != saved.0 {
-            write_file(&self.folder.join("sessions.json"), &json, true).inspect_err(|_| self.unsaved.store(true, Ordering::Relaxed))?;
+            write_file(&self.folder.join("sessions.json"), &json, true).inspect_err(|_| self.is_urgent.store(true, Ordering::Relaxed))?;
             saved.0 = hash;
         }
         Ok(())
@@ -381,13 +399,13 @@ impl Room {
         let mut told = lock(&self.told);
         let news = lock(&self.bell.state).news;
         if told.number == 0 || told.news != news || told.made.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
-            let theme = lock(&self.theme).clone();
-            let mut state = RoomState::new(&self.store.look(), self.store.table_order(), theme);
+            let look = self.store.look();
+            let mut state = RoomState::new(&look, self.store.table_order(), lock(&self.theme).clone());
             state.notes = Notes::WORK.then(|| self.wants_notes.load(Ordering::Relaxed));
             state.monitoring = self.monitoring.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             told.text = serde_json::to_string(&state).unwrap_or_default().into();
-            let looks = looks(&mut state, time::now());
+            let looks = looks(&look, &told.text, time::now());
             if told.number == 0 || told.looks != looks {
                 told.looks = looks;
                 told.number += 1;
@@ -436,13 +454,6 @@ impl Room {
         lock(&self.bell.state).stopping
     }
 
-    /// Waits that long, or until the helper ends. Returns whether it goes on.
-    pub fn sleep(&self, time: Duration) -> bool {
-        let state = lock(&self.bell.state);
-        let (state, _) = self.bell.rung.wait_timeout_while(state, time, |s| !s.stopping).unwrap_or_else(PoisonError::into_inner);
-        !state.stopping
-    }
-
     pub fn viewers(&self) -> usize {
         lock(&self.bell.state).viewers
     }
@@ -461,6 +472,14 @@ impl Room {
         Some(Viewer { room: self, seen: 0 })
     }
 
+    /// Waits until then. True if the entry in T3 Code can need another name before that.
+    pub fn wait_for_name(&self, until: Instant) -> bool {
+        let state = lock(&self.bell.state);
+        let time = until.saturating_duration_since(Instant::now());
+        let (mut state, _) = self.bell.rung.wait_timeout_while(state, time, |s| !s.named && !s.stopping).unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut state.named) && !state.stopping
+    }
+
     /// Waits until the helper itself is needed. True if somebody woke it up. `any`: also by the report of a session.
     pub fn wait_for_nudge(&self, patience: Duration, any: bool) -> bool {
         let state = lock(&self.bell.state);
@@ -472,13 +491,12 @@ impl Room {
 
 /// A number for all that the page shows. Another heartbeat alone does not change it, but what time does to a session does: it is lost, or has
 /// become quiet, or an agent has been silent for too long.
-fn looks(state: &mut RoomState, now: Time) -> u64 {
+fn looks(look: &Look, text: &str, now: Time) -> u64 {
     let mut hasher = DefaultHasher::new();
-    for s in state.tables.iter_mut().chain(&mut state.sofa).chain(&mut state.helpers) {
+    for s in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
         (s.status_at(now) as u8, s.gone_since(now).is_some(), s.crew(now).count()).hash(&mut hasher);
-        s.last_beat = s.last_beat.map(|_| s.first_seen);
     }
-    serde_json::to_string(state).unwrap_or_default().hash(&mut hasher);
+    hash_without_beats(text, &mut hasher);
     hasher.finish()
 }
 
@@ -663,7 +681,10 @@ mod tests {
     fn time_alone_is_news_only_if_it_changes_somebody() {
         let start = time::now();
         let one = |beat: Option<Time>| Session { session_id: "a".into(), status: SessionStatus::Working, first_seen: start, last_seen: start, last_sent_at: start, last_beat: beat, ..Default::default() };
-        let at = |s: Session, now| looks(&mut RoomState { tables: vec![s], ..Default::default() }, now);
+        let at = |s: Session, now| {
+            let look = Look { tables: vec![Arc::new(s)], ..Default::default() };
+            looks(&look, &serde_json::to_string(&RoomState::new(&look, Vec::new(), String::new())).unwrap(), now)
+        };
         let (minute, hour) = (classroom_core::MINUTE, classroom_core::HOUR);
         assert_eq!(at(one(Some(start)), start), at(one(Some(start + minute)), start + minute), "one more heartbeat");
         assert_ne!(at(one(Some(start)), start), at(one(Some(start)), start + hour), "lost");
@@ -682,9 +703,36 @@ mod tests {
         let first = room.latest();
         std::thread::sleep(Duration::from_millis(20));
         room.apply(&beat());
+        assert_eq!(first, room.latest(), "nobody is told");
+        lock(&room.told).made = None; // Some seconds later.
         let second = room.latest();
         assert_eq!(first.0, second.0);
         assert_ne!(first.1, second.1);
+    }
+
+    #[test]
+    fn a_new_status_is_saved_soon_and_a_heartbeat_never() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let room = Room::load(&dir, Weak::new());
+        let file = folder(&dir).join("sessions.json");
+        let is_saved = |all| {
+            room.save(all).unwrap();
+            std::fs::remove_file(&file).is_ok()
+        };
+        let beat = SessionReport { beat: true, happened_at: Some(time::now()), ..report("a", SessionStatus::Working) };
+        room.apply(&report("a", SessionStatus::Working));
+        assert!(room.wait_for_name(Instant::now()) && !room.wait_for_name(Instant::now()));
+        room.apply(&beat);
+        assert_eq!([true, false], [is_saved(false), is_saved(false)]);
+        room.apply(&SessionReport { sent_at: time::now(), ..beat });
+        assert!(!is_saved(true), "nothing new");
+        room.apply(&SessionReport { activity: Some("Next".into()), ..report("a", SessionStatus::Working) });
+        assert_eq!([false, true], [is_saved(false), is_saved(true)], "a step can wait");
+        assert!(!room.wait_for_name(Instant::now()));
+        room.apply(&report("a", SessionStatus::NeedsYou));
+        assert!(is_saved(false) && room.wait_for_name(Instant::now()));
     }
 
     #[test]

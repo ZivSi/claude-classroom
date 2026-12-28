@@ -16,7 +16,7 @@ use crate::watcher::{version_of, Reply, Watcher, BEAT_EVERY, LOOK_EVERY};
 use crate::{log, Program, Res, Undelivered};
 use classroom_core::{time, SessionReport};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -128,7 +128,8 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         room.show_notes();
         is_busy |= restarts.tend() | (room.viewers() > 0);
         // Only an app on another computer has to hear about its threads although nobody looks here.
-        is_busy = is_busy || threads.all().iter().any(|t| ReporterConfig::load(&t.installed_in).is_ok_and(|c| !c.hub.is_empty()));
+        let folders = || threads.all().into_iter().map(|t| t.installed_in).collect::<BTreeSet<_>>();
+        is_busy = is_busy || folders().iter().any(|dir| ReporterConfig::load(dir).is_ok_and(|c| !c.hub.is_empty()));
         if is_busy {
             busy_at = Instant::now();
         }
@@ -169,17 +170,20 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
     let (state_dir, room) = (program.state_dir.clone(), room.clone());
     let work = move || {
         let (mut keeper, mut last_problem) = (Keeper::default(), String::new());
-        loop {
-            let in_place = keeper.tend(&url).and(keeper.guard(&url));
-            if let Err(problem) = in_place.and(keeper.keep_tab(&url, room.viewers())).and(keeper.name(&room.title())) {
-                if problem != last_problem {
-                    log(&state_dir, &format!("plugin: {problem}"));
-                    last_problem = problem;
-                }
+        let mut log_once = |result: Result<(), String>| {
+            if let Some(problem) = result.err().filter(|problem| *problem != last_problem) {
+                log(&state_dir, &format!("plugin: {problem}"));
+                last_problem = problem;
             }
+        };
+        while !room.is_stopping() {
+            let in_place = keeper.tend(&url).and(keeper.guard(&url));
+            log_once(in_place.and(keeper.keep_tab(&url, room.viewers())).and(keeper.name(&room.title())));
             let runs = t3_api::home().is_some_and(|home| t3_api::last_start(&home).is_some());
-            if !room.sleep(if runs { TEND } else { TEND_WITHOUT_T3 }) {
-                return;
+            let next = Instant::now() + if runs { TEND } else { TEND_WITHOUT_T3 };
+            // Whoever needs the person is not shown a second later.
+            while room.wait_for_name(next) {
+                log_once(keeper.name(&room.title()));
             }
         }
     };

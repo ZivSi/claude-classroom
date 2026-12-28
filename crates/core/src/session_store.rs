@@ -1,10 +1,12 @@
 use crate::listeners::Listeners;
+use crate::room_state::hash_without_beats;
 use crate::session::clean_agents;
 use crate::text::clean;
 use crate::{json, plain_task, time, Ask, Clock, Question, ReadDoc, Session, SessionReport, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// A status change worth telling the person about.
@@ -139,7 +141,8 @@ impl SessionStore {
         self.room().ghosts_stay_for = ms;
     }
 
-    /// Called after any change, on the caller's thread.
+    /// Called after any change, on the caller's thread. Not after a heartbeat that changes nothing to see: whoever shows the sessions has to
+    /// `look` now and then anyway, or somebody seems to be lost.
     pub fn on_changed(&self, listener: Box<dyn Fn() + Send + Sync>) {
         self.changed.add(listener);
     }
@@ -170,6 +173,7 @@ impl SessionStore {
     /// Merges a report. Returns false if it was too late to matter.
     pub fn apply(&self, report: &SessionReport) -> bool {
         let mut change = None;
+        let is_news;
         {
             let mut room = self.room();
             let key = clean(&report.session_id, 80);
@@ -180,10 +184,16 @@ impl SessionStore {
                 self.tell(None);
                 return true;
             }
-            let mut applied =
-                if report.beat { room.apply_beat(&key, report, now, &mut change) } else { room.apply_event(&key, report, now, &mut change) };
+            let mut only_beat = false;
+            let mut applied = if report.beat {
+                room.apply_beat(&key, report, now, &mut change, &mut only_beat)
+            } else {
+                room.apply_event(&key, report, now, &mut change)
+            };
+            let mut has_more = false;
             // A thread of T3 Code that was settled together with its session.
             if let (true, Some(hidden)) = (applied, report.hidden) {
+                has_more = true;
                 room.hide(&key, hidden);
                 change = change.filter(|_| !hidden);
             }
@@ -191,28 +201,33 @@ impl SessionStore {
             if let (Some(session), Some(news)) = (room.sessions.get_mut(&key), &report.docs) {
                 if let Cow::Owned(docs) = ReadDoc::after(&session.docs, news) {
                     Arc::make_mut(session).docs = docs;
-                    applied = true;
+                    has_more = true;
                 }
             }
             let is_words = report.status.is_none() && report.todo.is_some();
             // Many steps end at the same moment, and each of them counts.
             if let Some(session) = room.sessions.get_mut(&key).filter(|s| !report.ended && (report.sent_at == s.task_sent_at || report.is_after(s.task_sent_at))) {
-                if applied || report.action_done {
+                if applied || has_more || report.action_done {
                     let at = now - (now - report.sent_at).clamp(0, 5 * SECOND);
                     let session = Arc::make_mut(session);
-                    applied |= session.trail.follow(report);
-                    applied |= session.plan.follow(report, at);
+                    has_more |= session.trail.follow(report);
+                    has_more |= session.plan.follow(report, at);
                     // The app was off or could not be reached when the turn ended, or the words of a quick turn came after its end.
                     let (is_over, is_stopped) = (session.status == SessionStatus::Finished, session.status == SessionStatus::Idle);
-                    applied |= (report.beat && is_over || is_words && (is_over || is_stopped)) && session.plan.missed_end(is_stopped, session.last_sent_at, at);
+                    let can_miss = report.beat && is_over || is_words && (is_over || is_stopped);
+                    has_more |= can_miss && session.plan.missed_end(is_stopped, session.last_sent_at, at);
                 }
             }
+            applied |= has_more;
             if !applied {
                 return false;
             }
             change = change.filter(|c| room.is_for_the_person(&c.session, now));
+            is_news = !only_beat || has_more;
         }
-        self.tell(change);
+        if is_news {
+            self.tell(change);
+        }
         true
     }
 
@@ -373,6 +388,12 @@ impl SessionStore {
 
     /// Everything except ghosts that said goodbye: those end with the program. Whoever waits for the person is no ghost.
     pub fn save(&self) -> String {
+        self.save_with_hash().0
+    }
+
+    /// Like `save`, with a number for it that a heartbeat does not change, and the time of saving neither. `load` understands an old file:
+    /// it asks who was there when it was saved.
+    pub fn save_with_hash(&self) -> (String, u64) {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Saving<'a> {
@@ -400,7 +421,11 @@ impl SessionStore {
             dismissals: true,
             names: &room.names,
         };
-        serde_json::to_string(&saving).unwrap_or_default()
+        let json = serde_json::to_string(&saving).unwrap_or_default();
+        let mut hasher = DefaultHasher::new();
+        all.iter().for_each(|s| s.gone_since(now).is_some().hash(&mut hasher));
+        hash_without_beats(json.find(',').and_then(|at| json.get(at..)).unwrap_or(&json), &mut hasher);
+        (json, hasher.finish())
     }
 
     /// Restores sessions saved earlier. Unreadable data is ignored.
@@ -728,14 +753,17 @@ impl Room {
         true
     }
 
-    fn apply_beat(&mut self, key: &str, report: &SessionReport, now: Time, change: &mut Option<StatusChange>) -> bool {
+    /// `only_beat`: it is still there, and nobody would see a difference.
+    fn apply_beat(&mut self, key: &str, report: &SessionReport, now: Time, change: &mut Option<StatusChange>, only_beat: &mut bool) -> bool {
         let happened = report.happened_at.unwrap_or(report.sent_at);
         // A last heartbeat can cross the goodbye. Something newer means that it was resumed and the app missed it.
         if let Some(goodbye) = self.ended.get_mut(key).filter(|goodbye| happened <= goodbye.sent_at) {
             goodbye.at = now;
             return false;
         }
-        if !self.sessions.contains_key(key) {
+        let shown = |s: &Session| (s.status_at(now), s.gone_since(now).is_some(), s.last_beat.is_some());
+        let before = self.sessions.get(key).map(|s| shown(s));
+        if before.is_none() {
             if let Some(old) = self.lost.remove(key) {
                 self.sessions.insert(key.into(), old);
                 self.completed.remove(key);
@@ -760,6 +788,7 @@ impl Room {
         }
         let Some(session) = self.sessions.get_mut(key) else { return false };
         Arc::make_mut(session).last_beat = Some(now);
+        *only_beat = !is_news && before == Some(shown(session));
         true
     }
 

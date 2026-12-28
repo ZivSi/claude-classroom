@@ -4,21 +4,22 @@ use crate::session_store::Look;
 use crate::{json, Session};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Everybody in the room. Sent whole, whenever something changed.
+/// Everybody in the room. Sent whole, whenever something changed. `S`: whoever sends it only borrows the sessions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct RoomState {
+#[serde(rename_all = "camelCase", default, bound(deserialize = "S: Deserialize<'de> + Default"))]
+pub struct RoomState<S = Session> {
     #[serde(deserialize_with = "json::list")]
-    pub tables: Vec<Session>,
+    pub tables: Vec<S>,
     #[serde(deserialize_with = "json::list")]
-    pub sofa: Vec<Session>,
+    pub sofa: Vec<S>,
     /// The keys of those on the sofa whose chair stays free.
     #[serde(deserialize_with = "json::list")]
     pub kept: Vec<String>,
     #[serde(deserialize_with = "json::list")]
-    pub helpers: Vec<Session>,
+    pub helpers: Vec<S>,
     /// The accounts in the order of their tables.
     #[serde(deserialize_with = "json::list")]
     pub order: Vec<String>,
@@ -57,9 +58,9 @@ pub enum RoomAct {
     Uncover { key: String },
 }
 
-impl RoomState {
-    pub fn new(look: &Look, order: Vec<String>, theme: String) -> RoomState {
-        let plain = |all: &[Arc<Session>]| all.iter().map(|s| (**s).clone()).collect();
+impl<'a> RoomState<&'a Session> {
+    pub fn new(look: &'a Look, order: Vec<String>, theme: String) -> Self {
+        let plain = |all: &'a [Arc<Session>]| all.iter().map(|s| &**s).collect();
         let everybody = look.tables.iter().chain(&look.sofa).chain(&look.helpers);
         RoomState {
             tables: plain(&look.tables),
@@ -73,7 +74,9 @@ impl RoomState {
             monitoring: false,
         }
     }
+}
 
+impl RoomState {
     pub fn look(&self) -> Look {
         let named = |all: &[Session]| -> Vec<Arc<Session>> {
             let name = |s: &Session| self.names.get(s.key()).cloned().unwrap_or_default();
@@ -82,6 +85,14 @@ impl RoomState {
         let sofa = named(&self.sofa);
         let kept = sofa.iter().filter(|s| self.kept.iter().any(|k| k == s.key())).cloned().collect();
         Look { tables: named(&self.tables), kept, sofa, helpers: named(&self.helpers) }
+    }
+}
+
+/// All of a text with sessions in it, except when their last heartbeats were. In a text of theirs, such quotes have a backslash.
+pub fn hash_without_beats(json: &str, hasher: &mut impl Hasher) {
+    for (i, part) in json.split("\"lastBeat\":\"").enumerate() {
+        let rest = if i == 0 { part } else { part.split_once('"').map_or(part, |(_, rest)| rest) };
+        rest.hash(hasher);
     }
 }
 
@@ -98,7 +109,7 @@ mod tests {
         let state: RoomState = serde_json::from_str(&sent).unwrap();
         let back = state.look();
         assert_eq!((&look.tables, &look.sofa, &look.kept), (&back.tables, &back.sofa, &back.kept));
-        assert_eq!(RoomState::default(), serde_json::from_str("{}").unwrap());
+        assert_eq!(RoomState::default(), serde_json::from_str::<RoomState>("{}").unwrap());
         let act = serde_json::to_string(&RoomAct::Rename { key: "a".into(), name: "Bo".into() }).unwrap();
         assert_eq!(r#"{"act":"rename","key":"a","name":"Bo"}"#, act);
         // A page from before an update says more.

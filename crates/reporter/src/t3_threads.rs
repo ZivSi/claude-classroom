@@ -1,13 +1,13 @@
 //! What only T3 Code's own database tells about a session: which thread started it, and whether its thread is settled or
 //! archived. T3 Code tells nobody when that changes, so the watcher looks, but only after the database has changed.
 
-use crate::files::write_file_quickly;
+use crate::files::{is_settled, write_file_quickly};
 use crate::fingerprint;
 use crate::sqlite::{Database, Value};
 use classroom_core::{time, SessionReport, SessionStore};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -112,6 +112,8 @@ pub type Marks = Vec<Option<SystemTime>>;
 pub struct Threads {
     folder: PathBuf,
     seen: RefCell<BTreeMap<PathBuf, Marks>>,
+    /// The sessions, with the dates of their files: these are read again only after they have changed.
+    known: RefCell<HashMap<PathBuf, (SystemTime, Followed)>>,
     /// The app did not take the news.
     failed: RefCell<Option<Instant>>,
 }
@@ -123,24 +125,44 @@ impl Threads {
 
     /// All that are watched.
     pub fn all(&self) -> Vec<Followed> {
-        std::fs::read_dir(&self.folder).into_iter().flatten().flatten().filter_map(|file| read(&file.path())).collect()
+        let files = std::fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        files.filter_map(|file| self.read(&file.path(), file.metadata().and_then(|m| m.modified()).ok())).collect()
+    }
+
+    fn read(&self, path: &Path, changed: Option<SystemTime>) -> Option<Followed> {
+        if let Some((_, followed)) = self.known.borrow().get(path).filter(|(at, _)| Some(*at) == changed) {
+            return Some(followed.clone());
+        }
+        let followed = read(path)?;
+        if let Some(at) = changed.filter(|at| is_settled(*at)) {
+            self.known.borrow_mut().insert(path.into(), (at, followed.clone()));
+        }
+        Some(followed)
     }
 
     /// Tells the app who was settled, archived or brought back. `send` returns whether the app took it.
     /// Returns false if there is nobody to watch.
     pub fn tend(&self, mut send: impl FnMut(&SessionReport, &str) -> bool) -> bool {
         let mut homes: BTreeMap<PathBuf, Vec<(PathBuf, Followed)>> = BTreeMap::new();
+        // Hundreds of sessions share a few folders.
+        let mut places: BTreeMap<(PathBuf, String), bool> = BTreeMap::new();
         for file in std::fs::read_dir(&self.folder).into_iter().flatten().flatten() {
             let path = file.path();
             if !path.extension().is_some_and(|e| e == "json") {
                 continue;
             }
             // T3 Code or the reporter was removed.
-            let known = read(&path).filter(|f| f.t3_home.exists() && !crate::reporter_config::ReporterConfig::is_removed_from(&f.installed_in));
-            let is_old = file.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEEP));
+            let is_there = |f: &Followed| f.t3_home.exists() && !crate::reporter_config::ReporterConfig::is_removed_from(&f.installed_in);
+            let changed = file.metadata().and_then(|m| m.modified()).ok();
+            let mut is_used = |f: &Followed| *places.entry((f.t3_home.clone(), f.installed_in.clone())).or_insert_with(|| is_there(f));
+            let known = self.read(&path, changed).filter(|f| is_used(f));
+            let is_old = changed.is_some_and(|at| at.elapsed().is_ok_and(|age| age > KEEP));
             match known.filter(|_| !is_old) {
                 Some(known) => homes.entry(known.t3_home.clone()).or_default().push((path, known)),
-                None => drop(std::fs::remove_file(path)),
+                None => {
+                    self.known.borrow_mut().remove(&path);
+                    drop(std::fs::remove_file(path));
+                }
             }
         }
         let any = !homes.is_empty();
@@ -166,6 +188,7 @@ impl Threads {
                     sent_at: time::now(), machine: crate::process::machine_name(), session_id: known.session_id.clone(), hidden: Some(thread.is_away), if_working: true, ..Default::default()
                 };
                 if send(&news, &known.installed_in) {
+                    self.known.borrow_mut().remove(&path); // It keeps its date.
                     // Its age counts from its last turn.
                     let age = std::fs::metadata(&path).and_then(|m| m.modified());
                     let text = serde_json::to_string(&Followed { is_away: thread.is_away, ..known }).unwrap_or_default();
