@@ -23,7 +23,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 
 ## Decisions the user made
 
-- One big shared table per account, with that account's sessions seated around it.
+- One big shared table per account, with that account's sessions seated around it. Email addresses are in the way: above a table stands only the
+  part before the @, and nothing if it is the only table.
 - Flat 2D isometric drawing in the style of a pink classroom with toy robots. Keep the robots original.
 - Sessions run on other computers, so status arrives over the network.
 - Robots are spread out, with speech bubbles that show their current action (find, cd).
@@ -37,45 +38,53 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - An L-shaped sofa with some beanbags stands away from the tables: never one long sofa. It looks like one piece: the backs join in the corner. Finished tasks lie there. When a
   person dismisses a finished session (× on its label, or its card), its character stands up, walks slowly to a free place and jumps
   on it. Never before, also not when the session is closed or lost (`Session::waits_to_be_seen`).
+- "Send to sofa" also settles the chat in T3 Code, and un-settling it there brings the Claude back to its table. The first time, the teacher
+  explains that, bigger and under a spotlight (`lesson.rs`). Once only (`knows-sofa`, `KnowsSofa`).
 - A session has the same character for ever, also after a restart: its look is a hash of the session id and of nothing else
   (`cast.rs`). Never let anything else decide it, such as the order, the computer or who else is there.
 - A click on someone who walks to the sofa holds them still until the person is no longer focused on them (`Walk::hold_still`). Those on their
   way back to work only look up for a moment.
-- Whoever has finished waves for attention from the table, with pauses (`Figure::wave`). "Needs you" stays the louder one.
-- A right click on a character gives it a name for good, also after a restart. That name is then also what hovering shows.
+- Whoever has finished waves for attention from the table, with pauses (`Figure::wave`), but not in the spotlight. "Needs you" stays the louder one.
+- A right click on a character gives it a name for good, also after a restart. That name is then also what hovering shows. Without one, it has the
+  title of its chat in T3 Code, also when that changes, or else the name of its folder (`Session::name`).
+- A label has up to two lines for the name, and the status. Whoever has finished has only a green tick, and up to three lines (`label.rs`).
 - An agent that is done is pulled into its parent like by a magnet (`merge.rs`).
-- A thread of T3 Code that is settled or archived has no character. When it goes on, the same character is back.
+- A thread that the person settles or archives in T3 Code has no character. When it goes on, the same character is back.
 - Automatic messages are shown in easy words: `Delegated task "Review primes.py"`, no ids and no results (`plain_task.rs`).
 - Characters walk on tiny legs and waddle from side to side like a small creature. No long human legs.
 - On the sofa, the latest finished sits nearest to the tables and the oldest furthest away. At most 20 rest there.
 - A finished session can get a new prompt from the app and goes on. Only for a computer installed with `--allow-prompts`.
 - Sessions of T3 Code must appear on their own, and everything between the app and T3 Code has to work end to end: test it with the
   real T3 Code. The button "Open in T3 Code" on the card opens the chat, every time and for everybody.
-  A click on the character itself does not: it comes close and shows its card.
+  It says "Opening…" at once. A click on the character itself does not: it comes close and shows its card.
 - The program stays clean and simple: few controls, few words.
 - Small and light: the installer stays far below 10 MB, and memory use as low as possible.
 - Hovering over a character shows its original mission in two words.
-- Clicking a character, or one of its agents, shows the .md files it has read. Clicking a file shows its text.
+- Clicking a character, or one of its agents, shows the .md files it has read. Clicking a file shows it as
+  formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
 - "Advanced monitoring" is a switch beside Timeline and Settings, with a brain chip as its picture. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`), never a model.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
-  (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step".
+  (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
+  message, and "Fan out agents" has its own colour.
 - Teacher is short: a few words on what is wrong, then what to do: "The tests fail. Send it "No shortcuts"." Without the first part the user
   asks why. What is clear by itself has none: "Allow or deny it.", "Nobody needs you." No long explanations and no alternatives.
 - The one who gives advice is called Teacher, with that name above its words, big round glasses and a pointer stick (`teacher.rs`).
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). This is the only thing in the
-  program that costs tokens, so keep it short.
+  program that costs tokens by itself, so keep it short.
 - Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
+- "By the way" on the card asks a Claude from T3 Code something on the side. A forked side chat answers, on that card, and its work goes on (`Aside`).
 - On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button.
-- The parts of the card are clearly apart: boxes for how it goes, what Claude wrote and its plan, then the task, the files, "More"
-  and the buttons, with a thin soft line between them. Never a box around a part that already has boxes in it. The app and the
-  page look the same. The user loves its colours.
-- There is no switch of its own for going to people. With monitoring on, the program goes to the one who needs the person most, who is in a spotlight and waves to the
-  camera, while the rest of the room is a bit darker (`spotlight.rs`). "Next step", the
+- The parts of the card are told apart by soft fill colours, never by lines or borders: how it goes, what Claude wrote and its plan, then the
+  task, the files, "More" and the buttons. The task is important and stands out in amber. Tokens so far are one bar with three parts. The app
+  and the page look the same. The user loves its colours.
+- There is no switch of its own for going to people. With monitoring on, the program goes to the one who needs the person most, who is in a spotlight,
+  while the rest of the room is a bit darker (`spotlight.rs`). They wave to the camera once when the light comes, and again and again only if
+  they need the person or an error has stopped them. "Next step", the
   button beside the switch, goes to the next one. It never jumps by itself. That button is gray and off, so a click does nothing,
   while nobody else needs the person or the one in view still needs something. When it is time to go on, it turns bright green and beats by itself, so that nobody
   misses it. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only

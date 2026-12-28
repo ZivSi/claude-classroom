@@ -30,7 +30,8 @@ On macOS and Linux, first run `chmod +x claude-reporter`.
 
 ### Several accounts
 
-The reporter sees which account is signed in, so each account gets a table by itself. If you use
+The reporter sees which account is signed in, so each account gets a table by itself. Above it stands the part of the email address before the @,
+or nothing if there is only one table. If you use
 separate config folders on one computer (`CLAUDE_CONFIG_DIR`), run the install command once for each. Without `--config-dir`,
 folders that T3 Code uses for its Claude accounts are found by themselves. Connect again after you add one there.
 
@@ -43,7 +44,7 @@ claude-reporter install --hub ... --key ... --config-dir "C:\Users\me\.claude-wo
 | Option | Effect |
 | --- | --- |
 | `--address 192.168.1.5` | Where the app's PC is right now. The command from the app has it already |
-| `--label "Work"` | Shows this name instead of the email address |
+| `--label "Work"` | Shows this name above the table instead of the one from the email address |
 | `--no-text` | Keeps prompts, commands and file names on that computer, also the names of .md files |
 | `--text` | Sends them again, after an earlier `--no-text` |
 | `--allow-answers` | Lets you allow or deny permission questions of that computer in the app |
@@ -87,11 +88,15 @@ Only Claude sessions are shown, not those of other agents such as Codex.
 
 When you settle or archive a thread there, its character leaves within a few seconds. Go on with the thread, and the same character is back.
 
+**By the way** on the card asks a Claude something on the side. A side chat that knows the same answers, and the answer appears on the card. The Claude
+goes on with its work meanwhile. In the app, this needs the box for prompts in **Connect** (`--allow-prompts`).
+
 ## Inside of T3 Code, without the app
 
 The classroom can also live inside T3 Code, for the sessions on this computer. On Windows, run `ClaudeClassroom-for-T3Code-Setup.exe`. On Mac
 and Linux, run `claude-reporter plugin install`. Then open T3 Code and click **Classroom** at the top of the list.
-It always stays there: if it is settled, archived, snoozed or unpinned, it is back after a moment. Only **Delete** takes it away.
+It always stays there: if it is settled, archived, snoozed or unpinned, it is back after a moment. If you delete it, a new one is made. Only
+removing the classroom takes it away.
 
 The **Classroom** entry also tells you what is going on: it beats in warm yellow when a Claude needs you, and is green when one has finished.
 It goes back to blue when you have answered, or have sent the finished one to the sofa. If you rename the entry, it keeps your name and shows no news.
@@ -145,6 +150,10 @@ Sessions in WSL cannot appear in T3 Code's classroom. The normal app shows them:
 A character that has finished stays at its table and waves at you now and then, also when its session is closed. Once you have
 seen it, press the × on its label, or **Send to sofa** on its card: it stands up, walks slowly to the sofa and jumps on a free place.
 
+This also settles its chat in T3 Code. Un-settle it there, and the character comes back to its table. The teacher explains that the first time. T3 Code
+settles no chat that is still running or waits for an answer: then settle it there later. The app can only do it for a computer that takes prompts
+(`--allow-prompts`).
+
 The latest sits nearest to the tables, and who finished longest ago sits furthest away. At most 20 rest there, for up to 7 days: then the
 oldest leaves first. Click a sleeper for its details or to start it again, or click the sofa to see all of them and to clear them.
 
@@ -195,13 +204,14 @@ Agents that T3 Code runs as threads of their own sit with their parent in the sa
 
 Hold the mouse over a character to see its original mission in two words.
 
-Right-click a character to give it a name. It keeps the name for good, also after a restart. **Use its own name** takes it away.
+Right-click a character to give it a name. It keeps the name for good, also after a restart. **Use its own name** takes it away: then it has the title
+of its chat in T3 Code, or else the name of its folder. Whoever has finished has a green tick in front of the name.
 
 The card of a character says **how it goes**: whether all is well, or what Claude seems to struggle with ("Seems to struggle to find the git repository"), what you can
 do about it, and what Claude wrote last. This changes while it works. It is worked out on your computers and costs no tokens.
 
 Click a character for details, among them the .md files that Claude read with its Read tool, latest first. Click one of its
-agents to see only that agent's files. For sessions on the app's own computer, click a file to read it right there. For other
+agents to see only that agent's files. For sessions on the app's own computer, click a file to read it right there, with its headings and lists. For other
 computers only the name is shown, because the app never fetches files. Files that Claude Code loads by itself, such as
 `CLAUDE.md`, are not in the list.
 

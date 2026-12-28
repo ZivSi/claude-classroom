@@ -2,12 +2,13 @@
 
 A boost is a short message that makes a Claude work better. The classroom shows the one that fits, and the person sends it with one click. Nothing is
 sent by itself, and choosing one costs no tokens: `crates/core/src/boost.rs` works it out from the steps that were reported.
+Several can be chosen and sent as one message, and **Fan out agents** has its own colour.
 
 "Next step" also leads to a Claude who needs nothing but would work better with a boost. Those come last, and only once.
 
 Boosts are a part of advanced monitoring. While that is off, nothing of them is shown, and "Next step" is not there either.
 With it comes the switch **Suggestions**, which turns only the boosts off and on. It is on at first, and both programs remember it. The **?** beside it
-explains it (`ABOUT_SUGGESTIONS` in `boost.rs`, and the same words in `plugin/page/index.html`; a test compares them).
+explains it and shows two real cards (`ABOUT_SUGGESTIONS` and `SHOWN` in `boost.rs`, and the same words in `plugin/page/index.html`; a test compares them).
 
 ## Without the internet
 

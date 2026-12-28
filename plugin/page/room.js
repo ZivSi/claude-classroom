@@ -854,7 +854,15 @@ function paragraphs(words) {
       add('h4', `h${m[1].length}`, m[2]);
       last = undefined;
     } else if (text[0] === '|') {
-      if (/[^|:\- ]/.test(text)) goOn('pre', 'code', text.replaceAll('**', ''));
+      if (!/[^|:\- ]/.test(text)) continue;
+      if (last?.tagName !== 'TABLE') add('table', '', '');
+      const row = make('tr');
+      for (const words of text.replace(/^\||\|$/g, '').split('|')) {
+        const cell = make('td');
+        cell.append(...inline(words.trim()));
+        row.append(cell);
+      }
+      last.append(row);
     } else if (text[0] === '>') goOn('blockquote', 'quote', text.slice(1).trim());
     else if (m = /^([-*+]|\d{1,3}[.)]) +(\[[ xX]\] )?(.*)$/.exec(text)) {
       add('li', 'item', m[3]);
@@ -871,10 +879,11 @@ function paragraphs(words) {
 
 /** Bold words and code within a line, and only the words of a link. */
 function inline(words) {
-  return words.split(/(`[^`]+`|\*\*.+?\*\*)/).map((piece, i) => {
+  return words.split(/(`[^`]+`|\*\*.+?\*\*|(?<!\w)\*[^\s*][^*]*\*(?!\w))/).map((piece, i) => {
     if (i % 2 && piece[0] === '`') return make('code', '', piece.slice(1, -1));
     const text = piece.replace(/\[([^[\]]*)\]\([^)]*\)/g, '$1');
-    return i % 2 ? make('b', '', text.slice(2, -2)) : text;
+    if (i % 2) return text[1] === '*' ? make('b', '', text.slice(2, -2)) : make('i', '', text.slice(1, -1));
+    return text;
   });
 }
 

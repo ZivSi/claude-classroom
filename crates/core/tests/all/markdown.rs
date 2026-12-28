@@ -7,7 +7,7 @@ fn part(block: Block, mark: &str, text: &str) -> Part {
 #[test]
 fn a_file_looks_like_its_page() {
     let file = "# My **shop**\n\nRun `cargo **test**` in\nthe [app](https://x.y/z) folder.\n\n- One\n  goes on\n  - Two\n1. First\n- [x] Done\n\n> Be\n> kind\n\n\
-                ```sh\nls -la\n\n# no heading\n```\nEnd\n---\n| a | b |\n|---|:-:|\n| 1 | **2** |\n#hash";
+                ```sh\nls -la\n\n# no heading\n```\nEnd\n---\n| a | b |\n|---|:-:|\n| 1 | **2** |\n#hash\n\n*Not* here, 2 * 3 and 2*3.";
     let want = vec![
         part(Block::Heading(1), "", "My shop"),
         part(Block::Plain, "", "Run cargo **test** in the app folder."),
@@ -18,8 +18,9 @@ fn a_file_looks_like_its_page() {
         part(Block::Quote, "", "Be kind"),
         part(Block::Code, "", "ls -la\n\n# no heading"),
         part(Block::Plain, "", "End"),
-        part(Block::Code, "", "| a | b |\n| 1 | 2 |"),
+        part(Block::Code, "", "a  ·  b\n1  ·  2"),
         part(Block::Plain, "", "#hash"),
+        part(Block::Plain, "", "Not here, 2 * 3 and 2*3."),
     ];
     assert_eq!(want, parts(file));
 }

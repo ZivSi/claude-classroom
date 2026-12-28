@@ -8,7 +8,7 @@ pub enum Block {
     Plain,
     /// How far in, in steps.
     Item(u8),
-    /// Also a table, whose columns stand under each other only in such letters.
+    /// Also a table, with a dot between two cells: a card is too narrow for columns.
     Code,
     Quote,
 }
@@ -79,7 +79,8 @@ pub fn parts(content: &str) -> Vec<Part> {
         } else if sign == '|' {
             // The line below the names of the columns says nothing.
             if words.contains(|c| !matches!(c, '|' | '-' | ':' | ' ')) {
-                parts.go_on(Block::Code, &plain(words));
+                let cells: Vec<_> = words.trim_matches('|').split('|').map(|cell| plain(cell.trim())).collect();
+                parts.go_on(Block::Code, &cells.join("  ·  "));
             }
         } else if sign == '>' {
             parts.go_on(Block::Quote, &plain(words[1..].trim()));
@@ -119,17 +120,39 @@ fn plain(words: &str) -> String {
         let mut rest = piece;
         while let Some(at) = rest.find('[') {
             let (before, from) = rest.split_at(at);
-            all += &before.replace("**", "");
+            all += &without_stars(before);
             let link = from.split_once("](").filter(|(name, _)| !name[1..].contains(['[', ']']));
             let Some((name, (_, after))) = link.and_then(|(name, more)| Some((&name[1..], more.split_once(')')?))) else {
                 all.push('[');
                 rest = &from[1..];
                 continue;
             };
-            all += &name.replace("**", "");
+            all += &without_stars(name);
             rest = after;
         }
-        all += &rest.replace("**", "");
+        all += &without_stars(rest);
     }
     all
+}
+
+/// Without those around bold and slanted words. "2 * 3" keeps its star.
+fn without_stars(words: &str) -> String {
+    let mut all = String::with_capacity(words.len());
+    let mut rest = words;
+    let mut before = ' ';
+    while let Some(at) = rest.find('*') {
+        let (front, from) = rest.split_at(at);
+        all += front;
+        before = front.chars().next_back().unwrap_or(before);
+        let more = from.trim_start_matches('*');
+        let count = from.len() - more.len();
+        let after = more.chars().next().unwrap_or(' ');
+        // At the start or the end of a word, but not alone.
+        let is_sign = count > 1 || before.is_alphanumeric() != after.is_alphanumeric() && !(before == ' ' && after == ' ');
+        if !is_sign {
+            all.push('*');
+        }
+        rest = more;
+    }
+    all + rest
 }

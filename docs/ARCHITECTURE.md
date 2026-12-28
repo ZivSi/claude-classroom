@@ -85,7 +85,7 @@ per computer. Hooks leave each session's latest state in `~/.claude-classroom/se
   because it was off, this repairs it, and an app that starts later sees every open session;
 - notes when a hook could not deliver its report (`missed`). The next heartbeat then counts as news and corrects
   the app, instead of only repeating what is known;
-- tells the app when a thread of T3 Code is settled, archived or brought back (`t3_threads.rs`, see below);
+- tells the app when a thread of T3 Code is settled, archived, brought back or gets another title (`t3_threads.rs`, see below);
 - ends by itself when no session is left, none can be started again and no thread is followed, and hands over to the new version when the program was updated;
 - treats every config folder by itself: one app that is off, or one damaged file, must not stop heartbeats for the others.
   A report that an app refuses concerns only its own session.
@@ -111,8 +111,15 @@ once the person has sent it there (`Session::dismissed`, set by `SessionStore::d
 before that existed have no `dismissals`: who had finished then counts as seen. `kept` are the seats that stay empty for those who can still come back: their session is open,
 and it finished today.
 
+Sending a session to the sofa also settles its thread in T3 Code (`thread.settle`): the helper does it for this computer, and for the app the watcher
+of a computer with `--allow-prompts`. T3 Code refuses while a run is active or a request waits. The character lies on the sofa all the same, and the
+person is told to settle the chat there. The first time, `SOFA_LESSON` explains it (`KnowsSofa` in the app, the file `knows-sofa` of the helper).
+
 `Session::hidden` takes a session out of the room, but not out of the lists: it is set while its thread of T3 Code is settled or archived.
+With `sent_off`, set by `dismiss`, it rests on the sofa although it is settled. Un-settling clears both and `dismissed`, so it is back at its table.
+Archiving takes it off the sofa.
 Names that the person gave are kept by session id in `names`, apart from the sessions, so they outlive them (at most 40 letters).
+Without one, `Session::name` takes the title of the thread, or else the project.
 
 ## Mission and .md files
 
@@ -124,6 +131,8 @@ hook reports each file as it is read. `local_files.rs` takes the earlier ones fr
 A transcript above 5 MB is only read when a turn starts or ends, and then after the status was sent: its tokens, model, start and files follow in a
 second report without a status, with the same `sentAt` and rank, so whatever overtakes the first one overtakes the second one too.
 `local_doc.rs` opens a file only if the session runs on the app's own computer, and only a full local path to an .md file.
+`markdown.rs` (`core`) splits it into headings, lists, code and quotes for the card, and `paragraphs` in `room.js` does the same for the page. In the app,
+bold words within a line are plain.
 
 ## How it goes
 
@@ -149,6 +158,9 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   who works gets it at once. Only for a session with a thread on this computer, and at most 2000 characters. The steps stay, because the work goes on.
   Each answer has a mark of the page (`id`), from which `plugin_t3::say` makes the id of the command. T3 Code does each id once, so whoever sends
   an answer again after a silence does not write it twice.
+- `RoomAct::Ask`: a question by the way. `plugin_t3::ask` forks the thread into a side chat, `classroom-btw-…` (`thread.fork`, `sideChat`), and asks there, so
+  the work goes on. The side chat has no character of its own: `SessionStore::look` puts the latest question and its answer on the card of its parent (`Aside`).
+  With `--no-text`, the answer stays in the side chat.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
   Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again every 50 ms, until they are there, or
   their call (`tool_use_id`), which always comes after them, or 0.6 seconds are over. It only opens the transcript again if that has grown.
@@ -159,9 +171,11 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
 - `boost.rs`: messages that make a Claude work better, from Anthropic's guides and from papers (docs/BOOSTS.md). `Session::boosts` chooses the first one
   from the reported steps, and lists the others that make sense. Whoever needs nothing but has a first one comes last in "Next step", and only once.
   A click sends it on the way of an answer to a tip. Without such a way, the card copies it. Nothing is sent by itself.
-- In the picture, `spotlight.rs` draws the light on the one in view and the darker room around it, and tells the figures when to wave.
+- In the picture, `spotlight.rs` draws the light on the one in view and the darker room around it, and tells the figures when to wave:
+  once when the light comes, and every 11 seconds only while they need the person or were stopped by an error.
   `teacher.rs` draws the teacher with the advice, always at the top left. `SceneView::set_has_teacher` keeps that strip free of the room.
   Meanwhile notes and problems stand at the bottom left instead of under the title, so that nothing covers it or moves it.
+  `lesson.rs` is the teacher in the middle of the window, who explains something once, for 15 seconds or until a click.
 
 To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.
 
@@ -176,6 +190,7 @@ can hold secrets. A first word in quotes is data too, unless it is a path. The e
 `local_files.rs` reads `oauthAccount` from Claude Code's `.claude.json`. The table's identity is account id
 plus organization id, so one person in two organizations gets two tables. Without a signed-in account, sessions
 are grouped as "API key" per computer. A label changes the name on the table, not the grouping.
+Above the table stands only what is before the @ (`AccountTable::title`), the whole name if two tables would look the same, and nothing if there is only one.
 
 ## Protocol
 
@@ -201,7 +216,7 @@ The hub cleans and shortens all text, because it is shown on screen.
 
 Encryption protects against others on the network. Anyone who has the pairing key can send reports, but the hub has no
 way to act on a computer by itself. There are two exceptions, each only where the person allowed it at the installation:
-answers to permission questions and new prompts.
+answers to permission questions, and new prompts with what goes the same way (settling a chat, a question by the way).
 
 ### Finding the app
 
@@ -239,6 +254,7 @@ files: config folder, folder, T3 Code thread, process. The watcher (`restart.rs`
   `Ready` that it has seen before.
 - The hub hands each prompt out once. If the outcome never comes, the card says so after a minute, and nothing is sent again.
 - The next `Ready` tells the outcome.
+- `settle` (the sofa) and `aside` (a question by the way) come the same way, with an empty `text`, so that an older reporter starts nothing.
 
 Sessions of T3 Code go on with its own command, `<T3 home>/bin/t3 thread send <thread> -`. Others go on with
 `claude --resume <id> --print` in their folder, unless their process still lives: two would write into one conversation. The prompt
@@ -274,7 +290,7 @@ Everything is code, with no image files.
   aside and the table grows. At most 8 are drawn; the details card counts them all.
 - `shared_screen.rs`: that screen, with everybody's pointer in their own colour, and `DeskKit`, a keyboard with a mouse.
 - `merge.rs`: an agent that is done rises, is pulled into its parent along lines of a magnetic field, and a ring spreads.
-- `label.rs`: the status pill. Status is always written out, never shown by colour alone.
+- `label.rs`: the name and the status, up to three lines. The status is written out, except for whoever has finished: a green tick, never colour alone.
 - `bubble.rs`: the speech bubble with the current action, or dots while Claude thinks.
 - `alert_bubble.rs`: the big beating bubble around a robot that needs the person.
 - `table_state.rs`: what survives an update: who sits where, and the length of the table. Seats never change. The length
@@ -330,7 +346,8 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`: about 0.9 MB, and no more than 1 MB. There is no
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,000,000 bytes.
+There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
 
@@ -368,13 +385,13 @@ as `docs/plugin/PLAN.md` says.
 
 | File | Content |
 | --- | --- |
-| `%APPDATA%\ClaudeClassroom\settings.json` | Pairing key, port, theme, notification choices |
+| `%APPDATA%\ClaudeClassroom\settings.json` | Pairing key, port, theme, switches, and whether the teacher has explained the sofa (`KnowsSofa`) |
 | `%APPDATA%\ClaudeClassroom\sessions.json` | Last known sessions, so waiting ones survive a restart, the order of the tables, and names (with a copy from the last start, in case of damage) |
 | `%APPDATA%\ClaudeClassroom\timeline.json` | The bars of the timeline |
 | `%APPDATA%\ClaudeClassroom\notes.json` | Which notes were put away |
 | `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |
 | `~/.claude-classroom/` | Reporter: installed program (`bin/`), `reporter.log`, `address-*`, and the watcher's `sessions/` |
-| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes` (switched off) and `monitoring` (switched on). `t3/` and `t3-room.json` beside it: its place in T3 Code |
+| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes` and `no-suggestions` (switched off), `monitoring` (switched on) and `knows-sofa` (explained). `t3/` and `t3-room.json` beside it: its place in T3 Code |
 
 On Linux, the app uses `~/.config/ClaudeClassroom`. A `settings.json` that cannot be read is kept as `settings.json.damaged`.
 
@@ -409,7 +426,7 @@ is our own because the Linux reporter is static and SQLite itself would be large
   changed, and reports `hidden`.
 - T3 Code closes Claude when its thread is settled, and ends all that this Claude has started: by a mark in the environment, or on Windows with
   its job. So the goodbye already says `hidden`, the watcher does not inherit the mark, and the app wakes the watcher of its own computer once a minute.
-- The Classroom's own thread is never away for long: `Keeper::guard` (`plugin/t3/README.md`) looks every second and brings it back. The order of
+- The Classroom's own thread is never away for long: `Keeper::guard` (`plugin/t3/README.md`) looks every second and brings it back, or makes a new one if it was deleted. The order of
   the pinned threads comes from the index `…_active_shell_idx`, which is much smaller than the table (`Database::entries`).
 - `testdata/threads.sqlite` and `pins.sqlite` were written by the real SQLite.
   `T3_DATABASE=… T3_KEYS=… cargo test -p claude-reporter reads_a_real -- --ignored --nocapture`

@@ -181,7 +181,7 @@ input:focus { border-color: var(--accent); outline: 1px solid var(--accent); out
 .tokens .bar i { flex: 0 1 0; min-width: 5px; height: 8px; border-radius: 4px }
 .tokens dl { grid-template-columns: 1fr auto; gap: 4px }
 .tokens dt::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px }
-.tokens dd { font-weight: 600 }
+.tokens dd { font-weight: 600; text-align: right }
 i.Written, dt.Written::before { background: #C2255C }
 i.Read, dt.Read::before { background: #2457D6 }
 i.Readagain, dt.Readagain::before { background: #E3B7C9 }
@@ -237,11 +237,14 @@ i.Readagain, dt.Readagain::before { background: #E3B7C9 }
 .read > :first-child { margin-top: 0 !important }
 .read p, .read pre, .read blockquote { margin: 8px 0 0; white-space: pre-wrap }
 .read li { position: relative; margin-top: 4px; list-style: none; overflow-wrap: anywhere }
-.read li::before { content: attr(data-mark); position: absolute; right: calc(100% + 6px); color: var(--accent); font-weight: 600 }
+.read li::before { content: attr(data-mark); position: absolute; right: calc(100% + 6px); white-space: nowrap; color: var(--accent); font-weight: 600 }
 .read pre, .read blockquote { padding: 8px; border-radius: 8px; background: #F1EEF4; font-size: 12px }
 .read blockquote { background: #E6F5EF; color: var(--muted); font-size: 13px }
 .read code { padding: 1px 4px; border-radius: 4px; background: #F1EEF4; font-size: 12px }
 .read b { font-weight: 700 }
+.read table { margin-top: 8px; border-spacing: 2px; font-size: 12px }
+.read td { padding: 5px 8px; border-radius: 4px; background: #F1EEF4; vertical-align: top; overflow-wrap: anywhere }
+.read tr:first-child td { font-weight: 600 }
 .key { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 13px }
 .key i { display: inline-block; width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; vertical-align: -1px }
 .worked { background: #5B84EE }

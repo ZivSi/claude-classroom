@@ -31,13 +31,14 @@ update. Then it is left alone, and the action still works.
 - `place(url)` at installation, `unplace()` at removal. Both can be repeated, and their answers are for the person.
 - `Keeper::tend(url)` every second or two, on a thread that may wait. T3 Code forgets its browser tabs at each start; this puts ours back.
 - `Keeper::guard(url)` after it: T3 Code cannot forbid to settle, archive, snooze or unpin one thread, or to pin another above it. So this takes it
-  back, usually within a second, and puts the tab back if it is gone. Each second it looks at the dates of T3 Code's database, and only after a
+  back, usually within a second, makes a new thread if ours was deleted, and puts the tab back if it is gone. Each second it looks at the dates of T3 Code's database, and only after a
   change it reads our thread and the order of the pinned ones (`pinOrderKey`). After 30 times in a row the pauses grow, up to 40 minutes, in case
   something works against it.
 - The page is a top-level page there, not in a frame. A `t3code://` link in it makes T3 Code ask each time. So the button "Open in T3 Code" goes
   to the helper with `POST /do`, and the helper lets the system open the link. This then comes from a program of the person's, at their click.
 - T3 Code itself registers `t3code://` at each start, also on Windows. The link says nothing about the panel: if our page stands maximized beside
   that thread, the person still sees only the classroom. So the helper closes our tab there (`uncover`), never the one of the Classroom thread.
+  Looking for tabs at the click and closing them take turns (`Turns` in `plugin/room.rs`): if one were left out, the chat could open behind the page.
 - Whether T3 Code really went there, only the page can tell: then it gets no more frames. If it still gets some after 8 seconds, it says what to do.
 - The key stands in the address bar until the page removes it with `history.replaceState`.
 
@@ -45,7 +46,7 @@ update. Then it is left alone, and the action still works.
 
 - The first time, they click **Open the classroom**. Without the theme, they open the right panel of the thread and maximize it. T3 Code
   remembers both.
-- What they rename stays that way. If they delete the thread, a new one is there within seconds. Only a removal of the program takes it away.
+- What they rename stays that way. If they delete the thread, a new one is there within seconds, also by a new installation. Only a removal takes it away.
 - `unplace()` keeps a thread in which they wrote something, with the folder that it works in, and says so.
 - If T3 Code was removed first, nobody can take the entry away. `plugin uninstall --leave-t3` then removes everything else.
 
