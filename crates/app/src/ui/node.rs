@@ -358,6 +358,20 @@ impl Node {
         true
     }
 
+    /// Other words on a button. It never gets smaller, so what stands beside it stays in place.
+    pub fn relabel(&mut self, label: &str) {
+        let before = self.bounds.w;
+        let Kind::Button { child, .. } = &mut self.kind else { return };
+        child.set_text(label);
+        if let Kind::Words(words) = &mut child.kind {
+            (words.center, words.laid) = (true, None);
+        }
+        self.width = None;
+        if self.measure(Size::new(ENDLESS, ENDLESS), 1.0).w - self.margin.left - self.margin.right < before {
+            self.width = Some(before);
+        }
+    }
+
     /// Takes over the texts of these steps, which are built alike. Returns whether that changes something.
     pub fn renew_steps(&mut self, new: &Node) -> bool {
         let mut steps = Vec::new();
