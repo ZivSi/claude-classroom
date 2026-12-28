@@ -353,9 +353,13 @@ impl Room {
         self.ring(|state| state.news += 1);
     }
 
-    /// When a session has last said something, and whether nobody sees it. None: nobody knows it.
-    pub fn last_word(&self, key: &str) -> Option<(Time, bool)> {
+    /// When a session has last said something, whether nobody sees it, and whether its last turn is over. None: nobody knows it.
+    pub fn last_word(&self, key: &str) -> Option<(Time, bool, bool)> {
         self.store.last_word(key)
+    }
+
+    pub fn chats_of(&self, environment: &str) -> Vec<String> {
+        self.store.chats_of(environment)
     }
 
     /// The T3 Code of another computer, if this session runs there.

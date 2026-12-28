@@ -16,6 +16,8 @@ const PROTOCOL: &str = "2";
 const SCOPES: [&str; 3] = ["orchestration:read", "orchestration:operate", "preview:operate"];
 /// How a problem begins when T3 Code has the call, but nobody knows whether it did it.
 pub const NO_ANSWER: &str = "T3 Code did not answer";
+/// How a problem begins when nobody is there, or the answer broke off.
+pub const NOT_REACHED: &str = "T3 Code cannot be reached";
 /// How long an answer may take, and how large it may be.
 const PATIENCE: Duration = Duration::from_secs(10);
 const MAX_ANSWER: u64 = 8 << 20;
@@ -196,7 +198,7 @@ pub fn uses_wsl(home: &Path) -> bool {
 }
 
 fn explain(e: io::Error) -> String {
-    format!("T3 Code cannot be reached: {e}")
+    format!("{NOT_REACHED}: {e}")
 }
 
 fn port_in(runtime: &str) -> Option<u16> {
