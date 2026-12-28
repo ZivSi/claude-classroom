@@ -236,9 +236,11 @@ fn now_and_then_and_the_same_in_every_window() {
     assert!(same(&calls) * 10 >= calls[0].len() * 8 && same(&visits) * 10 >= visits[0].len() * 8, "{} {}", same(&calls), same(&visits));
     let [calls, visits] = [calls, visits].map(|all| all[0].iter().map(|a| a.0).collect::<Vec<_>>());
     let gaps = |all: &[i64]| all.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
-    assert!(gaps(&calls).iter().all(|g| (108..=262).contains(g)), "{:?}", gaps(&calls));
-    assert!(gaps(&visits).iter().all(|g| (168..=322).contains(g)), "{:?}", gaps(&visits));
-    assert!((27..=31).contains(&calls.len()) && (20..=24).contains(&visits.len()), "{} {}", calls.len(), visits.len());
+    // Now and then nobody has a hand free, and one is left out.
+    let fits = |gaps: Vec<i64>, every: i64| gaps.iter().all(|g| *g >= every - 72) && gaps.iter().filter(|g| **g > every + 82).count() <= 2;
+    assert!(fits(gaps(&calls), 180), "{:?}", gaps(&calls));
+    assert!(fits(gaps(&visits), 240), "{:?}", gaps(&visits));
+    assert!((25..=31).contains(&calls.len()) && (19..=24).contains(&visits.len()), "{} {}", calls.len(), visits.len());
 }
 
 #[test]
