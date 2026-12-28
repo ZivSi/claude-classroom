@@ -14,7 +14,7 @@ use crate::ui::field;
 use crate::ui::node::*;
 use crate::ui::window::{open_folder, App, Area, Cursor, Event, HeldButton, Key, MouseButton, Waker, Window};
 use classroom_core::time::{local, now};
-use classroom_core::{Boost, AskDesk, NextStep, Progress, Productive, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
+use classroom_core::{AskDesk, NextStep, Progress, Productive, PromptDesk, Session, SessionStatus, SessionStore, StatusChange, SystemClock, Timeline, MINUTE};
 use classroom_gfx::{Brush, Color, Point, Rect, Size, Surface, Weight};
 use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
@@ -66,10 +66,11 @@ pub enum Act {
     Suggestions,
     AboutSuggestions,
     NextStep,
-    /// Shows this message that makes a Claude work better, or the names of all of them.
+    /// Ticks this message that makes a Claude work better or takes the tick away, or shows the names of all of them.
     Boost(&'static str),
     AllBoosts,
-    SendBoost(&'static Boost),
+    /// All that are ticked, as one message.
+    SendBoosts(String),
     /// The sentence of a step.
     Why((String, usize)),
     /// The steps above or below those in view.
@@ -579,14 +580,14 @@ impl MainWindow {
             Act::AboutSuggestions => self.show_about_suggestions(),
             Act::NextStep => self.next_step(),
             Act::Boost(id) => {
-                self.opened.boost = id;
+                self.tick_boost(id);
                 self.refresh();
             }
             Act::AllBoosts => {
                 self.opened.all_boosts = !self.opened.all_boosts;
                 self.refresh();
             }
-            Act::SendBoost(boost) => self.send_boost(boost),
+            Act::SendBoosts(text) => self.send_boosts(&text),
             Act::Why(why) => {
                 self.opened.turn(why);
                 self.refresh();

@@ -2,7 +2,7 @@
 //! paper, and docs/BOOSTS.md says from which. None of them needs the internet: Claude can work where there is none. Which one fits is worked out from the reported steps, so it costs nothing until one is sent.
 
 use crate::insight::Mood;
-use crate::{Session, SessionStatus, Time};
+use crate::{text, Session, SessionStatus, Time};
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -16,6 +16,20 @@ pub struct Boost {
     pub text: &'static str,
     /// Who found out that it helps.
     pub from: &'static str,
+    /// The fill of its button in both programs, if it has one of its own. Such a one is always in view, also while the others are folded.
+    pub color: &'static str,
+}
+
+const PLAIN: Boost = Boost { id: "", name: "", why: "", text: "", from: "", color: "" };
+
+impl Boost {
+    /// Between two that go out as one message. The page gets it from here too.
+    pub const BETWEEN: &'static str = "\n\n";
+
+    /// A command such as "/compact" takes all that follows as its own words, so it only goes out alone.
+    pub fn is_alone(&self) -> bool {
+        self.text.starts_with('/')
+    }
 }
 
 const TEST: Boost = Boost {
@@ -23,6 +37,7 @@ const TEST: Boost = Boost {
     why: "A real test finds mistakes that Claude does not see by itself.",
     text: "Check your work by running it: the tests, the build or the program itself. Fix what fails, and show me the command and its output.",
     from: "Anthropic: Claude Code best practices. Papers: CRITIC, Self-Debugging",
+    ..PLAIN
 };
 const REVIEW: Boost = Boost {
     id: "review", name: "Fresh eyes",
@@ -30,6 +45,7 @@ const REVIEW: Boost = Boost {
     text: "Let a subagent with a fresh context review your changes against what I asked for. It should report only gaps that make the result wrong, \
         and skip style. Then fix the real ones.",
     from: "Anthropic: Harness design for long-running apps. Paper: DeepSeekMath-V2",
+    ..PLAIN
 };
 const RETHINK: Boost = Boost {
     id: "rethink", name: "Stop and rethink",
@@ -37,6 +53,7 @@ const RETHINK: Boost = Boost {
     text: "Stop changing things for a moment. List what you have tried and why each try failed. Then name three other possible causes, and test the \
         most likely one first.",
     from: "Paper: Reflexion",
+    ..PLAIN
 };
 const CAUSE: Boost = Boost {
     id: "cause", name: "No shortcuts",
@@ -44,6 +61,7 @@ const CAUSE: Boost = Boost {
     text: "Fix the cause of the failure, not the test. Don't change, skip or delete tests, and don't write code that only fits the test's values. \
         If a test itself is wrong, tell me.",
     from: "Anthropic: Prompting best practices. Paper: Qwen3-Coder-Next",
+    ..PLAIN
 };
 const FRESH: Boost = Boost {
     id: "fresh", name: "Sum up, restart",
@@ -51,48 +69,57 @@ const FRESH: Boost = Boost {
     text: "Put everything into one message that I can paste into a new chat: all that I asked for, what is done, what you have learned, what did not \
         work, and what comes next.",
     from: "Anthropic: Claude Code best practices. Paper: LLMs Get Lost in Multi-Turn Conversation",
+    ..PLAIN
 };
 const COMPACT: Boost = Boost {
     id: "compact", name: "Clear its head",
     why: "The fuller its memory, the more it forgets. This keeps only what matters.",
     text: "/compact Keep what I asked for, all decisions, the changed files, the test commands and what is still open.",
     from: "Anthropic: Effective context engineering. Papers: GLM-5, Lost in the Middle",
+    ..PLAIN
 };
 const STEPS: Boost = Boost {
     id: "steps", name: "Step by step",
     why: "Claude makes fewer mistakes when it finishes one part before the next.",
     text: "Do one part at a time. Check that it works before you begin the next one, and go on until all parts are done.",
     from: "Anthropic: Effective harnesses for long-running agents",
+    ..PLAIN
 };
 const ASK: Boost = Boost {
     id: "ask", name: "Ask me first",
     why: "Claude seldom asks by itself. It guesses, and a wrong guess costs you time.",
     text: "If something that I asked for is unclear, ask me now, at most three short questions, before you change anything. If all is clear, go on.",
     from: "Paper: Ambig-SWE",
+    ..PLAIN
 };
 const NOTES: Boost = Boost {
     id: "notes", name: "Keep notes",
     why: "Its memory is limited. Notes in a file stay.",
     text: "Write into a file progress.md what is done, what is still open, what you decided and how to test it. Keep it up to date while you work.",
     from: "Anthropic: Effective harnesses for long-running agents",
+    ..PLAIN
 };
-const PARALLEL: Boost = Boost {
-    id: "parallel", name: "Work in parallel",
-    why: "Several things at once are done sooner, and long searches don't fill its memory.",
-    text: "Do steps that don't depend on each other at the same time. Give long searches through the files to subagents, and let them send back only a short summary.",
+const FAN_OUT: Boost = Boost {
+    id: "fan-out", name: "Fan out agents",
+    why: "Several agents at once are done sooner, and each has its own memory.",
+    text: "Split the parts that don't depend on each other among several agents that work at the same time. Never give two agents the same files. \
+        At the end, put their results together and check that all of it works.",
     from: "Anthropic: Prompting best practices, Effective context engineering",
+    color: "#C9E8F2",
 };
 const LOOK: Boost = Boost {
     id: "look", name: "Look, don't guess",
     why: "It should read the code before it says something about it.",
     text: "Don't guess. Open the files that matter before you say or change anything, and tell me which lines show that you are right.",
     from: "Anthropic: Prompting best practices",
+    ..PLAIN
 };
 const LIST: Boost = Boost {
     id: "list", name: "Check my wishes",
     why: "What you said early in a chat is easily forgotten. A list brings it back.",
     text: "List everything that I asked for in this chat. Check each point against the real result, and finish what is missing.",
     from: "Paper: LLMs Get Lost in Multi-Turn Conversation",
+    ..PLAIN
 };
 const OFFLINE: Boost = Boost {
     id: "offline", name: "Use what's here",
@@ -100,28 +127,39 @@ const OFFLINE: Boost = Boost {
     text: "There is no internet here. Don't search the web or download anything. Use the code, its docs, the source of installed packages and --help. \
         If something is missing, tell me its exact name and version.",
     from: "Anthropic: Claude Code best practices",
+    ..PLAIN
 };
 const THINK: Boost = Boost {
     id: "think", name: "Think harder",
     why: "More thinking helps with hard problems. For easy ones it only costs time.",
     text: "ultrathink about the hardest part of this before you go on.",
     from: "Anthropic: Claude Code best practices",
+    ..PLAIN
 };
 
-const ALL: [&Boost; 14] = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &STEPS, &ASK, &NOTES, &PARALLEL, &LOOK, &LIST, &OFFLINE, &THINK];
+const ALL: [&Boost; 14] = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &STEPS, &ASK, &NOTES, &FAN_OUT, &LOOK, &LIST, &OFFLINE, &THINK];
 
 /// What the "?" beside the switch "Suggestions" says. The page in T3 Code has the same words (`plugin/page/index.html`). The first are above
 /// the cards of `SHOWN`, and the others below them.
 pub const ABOUT_SUGGESTIONS: [&str; 3] = [
     "Short messages that help a Claude work better. For example:",
-    "The card of a Claude offers the one that fits best, and more behind a button. Nothing is sent until you click.",
+    "The card of a Claude offers the one that fits best, and more behind a button. Tick as many as you like. Nothing is sent until you click.",
     "They come from Anthropic's guides and from research papers, also those on GLM, Qwen and DeepSeek. Each one says where it is from.",
 ];
 pub const SHOWN: [&Boost; 2] = [&TEST, &RETHINK];
 
-/// Such a prompt helps with the task that is there. It is no new one.
+/// As much of a prompt as the reporters tell about.
+const TOLD: usize = 300;
+
+/// Such a prompt, one or several together, helps with the task that is there. It is no new one.
 pub(crate) fn is_boost(prompt: &str) -> bool {
-    ALL.iter().any(|boost| boost.text == prompt.trim())
+    let (mut rest, mut count) = (prompt.trim(), 0);
+    while let Some(after) = ALL.iter().find_map(|boost| rest.strip_prefix(boost.text)) {
+        (rest, count) = (after.trim_start(), count + 1);
+    }
+    // Several are longer than what is told, so the last one can be cut off, perhaps at a space.
+    let is_cut = !rest.is_empty() && text::len(prompt) + 1 >= TOLD && ALL.iter().any(|boost| boost.text.starts_with(rest));
+    count > 0 && (rest.is_empty() || is_cut)
 }
 
 /// From here on, Claude's memory counts as full.
@@ -136,6 +174,36 @@ pub struct Boosts {
     pub more: Vec<&'static Boost>,
 }
 
+impl Boosts {
+    pub fn all(&self) -> impl Iterator<Item = &'static Boost> + '_ {
+        self.first.into_iter().chain(self.more.iter().copied())
+    }
+
+    /// What goes out with a click, in the order of the list. `ticked`: the ids that the person has chosen, or None before the first tick, when it
+    /// is the one that fits best. It is that again if none of them helps any more. `chosen` in `plugin/page/room.js` does the same.
+    pub fn chosen(&self, ticked: Option<&[&str]>) -> Vec<&'static Boost> {
+        let chosen: Vec<_> = self.all().filter(|boost| ticked.is_some_and(|ids| ids.contains(&boost.id))).collect();
+        if chosen.is_empty() && ticked.is_none_or(|ids| !ids.is_empty()) { self.first.into_iter().collect() } else { chosen }
+    }
+
+    /// What is chosen after a click on this one. `turned` in `plugin/page/room.js` does the same.
+    pub fn turned(&self, ticked: Option<&[&str]>, id: &str) -> Vec<&'static str> {
+        let mut chosen = self.chosen(ticked);
+        let before = chosen.len();
+        chosen.retain(|boost| boost.id != id);
+        if let Some(new) = self.all().find(|boost| boost.id == id).filter(|_| chosen.len() == before) {
+            chosen.retain(|boost| !boost.is_alone() && !new.is_alone());
+            chosen.push(new);
+        }
+        chosen.iter().map(|boost| boost.id).collect()
+    }
+
+    /// One message with all of these.
+    pub fn text(chosen: &[&Boost]) -> String {
+        chosen.iter().map(|boost| boost.text).collect::<Vec<_>>().join(Boost::BETWEEN)
+    }
+}
+
 impl Session {
     pub fn boosts(&self, now: Time) -> Boosts {
         let is_at_work = match self.status_at(now) {
@@ -148,10 +216,10 @@ impl Session {
         let full = self.fullness().unwrap_or_default();
         let first = self.best_boost(now);
         let all: &[(&'static Boost, bool)] = if is_at_work {
-            &[(&RETHINK, true), (&STEPS, true), (&ASK, true), (&PARALLEL, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true), (&NOTES, true), (&THINK, true)]
+            &[(&FAN_OUT, true), (&RETHINK, true), (&STEPS, true), (&ASK, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true), (&NOTES, true), (&THINK, true)]
         } else {
-            &[(&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&RETHINK, true), (&CAUSE, has_changed), (&LOOK, true), (&COMPACT, full >= 0.4),
-                (&FRESH, true), (&THINK, true)]
+            &[(&FAN_OUT, true), (&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&RETHINK, true), (&CAUSE, has_changed), (&LOOK, true),
+                (&COMPACT, full >= 0.4), (&FRESH, true), (&THINK, true)]
         };
         let more = all.iter().filter(|(boost, fits)| *fits && first != Some(*boost)).map(|(boost, _)| *boost).collect();
         Boosts { first, more }
@@ -215,6 +283,23 @@ mod tests {
             let says = boost.text.to_lowercase();
             assert!(boost.id == "offline" || !["web", "internet", "online", "download", "install", "http"].iter().any(|w| says.contains(w)), "{}", boost.id);
             assert!(guide.contains(&format!("**{}**", boost.name)), "docs/BOOSTS.md says where \"{}\" comes from", boost.name);
+        }
+    }
+
+    #[test]
+    fn several_together_are_no_new_task() {
+        let together = Boosts::text(&[&FAN_OUT, &CAUSE, &THINK]);
+        assert!(is_boost(&together) && is_boost(THINK.text) && is_boost(&Boosts::text(&ALL)));
+        // The line breaks and the end get lost on the way.
+        assert!(is_boost(&together.replace('\n', " ")) && is_boost(text::head(&together, TOLD)));
+        for (i, one) in ALL.iter().enumerate() {
+            for other in ALL.iter().skip(i + 1) {
+                assert!(is_boost(text::head(&Boosts::text(&[one, other, &LOOK]), TOLD)), "{} {}", one.id, other.id);
+            }
+        }
+        for task in ["", "Fix the login", "ultrathink", &format!("{} Then fix the login.", CAUSE.text), &format!("{}\n\nDo", THINK.text),
+            text::head(&format!("{together}{}", "x".repeat(TOLD)), TOLD + 200)] {
+            assert!(!is_boost(task), "{task}");
         }
     }
 }

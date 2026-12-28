@@ -152,8 +152,8 @@ enum Covers {
     Remembered,
 }
 
-/// As long as the line on the page takes.
-const MAX_SAID: usize = 2000;
+/// The line on the page takes less, but several boosts together can be longer.
+const MAX_SAID: usize = classroom_core::Prompt::MAX_TEXT;
 const NOT_SENT: &str = "T3 Code did not take it. Open the chat and write there.";
 const NOT_SURE: &str = "T3 Code does not answer. Send it once more: it cannot arrive twice.";
 const NOT_SETTLED: &str = "It is on the sofa, but T3 Code did not settle its chat. Settle it there.";

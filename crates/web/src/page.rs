@@ -931,6 +931,8 @@ mod tests {
         let of_a = boosts(&mut page, "a");
         assert_eq!((json!("cause"), json!(true), json!(false)), (of_a["first"].clone(), of_a["canSend"].clone(), of_a["sent"].clone()));
         assert!(of_a["all"].as_array().unwrap().len() >= 6 && page.header.next == NextStep::Later);
+        let fan_out = &of_a["all"][1];
+        assert_eq!((json!("Fan out agents"), json!("#C9E8F2"), json!("\n\n")), (fan_out["name"].clone(), fan_out["color"].clone(), of_a["between"].clone()));
         for on in [false, true] {
             page.command(json!({ "do": "monitoring", "on": on }).to_string().as_bytes());
             assert_eq!(on, !boosts(&mut page, "a").is_null(), "only with advanced monitoring");

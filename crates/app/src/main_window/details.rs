@@ -148,8 +148,34 @@ const RED: Look = Look { fill: Color::hex("#C81E1E"), over: Color::hex("#A81818"
 /// The names of the boosts.
 const SAND: Look = Look { fill: Color::hex("#FBE3A8"), over: Color::hex("#F7D78B"), pressed: Color::hex("#F0CB74"), border: None };
 
-/// The one that is shown above. As large as the others.
-const CHOSEN: Look = Look { border: Some((1.0, Color::hex("#B7791F"))), ..SAND };
+/// The name of this boost. Some have a colour of their own, which gets darker under the mouse like the others.
+fn look_of(boost: &Boost) -> Look {
+    if boost.color.is_empty() {
+        return SAND;
+    }
+    let fill = Color::hex(boost.color);
+    let darker = |part: f64| {
+        let mix = |own: u8, ink: u8| (f64::from(own) + (f64::from(ink) - f64::from(own)) * part) as u8;
+        Color::rgb(mix(fill.r, INK.r), mix(fill.g, INK.g), mix(fill.b, INK.b))
+    };
+    Look { fill, over: darker(0.06), pressed: darker(0.12), border: None }
+}
+
+/// What the button for the chosen boosts says. The page has the same words (`boostBox` in `plugin/page/room.js`).
+fn words_to_send(count: usize, can_send: bool) -> String {
+    match (count, can_send) {
+        (0 | 1, true) => "Send to Claude".into(),
+        (0 | 1, false) => "Copy for Claude".into(),
+        (_, true) => format!("Send {count} to Claude"),
+        (_, false) => format!("Copy {count} for Claude"),
+    }
+}
+
+/// Above the button for several.
+const TOGETHER: &str = "Claude gets all of them in one message.";
+/// There while all are in view and none is ticked, so that the buttons below stay in place.
+const NOTHING: [&str; 2] = ["Nothing is ticked", "Tick what Claude should do."];
+
 /// Two lines for what a boost is good for, and two for where it comes from.
 const BOOST_WORDS: f64 = 68.0;
 
@@ -449,9 +475,9 @@ impl MainWindow {
 
     /// Messages that make this Claude work better: the one that fits, and the others behind a button. Nothing goes out without a click.
     fn show_boosts(&self, session: &Session, writing: &Writing, now: Time) -> Option<Node> {
-        let Boosts { first, more } = session.boosts(now);
-        let all: Vec<_> = first.into_iter().chain(more).collect();
-        let one = all.iter().find(|b| b.id == self.opened.boost).copied().or(first);
+        let boosts = session.boosts(now);
+        let all: Vec<_> = boosts.all().collect();
+        let chosen = boosts.chosen(self.opened.boosts.as_deref());
         let small = |words: &str| text(words, 12.0, MUTED, Weight::Regular);
         let mut lines = vec![heading("Boost this Claude")];
         let sent = self.sent.get(session.key());
@@ -465,29 +491,49 @@ impl MainWindow {
             lines.push(small(if progress == Some(Progress::Sending) { "Sending…" } else { "Sent to Claude" }));
         } else {
             let mut buttons = Vec::new();
-            if let Some(boost) = one {
-                // Only T3 Code takes words for one that works. A finished one can also go on without it.
-                let is_open = matches!(writing, Writing::Open(_)) || session.takes_words(now) && self.prompts.can_send(session.key());
-                let (words, act) = if is_open { ("Send to Claude", Act::SendBoost(boost)) } else { ("Copy for Claude", Act::Copy(boost.text.into())) };
-                // As high for each of them, so that the buttons below stay in place.
-                let mut about = column(6.0, vec![text(boost.why, 13.0, INK, Weight::Regular), small(boost.from)]).upright(Side::Left);
-                about.height = Some(BOOST_WORDS);
-                lines.extend([text(boost.name, 14.0, INK, Weight::SemiBold), about]);
-                buttons.push(primary_button(words, act).tip(boost.text));
-            }
             let is_open = self.opened.all_boosts;
-            let words = if is_open { "Fewer ways".into() } else { format!("{} {}ways", all.len() - usize::from(one.is_some()), if one.is_some() { "more " } else { "" }) };
-            let chip = |words: &str, look, act| button_with(text(words, 13.0, INK, Weight::SemiBold), look, Edges::both(11.0, 4.0), act);
-            buttons.push(chip(&words, SAND, Act::AllBoosts));
+            let about = match chosen.as_slice() {
+                [] => is_open.then(|| (NOTHING[0].to_owned(), NOTHING[1], "")),
+                [boost] => Some((boost.name.to_owned(), boost.why, boost.from)),
+                several => Some((format!("{} together", several.len()), TOGETHER, "")),
+            };
+            if let Some((name, why, from)) = about {
+                // As high for each of them, so that the buttons below stay in place.
+                let mut about = column(6.0, vec![text(why, 13.0, INK, Weight::Regular), small(from)]).upright(Side::Left);
+                about.height = Some(BOOST_WORDS);
+                lines.extend([text(&name, 14.0, INK, Weight::SemiBold), about]);
+            }
+            if !chosen.is_empty() {
+                // Only T3 Code takes words for one that works. A finished one can also go on without it.
+                let can_send = matches!(writing, Writing::Open(_)) || session.takes_words(now) && self.prompts.can_send(session.key());
+                let message = Boosts::text(&chosen);
+                let act = if can_send { Act::SendBoosts(message) } else { Act::Copy(message) };
+                let send = primary_button(&words_to_send(chosen.len(), can_send), act);
+                buttons.push(if let [boost] = chosen.as_slice() { send.tip(boost.text) } else { send });
+            }
+            // What is ticked is always in view, and so is one with a colour of its own.
+            let is_ticked = |b: &Boost| chosen.iter().any(|one| one.id == b.id);
+            let shown: Vec<_> = all.iter().filter(|b| is_open || is_ticked(b) || !b.color.is_empty()).collect();
+            let words = match all.len().saturating_sub(shown.len()) {
+                _ if is_open => "Fewer ways".into(),
+                1 => "1 more way".into(),
+                hidden => format!("{hidden} more ways"),
+            };
+            let name = |words: &str| text(words, 13.0, INK, Weight::SemiBold);
+            // With a tick on each of them, all are in view anyway.
+            if is_open || shown.len() < all.len() {
+                // As high as the button beside it, so that nothing moves when that one comes.
+                buttons.push(button_with(name(&words), SAND, Edges::both(11.0, 7.0), Act::AllBoosts));
+            }
             lines.push(row(9.0, buttons).margin(Edges::both(0.0, 3.0)));
             if let Some(Progress::Failed(problem)) = progress {
                 lines.push(text(&problem, 13.0, PROBLEM, Weight::SemiBold));
             }
-            if is_open {
-                // Also the chosen one, or the others would change places with each click.
-                let look = |b: &Boost| if one.is_some_and(|one| one.id == b.id) { CHOSEN } else { SAND };
-                lines.push(Node::new(Kind::Wrap { gap: 7.0, children: all.iter().map(|b| chip(b.name, look(b), Act::Boost(b.id)).tip(b.why)).collect() }));
-            }
+            let entry = |b: &&&Boost| {
+                let inside = row(7.0, vec![Node::new(Kind::Tick(is_ticked(b))).upright(Side::Center), name(b.name)]);
+                button_with(inside, look_of(b), Edges::both(11.0, 4.0), Act::Boost(b.id)).tip(b.why)
+            };
+            lines.push(Node::new(Kind::Wrap { gap: 7.0, children: shown.iter().map(entry).collect() }));
         }
         Some(part(CREAM, column(6.0, lines)))
     }
@@ -521,11 +567,16 @@ impl MainWindow {
         self.refresh();
     }
 
+    pub(super) fn tick_boost(&mut self, id: &str) {
+        let Some(shown) = &self.shown else { return };
+        self.opened.boosts = Some(shown.session.boosts(now()).turned(self.opened.boosts.as_deref(), id));
+    }
+
     /// The person has chosen this message, so it goes to the session on the card. What they have written there stays.
-    pub(super) fn send_boost(&mut self, boost: &Boost) {
+    pub(super) fn send_boosts(&mut self, text: &str) {
         let Some(session) = self.shown.as_ref().map(|s| s.session.clone()) else { return };
         let is_done = session.status_at(now()) == SessionStatus::Finished;
-        if self.prompts.send(session.key(), boost.text) {
+        if self.prompts.send(session.key(), text) {
             let sent = if is_done { Sent::Prompt { worked: false, written: false } } else { Sent::Answer { tip: session.tip.clone(), asked: session.task_sent_at, written: false } };
             self.sent.insert(session.key().to_owned(), sent);
         }
@@ -544,9 +595,9 @@ impl MainWindow {
                 drafts.remove(key);
             }
             if is_over {
-                // The one that has just arrived is not offered again.
+                // What has just arrived is not ticked again.
                 if !sent.is_written() && selected == Some(key) {
-                    (opened.boost, opened.all_boosts) = ("", false);
+                    (opened.boosts, opened.all_boosts) = (None, false);
                 }
                 prompts.forget(key);
             }
@@ -871,6 +922,22 @@ mod tests {
             assert!(more.len() > 4);
             for boost in first.into_iter().chain(more) {
                 assert!(both(boost.why, boost.from) <= BOOST_WORDS, "{}", boost.id);
+                assert_eq!(boost.color.is_empty(), look_of(boost).fill == SAND.fill, "{}", boost.id);
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_says_the_same_about_several_boosts() {
+        let page = include_str!("../../../../plugin/page/room.js");
+        for words in [TOGETHER, NOTHING[0], NOTHING[1], "Boost this Claude", "Fewer ways", "1 more way", " more ways", " together"] {
+            assert!(page.contains(words), "{words}");
+        }
+        // `${some}` is "", or the number with a space.
+        for (can_send, words) in [(true, "`Send ${some}to Claude`"), (false, "`Copy ${some}for Claude`")] {
+            assert!(page.contains(words), "{words}");
+            for (count, some) in [(1, ""), (3, "3 ")] {
+                assert_eq!(words.replace("${some}", some).trim_matches('`'), words_to_send(count, can_send));
             }
         }
     }

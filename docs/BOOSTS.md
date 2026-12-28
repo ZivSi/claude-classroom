@@ -1,8 +1,9 @@
 # Boosts
 
-A boost is a short message that makes a Claude work better. The classroom shows the one that fits, and the person sends it with one click. Nothing is
+A boost is a short message that makes a Claude work better. The classroom shows the one that fits, and the person sends it with one click. Several can be
+ticked, and then go out as one message with an empty line between them. A command such as `/compact` only goes out alone. Nothing is
 sent by itself, and choosing one costs no tokens: `crates/core/src/boost.rs` works it out from the steps that were reported.
-Several can be chosen and sent as one message, and **Fan out agents** has its own colour.
+**Fan out agents** has its own colour.
 
 "Next step" also leads to a Claude who needs nothing but would work better with a boost. Those come last, and only once.
 
@@ -28,7 +29,7 @@ only say where an idea comes from, and the table says what matters from each sou
 | **Keep notes** | It works and its memory is 85 % full | [Long-running agents][long]: a file with the progress |
 | **Step by step** | It stopped before its list was done | [Long-running agents][long]: one part at a time |
 | **Ask me first** | It only reads and has changed nothing yet | [Ambig-SWE][ambig]: asking helps up to 74 % on unclear tasks, and models seldom ask by themselves |
-| **Work in parallel** | Never first | [Prompting guide][prompt], [Context engineering][context]: subagents send back short summaries |
+| **Fan out agents** | Never first, but always in view | [Prompting guide][prompt]: steps that don't depend on each other can run at the same time. [Context engineering][context]: each subagent has a memory of its own |
 | **Look, don't guess** | Never first | [Prompting guide][prompt]: never speak about code that was not opened |
 | **Check my wishes** | Never first | [LLMs Get Lost in Multi-Turn Conversation][lost]: bringing all wishes together again at the end helps |
 | **Use what's here** | It can't reach a server or misses a package | [Best practices][bp]: Claude learns a tool well from its own `--help`. The rest is our own: without the internet, the docs and the sources on the disk are what is left |
