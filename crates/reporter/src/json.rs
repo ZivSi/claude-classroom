@@ -23,7 +23,16 @@ const MAX_DEPTH: usize = 64;
 impl<'a> Json<'a> {
     /// The problem names the place only, because the input can hold secrets.
     pub fn parse(input: &'a str) -> Result<Json<'a>, String> {
-        let mut reader = Reader { input, at: 0 };
+        Self::read(Reader { input, at: 0, only: None, skips: false })
+    }
+
+    /// Checks all of it as well, but keeps only this member of the outermost object. For large files of which one part is needed.
+    pub fn parse_only(input: &'a str, name: &str) -> Result<Json<'a>, String> {
+        Self::read(Reader { input, at: 0, only: Some(name), skips: false })
+    }
+
+    fn read(mut reader: Reader<'a, '_>) -> Result<Json<'a>, String> {
+        let input = reader.input;
         let value = reader.value(0).and_then(|v| {
             reader.space();
             if reader.at == input.len() { Some(v) } else { None }
@@ -236,12 +245,16 @@ fn hex(text: &str) -> Option<u32> {
     if digits.bytes().all(|b| b.is_ascii_hexdigit()) { u32::from_str_radix(digits, 16).ok() } else { None }
 }
 
-struct Reader<'a> {
+struct Reader<'a, 'n> {
     input: &'a str,
     at: usize,
+    /// The only member of the outermost object that is kept.
+    only: Option<&'n str>,
+    /// Right now, nothing is kept.
+    skips: bool,
 }
 
-impl<'a> Reader<'a> {
+impl<'a> Reader<'a, '_> {
     fn peek(&self) -> Option<u8> {
         self.input.as_bytes().get(self.at).copied()
     }
@@ -283,7 +296,13 @@ impl<'a> Reader<'a> {
                     let name = self.string()?;
                     self.space();
                     self.take(b':')?;
-                    members.push((Cow::Borrowed(name), self.value(depth + 1)?));
+                    if depth == 0 {
+                        self.skips = self.only.is_some_and(|only| !is_name(name, only));
+                    }
+                    let value = self.value(depth + 1)?;
+                    if !self.skips {
+                        members.push((Cow::Borrowed(name), value));
+                    }
                     self.space();
                     if self.take(b',').is_none() {
                         self.take(b'}')?;
@@ -299,7 +318,10 @@ impl<'a> Reader<'a> {
                     return Some(Json::List(items));
                 }
                 loop {
-                    items.push(self.value(depth + 1)?);
+                    let item = self.value(depth + 1)?;
+                    if !self.skips {
+                        items.push(item);
+                    }
                     self.space();
                     if self.take(b',').is_none() {
                         self.take(b']')?;
@@ -319,12 +341,21 @@ impl<'a> Reader<'a> {
         self.take(b'"')?;
         let start = self.at;
         loop {
+            // Texts can be long, so this goes to the next byte that matters.
+            let rest = self.input.as_bytes().get(self.at..)?;
+            let plain = memchr::memchr2(b'"', b'\\', rest).unwrap_or(rest.len());
+            // All of them without a stop, which is many at a time.
+            if rest[..plain].iter().fold(false, |any, b| any | (*b < b' ')) {
+                self.at += rest.iter().position(|b| *b < b' ')?;
+                return None;
+            }
+            self.at += plain;
             match self.peek()? {
                 b'"' => {
                     self.at += 1;
                     return self.input.get(start..self.at - 1);
                 }
-                b'\\' => {
+                _ => {
                     self.at += 1;
                     match self.peek()? {
                         b'u' => {
@@ -335,8 +366,6 @@ impl<'a> Reader<'a> {
                         _ => return None,
                     }
                 }
-                0..=0x1F => return None,
-                _ => self.at += 1,
             }
         }
     }
@@ -388,6 +417,17 @@ mod tests {
         assert!(Json::parse(&"[".repeat(100_000)).is_err());
         assert!(Json::parse(&("[".repeat(64) + &"]".repeat(64))).is_ok());
         assert_eq!("The problem is at line 2, column 3.", Json::parse("{\n  x").unwrap_err());
+    }
+
+    #[test]
+    fn one_member_can_be_enough() {
+        let text = r#"{"a":[1,{"b":"x"}],"b":{"b":[2,{"c":3}]},"\u0062":{"d":[]},"e":"f"}"#;
+        assert_eq!(r#"{"b":{"b":[2,{"c":3}]},"\u0062":{"d":[]}}"#, Json::parse_only(text, "b").unwrap().compact());
+        assert_eq!("{}", Json::parse_only(text, "x").unwrap().compact());
+        for end in 0..text.len() {
+            assert!(Json::parse_only(&text[..end], "b").is_err(), "the rest is checked too");
+        }
+        assert_eq!(Json::parse("[1]"), Json::parse_only("[1]", "b"));
     }
 
     #[test]

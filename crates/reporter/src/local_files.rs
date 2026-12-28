@@ -1,6 +1,6 @@
 //! Reads the files that Claude Code and T3 Code keep on this computer. Never writes to them.
 
-use crate::files::paths_equal;
+use crate::files::{paths_equal, text_of};
 use crate::json::Json;
 use classroom_core::{time, ReadDoc, Time, TokenTotals};
 use memchr::memmem;
@@ -42,7 +42,7 @@ pub fn read_account(config_dir: &str, machine: &str) -> Option<(String, String)>
     }
     for _ in 0..3 {
         let text = std::fs::read(&path).unwrap_or_default();
-        if let Ok(root) = Json::parse(String::from_utf8_lossy(&text).trim_start_matches('\u{feff}')) {
+        if let Ok(root) = Json::parse_only(text_of(&text).trim_start_matches('\u{feff}'), "oauthAccount") {
             if !root.is_object() {
                 return None;
             }
@@ -69,8 +69,23 @@ fn has(line: &[u8], part: &str) -> bool {
     memmem::find(line, part.as_bytes()).is_some()
 }
 
-/// Adds up a transcript (one JSON object per line). Returns None if it cannot be read.
-pub fn read_transcript(path: &str) -> Option<TranscriptFacts> {
+/// The next line, with its end. False if there is none. `read_until` of the standard library looks for the end several times slower.
+fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<bool> {
+    line.clear();
+    loop {
+        let part = reader.fill_buf()?;
+        let end = memchr::memchr(b'\n', part).map(|at| at + 1);
+        let count = end.unwrap_or(part.len());
+        line.extend_from_slice(&part[..count]);
+        reader.consume(count);
+        if end.is_some() || count == 0 {
+            return Ok(!line.is_empty());
+        }
+    }
+}
+
+/// Adds up a transcript (one JSON object per line). Returns None if it cannot be read. `with_docs`: also the files that were read.
+pub fn read_transcript(path: &str, with_docs: bool) -> Option<TranscriptFacts> {
     let mut reader = BufReader::with_capacity(1 << 16, std::fs::File::open(path).ok()?);
     let mut facts = TranscriptFacts::default();
     // One reply can span several lines that repeat its usage, so keep the last one per message.
@@ -78,18 +93,14 @@ pub fn read_transcript(path: &str) -> Option<TranscriptFacts> {
     // By the id of the call, because some fail.
     let mut docs: BTreeMap<String, ReadDoc> = BTreeMap::new();
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        if reader.read_until(b'\n', &mut line).ok()? == 0 {
-            break;
-        }
-        let about_docs = may_read_doc(&line) || (!docs.is_empty() && has(&line, "\"is_error\":true"));
+    while next_line(&mut reader, &mut line).ok()? {
+        let about_docs = with_docs && (may_read_doc(&line) || (!docs.is_empty() && has(&line, "\"is_error\":true")));
         let needs_start = facts.started_at.is_none() && has(&line, "\"timestamp\"");
         let has_usage = has(&line, "\"usage\"");
         if !about_docs && !needs_start && !has_usage {
             continue;
         }
-        let text = String::from_utf8_lossy(&line);
+        let text = text_of(&line);
         // The last line may be half written.
         let Ok(root) = Json::parse(&text) else { continue };
         if about_docs {
@@ -149,7 +160,7 @@ pub fn last_words(path: &str) -> Option<String> {
         if !is_reply && !is_prompt {
             continue;
         }
-        let text = String::from_utf8_lossy(line);
+        let text = text_of(line);
         let Ok(root) = Json::parse(&text) else { continue };
         let is_of_person = |a: &Json| a.text("commandMode").as_deref() == Some("prompt") && !a.is_true("isMeta");
         if root.is_true("isSidechain") || root.is_true("isMeta") {
@@ -241,11 +252,11 @@ mod tests {
 {"message":{"id":"m2","model":"<synthetic>","usage":{"input_tokens":2,"output_tokens":3,"cache_creation_input_tokens":7}}}
 {"message":{"id":"m3","usage":{"inp"#;
         std::fs::write(&path, text).unwrap();
-        let facts = read_transcript(&path).unwrap();
+        let facts = read_transcript(&path, true).unwrap();
         assert_eq!(Some(TokenTotals { input: 7, output: 12, cache_read: 100, cache_write: 7 }), facts.tokens);
         assert_eq!(Some("model-a"), facts.model.as_deref());
         assert_eq!(time::parse("2026-01-01T10:00:00Z"), facts.started_at);
-        assert!(read_transcript(&temp.path("missing")).is_none());
+        assert!(read_transcript(&temp.path("missing"), true).is_none());
         assert!(is_small(&path) && !is_small(&temp.path("missing")) && !is_small(""));
     }
 
@@ -303,7 +314,7 @@ mod tests {
             r#"{"message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/a/half.md"#.into(),
         ];
         std::fs::write(&path, lines.join("\n")).unwrap();
-        let docs = read_transcript(&path).unwrap().docs;
+        let docs = read_transcript(&path, true).unwrap().docs;
         assert_eq!(vec!["/a/README.md", "C:\\b\\PLAN.MD"], docs.iter().map(|d| &*d.path).collect::<Vec<_>>());
         assert_eq!(7, time::utc(docs[0].at).second);
     }
@@ -316,7 +327,7 @@ mod tests {
             format!(r#"{{"isSidechain":{side},"message":{{"id":"{id}","usage":{{"input_tokens":10,"cache_read_input_tokens":{read},"output_tokens":90}}}}}}"#)
         };
         std::fs::write(&path, [line("a", 50_000, false), line("b", 149_900, false), line("c", 700, true)].join("\n")).unwrap();
-        assert_eq!(Some(150_000), read_transcript(&path).unwrap().context);
+        assert_eq!(Some(150_000), read_transcript(&path, true).unwrap().context);
     }
 
     #[test]

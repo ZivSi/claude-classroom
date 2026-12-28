@@ -697,7 +697,7 @@ fn add_facts(report: &mut SessionReport, hook: &Json, is_turn: bool, config_dir:
     if !is_turn && !local_files::is_small(&transcript) {
         return;
     }
-    let Some(facts) = local_files::read_transcript(&transcript) else { return };
+    let Some(facts) = local_files::read_transcript(&transcript, config.include_text && is_turn) else { return };
     report.started_at = facts.started_at;
     report.model = report.model.take().or(facts.model);
     report.tokens = facts.tokens;
