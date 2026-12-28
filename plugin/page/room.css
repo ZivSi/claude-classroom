@@ -128,7 +128,8 @@ dl.part { background: #EDF1F6 }
 #guide > #answers { flex: 0 1 auto; min-height: 0; width: 100%; position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
 #answers:empty, #answers:not(:empty) + #examples { display: none }
 #answers { overflow-wrap: anywhere }
-#answers > b { display: block; padding: 7px 11px; border-radius: 10px; background: #F0E8FC; color: #4E2A8C; font-weight: 600 }
+/* Not so high that nobody sees the answer below it. */
+#answers > b { max-height: 90px; overflow: auto; display: block; padding: 7px 11px; border-radius: 10px; background: #F0E8FC; color: #4E2A8C; font-weight: 600 }
 #answers .read { padding: 9px 11px 14px; white-space: normal; font-size: 14px }
 #answers .wrong { color: #B3261E }
 #examples { gap: 7px }
