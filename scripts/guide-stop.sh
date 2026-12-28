@@ -13,7 +13,9 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null)" 2>/dev/null || exit 0
 set -- crates plugin installer ':!crates/app' ':!crates/*/tests/*' ':!*/tests.rs' ':!crates/*/examples/*'
 last=$(git log -1 --format=%H -- docs/GUIDE.md)
 [ -n "$last" ] || exit 0
-new=$(git log --no-merges --invert-grep --grep='^Guide: no change needed' --format='  %h %s' "$last..HEAD" -- "$@" | head -8)
+# After a merge that took the guide of one side, those of the other side brought their own changes to it too.
+own=$(git log --full-history --no-merges --format='  %h ' "$last..HEAD" -- docs/GUIDE.md)
+new=$(git log --no-merges --invert-grep --grep='^Guide: no change needed' --format='  %h %s' "$last..HEAD" -- "$@" | { [ -z "$own" ] && cat || grep -vF -- "$own"; } | head -8)
 open=$(git status --porcelain -uall -- "$@" | head -8)
 [ -n "$new$open" ] || exit 0
 {

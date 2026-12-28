@@ -127,7 +127,9 @@ dl.part { background: #EDF1F6 }
 /* The questions about the program, and its answers. They scroll, and the line for the next question stays. */
 #guide > #answers { flex: 0 1 auto; min-height: 0; width: 100%; position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
 #answers:empty, #answers:not(:empty) + #examples { display: none }
-#answers > b { display: block; padding: 7px 11px; border-radius: 10px; background: #F0E8FC; color: #4E2A8C; font-weight: 600 }
+#answers { overflow-wrap: anywhere }
+/* Not so high that nobody sees the answer below it. */
+#answers > b { max-height: 90px; overflow: auto; display: block; padding: 7px 11px; border-radius: 10px; background: #F0E8FC; color: #4E2A8C; font-weight: 600 }
 #answers .read { padding: 9px 11px 14px; white-space: normal; font-size: 14px }
 #answers .wrong { color: #B3261E }
 #examples { gap: 7px }
@@ -300,6 +302,7 @@ label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; c
 .computers small, .link small { display: block; color: var(--muted) }
 .link { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; margin-top: 8px }
 .link small { grid-column: 1 / -1 }
+.link [aria-disabled=true] { opacity: .5; cursor: default }
 .link .wrong, .computers .wrong { color: #B3261E }
 .reminder .why { flex-basis: 100%; padding: 6px 0 0 27px; color: var(--muted) }
 label.switch input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }

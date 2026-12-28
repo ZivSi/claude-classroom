@@ -971,8 +971,10 @@ $('asking').onsubmit = async e => {
   e.preventDefault();
   const words = $('question'), q = words.value.replace(UNSEEN, '').trim();
   if (!q || thinks) return;
-  const before = talk.filter(one => one.a).slice(-3), one = { q };
-  talk = [...before, one];
+  const last = talk.filter(one => one.a).slice(-3), one = { q };
+  // The helper needs no more of them, and refuses what is too long.
+  const before = last.map(({ q, a }) => ({ q, a: a.slice(0, 4000) }));
+  talk = [...last, one];
   words.value = '';
   thinks = true;
   showTalk();
@@ -991,6 +993,8 @@ $('asking').onsubmit = async e => {
   showTalk();
   keepTalk();
 };
+// With the keyboard, a click up there takes nothing away, and the card that it opens would stay hidden behind this one.
+$('tools').addEventListener('click', e => { if (isAsking() && !$('help').contains(e.target)) guide.hidePopover(); }, true);
 $('question').oninput = keepTalk;
 $('question').onkeydown = e => {
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
@@ -1010,6 +1014,8 @@ guide.addEventListener('toggle', () => {
 });
 try {
   [talk, $('question').value] = JSON.parse(sessionStorage.guide);
+  // The page was closed before the answer came.
+  $('question').value ||= talk.find(one => !one.a && !one.wrong)?.q || '';
   talk = talk.filter(one => one.a || one.wrong);
 } catch { /* Nothing yet. */ }
 
@@ -1063,16 +1069,20 @@ function computers(all) {
     input.placeholder = 'Pairing link or code';
     input.setAttribute('aria-label', input.placeholder);
     input.maxLength = 1000;
+    let isBusy = false;
     [input.autocomplete, input.spellcheck] = ['off', false];
     said.setAttribute('role', 'status');
     linking.onsubmit = async e => {
       e.preventDefault();
-      if (send.disabled || !input.value.trim()) return;
-      send.disabled = true;
+      if (isBusy || !input.value.trim()) return;
+      isBusy = true;
+      // Not `disabled`, which would take the keyboard away from it.
+      send.setAttribute('aria-disabled', true);
       said.className = '';
       said.textContent = 'Connecting...';
       const problem = await sendTo('', input.value, '', 'link');
-      send.disabled = false;
+      isBusy = false;
+      send.removeAttribute('aria-disabled');
       said.className = problem ? 'wrong' : '';
       said.textContent = problem;
       if (!problem) input.value = '';

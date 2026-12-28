@@ -6,7 +6,7 @@
 
 use crate::files::paths_equal;
 use crate::plugin::folders_of;
-use crate::restart::{end_all, find_claude, own_servers, quiet};
+use crate::restart::{end_all, find_claude, has_own_key, inherited_from, own_servers, quiet};
 use crate::{local_files, log};
 use classroom_core::text;
 use serde::Deserialize;
@@ -74,6 +74,8 @@ pub enum Problem {
     /// There is no Claude Code here.
     NoClaude,
     SignedOut,
+    /// It works with a server of its own, and only its settings have the key for that.
+    OwnServer,
     /// It cannot promise to leave everything alone.
     TooOld,
     UsedUp,
@@ -95,6 +97,7 @@ impl Problem {
         match self {
             Problem::NoClaude => "No Claude Code was found on this computer. Connect another one in Settings, and a Claude there answers.",
             Problem::SignedOut => "Claude Code is signed out on this computer. Sign in there, then ask again.",
+            Problem::OwnServer => "Claude Code on this computer works with a server of its own, so it was not asked. Connect another computer in Settings, and a Claude there answers.",
             Problem::TooOld => "Claude Code on this computer is too old for this. Update it, then ask again.",
             Problem::UsedUp => "Your Claude limit is used up. Ask again when it resets.",
             Problem::NoConnection => "Claude cannot be reached right now. Try again.",
@@ -133,6 +136,14 @@ impl Drop for Turn<'_> {
 }
 
 impl Desk {
+    /// Before the helper ends: the Claude that it has started, or the chat on another computer, would stay behind without it.
+    pub fn finish(&self, patience: Duration) {
+        let end = Instant::now() + patience;
+        while self.is_busy.load(Ordering::Acquire) && Instant::now() < end {
+            sleep(Duration::from_millis(20));
+        }
+    }
+
     /// The answer as Markdown, or what the person should know.
     pub fn answer(&self, state_dir: &Path, question: &Question, elsewhere: Elsewhere, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
         let text = question.text().ok_or("Write a question of up to 2,000 letters.")?;
@@ -191,7 +202,7 @@ fn ask_here(state_dir: &Path, text: &str, is_wanted: &dyn Fn() -> bool) -> Resul
     // T3 Code can have accounts of its own, and only one of them may be signed in.
     for folder in &folders {
         result = ask_with(&claude, folder, state_dir, text, end, is_wanted);
-        if result != Err(Problem::SignedOut) {
+        if !matches!(result, Err(Problem::SignedOut | Problem::OwnServer)) {
             break;
         }
     }
@@ -199,6 +210,9 @@ fn ask_here(state_dir: &Path, text: &str, is_wanted: &dyn Fn() -> bool) -> Resul
 }
 
 fn ask_with(claude: &Path, config: &str, state_dir: &Path, text: &str, end: Instant, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    if has_own_key(config) {
+        return Err(Problem::OwnServer);
+    }
     let mut choices = CHOICES.to_vec();
     loop {
         let (said, errors) = run(claude, config, &choices, state_dir, text, end, is_wanted)?;
@@ -220,6 +234,10 @@ fn run(claude: &Path, config: &str, choices: &[Choice], state_dir: &Path, text: 
     }
     // Thinking and everything on the side would only cost.
     command.env("MAX_THINKING_TOKENS", "0").env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1").env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+    // Nothing of another account, whose hook has started the helper.
+    for name in folders_of(state_dir).iter().filter(|other| !paths_equal(other, config)).flat_map(|other| inherited_from(other)) {
+        command.env_remove(name);
+    }
     // Its settings are left out, but not where they send everything.
     command.envs(own_servers(config));
     if paths_equal(config, &local_files::default_config_dir()) {
@@ -376,7 +394,7 @@ mod tests {
         fn the_question_goes_only_through_the_pipe_and_it_can_touch_nothing() {
             let temp = TempDir::new();
             std::fs::create_dir_all(temp.path("config")).unwrap();
-            std::fs::write(temp.path("config/settings.json"), r#"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9","ANTHROPIC_AUTH_TOKEN":"secret"}}"#).unwrap();
+            std::fs::write(temp.path("config/settings.json"), r#"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9"}}"#).unwrap();
             let script = r#"for a in "$@"; do echo "[$a]"; done > $out/args; cat > $out/in; env > $out/env; pwd > $out/pwd; echo '{"is_error":false,"result":"Yes"}'"#;
             assert_eq!(Ok("Yes".into()), ask(&temp, script, LONG, &|| true));
             let read = |name: &str| std::fs::read_to_string(temp.path(name)).unwrap();
@@ -387,7 +405,13 @@ mod tests {
             assert!(read("pwd").trim_end().ends_with("/plugin"));
             let env = read("env");
             assert!(env.contains(&format!("CLAUDE_CONFIG_DIR={}\n", temp.path("config"))) && env.contains("ANTHROPIC_BASE_URL=http://127.0.0.1:9\n"));
-            assert!(!env.contains("ANTHROPIC_AUTH_TOKEN=secret"), "credentials are not ours to read");
+            // The person's login would go to that server instead of the key that belongs to it.
+            std::fs::remove_file(temp.path("args")).unwrap();
+            for own in [r#"{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9","ANTHROPIC_AUTH_TOKEN":"secret"}}"#, r#"{"apiKeyHelper":"x","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9"}}"#] {
+                std::fs::write(temp.path("config/settings.json"), own).unwrap();
+                assert_eq!(Err(Problem::OwnServer), ask(&temp, script, LONG, &|| true));
+            }
+            assert!(!Path::new(&temp.path("args")).exists(), "it was not even started");
         }
 
         #[test]
