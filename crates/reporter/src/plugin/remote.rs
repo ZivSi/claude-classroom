@@ -19,7 +19,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1";
+/// Asked again and again, so without the old chats and without the fields that have their usual value.
+const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1&compactShell=1";
 /// So the chats begin in which a Claude there answers a question about this program. They are never shown.
 const QUESTION: &str = "classroom-guide-";
 const QUESTION_PATIENCE: Duration = Duration::from_secs(90);
@@ -38,6 +39,8 @@ const SELDOM: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Whoever thinks for a long time is still there.
 const STILL_THERE: i64 = 5 * MINUTE;
+/// So long a chat that T3 Code cannot give is left alone.
+const LEAVE_ALONE: Duration = Duration::from_secs(60);
 
 const NO_CODE: &str = "This is no pairing link and no code. In T3 Code, a link begins with http.";
 /// Only a tunnel is found without an address.
@@ -373,9 +376,11 @@ struct Chat {
     /// It has a character.
     is_shown: bool,
     is_away: bool,
-    /// Not of Claude, but of another AI.
-    is_other: bool,
+    /// The other AI that has the chat instead of Claude. The person can give it back.
+    other: Value,
     title: String,
+    /// When T3 Code could not give it.
+    failed: Option<Instant>,
 }
 
 /// Asks one computer again and again.
@@ -393,6 +398,22 @@ struct Event {
     name: String,
     at: Time,
     hook: Value,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Prompt,
+    Tool,
+    /// An agent has begun or is done.
+    Agent,
+    /// Something in the background is done, and Claude goes on because of that.
+    News,
+    /// It asks the person, and nobody has answered yet.
+    Asks,
+    Answered,
+    /// The turn is over.
+    End,
 }
 
 /// So long are the names of our sessions of other computers. The same chat always has the same one, and with it the same character.
@@ -449,23 +470,25 @@ impl Reader {
 
     fn run(&mut self, room: &Room) {
         let remote = room.remote();
-        let mut way: Option<(T3Api, i64, String)> = None;
+        let mut way: Option<(T3Api, i64)> = None;
         let mut failures = 0;
-        let mut last_problem = String::new();
+        let (mut last_problem, mut last_key) = (String::new(), String::new());
         while !room.is_stopping() {
             let Some(link) = remote.find(&self.environment) else { break };
             // A new link brings a new key.
-            if way.as_ref().is_none_or(|(_, _, key)| *key != link.key) {
-                way = None;
+            if last_key != link.key {
+                // The person can have removed the computer in between, and everybody with it.
+                (way, *self) = (None, Reader::new(&link.environment));
+                last_key.clone_from(&link.key);
             }
             let result = match way.take() {
                 Some(way) => Ok(way),
-                None => remote.reach(&link).map(|(api, clock)| (api, clock, link.key.clone())),
+                None => remote.reach(&link),
             };
-            let asked = result.and_then(|(api, clock, key)| self.look(room, &link, &api, clock).map(|busy| (api, clock, key, busy)));
+            let asked = result.and_then(|(api, clock)| self.look(room, &link, &api, clock).map(|busy| (api, clock, busy)));
             let (state, problem, wait) = match asked {
-                Ok((api, clock, key, busy)) => {
-                    way = Some((api, clock, key));
+                Ok((api, clock, busy)) => {
+                    way = Some((api, clock));
                     failures = 0;
                     let wait = if room.viewers() == 0 { SELDOM } else if busy { SOON } else { LATER };
                     (State::Connected, String::new(), wait)
@@ -506,23 +529,36 @@ impl Reader {
         let shell = ask(api, SHELL)?;
         let all = || list(&shell, "threads").iter().chain(list(&shell, "archivedThreads"));
         let busy = all().any(|t| is_busy(string(t, "status")));
+        if !shell["threads"].is_array() {
+            return Ok(false); // Not a list without chats: nobody has to leave.
+        }
         let sequence = json!([shell["eventLogId"], shell["snapshotSequence"]]);
         if shell["snapshotSequence"].is_null() || sequence != self.sequence {
+            let mut is_complete = true;
             for thread in all() {
-                self.look_at(room, link, api, clock, thread, &shell)?;
+                let Err(problem) = self.look_at(room, link, api, clock, thread, &shell) else { continue };
+                // Without the computer or the key, nobody else can be asked either.
+                if problem == ENDED || problem.starts_with(t3_api::NOT_REACHED) {
+                    return Err(problem);
+                }
+                is_complete = false;
             }
-            // Deleted there, or settled long ago.
+            // Archived, deleted or settled long ago, perhaps while this program was off.
             let there: HashSet<&str> = all().map(|t| string(t, "id")).collect();
-            let gone: Vec<String> = self.chats.iter().filter(|(id, c)| c.is_shown && !c.is_away && !there.contains(id.as_str())).map(|(id, _)| id.clone()).collect();
-            for id in gone {
+            for id in room.chats_of(&self.environment).into_iter().filter(|id| !there.contains(id.as_str())) {
                 room.apply(&hidden(link, &id, true, true));
                 self.chats.remove(&id);
             }
-            self.sequence = sequence;
+            self.sequence = if is_complete { sequence } else { Value::Null };
         }
         for thread in all().filter(|t| is_busy(string(t, "status"))) {
             let id = string(thread, "id");
             let Some(chat) = self.chats.get_mut(id).filter(|c| c.is_shown && time::now() - c.last > STILL_THERE) else { continue };
+            // The room forgets who has said nothing for a day, for example while this computer slept. The next look tells it everything again.
+            if room.last_word(&session_id(&self.environment, id)).is_none() {
+                self.sequence = Value::Null;
+                continue;
+            }
             chat.last = time::now();
             room.apply(&SessionReport { sent_at: chat.last, ..about(link, id) });
         }
@@ -540,9 +576,13 @@ impl Reader {
         let is_away = archived || thread["settledOverride"] == "settled";
         let key = session_id(&self.environment, id);
         let known = room.last_word(&key);
-        let is_new = !self.chats.contains_key(id);
         let chat = self.chats.entry(id.to_owned()).or_default();
-        if let Some((last, was_away)) = known.filter(|_| is_new) {
+        if chat.is_shown && known.is_none() && is_busy(string(thread, "status")) {
+            *chat = Chat::default();
+        }
+        // It can be in the list for a long time before it is read.
+        let is_new = chat.mark.is_empty();
+        if let Some((last, was_away, _)) = known.filter(|_| is_new) {
             // From before the helper has started again.
             (chat.is_shown, chat.last, chat.is_away) = (true, last, was_away);
         }
@@ -556,7 +596,7 @@ impl Reader {
         let touched = moment(thread, "latestRunCompletedAt").or(moment(thread, "latestRunRequestedAt"));
         // What was finished long before the computer was connected does not come to the table.
         let is_old = !is_busy(status) && touched.is_none_or(|at| time::now() - at - clock > DAY);
-        if chat.is_other || !chat.is_shown && (is_away || is_old) {
+        if !chat.other.is_null() && chat.other == *instance(thread) || !chat.is_shown && (is_away || is_old) {
             return Ok(());
         }
         let title = text::clean(string(thread, "title"), 200);
@@ -568,23 +608,38 @@ impl Reader {
         if chat.mark == mark {
             return Ok(());
         }
-        let whole = ask(api, &bounded(id))?;
-        chat.mark = mark;
+        if chat.failed.is_some_and(|at| at.elapsed() < LEAVE_ALONE) {
+            return Err("One chat cannot be read.".into());
+        }
+        let start = Instant::now();
+        // If nobody is there at all, that is not because of this chat.
+        let is_its_own = |problem: &str| !problem.starts_with(t3_api::NOT_REACHED) || start.elapsed() > Duration::from_secs(5);
+        let whole = ask(api, &bounded(id)).inspect_err(|e| chat.failed = is_its_own(e).then(Instant::now))?;
+        (chat.mark, chat.failed) = (mark, None);
         let projection = &whole["projection"];
         if let Some(driver) = driver(thread, projection).filter(|d| *d != "claudeAgent") {
-            chat.is_other = !driver.is_empty();
+            if !driver.is_empty() {
+                chat.other = instance(thread).clone();
+                if chat.is_shown {
+                    room.apply(&hidden(link, id, true, false));
+                }
+            }
             return Ok(());
+        }
+        if !std::mem::take(&mut chat.other).is_null() && chat.is_shown && !is_away {
+            room.apply(&hidden(link, id, false, false));
         }
         let mut events = events(thread, projection);
         events.iter_mut().for_each(|e| e.at = (e.at + clock).min(time::now()));
-        events.sort_by_key(|e| e.at);
+        put_in_order(&mut events);
         if is_new {
             // What the room knows already, or what belongs to earlier tasks.
-            let latest = || events.iter().rposition(|e| e.hook["hook_event_name"] == "UserPromptSubmit").unwrap_or(0);
-            let from = known.map_or_else(latest, |(last, _)| events.iter().position(|e| e.at > last).unwrap_or(events.len()));
-            chat.told.extend(events.drain(..from).map(|e| e.name));
+            let latest = || events.iter().rposition(|e| e.kind == Kind::Prompt).unwrap_or(0);
+            let (from, last, is_over) = known.map_or_else(|| (latest(), Time::MAX, true), |(last, _, is_over)| (events.len(), last, is_over));
+            let is_told = |e: &Event| e.at <= last && (is_over || e.kind != Kind::End);
+            chat.told.extend(events.iter().take(from).filter(|e| is_told(e)).map(|e| e.name.clone()));
         }
-        events.retain(|e| chat.told.insert(e.name.clone()));
+        only_news(&mut events, &mut chat.told);
         let facts = facts(thread, projection, shell);
         let parent = lineage["parentThreadId"].as_str().filter(|_| is_agent || lineage["workflowStep"] == true || id.starts_with(Aside::THREAD));
         let mut last = chat.last;
@@ -667,6 +722,12 @@ fn ask(api: &T3Api, path: &str) -> Result<Value, String> {
     }
 }
 
+/// The name of the AI in the settings of T3 Code.
+fn instance(thread: &Value) -> &Value {
+    let (own, wanted) = (&thread["providerInstanceId"], &thread["modelSelection"]["instanceId"]);
+    if own.is_null() { wanted } else { own }
+}
+
 /// Which AI it is. The list itself does not say.
 fn driver<'a>(thread: &Value, projection: &'a Value) -> Option<&'a str> {
     let threads = list(projection, "providerThreads");
@@ -710,7 +771,7 @@ fn words<'a>(projection: &'a Value, item: &'a Value) -> &'a str {
 fn events(thread: &Value, projection: &Value) -> Vec<Event> {
     let mut all = Vec::new();
     let words = |item: &Value| words(projection, item).to_owned();
-    let (mut said, mut agents) = (String::new(), Vec::new());
+    let (mut said, mut agents, mut names) = (String::new(), Vec::new(), Vec::new());
     for item in list(projection, "visibleTurnItems").iter().map(|v| &v["item"]) {
         let (id, kind) = (string(item, "id"), string(item, "type"));
         // A side chat also shows what came before it.
@@ -719,25 +780,26 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
         }
         let started = moment(item, "startedAt").or(moment(item, "updatedAt")).unwrap_or_default();
         let ended = moment(item, "completedAt").or(moment(item, "updatedAt")).unwrap_or(started).max(started);
-        let mut add = |end: bool, hook: Value| all.push(Event { name: format!("{id}{}", if end { ">" } else { "<" }), at: if end { ended } else { started }, hook: with_id(hook) });
+        let mut add = |end: bool, kind: Kind, hook: Value| all.push(Event { name: format!("{id}{}", if end { ">" } else { "<" }), at: if end { ended } else { started }, hook: with_id(hook), kind });
         let is_open = is_running(item);
         // What Claude asks counts only while it waits for the answer.
-        let mut asks = |first: Value, answered: Value| if is_open { add(false, first) } else { add(true, answered) };
+        let mut asks = |first: Value, answered: Value| if is_open { add(false, Kind::Asks, first) } else { add(true, Kind::Answered, answered) };
         match kind {
             "user_message" if item["idleCompaction"].is_null() => {
                 said.clear();
-                add(false, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words(item) }));
+                add(false, Kind::Prompt, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words(item) }));
             }
             "assistant_message" => said = words(item),
             "subagent" if item["origin"] == "provider_native" => {
                 let agent = fingerprint::of(id, 8);
                 let name = item["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Agent");
+                names.push((name, agent.clone()));
                 if is_open {
                     agents.push(json!({ "type": "subagent", "status": "running", "id": agent, "agent_type": name }));
                 }
-                add(false, json!({ "hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": name }));
+                add(false, Kind::Agent, json!({ "hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": name }));
                 if !is_open {
-                    add(true, json!({ "hook_event_name": "SubagentStop", "agent_id": agent, "agent_type": name }));
+                    add(true, Kind::Agent, json!({ "hook_event_name": "SubagentStop", "agent_id": agent, "agent_type": name }));
                 }
             }
             "todo_list" => {
@@ -750,7 +812,7 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
                 let hook = json!({ "hook_event_name": "PostToolUse", "tool_name": "TodoWrite", "tool_input": { "todos": steps } });
                 // The same list changes again and again.
                 let at = moment(item, "updatedAt").unwrap_or(ended);
-                all.push(Event { name: format!("{id}={}", fingerprint::of(&hook.to_string(), 8)), at, hook: with_id(hook) });
+                all.push(Event { name: format!("{id}={}", fingerprint::of(&hook.to_string(), 8)), at, hook: with_id(hook), kind: Kind::Tool });
             }
             "user_input_request" => {
                 let of = |event: &str| json!({ "hook_event_name": event, "tool_name": "AskUserQuestion", "tool_input": { "questions": item["questions"] } });
@@ -764,10 +826,24 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
                     "file-read" => ("Read", json!({ "description": prompt })),
                     _ => (item["appName"].as_str().unwrap_or("Tool"), json!({ "description": prompt })),
                 };
-                let of = |event: &str| json!({ "hook_event_name": event, "tool_name": tool, "tool_input": input });
+                let mut of = json!({ "tool_name": tool, "tool_input": input });
+                // One in the background asks beside the turn, under its own name. What the others do is no answer.
+                if let Some(agent) = names.iter().find(|(name, _)| item["runId"].is_null() && item["appName"].as_str() == Some(name)) {
+                    (of["agent_id"], of["agent_type"]) = (agent.1.as_str().into(), agent.0.into());
+                }
+                let of = |event: &str| {
+                    let mut hook = of.clone();
+                    hook["hook_event_name"] = event.into();
+                    hook
+                };
                 asks(of("PermissionRequest"), of("PostToolUse"));
             }
             "run_interrupt_request" => {}
+            // As Claude Code says it at home. Without a turn it is only a note, and nobody works.
+            "notification" if !item["runId"].is_null() => {
+                let news = format!("<task-notification>\n<summary>{}</summary>", string(item, "summary"));
+                add(false, Kind::News, json!({ "hook_event_name": "UserPromptSubmit", "prompt": news }));
+            }
             // It wants a password, a sign-in or something else that only the person has.
             kind if kind.ends_with("_request") => {
                 let of = |what: &str| json!({ "hook_event_name": "Notification", "notification_type": what });
@@ -776,19 +852,39 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
             _ => {
                 let Some((tool, input)) = tool_of(kind, item) else { continue };
                 let of = |event: &str| json!({ "hook_event_name": event, "tool_name": tool, "tool_input": input });
-                add(false, of("PreToolUse"));
+                add(false, Kind::Tool, of("PreToolUse"));
                 if string(item, "status") == "failed" {
                     let mut hook = of("PostToolUseFailure");
                     hook["error"] = item["output"].as_str().unwrap_or_default().into();
-                    add(true, hook);
+                    add(true, Kind::Tool, hook);
                 } else if string(item, "status") == "completed" {
-                    add(true, of("PostToolUse"));
+                    add(true, Kind::Tool, of("PostToolUse"));
                 }
             }
         }
     }
     all.extend(end_of_turn(thread, projection, &said, agents));
     all
+}
+
+/// What still waits for the person comes last, and the end of the turn before that: both hold until something new begins.
+fn put_in_order(events: &mut Vec<Event>) {
+    if let Some(end) = events.iter().find(|e| e.kind == Kind::End).map(|e| e.at) {
+        // A command in the background can end later. Nobody works because of that.
+        events.retain(|e| e.kind != Kind::Tool || e.at <= end);
+    }
+    events.sort_by_key(|e| (match e.kind { Kind::Asks => 2, Kind::End => 1, _ => 0 }, e.at));
+}
+
+/// Leaves out what the room has heard. But an answer or a new prompt hides that the turn is over or that somebody else still asks, so that is told again.
+fn only_news(events: &mut Vec<Event>, told: &mut HashSet<String>) {
+    let (mut is_hidden, mut hides_asks) = (false, false);
+    events.retain(|e| {
+        let is_news = told.insert(e.name.clone()) || e.kind == Kind::End && is_hidden || e.kind == Kind::Asks && (hides_asks || is_hidden && e.hook["agent_id"].is_null());
+        is_hidden |= is_news && !matches!(e.kind, Kind::Asks | Kind::End);
+        hides_asks |= is_news && matches!(e.kind, Kind::Prompt | Kind::News | Kind::Answered | Kind::End);
+        is_news
+    });
 }
 
 fn with_id(mut hook: Value) -> Value {
@@ -829,7 +925,7 @@ fn end_of_turn(thread: &Value, projection: &Value, said: &str, agents: Vec<Value
     let (hook, kind) = match status {
         "completed" if thread["hasActionableProposedPlan"] == true => (json!({ "hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode", "tool_input": {} }), "plan".to_owned()),
         // Again when the last of its agents in the background is done.
-        "completed" | "idle" => (json!({ "hook_event_name": "Stop", "last_assistant_message": said, "background_tasks": agents }), format!("done{}", agents.len())),
+        "completed" | "idle" | "" => (json!({ "hook_event_name": "Stop", "last_assistant_message": said, "background_tasks": agents }), format!("done{}", agents.len())),
         "failed" => {
             let class = thread["lastErrorClass"].as_str().unwrap_or("unknown");
             (json!({ "hook_event_name": "StopFailure", "error": class, "last_assistant_message": thread["lastError"] }), "failed".to_owned())
@@ -837,7 +933,7 @@ fn end_of_turn(thread: &Value, projection: &Value, said: &str, agents: Vec<Value
         "interrupted" | "cancelled" | "rolled_back" => (json!({ "hook_event_name": "Interrupt" }), "stopped".to_owned()),
         _ => return None,
     };
-    Some(Event { name: format!("{run}={kind}"), at, hook: with_id(hook) })
+    Some(Event { name: format!("{run}={kind}"), at, hook: with_id(hook), kind: Kind::End })
 }
 
 #[cfg(test)]
@@ -1149,5 +1245,190 @@ mod tests {
         let (room, mut reader) = connected(&there, &temp);
         lock(&there.says).is_revoked = true;
         assert_eq!(Err(ENDED.into()), look(&room, &mut reader));
+    }
+
+    /// The chats and what is in them, all at once.
+    fn set(there: &There, all: Vec<(Value, Value)>) {
+        let mut says = lock(&there.says);
+        says.chats = all.iter().filter(|(_, whole)| !whole.is_null()).map(|(shell, whole)| (string(shell, "id").to_owned(), whole.clone())).collect();
+        says.shell = json!({ "projects": [], "threads": all.into_iter().map(|(shell, _)| shell).collect::<Vec<_>>() });
+    }
+
+    /// T3 Code was restarted there: the agents and what they asked for are over, and that comes after the end of the turn.
+    #[test]
+    fn what_ends_after_the_turn_is_no_new_work() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let agent = |status: &str| json!({ "id": "a1", "type": "subagent", "origin": "provider_native", "status": status, "title": "Check the levels", "startedAt": ago(30), "completedAt": if status == "running" { Value::Null } else { ago(1).into() }, "updatedAt": ago(1) });
+        let approval = |status: &str| json!({ "id": "q1", "type": "approval_request", "requestKind": "command", "prompt": "npm test", "status": status, "startedAt": ago(1), "completedAt": if status == "waiting" { Value::Null } else { ago(0).into() }, "updatedAt": ago(0) });
+        set(&there, vec![(thread("t", "completed"), chat("t", "completed", vec![prompt(), agent("running"), approval("waiting")]))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::NeedsYou, only(&room).status);
+        let mut shell = thread("t", "completed");
+        shell["itemCount"] = 9.into();
+        set(&there, vec![(shell, chat("t", "completed", vec![prompt(), agent("cancelled"), approval("cancelled")]))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::Finished, only(&room).status);
+    }
+
+    /// T3 Code keeps a question when it closes, and the person can still answer it.
+    #[test]
+    fn a_question_outlives_its_turn() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let question = json!({ "id": "i3", "type": "user_input_request", "status": "waiting", "questions": [{ "question": "Red or blue?" }], "startedAt": ago(10), "completedAt": null, "updatedAt": ago(10) });
+        let whole = |run: &str| chat("t", run, vec![prompt(), question.clone()]);
+        set(&there, vec![(thread("t", "running"), whole("running"))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::NeedsYou, only(&room).status);
+        set(&there, vec![(thread("t", "cancelled"), whole("cancelled"))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::NeedsYou, only(&room).status);
+    }
+
+    /// Two agents in the background ask for the same command. The person answers one, and their Claude goes on with something else.
+    #[test]
+    fn one_answer_does_not_hide_the_other_question() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let agent = |id: &str, title: &str| json!({ "id": id, "type": "subagent", "origin": "provider_native", "status": "running", "title": title, "startedAt": ago(30), "completedAt": null, "updatedAt": ago(20) });
+        let asks = |id: &str, title: &str, status: &str| json!({ "id": id, "type": "approval_request", "runId": null, "requestKind": "command", "prompt": "npm test", "appName": title, "status": status, "startedAt": ago(15), "completedAt": if status == "waiting" { Value::Null } else { ago(5).into() }, "updatedAt": ago(5) });
+        let step = |id: &str| json!({ "id": id, "type": "command_execution", "status": "completed", "input": id, "startedAt": ago(3), "completedAt": ago(2) });
+        let mut items = vec![prompt(), agent("a1", "Levels"), agent("a2", "Sounds"), asks("q1", "Levels", "waiting"), asks("q2", "Sounds", "waiting")];
+        for (count, first) in ["waiting", "completed", "completed", "completed"].into_iter().enumerate() {
+            items[3] = asks("q1", "Levels", first);
+            if count > 1 {
+                items.push(step(&format!("step {count}")));
+            }
+            let mut shell = thread("t", "running");
+            shell["itemCount"] = count.into();
+            set(&there, vec![(shell, chat("t", "running", items.clone()))]);
+            look(&room, &mut reader).unwrap();
+            assert_eq!((SessionStatus::NeedsYou, 2), (only(&room).status, only(&room).crew_at(time::now()).len()), "{count}");
+        }
+        items[4] = asks("q2", "Sounds", "completed");
+        let mut shell = thread("t", "running");
+        shell["itemCount"] = 9.into();
+        set(&there, vec![(shell, chat("t", "running", items))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::Working, only(&room).status);
+    }
+
+    /// The person writes something while the chat waits for a limit: T3 Code keeps that for later.
+    #[test]
+    fn a_message_for_later_is_no_work() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let mut shell = thread("t", "failed");
+        (shell["lastErrorClass"], shell["lastError"]) = ("usage_limit".into(), "You have hit your limit".into());
+        set(&there, vec![(shell.clone(), chat("t", "failed", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        let later = json!({ "id": "i9", "type": "user_message", "status": "pending", "text": "Then write the docs", "startedAt": ago(0), "completedAt": null, "updatedAt": ago(0) });
+        shell["itemCount"] = 4.into();
+        set(&there, vec![(shell, chat("t", "failed", vec![prompt(), later]))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::Failed, only(&room).status_at(time::now()));
+    }
+
+    #[test]
+    fn a_broken_chat_is_only_its_own_problem() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        // T3 Code cannot give the first one.
+        set(&there, vec![(thread("broken", "running"), Value::Null), (thread("good", "running"), chat("good", "running", vec![prompt()]))]);
+        assert_eq!(Ok(true), look(&room, &mut reader));
+        assert_eq!(Some("good"), only(&room).t3_thread.as_deref());
+    }
+
+    fn turn(name: &str, words: &str, seconds: i64) -> Vec<Value> {
+        vec![
+            json!({ "id": format!("{name}-ask"), "type": "user_message", "status": "completed", "text": words, "startedAt": ago(seconds), "completedAt": ago(seconds) }),
+            json!({ "id": format!("{name}-do"), "type": "command_execution", "status": "completed", "input": format!("run {name}"), "startedAt": ago(seconds - 2), "completedAt": ago(seconds - 1) }),
+        ]
+    }
+
+    #[test]
+    fn an_old_chat_that_goes_on_tells_only_its_new_task() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let mut old = thread("t", "completed");
+        old["latestRunCompletedAt"] = ago(90_000).into();
+        set(&there, vec![(old, chat("t", "completed", turn("a", "Write the parser", 95_000)))]);
+        look(&room, &mut reader).unwrap();
+        assert!(state(&room).tables.is_empty());
+        let all = [turn("a", "Write the parser", 95_000), turn("b", "Fix the login page", 20)].concat();
+        set(&there, vec![(thread("t", "running"), chat("t", "running", all))]);
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!(("Fix the login page", "Fix the login page"), (&*one.task, &*one.goal));
+    }
+
+    #[test]
+    fn who_was_archived_while_nobody_looked_leaves() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "completed"), chat("t", "completed", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        only(&room);
+        room.save(true).unwrap();
+        // The helper is off, and the chat goes into the archive.
+        set(&there, vec![]);
+        let again = self::room(&temp);
+        look(&again, &mut Reader::new("env-far")).unwrap();
+        assert!(state(&again).tables.is_empty());
+    }
+
+    /// The computer slept over the weekend, and who waited there left the room.
+    #[test]
+    fn who_was_forgotten_comes_back_whole() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let question = json!({ "id": "i3", "type": "user_input_request", "status": "waiting", "questions": [{ "question": "Red or blue?" }], "startedAt": ago(10), "completedAt": null, "updatedAt": ago(10) });
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt(), question]))]);
+        look(&room, &mut reader).unwrap();
+        room.forget_computer("env-far");
+        reader.chats.values_mut().for_each(|c| c.last -= 2 * DAY);
+        look(&room, &mut reader).unwrap();
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!((SessionStatus::NeedsYou, "Make the search faster", "Faster search"), (one.status, &*one.task, &*one.t3_title));
+    }
+
+    /// T3 Code can give a chat to another AI, and back.
+    #[test]
+    fn a_chat_can_go_to_another_ai_and_back() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let step = |driver: &str, status: &str, count: i64| {
+            let (mut shell, mut whole) = (thread("t", status), chat("t", status, vec![prompt()]));
+            (shell["providerInstanceId"], shell["itemCount"], whole["providerThreads"][0]["driver"]) = (driver.into(), count.into(), driver.into());
+            (shell, whole)
+        };
+        set(&there, vec![step("claudeAgent", "running", 1)]);
+        look(&room, &mut reader).unwrap();
+        only(&room);
+        set(&there, vec![step("codex", "running", 2)]);
+        look(&room, &mut reader).unwrap();
+        assert!(state(&room).tables.is_empty(), "this one is not of Claude");
+        set(&there, vec![step("claudeAgent", "running", 3)]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::Working, only(&room).status);
+    }
+
+    /// A command in the background is done, so T3 Code wakes Claude up. The person wrote nothing.
+    #[test]
+    fn a_wake_up_is_work() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "completed"), chat("t", "completed", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::Finished, only(&room).status);
+        let news = json!({ "id": "n1", "type": "notification", "status": "completed", "runId": "r2", "startedAt": ago(0), "completedAt": ago(0) });
+        let mut shell = thread("t", "running");
+        shell["latestRunId"] = "r2".into();
+        set(&there, vec![(shell, chat("t", "running", vec![prompt(), news]))]);
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!((SessionStatus::Working, "Make the search faster"), (one.status, &*one.task));
     }
 }
