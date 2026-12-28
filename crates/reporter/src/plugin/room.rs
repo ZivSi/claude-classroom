@@ -1,6 +1,7 @@
 //! Who is in the room, for everybody who looks at the page.
 
 use super::settings::{folder, Settings};
+use crate::guide::Desk;
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
 use classroom_core::room_state::{hash_without_beats, RoomAct, RoomState};
@@ -81,6 +82,8 @@ pub struct Room {
     say: fn(&str, &str, &str) -> Result<(), String>,
     settle: fn(&Path, &str) -> Result<(), String>,
     ask: fn(&Path, &str, &str, &str) -> Result<(), String>,
+    /// Answers questions about the program itself.
+    pub guide: Desk,
     /// The person knows what the sofa means for a chat.
     knows_sofa: AtomicBool,
     /// One at a time: they share a key of T3 Code.
@@ -213,7 +216,7 @@ impl Room {
             notes, wants_notes, monitoring, no_suggestions,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
-            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, knows_sofa,
+            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(), knows_sofa,
         }
     }
 
@@ -444,7 +447,7 @@ impl Room {
         drop(std::thread::Builder::new().stack_size(512 * 1024).spawn(work));
     }
 
-    fn state_dir(&self) -> &Path {
+    pub fn state_dir(&self) -> &Path {
         self.folder.parent().unwrap_or(&self.folder)
     }
 

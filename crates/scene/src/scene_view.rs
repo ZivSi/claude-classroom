@@ -437,6 +437,41 @@ impl SceneView {
         }
     }
 
+    /// The key of whoever comes after this one, or before: along one side of each table, back along its other side, and then along the sofa. After
+    /// the last comes the first, and so it is without anybody. A search without sorting, which would take thousands of bytes in the page.
+    pub fn neighbour(&self, of: &str, sofa: &[Arc<Session>], forward: bool) -> Option<String> {
+        const SIDE: i64 = 1 << 20;
+        let mut all: Vec<(i64, &str)> = Vec::new();
+        let mut start = 0;
+        for table in &self.tables {
+            for seat in table.seats() {
+                let number = seat.number as i64;
+                all.push((start + if seat.second { 2 * SIDE - number } else { number }, seat.session.key()));
+            }
+            start += 2 * SIDE;
+        }
+        for session in sofa.iter().take(lounge::PLACES) {
+            start += 1;
+            all.push((start, session.key()));
+        }
+        if !forward {
+            all.iter_mut().for_each(|one| one.0 = -one.0);
+        }
+        let mut after = all.iter().find(|one| one.1 == of).map_or(i64::MIN, |one| one.0);
+        loop {
+            let mut next: Option<(i64, &str)> = None;
+            for one in &all {
+                if one.0 > after && next.is_none_or(|next| one.0 < next.0) {
+                    next = Some(*one);
+                }
+            }
+            if next.is_some() || after == i64::MIN {
+                return next.map(|one| one.1.to_owned());
+            }
+            after = i64::MIN;
+        }
+    }
+
     /// Who lies or sits where in the lounge right now: the key, and a number in `lounge::SPOTS`.
     pub fn sleepers(&self) -> Vec<(&str, usize)> {
         self.sofa.iter().flat_map(|s| s.sleepers()).collect()

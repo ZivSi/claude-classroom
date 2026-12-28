@@ -363,6 +363,25 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
 - When the helper is silent for 2.5 seconds, the room pales and stands still. It never turns people into ghosts by itself: only the helper knows about heartbeats.
 - If the program ever fails, the script starts it again with the last news.
 
+The arrow keys send `step` to the page, and `SceneView::neighbour` finds who comes next. `room.js` leaves out presses with Ctrl, Alt, Meta or Shift, and
+those in a text field or on the card of the "?".
+
+### Questions about the program
+
+The "?" opens a card of its own (`#guide`, a popover), which is no part of the program's cards: news never make it anew, so nothing that is written there
+gets lost. The last answers and the draft are in `sessionStorage`, for when the page loads itself again.
+`POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:
+
+- `--print` with everything through the pipe: our rules, `docs/GUIDE.md` (`include_str!`), what was asked before, and the question. Nothing of it is in the arguments.
+- `--tools ""` and `--setting-sources ""`: it can touch nothing, and no hook of ours shows it in the room. A Claude Code that does not know one of
+  these two is not used. Options that only save something are left out if it does not know them.
+- `--model haiku`, no thinking, no saved session, 90 seconds. It ends when the page hangs up. One question at a time, up to 2,000 letters.
+- The config folder is the first of those that are connected in which somebody is signed in. From its `settings.json` only the names of servers and of
+  the small model are taken (`own_servers`), never a password: whoever signs in with a key in that file is told that Claude Code is signed out.
+- `Desk::ways` is a list of functions that are tried one after the other, so that another way to ask a Claude can be added.
+
+A question is about 5,000 tokens, most of them the guide.
+
 ### The helper
 
 `claude-reporter plugin install` makes the reporter bring the room into T3 Code without the app (`crates/reporter/src/plugin/`). Page and helper talk

@@ -111,6 +111,14 @@ it again. T3 Code has to be open for that.
 
 Questions and new prompts are answered in T3 Code itself. The app and this can run side by side.
 
+## Questions about the program
+
+Click the violet **?** beside **Whole room** and ask, for example "What does it mean when I send someone to the sofa?". A new Claude reads
+[the guide](docs/GUIDE.md) and answers. This starts Claude Code on this computer, which has to be signed in, and uses about 5,000 tokens of a small model for each
+question. Only then does the classroom ask a model. That Claude has no tools and does not see your files or chats.
+
+The arrow keys go from one Claude to the next: around the tables, then along the sofa.
+
 ## Timeline
 
 Click **Timeline** to see who worked how long: the face and name of each character with its time, and one bar that is split into the time it
