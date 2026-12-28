@@ -991,6 +991,8 @@ $('asking').onsubmit = async e => {
   showTalk();
   keepTalk();
 };
+// With the keyboard, a click up there takes nothing away, and the card that it opens would stay hidden behind this one.
+$('tools').addEventListener('click', e => { if (isAsking() && !$('help').contains(e.target)) guide.hidePopover(); }, true);
 $('question').oninput = keepTalk;
 $('question').onkeydown = e => {
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
