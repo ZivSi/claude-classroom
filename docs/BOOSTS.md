@@ -5,6 +5,13 @@ sent by itself, and choosing one costs no tokens: `crates/core/src/boost.rs` wor
 
 "Next step" also leads to a Claude who needs nothing but would work better with a boost. Those come last, and only once.
 
+Boosts are a part of advanced monitoring. While that is off, nothing of them is shown, and "Next step" is not there either.
+
+## Without the internet
+
+No boost asks Claude to look at the internet or to download anything, and a test guards that. The program itself opens none of the links below. They
+only say where an idea comes from, and the table says what matters from each source, so nobody has to open them.
+
 ## Where they come from
 
 | Boost | Shown first when | From |
@@ -21,6 +28,7 @@ sent by itself, and choosing one costs no tokens: `crates/core/src/boost.rs` wor
 | **Work in parallel** | Never first | [Prompting guide][prompt], [Context engineering][context]: subagents send back short summaries |
 | **Look, don't guess** | Never first | [Prompting guide][prompt]: never speak about code that was not opened |
 | **Check my wishes** | Never first | [LLMs Get Lost in Multi-Turn Conversation][lost]: bringing all wishes together again at the end helps |
+| **Use what's here** | It can't reach a server or misses a package | [Best practices][bp]: Claude learns a tool well from its own `--help`. The rest is our own: without the internet, the docs and the sources on the disk are what is left |
 | **Think harder** | Never first | [Best practices][bp]. [Qwen3][qwen3]: more thinking for hard tasks, less for easy ones |
 
 ## What we leave out on purpose

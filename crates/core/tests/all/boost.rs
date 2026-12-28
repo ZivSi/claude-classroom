@@ -38,7 +38,7 @@ fn nobody_who_does_well_gets_one_first() {
 
 #[test]
 fn what_failed_decides() {
-    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", ""), ("gitRepo", "")] {
+    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", ""), ("gitRepo", ""), ("network", "offline"), ("package", "offline")] {
         let t = start();
         for _ in 0..4 {
             step(&t, "npm run x", Some(kind));

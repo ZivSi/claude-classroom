@@ -853,6 +853,10 @@ mod tests {
         let of_a = boosts(&mut page, "a");
         assert_eq!((json!("cause"), json!(true), json!(false)), (of_a["first"].clone(), of_a["canSend"].clone(), of_a["sent"].clone()));
         assert!(of_a["all"].as_array().unwrap().len() >= 6 && page.header.next == NextStep::Later);
+        for on in [false, true] {
+            page.command(json!({ "do": "monitoring", "on": on }).to_string().as_bytes());
+            assert_eq!(on, !boosts(&mut page, "a").is_null(), "only with advanced monitoring");
+        }
         page.command(br#"{"do":"answered","key":"a","tip":""}"#);
         assert_eq!(json!(true), boosts(&mut page, "a")["sent"]);
         assert!(page.header.next == NextStep::Go);

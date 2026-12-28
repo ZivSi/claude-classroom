@@ -38,7 +38,7 @@ const KINDS: [Kind; 16] = [
     kind("conflict", &["conflict (", "fix conflicts", "unmerged files", "needs merge"],
         "Two versions clash", "Tell it which one to keep."),
     kind("package", &["cannot find module", "no module named", "modulenotfounderror", "unresolved import", "could not resolve dependency"],
-        "Missing a package", "It may need installing."),
+        "Missing a package", "Give it a copy, or name another."),
     kind("build", &["error[e", "could not compile", "error ts", "error cs", "syntaxerror", "syntax error", "build failed", "compilation failed", "fatal error:"],
         "The code doesn't build", ""),
     kind("tests", &["test result: failed", "tests failed", "test failed", "failed tests", " failed, ", " failed in ", "failing", "assertionerror", "failures:"],

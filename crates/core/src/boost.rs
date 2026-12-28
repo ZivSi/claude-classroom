@@ -1,5 +1,5 @@
 //! Ways to make a Claude work better: a message that is ready to be sent, and when it helps. Each comes from Anthropic's own guides or from a
-//! paper, and docs/BOOSTS.md says from which. Which one fits is worked out from the reported steps, so it costs nothing until one is sent.
+//! paper, and docs/BOOSTS.md says from which. None of them needs the internet: Claude can work where there is none. Which one fits is worked out from the reported steps, so it costs nothing until one is sent.
 
 use crate::insight::Mood;
 use crate::{Session, SessionStatus, Time};
@@ -79,7 +79,7 @@ const NOTES: Boost = Boost {
 const PARALLEL: Boost = Boost {
     id: "parallel", name: "Work in parallel",
     why: "Several things at once are done sooner, and long searches don't fill its memory.",
-    text: "Do steps that don't depend on each other at the same time. Give long searches to subagents, and let them send back only a short summary.",
+    text: "Do steps that don't depend on each other at the same time. Give long searches through the files to subagents, and let them send back only a short summary.",
     from: "Anthropic: Prompting best practices, Effective context engineering",
 };
 const LOOK: Boost = Boost {
@@ -93,6 +93,13 @@ const LIST: Boost = Boost {
     why: "What you said early in a chat is easily forgotten. A list brings it back.",
     text: "List everything that I asked for in this chat. Check each point against the real result, and finish what is missing.",
     from: "Paper: LLMs Get Lost in Multi-Turn Conversation",
+};
+const OFFLINE: Boost = Boost {
+    id: "offline", name: "Use what's here",
+    why: "Without the internet, the answer is often already on this computer.",
+    text: "There is no internet here. Don't search the web or download anything. Use the code, its docs, the source of installed packages and --help. \
+        If something is missing, tell me its exact name and version.",
+    from: "Anthropic: Claude Code best practices",
 };
 const THINK: Boost = Boost {
     id: "think", name: "Think harder",
@@ -125,7 +132,7 @@ impl Session {
         let full = self.fullness().unwrap_or_default();
         let first = self.best_boost(now);
         let all: &[(&'static Boost, bool)] = if is_at_work {
-            &[(&RETHINK, true), (&STEPS, true), (&ASK, true), (&PARALLEL, true), (&LOOK, true), (&CAUSE, true), (&NOTES, true), (&THINK, true)]
+            &[(&RETHINK, true), (&STEPS, true), (&ASK, true), (&PARALLEL, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true), (&NOTES, true), (&THINK, true)]
         } else {
             &[(&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&RETHINK, true), (&CAUSE, has_changed), (&LOOK, true), (&COMPACT, full >= 0.4),
                 (&FRESH, true), (&THINK, true)]
@@ -147,6 +154,7 @@ impl Session {
         match self.status_at(now) {
             // It reads nothing before that step is over.
             SessionStatus::Working if head == "One step takes very long" => None,
+            SessionStatus::Working if is_stuck && matches!(self.trail.worst_kind(), "network" | "package") => Some(&OFFLINE),
             // Only the person can help with a missing password.
             SessionStatus::Working if is_stuck => self.trail.can_think_about_it().then_some(match self.trail.worst_kind() {
                 "tests" => &CAUSE,
@@ -183,12 +191,14 @@ mod tests {
 
     #[test]
     fn each_is_short_and_complete() {
-        let all = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &STEPS, &ASK, &NOTES, &PARALLEL, &LOOK, &LIST, &THINK];
+        let all = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &STEPS, &ASK, &NOTES, &PARALLEL, &LOOK, &LIST, &OFFLINE, &THINK];
         let guide = include_str!("../../../docs/BOOSTS.md");
         for (i, boost) in all.iter().enumerate() {
             assert!(boost.name.split(' ').count() <= 3 && boost.why.len() <= 90 && boost.text.len() <= 260, "{}", boost.id);
             assert!(!boost.text.contains("  ") && boost.text.ends_with('.') && boost.why.ends_with('.') && !boost.from.is_empty(), "{}", boost.id);
             assert!(all[..i].iter().all(|other| other.id != boost.id && other.name != boost.name));
+            let says = boost.text.to_lowercase();
+            assert!(boost.id == "offline" || !["web", "internet", "online", "download", "install", "http"].iter().any(|w| says.contains(w)), "{}", boost.id);
             assert!(guide.contains(&format!("**{}**", boost.name)), "docs/BOOSTS.md says where \"{}\" comes from", boost.name);
         }
     }
