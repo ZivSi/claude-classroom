@@ -149,6 +149,14 @@ impl SceneView {
         walk.errand != Errand::None && label::shown(self.label_of(walk, at, now), session, session.status_at(now)).contains(point)
     }
 
+    /// Whether a point of the window is on the × of that label.
+    pub(super) fn is_on_close(&self, walk: &Walk, point: Point) -> bool {
+        let (now, session) = (self.now(), &walk.session);
+        let (status, at) = (session.status_at(now), walk.position(self.seconds()).0);
+        let Some(point) = self.view().invert().map(|m| m.apply(point)) else { return false };
+        walk.errand != Errand::None && label::has_close(session, status) && label::close_area(self.label_of(walk, at, now), session, status).contains(point)
+    }
+
     /// The label and the bubble go with them. At the board there is no bubble: it would be over what they write.
     pub(super) fn draw_stroller(&self, c: &mut Canvas, view: Matrix, walk: &Walk, at: P3, time: f64, now: Time) {
         let is_it = |key: &Option<String>| key.as_deref() == Some(walk.session.key());
