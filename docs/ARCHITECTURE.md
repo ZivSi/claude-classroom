@@ -302,6 +302,13 @@ Everything is code, with no image files.
 - `ghost.rs`: someone whose session is gone.
 - `together.rs`: a high five when `table_state.rs` sees that a session has just finished (with agents: when they are done too),
   and now and then tossing something. No words.
+- `pastime.rs`: when somebody makes a call or goes to the whiteboard, and who may: everything follows from a hash of the time and the
+  keys of the sessions, so every window shows nearly the same. `has_other_work` is the place for whoever cannot leave their work alone.
+  `scene_view/life.rs` starts both. `SceneView::call_now` and `write_now` make one happen for tests and pictures, `set_pastimes` turns both off.
+- `phone.rs`: a call, as a `Pose` for each of the two in every picture. `figure.rs` draws it.
+- `whiteboard.rs`: the board, a `Place` like a table, and how somebody writes on it. Its side (`beside`) and size are part of the `Layout`
+  that `floor_plan.rs` chooses. From behind there is nothing to read. `handwriting.rs`: what is written, and the letters as strokes of a pen.
+  It only knows Latin letters: what it cannot write, or what looks like a secret, it leaves out.
 - `lounge.rs`: the corner sofa and the beanbags, 9 places. The longest finished lie furthest from the tables. From the 10th
   guest on there is a second, lilac corner with more beanbags (20 places together), until 7 or fewer are left. When all places are
   taken, the oldest fades away and the others move up. A sleeper is the normal upright picture, tipped over. The floor plan puts
@@ -309,6 +316,7 @@ Everything is code, with no image files.
 - `drinks.rs`: a mug beside whoever has a young conversation, and one can for the whole table. `TableState::give_can` says whose it is.
 - `walk.rs`: the way from a seat to the sofa: stand up, walk, jump. `path_finder.rs` finds a way around the furniture, and
   `stride.rs` is the waddle on tiny legs. A walk that is held has a clock that stands still.
+  `Errand`: somebody on the way to the whiteboard or back.
 - `scene_view.rs`: arranges tables to be as large as possible, handles the mouse, and says when the next picture is due: 30 per
   second while someone walks, 20 while someone is busy, otherwise 8. `scene_view/walking.rs` has those on the way to the sofa and back,
   `scene_view/mouse.rs` the mouse, and `cast.rs` who plays whom.
@@ -325,6 +333,9 @@ eight angles, and furniture and computers stay in `TableState` between updates. 
 a kept shape that is shifted: a new shape in every picture costs far more. `Camera::surface` gives the transform for drawing on a
 screen. What is outside the window is left out (`visible`). In a very small picture, `Sprite::set_coarse` leaves out the fine steps of
 rounded corners. It is on in small views and, for speed, while the room turns.
+
+The page has to stay small, and two things of the standard library are surprisingly large: `sort_by` costs 3 KB for each kind of list
+(`sorting.rs` instead), and a `clamp` with limits that are not constants brings the code that writes numbers (`between` instead).
 
 When other windows hide the app completely, it draws nothing and looks twice per second whether that is still so
 (`window_cover.rs`). When minimised, it draws nothing either, and lets go of its images.

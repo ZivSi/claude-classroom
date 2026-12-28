@@ -119,8 +119,13 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - A click on a character glides close to it, and a click outside shows the whole room again (`follow_selected`). Whoever moves the view then keeps it.
 - It must run fast on a weak Windows computer. Measure before and after any change to the drawing.
 - A high five happens only when a session has just completed its work, never at random. Neighbours toss things now and
-  then. Nothing else: the user had hugs, visits to help and chatting removed, and any words with it. Bubbles only show
-  real actions.
+  then. Later the user asked for two more things, phone calls and the whiteboard. Nothing else: the user had hugs, visits to help and
+  chatting removed, and any words with it. Bubbles only show real actions.
+- A phone call (`phone.rs`): every 2 to 4 minutes, one in the whole room, between two who only work and do not sit beside each other. They
+  talk in turns, nod or shake the head, and hang up at once when one of them has something else to do. No words, only small arcs of sound.
+- The whiteboard (`whiteboard.rs`): every 3 to 5 minutes one of those who work walks there, writes for 10 to 20 seconds and walks back. Only
+  one at a time. It must be readable at the normal zoom, and only true things stand there: its present step and the next one. It takes
+  room that is free, or almost, and stays until the next one wipes it.
 - When a session fans out agents, they all sit at one shared computer, and each has its own keyboard and mouse, like a
   team that works on something together. Teams never face each other: each has its own stretch of the table.
 - Tables keep their order, also after a restart of the app.

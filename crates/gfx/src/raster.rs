@@ -1,6 +1,8 @@
 //! Fills shapes into a small tile, with the exact share of each pixel that a shape covers. One tile is 64 pixels wide, so that one
 //! number per row can remember which pixels an edge goes through. Everything between two of them is filled at once.
 
+use crate::geom::between;
+
 pub const TILE: usize = 64;
 /// One more for an edge that ends exactly at the right side, and one that keeps the compiler from checking.
 const WIDTH: usize = TILE + 2;
@@ -89,7 +91,7 @@ impl Raster {
         let x_at = |y: f32| {
             let x = a[0] + (y - a[1]) * slope;
             // Rounding must not carry it past its ends.
-            if slope > 0.0 { x.clamp(a[0], b[0]) } else { x.clamp(b[0], a[0]) }
+            if slope > 0.0 { between(x, a[0], b[0]) } else { between(x, b[0], a[0]) }
         };
         let (x0, x1) = (x_at(y0), x_at(y1));
         if x0.min(x1) >= 0.0 && x0.max(x1) <= RIGHT {
@@ -98,7 +100,7 @@ impl Raster {
         // Left of the tile it counts like its left side, right of it not at all.
         let (at_left, at_right) = (a[1] - a[0] / slope, a[1] + (RIGHT - a[0]) / slope);
         let (enter, leave) = if slope > 0.0 { (at_left, at_right) } else { (at_right, at_left) };
-        let (enter, leave) = (enter.clamp(y0, y1), leave.clamp(y0, y1));
+        let (enter, leave) = (between(enter, y0, y1), between(leave, y0, y1));
         if slope > 0.0 {
             self.upright(0.0, y0, enter, down);
         } else {

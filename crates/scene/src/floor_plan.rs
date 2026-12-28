@@ -5,7 +5,8 @@ use crate::account_table::AccountTable;
 use crate::iso::{Camera, P3};
 use crate::lounge::Lounge;
 use crate::place::Place;
-use classroom_gfx::{Point, Size};
+use crate::whiteboard::{self, Side};
+use classroom_gfx::{Point, Rect, Size};
 
 const GAP: f64 = 14.0;
 const SOFA_GAP: f64 = 70.0;
@@ -16,11 +17,15 @@ pub struct Layout {
     pub per_row: usize,
     /// The sofa stands behind the tables instead of beside them.
     pub sofa_behind: bool,
+    /// Where the whiteboard stands: see `whiteboard::beside`.
+    pub board: Side,
+    /// How large it is: see `whiteboard::size`.
+    pub board_size: u8,
 }
 
 impl Default for Layout {
     fn default() -> Layout {
-        Layout { per_row: 1, sofa_behind: false }
+        Layout { per_row: 1, sofa_behind: false, board: 0, board_size: 0 }
     }
 }
 
@@ -29,6 +34,7 @@ impl Default for Layout {
 pub enum Which {
     Table(usize),
     Sofa,
+    Board,
 }
 
 /// How wide and high rows of tables are together.
@@ -57,18 +63,34 @@ pub fn choose(all: &[AccountTable], sofa: Option<&Lounge>, space: Size, max_scal
     for per_row in 1..=sizes.len() {
         let tables = measure(sizes.chunks(per_row));
         for sofa_behind in [false, true] {
-            let (w, h) = match side {
-                Some(side) if sofa_behind => (tables.w.max(side.w), tables.h + SOFA_GAP + side.h),
-                Some(side) => (tables.w + SOFA_GAP + side.w, tables.h.max(side.h)),
-                None => (tables.w, tables.h),
-            };
-            let scale = max_scale.min((space.w / w).min(space.h / h));
-            if scale > largest {
-                (best, largest) = (Layout { per_row, sofa_behind }, scale);
+            let floor = Rect::new(-tables.w / 2.0, -tables.h / 2.0, tables.w, tables.h);
+            let sofa = side.map(|side| (rect(sofa_at(floor, side, sofa_behind), side), sofa_behind));
+            // The whiteboard only takes room that is free, or almost. It is larger where that costs nothing.
+            for (board_size, board) in (0..5).flat_map(|size| (0..3).map(move |side| (size, side))) {
+                let size = whiteboard::bounds(straight, board_size).size();
+                let Some(at) = whiteboard::beside(board, floor, sofa, size) else { continue };
+                let all = sofa.iter().fold(floor.union(rect(at, size)), |all, s| all.union(s.0));
+                let scale = max_scale.min((space.w / all.w).min(space.h / all.h));
+                if board_size == 0 && scale * whiteboard::size(0) < 0.6 {
+                    continue; // Too small to be read.
+                }
+                let is_same = best.per_row == per_row && best.sofa_behind == sofa_behind;
+                if scale > largest * if is_same && board_size > best.board_size { 0.99 } else { 1.0 } {
+                    (best, largest) = (Layout { per_row, sofa_behind, board, board_size }, largest.max(scale));
+                }
             }
         }
     }
     best
+}
+
+fn rect(at: Point, size: Size) -> Rect {
+    Rect::from_size(size).translate(at)
+}
+
+/// The top left corner of the sofa: away from the tables, to the right of them all, or behind them all.
+fn sofa_at(tables: Rect, sofa: Size, behind: bool) -> Point {
+    if behind { Point::new(tables.right() - sofa.w, tables.y - SOFA_GAP - sofa.h) } else { Point::new(tables.right() + SOFA_GAP, -sofa.h / 2.0) }
 }
 
 /// Where the middle of each place is on the floor of the room.
@@ -94,11 +116,17 @@ pub fn make(all: &[AccountTable], sofa: Option<&Lounge>, layout: Layout) -> Vec<
         right = right.max(x - GAP);
         y += row.iter().fold(0.0, |h: f64, b| h.max(b.h)) + GAP;
     }
+    let tables = Rect::new(-right, top, right * 2.0, top * -2.0);
+    let mut beside = None;
     if let Some(sofa) = sofa {
-        // Away from the tables: to the right of them all, or behind them all.
         let bounds = sofa.bounds(straight);
-        let corner = if layout.sofa_behind { Point::new(right - bounds.w, top - SOFA_GAP - bounds.h) } else { Point::new(right + SOFA_GAP, -bounds.h / 2.0) };
+        let corner = sofa_at(tables, bounds.size(), layout.sofa_behind);
+        beside = Some((rect(corner, bounds.size()), layout.sofa_behind));
         result.push((Which::Sofa, Camera::floor_at(corner - bounds.top_left() + straight.project(sofa.center()))));
+    }
+    let bounds = whiteboard::bounds(straight, layout.board_size);
+    if let Some(corner) = whiteboard::beside(layout.board, tables, beside, bounds.size()) {
+        result.push((Which::Board, Camera::floor_at(corner - bounds.top_left() + straight.project(whiteboard::center(layout.board_size)))));
     }
     result
 }

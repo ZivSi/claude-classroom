@@ -1,6 +1,7 @@
 //! Text in one or several lines.
 
 use crate::cache::Cache;
+use crate::geom::between;
 use crate::canvas::Kind;
 use crate::layout::{Content, Font, Layout};
 use crate::path::PathBuilder;
@@ -60,14 +61,16 @@ thread_local! {
 pub(crate) static TABLES: std::sync::LazyLock<[[u8; 256]; 8]> = std::sync::LazyLock::new(|| {
     const CONTRAST: f32 = 0.5;
     const GAMMA: f32 = 2.2;
+    // `f32` has a power function of its own, which nothing else needs.
+    let power = |v: f32, by: f32| f64::from(v).powf(f64::from(by)) as f32;
     std::array::from_fn(|light| {
         let light = light as f32 / 7.0;
         // It guesses that the background is the opposite.
-        let (own, other) = (light.powf(GAMMA), (1.0 - light).powf(GAMMA));
+        let (own, other) = (power(light, GAMMA), power(1.0 - light, GAMMA));
         std::array::from_fn(|share| {
             let share = share as f32 / 255.0;
             let share = share + (1.0 - share) * share * CONTRAST * other;
-            let mixed = (own * share + other * (1.0 - share)).powf(1.0 / GAMMA);
+            let mixed = power(own * share + other * (1.0 - share), 1.0 / GAMMA);
             ((mixed - (1.0 - light)) / (light - (1.0 - light)) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
         })
     })
@@ -226,7 +229,7 @@ impl Text {
         }
         // Of a long text, only the lines in the window.
         let seen = c.visible();
-        let line_at = |y: f64| (y / layout.line_height).clamp(0.0, layout.lines.len() as f64) as usize;
+        let line_at = |y: f64| between(y / layout.line_height, 0.0, layout.lines.len() as f64) as usize;
         let (first, end) = (line_at(seen.y - at.y - layout.line_height), line_at(seen.bottom() - at.y + 2.0 * layout.line_height));
         let size = layout.size * m.mean_scale();
         // Large letters do not fit into a mask, and there are never many of them.

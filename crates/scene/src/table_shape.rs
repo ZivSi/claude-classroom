@@ -3,7 +3,7 @@
 //! Everything is measured from the corner where the table starts.
 
 use crate::iso::{p3, Camera, Outline, P3};
-use classroom_gfx::{Point, Rect};
+use classroom_gfx::{between, Point, Rect};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 pub const PITCH: f64 = 152.0;
@@ -96,7 +96,7 @@ impl TableShape {
             // The part gets longer first, then the next one comes out of it, and then the chairs appear.
             let after = columns - first as f64;
             let next = ((after - count as f64) * 4.0).clamp(0.0, 1.0);
-            let here = after.clamp(1.0, count as f64);
+            let here = between(after, 1.0, count as f64);
             let shown = if index == 0 { 1.0 } else { (after * 4.0 - 1.0).clamp(0.0, 1.0) };
             let turns_away = index % 2 == 1;
             let (one, two) = (end(&places, here, false), end(&places, here, true));

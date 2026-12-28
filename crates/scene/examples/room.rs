@@ -1,11 +1,12 @@
 //! Draws the room with the people of `--demo` into a PNG file:
 //! `cargo run --example room -- out.png [width height scale] [people=30] [rest=14] [night=1] [turn=0.6] [zoom=2,640,400] [hover=640,400] [time=3000]
-//! [walk] [theme=Claude] [insets=24,96,24,24] [select=demo-3] [teacher="What to do"]`
+//! [walk] [theme=Claude] [insets=24,96,24,24] [select=demo-3] [teacher="What to do"]` and
+//! [one]: all of them at one table. [call] [write]: somebody phones or goes to the whiteboard at the beginning of that time.
 //! `walk`: someone goes to the sofa, and after 60% of the time someone else comes back.
 
 mod common;
 
-use classroom_core::SessionStatus;
+use classroom_core::{Session, SessionStatus};
 use classroom_gfx::Point;
 use classroom_scene::figure::FigureTheme;
 use classroom_scene::night;
@@ -24,6 +25,8 @@ fn main() -> std::io::Result<()> {
         Some([rest]) => People { sofa: common::people(0, *rest as usize).sofa, ..people },
         _ => people,
     };
+    let one = |all: Vec<Arc<Session>>| all.iter().map(|s| Arc::new(Session { account_id: "one".into(), ..(**s).clone() })).collect();
+    let people = if args.iter().any(|a| a == "one") { People { tables: one(people.tables), ..people } } else { people };
     night::set_level(option("night").and_then(|n| n.first().copied()).unwrap_or(0.0));
     let mut screen = Screen::new(&people, number(0, 1280.0) as u32, number(1, 800.0) as u32, number(2, 1.0));
     let middle = Point::new(640.0, 400.0);
@@ -56,6 +59,12 @@ fn main() -> std::io::Result<()> {
             people = rest(people, key);
         }
         screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
+    }
+    if args.iter().any(|a| a == "call") {
+        screen.view.call_now();
+    }
+    if args.iter().any(|a| a == "write") {
+        screen.view.write_now();
     }
     for i in 0..frames {
         if i == frames * 6 / 10 && !people.kept.is_empty() {

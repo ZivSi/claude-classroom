@@ -9,6 +9,7 @@ use crate::table_shape::{TableShape, Wing, DEPTH, PITCH};
 use crate::table_state::TableState;
 use crate::together::{self, Moment};
 use crate::{alert_bubble, bubble, drinks, dust, failure, ghost, label, night, paint, shared_screen, spotlight};
+use crate::sorting::sort_by;
 use classroom_core::{Session, SessionStatus, Time};
 use classroom_gfx::{Canvas, Color, Matrix, Picture, Point, Rect, Size, Text, Weight};
 use std::cell::{Cell, OnceCell};
@@ -247,8 +248,18 @@ impl AccountTable {
     }
 
     /// Not still on the way back from the sofa.
-    fn is_here(&self, seat: &Seat) -> bool {
+    pub(crate) fn is_here(&self, seat: &Seat) -> bool {
         !self.state.walking.contains(seat.session.key())
+    }
+
+    /// Its label is not at its chair, but with it at the whiteboard.
+    fn strolls(&self, seat: &Seat) -> bool {
+        self.state.strolls.as_deref() == Some(seat.session.key())
+    }
+
+    /// The numbers of the two who do something together.
+    pub(crate) fn busy(&self) -> [Option<usize>; 2] {
+        self.state.together.borrow().current.map_or([None; 2], |m| [Some(m.first.number), Some(m.second.number)])
     }
 
     /// Where someone stands who gets up from their chair: the chair itself, and a place behind it.
@@ -303,7 +314,7 @@ impl AccountTable {
             c.with_opacity(w.shown, |c| at(c, camera, lamp_at(w), |c| night::draw_lamp(c, camera)));
         }
         let mut seats: Vec<&Seat> = self.seats.iter().filter(|s| s.wing == w.index && is_near(scene, s.middle, self.crew_width(s))).collect();
-        seats.sort_by(|a, b| camera.depth(a.position).total_cmp(&camera.depth(b.position)));
+        sort_by(&mut seats, |a, b| camera.depth(a.position).total_cmp(&camera.depth(b.position)));
         for seat in seats {
             let status = seat.session.status_at(now);
             let own = camera.turned(seat.turn.angle());
@@ -416,7 +427,7 @@ impl AccountTable {
                 let mut helpers: Vec<(f64, &Seat, &Member)> = Vec::new();
                 if let Some(seat) = seat {
                     helpers.extend(self.helpers(seat).iter().map(|m| (camera.depth(seat.helper_position(m)), seat, m)));
-                    helpers.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    sort_by(&mut helpers, |a, b| a.0.total_cmp(&b.0));
                 }
                 let nearer = helpers.partition_point(|h| h.0 < camera.depth(place));
                 for (_, seat, m) in &helpers[..nearer] {
@@ -474,7 +485,7 @@ impl AccountTable {
 
     fn draw_alerts(&self, c: &mut Canvas, scene: &Scene, w: &Wing, second: bool) {
         for seat in &self.seats {
-            if seat.wing == w.index && seat.second == second && seat.session.status_at(scene.now) == SessionStatus::NeedsYou {
+            if seat.wing == w.index && seat.second == second && seat.session.status_at(scene.now) == SessionStatus::NeedsYou && !self.strolls(seat) {
                 alert_bubble::draw(c, scene.camera.project(seat.position), scene.time);
             }
         }
@@ -697,8 +708,8 @@ impl Place for AccountTable {
         let (camera, time, now) = (scene.camera, scene.time, scene.now);
         self.move_labels(scene);
         // The table may still be growing towards some.
-        let mut seats: Vec<&Seat> = self.seats.iter().filter(|s| self.is_settled(s) && is_near(scene, s.position, 1.0)).collect();
-        seats.sort_by(|a, b| camera.depth(a.position).total_cmp(&camera.depth(b.position)));
+        let mut seats: Vec<&Seat> = self.seats.iter().filter(|s| self.is_settled(s) && is_near(scene, s.position, 1.0) && !self.strolls(s)).collect();
+        sort_by(&mut seats, |a, b| camera.depth(a.position).total_cmp(&camera.depth(b.position)));
         let visit = self.moment(scene).filter(|m| m.visits());
         for seat in &seats {
             // Whoever comes for a high five may stand right under it.
@@ -726,7 +737,7 @@ impl Place for AccountTable {
             night::draw_light(c, scene.camera.project(lamp_at(w)));
         }
         // Whoever needs the person must not disappear in the dark.
-        for seat in self.seats.iter().filter(|s| s.session.status_at(scene.now) == SessionStatus::NeedsYou) {
+        for seat in self.seats.iter().filter(|s| s.session.status_at(scene.now) == SessionStatus::NeedsYou && !self.strolls(s)) {
             alert_bubble::draw(c, scene.camera.project(seat.position), scene.time);
         }
     }
@@ -801,8 +812,8 @@ impl Place for AccountTable {
         // The nearest first, because it is drawn on top.
         let seat = if labels {
             let sign = |s: &Seat| s.has_sign(now) && Rect::new(-30.0, -56.0, 60.0, 56.0).translate(self.bubble_tip(camera, s)).contains(point);
-            let bubble = |s: &Seat| sign(s) || s.has_bubble(now) && bubble::area(self.bubble_tip(camera, s), s.session.action_at(now), s.asks()).contains(point);
-            self.nearest(camera, bubble).or_else(|| self.nearest(camera, |s| self.label_area(camera, s, now).contains(point)))
+            let bubble = |s: &Seat| !self.strolls(s) && (sign(s) || s.has_bubble(now) && bubble::area(self.bubble_tip(camera, s), s.session.action_at(now), s.asks()).contains(point));
+            self.nearest(camera, bubble).or_else(|| self.nearest(camera, |s| !self.strolls(s) && self.label_area(camera, s, now).contains(point)))
         } else {
             let moment = self.state.together.borrow().current;
             self.nearest(camera, |s| {
@@ -813,7 +824,7 @@ impl Place for AccountTable {
     }
 
     fn hit_close(&self, camera: Camera, point: Point, now: Time) -> Option<Arc<Session>> {
-        let on = |s: &&Seat| label::has_close(&s.session, s.session.status_at(now)) && label::close_area(self.shown_label(camera, s, now), &s.session, s.session.status_at(now)).contains(point);
+        let on = |s: &&Seat| !self.strolls(s) && label::has_close(&s.session, s.session.status_at(now)) && label::close_area(self.shown_label(camera, s, now), &s.session, s.session.status_at(now)).contains(point);
         self.seats.iter().find(on).map(|s| s.session.clone())
     }
 

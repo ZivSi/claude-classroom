@@ -4,6 +4,19 @@ use std::ops::{Add, AddAssign, Div, Mul, Sub, SubAssign};
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// Like `clamp`, but it never panics. For limits that are not constants: the message of that panic writes numbers with a fraction, and
+/// the code for this makes the page 10 KB larger.
+#[inline(always)]
+pub fn between<T: PartialOrd>(value: T, low: T, high: T) -> T {
+    if value < low {
+        low
+    } else if value > high {
+        high
+    } else {
+        value
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
     pub x: f64,
@@ -15,10 +28,11 @@ impl Point {
         Point { x, y }
     }
     pub fn distance(self, other: Point) -> f64 {
-        (self.x - other.x).hypot(self.y - other.y)
+        (self - other).length()
     }
     pub fn length(self) -> f64 {
-        self.x.hypot(self.y)
+        // `hypot` is for numbers far larger than any here: more code, and slower.
+        (self.x * self.x + self.y * self.y).sqrt()
     }
 }
 impl Add for Point {
