@@ -95,7 +95,7 @@ goes on with its work meanwhile. In the app, this needs the box for prompts in *
 
 ## Inside of T3 Code, without the app
 
-The classroom can also live inside T3 Code, for the sessions on this computer. On Windows, run `ClaudeClassroom-for-T3Code-Setup.exe`. On Mac
+The classroom can also live inside T3 Code, for the sessions on this computer and on others that T3 Code is connected to. On Windows, run `ClaudeClassroom-for-T3Code-Setup.exe`. On Mac
 and Linux, run `claude-reporter plugin install`. Then open T3 Code and click **Classroom** at the top of the list.
 It always stays there: if it is settled, archived, snoozed or unpinned, it is back after a moment. If you delete it, a new one is made. Only
 removing the classroom takes it away.
@@ -109,12 +109,23 @@ say **No** if you chose a theme of your own: T3 Code would not remember it. Then
 once. On Mac and Linux, `claude-reporter plugin look on` is the **Yes**, and `off` takes it back. `claude-reporter plugin uninstall`, or the list of installed apps in Windows, removes
 it again. T3 Code has to be open for that.
 
+### Claudes on another computer
+
+T3 Code on this computer, and the Claudes on a Linux server? They sit here too, at a table of their own, and nothing is installed on the server:
+
+1. Connect to the server in T3 Code, as always.
+2. In T3 Code: **Settings**, **Sharing & access**, **Create link**, pick the server, **Create link**. Copy the link or the code.
+3. In the classroom: **Settings**, paste it under **Other computers**, **Connect**.
+
+With SSH, the code alone is enough. Otherwise write the address before it: `192.168.1.7:3773 ABCD1234`. It lasts 30 days, and only works over SSH or
+in your own network.
+
 Questions and new prompts are answered in T3 Code itself. The app and this can run side by side.
 
 ## Questions about the program
 
 Click the violet **?** beside **Whole room** and ask, for example "What does it mean when I send someone to the sofa?". A new Claude reads
-[the guide](docs/GUIDE.md) and answers. This starts Claude Code on this computer, which has to be signed in, and uses about 5,000 tokens of a small model for each
+[the guide](docs/GUIDE.md) and answers. This starts Claude Code on this computer, or asks a Claude on a connected one, and uses about 5,000 tokens of a small model for each
 question. Only then does the classroom ask a model. That Claude has no tools and does not see your files or chats.
 
 The arrow keys go from one Claude to the next: around the tables, then along the sofa.

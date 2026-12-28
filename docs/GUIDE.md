@@ -136,12 +136,18 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 
 ## Other computers
 
-(New.) Claudes that T3 Code runs on another computer, such as a Linux server, can sit in this room too. The classroom reads them from T3 Code there.
+Claudes that T3 Code runs on another computer, such as a Linux server, sit here too, at a table of their own with the name of that computer. The classroom reads them from T3 Code there, so nothing has to be installed on it.
 
-1. In T3 Code on the other computer, make a pairing link or code.
-2. Here, open **Settings**, then **Other computers**, and paste it.
+1. Connect to that computer in T3 Code first, as always (Settings, Environments).
+2. In T3 Code, open Settings, then **Sharing & access**. Click **Create link**, pick that computer, click **Create link** again, then copy the link or the code.
+3. In the classroom, open **Settings**. Paste it under **Other computers** and press **Connect**.
 
-They then appear like all others. If they do not, check that T3 Code runs there and that both computers can reach each other, then make a new link. Nothing is installed on the other computer.
+- A code works once and for about five minutes. If it is refused, make a new one.
+- If only a code is not found, write the address before it, as T3 Code shows it: `192.168.1.7:3773 ABCD1234`. With SSH in T3 Code, the code alone is enough.
+- The connection lasts 30 days, then paste a new link. **Remove** ends it here. In T3 Code, "Sharing & access" can take it away too.
+- "Does not answer" beside its name: connect to that computer in T3 Code again. The Claudes stay as they were last seen, and it comes back by itself.
+- Links with https and T3 Connect do not work here, only SSH or an address in your own network.
+- These Claudes do nearly all that others do: open the chat, answer, "By the way", boosts, sofa. Missing are the tip from Claude, the text of .md files and the tokens so far. Chats that were done more than a day before you connected do not come.
 
 ## What is only for fun, and what has a meaning
 
@@ -169,7 +175,7 @@ They then appear like all others. If they do not, check that T3 Code runs there 
 ## Privacy
 
 - The page and its helper talk only to this computer (127.0.0.1), and to the other computers that you added yourself. No website, no telemetry, no update check.
-- The program itself never asks a model. Only when you press **Ask** behind the **?**, it starts your own Claude Code for that one question. That Claude has no tools, sees none of your files or chats, and is not saved. Claude Code sends your question to Claude, as with any chat.
+- The program itself never asks a model. Only when you press **Ask** behind the **?**, it starts your own Claude Code for that one question. That Claude has no tools, sees none of your files or chats, and is not saved. If this computer has no Claude Code, a Claude on a computer that you connected answers, in a chat that is deleted right away. Claude Code sends your question to Claude, as with any chat.
 - Your sign-in is never read.
 
 ## Install, update, remove
@@ -188,7 +194,7 @@ They then appear like all others. If they do not, check that T3 Code runs there 
 - **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make the page smaller with the two arrows at the top right.
 - **An answer or boost was not sent:** open the chat and write there.
 - **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
-- **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in.
+- **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings.
 - **More help:** `claude-reporter plugin status` says what is wrong. The program is in `.claude-classroom/bin` in your home folder, and `reporter.log` in `.claude-classroom` has the errors.
 
 ## Limits
@@ -196,4 +202,5 @@ They then appear like all others. If they do not, check that T3 Code runs there 
 - Only Claude Code sessions are shown, up to 20 on the sofa.
 - The timeline knows only the time in which the classroom ran.
 - .md files can be read only from this computer.
+- Up to 8 other computers.
 - Questions behind the **?** can have up to 2,000 letters, one at a time. It knows this guide and your last three questions there, but not what your Claudes do right now.

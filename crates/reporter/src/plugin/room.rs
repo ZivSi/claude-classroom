@@ -2,7 +2,7 @@
 
 use super::remote::Remote;
 use super::settings::{folder, Settings};
-use crate::guide::Desk;
+use crate::guide::{Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
 use classroom_core::room_state::{hash_without_beats, RoomAct, RoomState};
@@ -515,6 +515,11 @@ impl Room {
             }
         };
         drop(std::thread::Builder::new().stack_size(512 * 1024).spawn(work));
+    }
+
+    /// A question about the program itself.
+    pub fn answer(&self, question: &Question, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
+        self.guide.answer(self.state_dir(), question, &|text, is_wanted| self.remote.answer(text, is_wanted), is_wanted)
     }
 
     pub fn state_dir(&self) -> &Path {

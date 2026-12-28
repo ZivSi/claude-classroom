@@ -348,7 +348,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,000,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,100,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
@@ -433,6 +433,23 @@ ever opened, with everything in the ids percent-encoded.
 
 Before a prompt that nobody typed (scheduled tasks, other agents, `t3 thread start`), T3 Code puts a line `[T3 Code: …]`, and it wakes a
 parent with long texts about its agents. `plain_task.rs` (`core`) turns all of them into a few words. The app does it as well, for older reporters.
+
+### Claudes on other computers
+
+`plugin/remote.rs` reads T3 Code on computers that the person connected, over the same HTTP and WebSocket as `t3_api.rs` uses here.
+
+- **Connecting.** `RoomAct::Link` has a pairing link, a code, or an address and a code. `exchange` trades the code for a key that may only read chats
+  and give commands (`orchestration:read`, `orchestration:operate`), good for 30 days. It is kept in `plugin/computers.json`, only for the person's own
+  account, and never reaches the page. Every address has to pass `near.rs`.
+- **Finding it again.** With SSH, T3 Code reaches a computer through a port on 127.0.0.1 that is another one after each start. `process::ports_of` lists the
+  ports of `ssh` and `wslrelay`. Before the key goes anywhere, that place has to give the right environment id without it.
+- **Reading.** One thread per computer (`Reader`) asks for the list of chats every 1 to 5 seconds, seldom while nobody looks, and for one whole chat only when
+  its entry changed. Each step of a chat becomes the event that Claude Code gives to a hook, and goes through `hook_translator`. So all rules about sessions are
+  the same. A session is `t3-` and a hash, and its account is the environment. Its clock can be wrong: `about` compares it with ours.
+- **Differences.** There are no hooks there, so no tip from Claude, no text of files and no tokens so far (T3 Code gives only snapshots). A computer that does
+  not answer makes no ghosts: whoever sat there stays as last seen.
+- **Writing** (`say`, `ask`, `settle`) goes to the T3 Code of that computer: `Room::far`.
+- **The "?"** can be answered there, too (`Remote::answer`): a chat `classroom-guide-…` with a small model that may do nothing, deleted right afterwards.
 
 ### Agents and settled threads
 

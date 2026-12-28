@@ -5,9 +5,10 @@
 
 use super::room::{lock, Room};
 use crate::files::{read_patiently, write_file};
+use crate::guide::{readable, Problem, MAX_ANSWER};
 use crate::json::Json;
 use crate::t3_api::{self, T3Api};
-use crate::{fingerprint, hook_translator, hub_link, local_files, log, process};
+use crate::{fingerprint, hook_translator, hub_link, local_files, log, plugin_t3, process};
 use classroom_core::room_state::Computer;
 use classroom_core::{near, text, time, Aside, SessionReport, Time, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1";
+/// So the chats begin in which a Claude there answers a question about this program. They are never shown.
+const QUESTION: &str = "classroom-guide-";
+const QUESTION_PATIENCE: Duration = Duration::from_secs(90);
 const FILE: &str = "computers.json";
 const MOST: usize = 8;
 /// T3 Code's own port, for a link without one.
@@ -315,6 +320,23 @@ impl Remote {
     }
 
     /// Forgets a computer and its key.
+    /// A question about the program itself, for a Claude there. Its chat is gone again afterwards. None: nobody there can be asked.
+    pub fn answer(&self, text: &str, is_wanted: &dyn Fn() -> bool) -> Option<Result<String, Problem>> {
+        let links: Vec<Link> = lock(&self.links).all.iter().filter(|(_, state)| *state == State::Connected).map(|(link, _)| link.clone()).collect();
+        links.iter().find_map(|link| {
+            let (api, _) = self.reach(link).ok()?;
+            let shell = ask(&api, SHELL).ok()?;
+            // Where a Claude has worked last, one can work now.
+            let is_claude = |thread: &&Value| ["claude", "opus", "sonnet", "haiku", "fable"].iter().any(|name| string(&thread["modelSelection"], "model").starts_with(name));
+            let last = list(&shell, "threads").iter().filter(is_claude).max_by_key(|thread| moment(thread, "updatedAt"))?;
+            let thread = format!("{QUESTION}{}", plugin_t3::new_id());
+            let started = plugin_t3::start_question(&api, &thread, string(last, "projectId"), string(&last["modelSelection"], "instanceId"), text);
+            let answer = started.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &thread, is_wanted));
+            let _ = plugin_t3::delete_question(&api, &thread);
+            Some(answer)
+        })
+    }
+
     pub fn unlink(&self, environment: &str) {
         let mut links = lock(&self.links);
         links.all.retain(|(l, _)| l.environment != environment);
@@ -481,7 +503,7 @@ impl Reader {
 
     /// Reads what has changed. Returns whether somebody works there.
     fn look(&mut self, room: &Room, link: &Link, api: &T3Api, clock: i64) -> Result<bool, String> {
-        let shell = ask(api, "/api/orchestration/shell?omitOlderSettled=1")?;
+        let shell = ask(api, SHELL)?;
         let all = || list(&shell, "threads").iter().chain(list(&shell, "archivedThreads"));
         let busy = all().any(|t| is_busy(string(t, "status")));
         let sequence = json!([shell["eventLogId"], shell["snapshotSequence"]]);
@@ -511,7 +533,7 @@ impl Reader {
         let (id, lineage) = (string(thread, "id"), &thread["lineage"]);
         // The agents that Claude Code itself starts have a chat there too. They belong to their Claude, as at home.
         let is_agent = lineage["relationshipToParent"] == "subagent";
-        if id.is_empty() || is_agent && thread["creationSource"] == "provider" {
+        if id.is_empty() || id.starts_with(QUESTION) || is_agent && thread["creationSource"] == "provider" {
             return Ok(());
         }
         let archived = !thread["archivedAt"].is_null() || !thread["deletedAt"].is_null();
@@ -546,7 +568,7 @@ impl Reader {
         if chat.mark == mark {
             return Ok(());
         }
-        let whole = ask(api, &format!("/api/orchestration/threads/{}/bounded?compactTurnItems=1&compactItemBodies=1", escaped(id)))?;
+        let whole = ask(api, &bounded(id))?;
         chat.mark = mark;
         let projection = &whole["projection"];
         if let Some(driver) = driver(thread, projection).filter(|d| *d != "claudeAgent") {
@@ -602,6 +624,38 @@ impl Reader {
     }
 }
 
+fn wait_for_answer(api: &T3Api, thread: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    let end = Instant::now() + QUESTION_PATIENCE;
+    while Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(600));
+        if !is_wanted() {
+            return Err(Problem::Left);
+        }
+        let whole = ask(api, &bounded(thread)).map_err(Problem::Other)?;
+        let projection = &whole["projection"];
+        let Some(run) = list(projection, "runs").last() else { continue };
+        if string(run, "status") == "waiting" {
+            return Err(Problem::Other("it wanted to do something instead of answering".into()));
+        }
+        // As if it were a chat of the room.
+        let about = json!({ "status": run["status"], "latestRunId": run["id"], "latestRunCompletedAt": run["completedAt"], "updatedAt": time::format(time::now()), "lastErrorClass": run["errorClass"] });
+        let said = list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).rfind(|item| item["type"] == "assistant_message").map_or("", |item| words(projection, item));
+        let Some(last) = end_of_turn(&about, projection, said, Vec::new()) else { continue };
+        let said = readable(said, MAX_ANSWER);
+        return match string(&last.hook, "hook_event_name") {
+            "Stop" if !said.is_empty() => Ok(said),
+            "StopFailure" => Err(Problem::Other("the run there failed".into())),
+            other => Err(Problem::Other(format!("it ended with {other}"))),
+        };
+    }
+    Err(Problem::Slow)
+}
+
+/// One chat, without what is long and not needed.
+fn bounded(thread: &str) -> String {
+    format!("/api/orchestration/threads/{}/bounded?compactTurnItems=1&compactItemBodies=1", escaped(thread))
+}
+
 /// How `look` says that the key is no longer good.
 const ENDED: &str = "Its link has ended.";
 
@@ -644,15 +698,18 @@ fn facts(thread: &Value, projection: &Value, shell: &Value) -> Facts {
     }
 }
 
+/// T3 Code sends a long text only once.
+fn words<'a>(projection: &'a Value, item: &'a Value) -> &'a str {
+    match string(item, "text") {
+        "" => list(projection, "messages").iter().find(|m| m["id"] == item["messageId"] && !m["id"].is_null()).map_or("", |m| string(m, "text")),
+        text => text,
+    }
+}
+
 /// All that has happened in a chat, as far as T3 Code tells it.
 fn events(thread: &Value, projection: &Value) -> Vec<Event> {
     let mut all = Vec::new();
-    let messages: HashMap<&str, &str> = list(projection, "messages").iter().map(|m| (string(m, "id"), string(m, "text"))).collect();
-    // T3 Code sends a long text only once.
-    let words = |item: &Value| match string(item, "text") {
-        "" => messages.get(string(item, "messageId")).copied().unwrap_or_default().to_owned(),
-        text => text.to_owned(),
-    };
+    let words = |item: &Value| words(projection, item).to_owned();
     let (mut said, mut agents) = (String::new(), Vec::new());
     for item in list(projection, "visibleTurnItems").iter().map(|v| &v["item"]) {
         let (id, kind) = (string(item, "id"), string(item, "type"));

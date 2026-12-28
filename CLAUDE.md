@@ -145,6 +145,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   one has finished and is not on the sofa yet, it is green. The name says how many (`title` in `plugin_t3.rs`). Its text keeps T3 Code's own colours (`plugin_t3.css`).
 - In T3 Code, nobody can settle, archive, snooze or unpin Classroom, and it is always the first in the list. T3 Code cannot forbid that, so the helper
   takes it back within about a second (`Keeper::guard`). If the person deletes it, a new one is made. Only a removal takes it away.
+- The Claudes of another computer (T3 Code on Windows, Claude Code on a Linux server) sit in the room as well. The classroom reads them from T3 Code
+  there (`crates/reporter/src/plugin/remote.rs`), and nothing is installed on that computer. The person pastes a pairing code that they made in T3
+  Code. Never take T3 Code's own saved sign-ins for that. This was "super important" to the user.
 - In T3 Code, a click on Classroom has to show the room in the full window, without panels, Maximize or Settings. T3 Code itself allows this only
   through the theme (`plugin/t3/README.md`): one click more the first time. The Windows setup asks before it replaces the person's theme.
 - Do not touch the user's Claude Code status line.
@@ -152,9 +155,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   away: the user did not want the popups of Windows that leave after 5 seconds. Only "is finished" is still one of those.
 - First version: details on click. Not chosen: widget mode.
 - Nothing goes to the internet: no telemetry, no update check, no website, not even as a fallback. The version in T3 Code only talks to
-  127.0.0.1, and the app and its reporters only to computers in the same local network (`crates/core/src/near.rs`): the program is airgapped.
+  127.0.0.1 and to T3 Code on computers that the person connected in Settings, and the app and its reporters only to others, all in the same local network (`crates/core/src/near.rs`): the program is airgapped.
   `crates/reporter/tests/airgap.rs` fails if new code opens a connection, names a website or brings a network library. For a question with the "?",
-  the helper starts the person's own Claude Code, which has a connection of its own. The helper still opens none.
+  the helper starts the person's own Claude Code, which has a connection of its own, or asks a Claude on a connected computer. The helper still opens none.
 
 ## Rules that are easy to break
 

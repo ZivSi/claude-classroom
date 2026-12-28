@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 pub const GUIDE: &str = include_str!("../../../docs/GUIDE.md");
 
 pub const MAX_QUESTION: usize = 2000;
-const MAX_ANSWER: usize = 12_000;
+pub const MAX_ANSWER: usize = 12_000;
 /// So many questions and answers from before go along.
 const MAX_BEFORE: usize = 3;
 const PATIENCE: Duration = Duration::from_secs(90);
@@ -64,7 +64,7 @@ impl Question {
 }
 
 /// Only what the person can see.
-fn readable(words: &str, most: usize) -> String {
+pub fn readable(words: &str, most: usize) -> String {
     words.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| *c == '\n' || !c.is_control() && !text::is_unseen(*c)).take(most).collect::<String>().trim().to_owned()
 }
 
@@ -88,12 +88,12 @@ pub enum Problem {
 impl Problem {
     /// Another way to ask can still work.
     fn is_about_this_way(&self) -> bool {
-        !matches!(self, Problem::Left)
+        !matches!(self, Problem::Left | Problem::Slow)
     }
 
     fn words(&self) -> &'static str {
         match self {
-            Problem::NoClaude => "Claude Code was not found on this computer, so nobody can answer.",
+            Problem::NoClaude => "No Claude Code was found on this computer. Connect another one in Settings, and a Claude there answers.",
             Problem::SignedOut => "Claude Code is signed out on this computer. Sign in there, then ask again.",
             Problem::TooOld => "Claude Code on this computer is too old for this. Update it, then ask again.",
             Problem::UsedUp => "Your Claude limit is used up. Ask again when it resets.",
@@ -106,6 +106,9 @@ impl Problem {
 
 /// One way to ask a Claude: (our folder, `Question::text`, whether somebody still waits for the answer).
 pub type Way = fn(&Path, &str, &dyn Fn() -> bool) -> Result<String, Problem>;
+
+/// The same with the Claudes of T3 Code on another computer: often, this one has no Claude Code. None: no computer is connected.
+pub type Elsewhere<'a> = &'a dyn Fn(&str, &dyn Fn() -> bool) -> Option<Result<String, Problem>>;
 
 /// Takes one question at a time.
 pub struct Desk {
@@ -131,7 +134,7 @@ impl Drop for Turn<'_> {
 
 impl Desk {
     /// The answer as Markdown, or what the person should know.
-    pub fn answer(&self, state_dir: &Path, question: &Question, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
+    pub fn answer(&self, state_dir: &Path, question: &Question, elsewhere: Elsewhere, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
         let text = question.text().ok_or("Write a question of up to 2,000 letters.")?;
         if self.is_busy.swap(true, Ordering::Acquire) {
             return Err("Claude still answers another question. Ask again in a moment.");
@@ -145,6 +148,13 @@ impl Desk {
             }
             if !problem.is_about_this_way() {
                 break;
+            }
+        }
+        if problem.is_about_this_way() {
+            match elsewhere(&text, is_wanted) {
+                Some(Ok(answer)) => return Ok(answer),
+                Some(Err(why)) => problem = why,
+                None => {}
             }
         }
         if let Problem::Other(why) = &problem {
@@ -333,11 +343,17 @@ mod tests {
         let left: Way = |_, _, _| Err(Problem::Left);
         let desk = |ways: &[Way]| Desk { ways: ways.to_vec(), ..Desk::default() };
         let here = Path::new("/nowhere");
-        assert_eq!(Ok("Question: Why?\n".into()), desk(&[nobody, yes]).answer(here, &ask, &|| true));
-        assert_eq!(Err(Problem::NoClaude.words()), desk(&[nobody]).answer(here, &ask, &|| true));
-        assert_eq!(Err(Problem::Left.words()), desk(&[left, yes]).answer(here, &ask, &|| true));
+        assert_eq!(Ok("Question: Why?\n".into()), desk(&[nobody, yes]).answer(here, &ask, &|_, _| None, &|| true));
+        assert_eq!(Err(Problem::NoClaude.words()), desk(&[nobody]).answer(here, &ask, &|_, _| None, &|| true));
+        assert_eq!(Err(Problem::Left.words()), desk(&[left, yes]).answer(here, &ask, &|_, _| None, &|| true));
         let busy = Desk { ways: vec![yes], is_busy: AtomicBool::new(true) };
-        assert!(busy.answer(here, &ask, &|| true).unwrap_err().contains("another question"));
+        // A computer far away is asked last, and not when nobody waits any more.
+        let far = |text: &str, _: &dyn Fn() -> bool| Some(Ok(format!("far {}", text.len() > 100)));
+        assert_eq!(Ok("far true".into()), desk(&[nobody]).answer(here, &ask, &far, &|| true));
+        assert_eq!(Ok("Question: Why?\n".into()), desk(&[yes]).answer(here, &ask, &far, &|| true));
+        assert!(desk(&[left]).answer(here, &ask, &far, &|| true).is_err());
+        assert_eq!(Err(Problem::UsedUp.words()), desk(&[nobody]).answer(here, &ask, &|_, _| Some(Err(Problem::UsedUp)), &|| true));
+        assert!(busy.answer(here, &ask, &|_, _| None, &|| true).unwrap_err().contains("another question"));
     }
 
     #[cfg(unix)]

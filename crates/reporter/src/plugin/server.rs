@@ -240,7 +240,7 @@ impl Shared {
             (false, "/ask") => {
                 let question = serde_json::from_slice(&read_body(stream, request, MAX_ASK)?).map_err(|_| 400_u16)?;
                 let is_wanted = || !has_hung_up(stream) && !self.room.is_stopping();
-                let (status, words) = match self.room.guide.answer(self.room.state_dir(), &question, &is_wanted) {
+                let (status, words) = match self.room.answer(&question, &is_wanted) {
                     Ok(answer) => (200, answer),
                     Err(problem) => (503, problem.to_owned()),
                 };

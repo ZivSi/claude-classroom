@@ -202,6 +202,23 @@ fn dispatch<'a>(api: &T3Api, thread: &str, words: &str, mark: &str, command: imp
     result
 }
 
+/// A new chat with a question about the program. That Claude may do nothing without being allowed, and nobody allows it anything.
+pub fn start_question(api: &T3Api, thread: &str, project: &str, instance: &str, text: &str) -> Result<(), String> {
+    let members = [("type", "thread.create"), ("threadId", thread), ("projectId", project), ("title", "Question about the classroom"), ("runtimeMode", "approval-required"),
+        ("interactionMode", "default"), ("createdBy", "user"), ("creationSource", "web")];
+    let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
+    members.push(("commandId".into(), Json::string(&format!("{thread}-create"))));
+    members.extend(["branch", "worktreePath"].map(|name| (name.into(), Json::Null)));
+    members.push(("modelSelection".into(), Json::Object(vec![("instanceId".into(), Json::string(instance)), ("model".into(), Json::string("haiku"))])));
+    api.call("orchestration.dispatchCommand", Json::Object(members))?;
+    api.call("orchestration.dispatchCommand", message(thread, text, thread)).map(drop)
+}
+
+pub fn delete_question(api: &T3Api, thread: &str) -> Result<(), String> {
+    let members = [("type", "thread.delete"), ("threadId", thread), ("commandId", &new_id())].map(|(name, value)| (Cow::from(name), Json::string(value)));
+    api.call("orchestration.dispatchCommand", Json::Object(members.into())).map(drop)
+}
+
 /// What "Settle" in T3 Code does. It refuses while the thread works or waits for an answer.
 pub fn settle(t3_home: &Path, thread: &str) -> Result<(), String> {
     settle_to(&T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?, thread)
@@ -855,7 +872,7 @@ fn theme(room: &str) -> String {
     theme.pretty("\n") + "\n"
 }
 
-fn new_id() -> String {
+pub fn new_id() -> String {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
     format!("classroom-{}", fingerprint::of(&format!("{} {}", now.as_nanos(), std::process::id()), 8).to_lowercase())
 }
