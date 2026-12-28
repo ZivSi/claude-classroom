@@ -53,6 +53,8 @@ pub struct Walk {
     pub(crate) stand: Option<Stand>,
     /// In units per second.
     speed: f64,
+    /// It turns at the whiteboard: which way it looked before, and since when it turns.
+    turns: Option<(f64, f64)>,
 }
 
 /// The same angle, between half a turn to the left and half a turn to the right.
@@ -67,7 +69,7 @@ pub(crate) fn smooth(k: f64) -> f64 {
 
 impl Walk {
     pub fn new(session: Arc<Session>, figure: Rc<Figure>, path: Vec<P3>, spot: usize, back: bool, start: f64, from: f64) -> Walk {
-        let mut walk = Walk { session, figure, path, spot, back, start, from, lengths: Vec::new(), total: 0.0, before: None, hold: 0.0, look: (0.0, 0.0), held: None, errand: Errand::None, stand: None, speed: if back { 170.0 } else { 72.0 } };
+        let mut walk = Walk { session, figure, path, spot, back, start, from, lengths: Vec::new(), total: 0.0, before: None, hold: 0.0, look: (0.0, 0.0), held: None, errand: Errand::None, stand: None, speed: if back { 170.0 } else { 72.0 }, turns: None };
         walk.measure();
         walk
     }
@@ -79,7 +81,8 @@ impl Walk {
 
     /// The way back to the chair, from where it is now.
     pub fn back_from_board(self, path: Vec<P3>, start: f64, speed: f64) -> Walk {
-        Walk { errand: Errand::FromBoard, speed, before: Some(0.0), ..Walk::new(self.session, self.figure, path, 0, true, start, 1.0) }
+        let turns = Some((self.position(start).2, start));
+        Walk { errand: Errand::FromBoard, speed, before: Some(0.0), turns, ..Walk::new(self.session, self.figure, path, 0, true, start, 1.0) }
     }
 
     /// It is on its feet already.
@@ -91,6 +94,19 @@ impl Walk {
     pub fn is_on_its_way(&self, time: f64) -> Option<(P3, f64)> {
         let (at, size, _) = self.position(time);
         (self.errand != Errand::ToBoard || self.before.is_some() || self.stand.is_some() || self.walked(time) > 0.0).then_some((at, size))
+    }
+
+    /// It is at the whiteboard. It turns to it, and to wherever it looks next there, but never in one jump.
+    pub(crate) fn stand_there(&mut self, stand: Stand, time: f64) {
+        let before = self.position(time).2;
+        if !self.is_turning(time) && half_turn(stand.heading - before).abs() > 0.3 {
+            self.turns = Some((before, time));
+        }
+        self.stand = Some(stand);
+    }
+
+    fn is_turning(&self, time: f64) -> bool {
+        self.turns.is_some_and(|t| time < t.1 + TURN_TIME)
     }
 
     /// It is at the whiteboard.
@@ -248,6 +264,17 @@ impl Walk {
 
     /// Where it is on the floor of the room, its size, and which way it goes.
     pub fn position(&self, time: f64) -> (P3, f64, f64) {
+        let (at, size, heading) = self.place(time);
+        let heading = match self.turns {
+            Some((before, since)) if time < since + TURN_TIME => {
+                before + half_turn(heading - before) * smooth(((time - since) / TURN_TIME).clamp(0.0, 1.0))
+            }
+            _ => heading,
+        };
+        (at, size, heading)
+    }
+
+    fn place(&self, time: f64) -> (P3, f64, f64) {
         if let Some(stand) = self.stand {
             return (stand.at, 1.0, stand.heading);
         }
@@ -294,7 +321,7 @@ impl Walk {
         let swing = (walked.min(left) / 20.0).clamp(0.0, 1.0) * (1.0 - turned);
         // At the whiteboard it goes along what it writes, and its hand is there.
         let (walked, swing) = self.stand.map_or((walked, swing), |s| (s.walked, s.swing * (1.0 - turned)));
-        let reach = self.stand.and_then(|s| s.reach).filter(|_| turned == 0.0);
+        let reach = self.stand.and_then(|s| s.reach).filter(|_| turned == 0.0 && !self.is_turning(time));
         self.figure.reach.set(reach.map(|goal| Camera::new(camera.angle() - own.angle()).rotate(goal - at)));
         let foot = camera.project(at);
         let jump = self.jump(time);
@@ -377,6 +404,26 @@ mod tests {
         walk.hold_still(9002.0);
         walk.let_go(9002.1);
         assert_eq!(1.0, walk.turned(9004.0));
+    }
+
+    #[test]
+    fn nobody_turns_around_in_one_jump_at_the_whiteboard() {
+        let figure = Rc::new(Figure::create(FigureTheme::Robots, "a"));
+        let mut walk = Walk::to_board(Arc::default(), figure, vec![P3::default(), p3(300.0, 0.0, 0.0)], 0.0);
+        let stand = |heading| Stand { at: p3(300.0, 0.0, 0.0), heading, walked: 0.0, swing: 0.0, reach: None };
+        let mut before = walk.position(4.0).2;
+        for i in 0..400 {
+            let time = 4.0 + i as f64 * 0.02;
+            match i {
+                0..100 => walk.stand_there(stand(-2.9), time),
+                100..200 => walk.stand_there(stand(-1.8), time),
+                200 => walk = walk.back_from_board(vec![p3(300.0, 0.0, 0.0), P3::default(), p3(0.0, 90.0, 0.0)], time, 170.0),
+                _ => {}
+            }
+            let now = walk.position(time).2;
+            assert!(half_turn(now - before).abs() < 0.35, "{i}: from {before} to {now}");
+            before = now;
+        }
     }
 
     #[test]

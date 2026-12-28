@@ -75,7 +75,7 @@ impl SceneView {
             board.begin(&walk.session, now as u64, time, now);
         }
         if is_at_work && !board.advance(time, walk.looks(time)) {
-            walk.stand = Some(board.stand(corner));
+            walk.stand_there(board.stand(corner), time);
             return;
         }
         board.stop();
