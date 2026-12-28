@@ -32,7 +32,7 @@ update. Then it is left alone, and the action still works.
 - `Keeper::tend(url)` every second or two, on a thread that may wait. T3 Code forgets its browser tabs at each start; this puts ours back.
 - `Keeper::guard(url)` after it: T3 Code cannot forbid to settle, archive, snooze or unpin one thread, or to pin another above it. So this takes it
   back, usually within a second, and puts the tab back if it is gone. Each second it looks at the dates of T3 Code's database, and only after a
-  change it reads our thread and the order of the pinned ones (`pinOrderKey`). After 8 times in a row the pauses grow, up to 40 minutes, in case
+  change it reads our thread and the order of the pinned ones (`pinOrderKey`). After 30 times in a row the pauses grow, up to 40 minutes, in case
   something works against it.
 - The page is a top-level page there, not in a frame. A `t3code://` link in it makes T3 Code ask each time. So the button "Open in T3 Code" goes
   to the helper with `POST /do`, and the helper lets the system open the link. This then comes from a program of the person's, at their click.

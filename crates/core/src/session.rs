@@ -224,7 +224,9 @@ impl Session {
     pub fn project(&self) -> &str {
         let mut parts = self.folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']);
         let last = parts.next().unwrap_or_default();
-        let name = clean_name(last);
+        // T3 Code makes ".../scratch/2026-12-27-new-logo-12345678" for a chat without a project. That code can also have no letter in it.
+        let coded = last.rsplit_once('-').filter(|(_, code)| code.len() == 8 && code.bytes().all(|b| b.is_ascii_hexdigit()));
+        let name = clean_name(coded.filter(|_| parts.clone().next() == Some("scratch")).map_or(last, |(rest, _)| rest));
         // T3 Code makes ".../worktrees/shop/t3code-1a2b3c4d" for work beside the project "shop".
         if name != last && matches!(name, "" | "t3code" | "t3") {
             if let (Some(project), Some("worktrees")) = (parts.next().filter(|p| !p.is_empty()), parts.next()) {
@@ -516,6 +518,8 @@ mod tests {
         let all = [
             ("/home/me/.t3/scratch/2026-12-27-fix-the-login-1a2b3c4d", "fix-the-login"),
             ("C:\\Users\\me\\.t3\\scratch\\2026-12-27-1a2b3c4d\\", "New chat"),
+            ("/home/me/.t3/scratch/2026-12-27-fix-the-login-12345678", "fix-the-login"),
+            ("/home/me/.t3/scratch/2026-12-27-12345678", "New chat"),
             ("/s/2026-12-27-logo-thread1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed-0123abcd", "logo"),
             ("/home/me/.t3/worktrees/shop/t3code-1a2b3c4d", "shop"),
             ("/home/me/.t3/worktrees/shop/t3-1a2b3c4d", "shop"),
