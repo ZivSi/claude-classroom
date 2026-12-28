@@ -10,8 +10,8 @@ use std::f64::consts::TAU;
 const LENGTH: f64 = 46.0;
 /// On a chair the body starts at this height. On its feet it is much lower, because the legs are so short.
 const SEAT: f64 = 46.0;
-const HIP: f64 = 15.0;
-const FOOT: f64 = 5.0;
+const HIP: f64 = 9.5;
+const FOOT: f64 = 4.5;
 /// How much lower somebody is on their feet than on a chair.
 pub const DROP: f64 = SEAT - HIP;
 
@@ -62,8 +62,8 @@ pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Color
         feet.sort_by(|a, b| depth(a).total_cmp(&depth(b)));
         for (x, lift, reach) in feet {
             let foot = p3(x, reach * legs, FOOT + lift + (hip - FOOT) * (1.0 - legs));
-            c.line(paint::round_pen(colors.leg, 13.0), camera.project(p3(x * 0.9, 0.0, hip + step.hop + 3.0)), camera.project(foot));
-            c.line(paint::round_pen(colors.sole, 12.0), camera.project(foot), camera.project(foot + p3(0.0, 7.0, 0.0)));
+            c.line(paint::round_pen(colors.leg, 11.0), camera.project(p3(x * 0.9, 0.0, hip + step.hop + 3.0)), camera.project(foot));
+            c.line(paint::round_pen(colors.sole, 10.5), camera.project(foot), camera.project(foot + p3(0.0, 7.0, 0.0)));
         }
     }
     // Seen from the front it leans to the other side than from behind. From the side one would hardly see it, so a little is left.

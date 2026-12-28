@@ -1362,6 +1362,7 @@ mod tests {
         let ours = format!("[data-thread-item$=\":{}\"]", place.room().unwrap().id);
         // The outermost selectors: each starts with our entry, or with a page on which it is the open one.
         let page = format!("body:has({ours} [aria-current=\"page\"])");
+        let hovered = format!("body:has({ours} > :is(:hover, :focus-visible)) [data-slot=\"tooltip-positioner\"]");
         let (mut depth, mut outside) = (0, String::new());
         for c in css.split("/*").map(|part| part.split_once("*/").map_or(part, |p| p.1)).collect::<String>().chars() {
             match c {
@@ -1382,7 +1383,7 @@ mod tests {
         };
         let selectors: Vec<_> = outside.split(is_between).map(str::trim).filter(|s| !s.is_empty()).collect();
         assert!(selectors.len() > 5 && selectors.contains(&page.as_str()), "{selectors:?}");
-        assert!(selectors.iter().all(|s| s.starts_with(&ours) || *s == page || s.starts_with("@keyframes classroom-")), "{selectors:?}");
+        assert!(selectors.iter().all(|s| s.starts_with(&ours) || *s == page || *s == hovered || s.starts_with("@keyframes classroom-")), "{selectors:?}");
         // The colours look for the words of the name.
         assert!(css.contains("aria-label^=\"Classroom ·\""));
         for name in [title(1, 0, 0), title(2, 0, 0), title(0, 1, 0), title(0, 0, 1)] {

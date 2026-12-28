@@ -18,6 +18,16 @@
 }
 [data-thread-item$=":ROOM"] img { transform: scale(1.2); margin-inline: 2px 1px; }
 
+/* Only its icon and its name: no computer, project, AI or time, and no buttons to settle, snooze, unpin or delete it. That would not last
+   anyway, because `Keeper` takes it back. If T3 Code changes how it marks a name, everything is shown again. */
+[data-thread-item$=":ROOM"]:has(> * .text-start) > * *:not(.text-start, .text-start *, img, :has(.text-start), :has(img)) { display: none !important; }
+[data-thread-item$=":ROOM"]:has(> * .text-start) > [data-testid="sidebar-row-card"] > div {
+  display: flex; align-items: center; gap: 8px; height: auto; min-height: 0; padding-block: 9px;
+  > div { margin: 0; &:not(:has(.text-start)) { flex: none; } }
+}
+/* The same goes for what T3 Code shows beside it under the mouse. */
+body:has([data-thread-item$=":ROOM"] > :is(:hover, :focus-visible)) [data-slot="tooltip-positioner"] { display: none !important; }
+
 /* Its name says how things are, see `title`. Somebody has finished: green. A name of the person stays blue. */
 [data-thread-item$=":ROOM"] > [aria-label^="Classroom ·"][aria-label*=" finished"] {
   background: rgb(34 197 94 / 16%) !important;
@@ -89,6 +99,8 @@ body:has([data-thread-item$=":ROOM"] [aria-current="page"]) {
   [data-sidebar-state="collapsed"] [data-chat-column] ~ [data-preview-panel-mode="inline"] [data-right-panel-tabbar] {
     padding-left: var(--workspace-titlebar-content-left);
   }
+  /* The address of our page says nothing to anybody. That row stays for every other page. */
+  [data-preview-view] > div:has([data-preview-url-input][value^="http://127.0.0.1:48"]) { display: none; }
   /* In a narrow window it slides over the chat. */
   [data-slot="sheet-popup"]:has([data-preview-panel-mode="sheet"]) {
     position: fixed; top: 0; bottom: 0; right: 0; left: anchor(--classroom left, 0px); width: auto !important; max-width: none !important; border: 0;

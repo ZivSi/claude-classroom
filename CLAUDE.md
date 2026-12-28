@@ -41,6 +41,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - An L-shaped sofa with some beanbags stands away from the tables: never one long sofa. It looks like one piece: the backs join in the corner. Finished tasks lie there. When a
   person dismisses a finished session (× on its label, or its card), its character stands up, walks slowly to a free place and jumps
   on it. Never before, also not when the session is closed or lost (`Session::waits_to_be_seen`).
+- In T3 Code's list, our thread shows only its icon and name: no buttons to settle, snooze or delete it, no computer, no AI. The row with the
+  address above our page is hidden as well (`plugin_t3.css`). T3 Code's menu of the right mouse button cannot be changed; `Keeper` takes that back.
+- Those who walk have tiny legs and rock from side to side (`stride.rs`).
 - White game controllers with blue light lie around the sofa and on an armrest (`gamepad.rs`). Only the controllers: no console, no screen, no logo.
   Whoever walks into one kicks it, and it slides, spins and bounces until friction stops it. While all lie still, that costs nothing.
 - "Send to sofa" also settles the chat in T3 Code, and un-settling it there brings the Claude back to its table. The first time, the teacher
