@@ -1,7 +1,7 @@
 //! Everything that floats above the room: where it is, and what the mouse and the keys do there.
 
 use super::field;
-use super::node::{combo_text, Kind, Node, Selection, State, BAR, BEAT_MOVES};
+use super::node::{combo_text, Kept, Kind, Node, Selection, State, BAR, BEAT_MOVES};
 use super::window::{Cursor, Key, MouseButton};
 use crate::main_window::Act;
 use crate::timeline_view::TimelineView;
@@ -121,6 +121,10 @@ impl Cards {
         let written = self.focus.filter(|t| t.0 == layer).and_then(|t| self.editor(t));
         let offset = if stay { self.tree(layer).and_then(outer_scroll) } else { None };
         let held = [self.pressed, self.focus].map(|t| t.filter(|t| stay && t.0 == layer).and_then(|t| stop(&self.node(t)?.kind)));
+        let mut kept = Kept::default();
+        if let Some(old) = self.tree(layer).filter(|_| stay) {
+            old.list_kept(false, &mut kept);
+        }
         for target in [&mut self.over, &mut self.pressed, &mut self.focus, &mut self.selected, &mut self.bar] {
             if target.is_some_and(|t| t.0 == layer) {
                 *target = None;
@@ -138,9 +142,11 @@ impl Cards {
         if goes {
             self.popup = None;
         }
+        let top = self.top();
         self.trees[layer as usize] = tree;
         if let Some(tree) = &mut self.trees[layer as usize] {
             tree.number(&mut 0);
+            self.selected = tree.take_kept(&mut kept).map(|id| (layer, id)).or(self.selected);
             self.focus = self.focus.or(written.and_then(|e| Some((layer, tree.field(&e)?))));
             let mut ids = Vec::new();
             tree.stops(&mut ids);
@@ -151,6 +157,10 @@ impl Cards {
         let has_beat = self.trees.iter().flatten().any(Node::has_beat);
         self.beats = has_beat.then(|| self.beats.unwrap_or_else(Instant::now));
         self.place(layer);
+        // A header with a message can be higher than usual.
+        if self.top() != top {
+            LAYERS.into_iter().skip(1).for_each(|below| self.place(below));
+        }
         if let (Some(offset), Some(tree)) = (offset, &mut self.trees[layer as usize]) {
             scroll_outer(tree, offset, self.scale);
         }
@@ -175,9 +185,14 @@ impl Cards {
         self.dirty = true;
     }
 
+    /// Where the space below the header begins. Always at the same place, unless a message there needs more.
+    pub fn top(&self) -> f64 {
+        self.tree(Layer::Header).map_or(0.0, |tree| tree.bounds.bottom() + 8.0).max(92.0)
+    }
+
     /// Lays a card out again after its content has changed.
     pub fn place(&mut self, layer: Layer) {
-        let (size, s) = (self.size, self.scale);
+        let (size, s, top) = (self.size, self.scale, self.top());
         let Some(tree) = &mut self.trees[layer as usize] else { return };
         match layer {
             Layer::Header => {
@@ -195,7 +210,7 @@ impl Cards {
                 tree.arrange(Rect::new((size.w - wants.w) / 2.0, (size.h - wants.h) / 2.0, wants.w, wants.h), s);
             }
             _ => {
-                let space = Rect::new(24.0, 92.0, (size.w - 48.0).max(0.0), (size.h - 116.0).max(0.0));
+                let space = Rect::new(24.0, top, (size.w - 48.0).max(0.0), (size.h - top - 24.0).max(0.0));
                 let wants = tree.measure(space.size(), s);
                 let x = if layer == Layer::Details { space.right() - wants.w } else { space.x + (space.w - wants.w) / 2.0 };
                 let y = if matches!(layer, Layer::Connect | Layer::Settings) { space.y + (space.h - wants.h) / 2.0 } else { space.y };
@@ -949,7 +964,7 @@ fn stop(kind: &Kind) -> Option<Act> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::node::{button, column, scroll, text as label, Edges};
+    use super::super::node::{button, column, scroll, selectable, text as label, Edges};
     use super::*;
     use classroom_gfx::Surface;
 
@@ -1025,6 +1040,49 @@ mod tests {
         cards.set(Layer::Header, next(false), true);
         draw(&mut cards);
         assert!(cards.next().is_none() && !cards.is_due(), "nothing moves, so nothing is drawn");
+    }
+
+    #[test]
+    fn what_is_selected_and_scrolled_inside_survives_a_new_card() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(800.0, 600.0), 1.0);
+        let command = "rm -r build\n".repeat(40);
+        let card = |time: &str, said: &str| {
+            let command = scroll(selectable(&command, 13.0, true)).with_max_height(100.0);
+            let content = scroll(column(5.0, vec![words(time), selectable(said, 13.0, false), command]));
+            Some(Node::new(Kind::Frame {
+                child: Some(Box::new(content)), fill: Color::WHITE, border: None, radius: 0.0, padding: Edges::default(), shadow: false,
+            }))
+        };
+        cards.set(Layer::Details, card("1 min", "All done"), true);
+        let place = |cards: &Cards, n: u32| cards.node((Layer::Details, n)).unwrap().bounds;
+        let (said, command) = (place(&cards, 5), place(&cards, 6));
+        cards.press(said.center(), MouseButton::Left, false);
+        cards.key(Key::A, true, false);
+        cards.release(said.center(), MouseButton::Left);
+        assert!(cards.wheel(command.center(), -2.0));
+        let offset = |cards: &Cards| cards.node((Layer::Details, 7)).map(|n| n.bounds).and(cards.tree(Layer::Details)?.scrolled(7));
+        assert_eq!(offset(&cards), Some(100.0));
+        cards.set(Layer::Details, card("2 min", "All done"), true);
+        assert_eq!(offset(&cards), Some(100.0), "the person still reads there");
+        assert!(matches!(cards.key(Key::C, true, false), (true, Some(Done::Copy(t))) if t == "All done"));
+        cards.set(Layer::Details, card("3 min", "Something else"), true);
+        assert!(matches!(cards.key(Key::C, true, false), (true, None)));
+        cards.set(Layer::Details, card("3 min", "Something else"), false);
+        assert_eq!(offset(&cards), Some(0.0), "another card begins at its top");
+    }
+
+    #[test]
+    fn a_high_header_covers_no_card() {
+        let mut cards = Cards::new();
+        cards.resize(Size::new(700.0, 500.0), 1.0);
+        cards.set(Layer::Details, Some(button("Close", Act::CloseCard)), false);
+        let top = |cards: &Cards| cards.tree(Layer::Details).unwrap().bounds.y;
+        assert_eq!((cards.top(), top(&cards)), (92.0, 92.0));
+        cards.set(Layer::Header, Some(words(&"A long message. ".repeat(60))), true);
+        assert!(top(&cards) > 100.0 && top(&cards) >= cards.tree(Layer::Header).unwrap().bounds.bottom());
+        cards.set(Layer::Header, Some(words("Classroom")), true);
+        assert_eq!(top(&cards), 92.0);
     }
 
     #[test]

@@ -173,7 +173,17 @@ pub fn write_file(path: &Path, text: &str, flush: bool) -> io::Result<()> {
         file.sync_all()?;
     }
     drop(file);
-    fs::rename(&draft, path)
+    let mut tries = 0;
+    loop {
+        match fs::rename(&draft, path) {
+            // On Windows, someone else can have it open for a moment. What is written without `flush` is written again soon.
+            Err(_) if cfg!(windows) && flush && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
 }
 
 /// The names and the raw values of a JSON object, or None if it is damaged. People edit this file, so comments and a comma

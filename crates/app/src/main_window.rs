@@ -260,6 +260,7 @@ impl MainWindow {
         self.size = Size::new(width as f64 / scale, height as f64 / scale);
         self.scene.resize(self.size, scale);
         self.cards.resize(self.size, scale);
+        self.set_room(self.cards.is_open(Layer::Details));
         self.dirty = true;
     }
 
@@ -348,8 +349,8 @@ impl MainWindow {
         let parts = self.demo.then(|| "Demo data".to_owned()).into_iter().chain(counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")));
         self.summary = parts.collect::<Vec<_>>().join("  ·  ");
         self.update_header();
+        self.scene.set_has_coach(self.productive.is_some());
         if self.lists_finished {
-            self.scene.set_has_coach(self.productive.is_some());
             self.scene.coach = self.coach(&look.tables, None, now);
             self.show_finished();
         } else {
@@ -364,7 +365,6 @@ impl MainWindow {
                     }
                 }
             }
-            self.scene.set_has_coach(self.productive.is_some());
             self.scene.coach = self.coach(&look.tables, session.as_deref(), now);
             self.show_details(session);
         }
@@ -426,7 +426,10 @@ impl MainWindow {
         let height = if new.narrow { 17.0 } else { 24.0 };
         let title = text(name, height, on_floor(INK, INK, "#FFFFFF"), Weight::Bold);
         let mut problem = None;
-        let mut texts = vec![text(&new.summary, 14.0, on_floor(MUTED, INK, "#F6DCE8"), Weight::Regular)];
+        let mut texts = Vec::new();
+        if !new.summary.is_empty() || new.problem.is_empty() {
+            texts.push(text(&new.summary, 14.0, on_floor(MUTED, INK, "#F6DCE8"), Weight::Regular));
+        }
         if !new.problem.is_empty() {
             // The room is behind it, so it brings its own ground.
             let words = text(&new.problem, 13.0, on_floor(PROBLEM, Color::hex("#8C1712"), "#FFB9AE"), Weight::SemiBold);
@@ -450,6 +453,7 @@ impl MainWindow {
         if problem.is_some() || self.cards.is_open(Layer::Problem) {
             self.cards.set(Layer::Problem, problem, true);
         }
+        self.set_room(self.cards.is_open(Layer::Details));
         if dark_changed && self.cards.is_open(Layer::Empty) {
             self.show_empty_room();
         }
@@ -688,7 +692,7 @@ impl MainWindow {
         // Keeps the header readable when the room is moved behind it. In the usual view, nothing is there.
         let floor = night::floor();
         // The small Claude begins right below.
-        let end = if scene.coach_areas()[0].w > 0.0 { 96.0 } else { 104.0 };
+        let end = cards.top() + if scene.coach_areas()[0].w > 0.0 { 4.0 } else { 12.0 };
         let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
         c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, end));
         cards.draw(c);
@@ -927,6 +931,12 @@ impl App for MainWindow {
 fn card(content: Node, width: f64) -> Node {
     let frame = Kind::Frame { child: Some(Box::new(content)), fill: Color::WHITE, border: None, radius: 18.0, padding: Edges::both(22.0, 22.0), shadow: true };
     Node::new(frame).with_width(width)
+}
+
+/// The content goes up to the edge of the card when it is scrolled, and the scroll bar stands beside it.
+fn long_card(content: Node, width: f64) -> Node {
+    let (child, padding) = (Some(Box::new(scroll(content.margin(Edges::new(0.0, 22.0, 16.0, 22.0))))), Edges::new(22.0, 0.0, 6.0, 0.0));
+    Node::new(Kind::Frame { child, fill: Color::WHITE, border: None, radius: 18.0, padding, shadow: true }).with_width(width)
 }
 
 fn title_row(title: &str, close: Act) -> Node {

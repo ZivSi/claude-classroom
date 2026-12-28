@@ -221,6 +221,7 @@ Section "Uninstall"
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also delete your settings and the pairing key?$\r$\n$\r$\nChoose No if you want to install ${APP} again: connected computers will then still work." /SD IDNO IDNO keepSettings
     Delete "$APPDATA\ClaudeClassroom\*.json"
     Delete "$APPDATA\ClaudeClassroom\*.damaged"
+    Delete "$APPDATA\ClaudeClassroom\*.before"
     Delete "$APPDATA\ClaudeClassroom\*.tmp"
     RMDir "$APPDATA\ClaudeClassroom"
     keepSettings:

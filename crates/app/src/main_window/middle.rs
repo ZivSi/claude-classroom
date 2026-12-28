@@ -1,6 +1,6 @@
 //! The cards in the middle: the timeline, the settings and connecting. And what an empty room says.
 
-use super::{card, title_row, Act, MainWindow, PROBLEM};
+use super::{card, long_card, title_row, Act, MainWindow, PROBLEM};
 use crate::services::{connect, lock, net};
 use crate::timeline_view::{self, TimelineView};
 use crate::ui::cards::Layer;
@@ -114,7 +114,7 @@ impl MainWindow {
                 check("Notify me when a session is finished", self.settings.notify_finished, Act::NotifyFinished),
             ]),
         ]);
-        self.cards.set(Layer::Settings, Some(card(scroll(content), 460.0)), true);
+        self.cards.set(Layer::Settings, Some(long_card(content, 460.0)), true);
     }
 
     fn install_arguments(&self) -> Vec<String> {
@@ -210,6 +210,6 @@ impl MainWindow {
         }
         content.push(row(8.0, buttons));
         content.push(small("Both computers must be on the same network. The command contains your pairing key: do not share it."));
-        self.cards.set(Layer::Connect, Some(card(scroll(column(14.0, content)), 620.0)), true);
+        self.cards.set(Layer::Connect, Some(long_card(column(14.0, content), 620.0)), true);
     }
 }
