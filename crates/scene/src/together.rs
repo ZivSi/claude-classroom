@@ -186,7 +186,8 @@ impl Together {
                 }
                 let Some(winner) = seat_of(key).filter(|s| is_free(s) && !waves(s)) else { continue };
                 // Only from the same side: nobody climbs over the table.
-                let friends = seats.clone().filter(|s| s.number != winner.number && s.turn == winner.turn && is_free(s) && !waves(s) && is_near(s, winner));
+                let is_beside = |s: &&Seat| s.number != winner.number && s.turn == winner.turn && is_near(s, winner);
+                let friends = seats.clone().filter(is_beside).filter(|s| is_free(s) && !waves(s));
                 let Some(friend) = friends.clone().nth(random_below(friends.count())) else { continue };
                 let first = friend.session.key().to_owned();
                 let second = self.finished.remove(i).0;

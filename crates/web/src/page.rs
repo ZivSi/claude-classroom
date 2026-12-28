@@ -967,8 +967,13 @@ mod tests {
                 }
                 // Whoever is in view needs nothing and somebody else has a question: time to go on.
                 if let (true, Shown::Session(key, _)) = (page.productive.is_some(), &page.shown) {
-                    let is_fine = page.find(key).is_some_and(|s| s.status_at(now()) == SessionStatus::Idle || s.status_at(now()) == SessionStatus::Working && s.tip.is_empty());
-                    let asks = |s: &Arc<Session>| s.key() != key && s.status_at(now()) == SessionStatus::NeedsYou && s.questions.iter().all(|q| q.agent != *key);
+                    let is_fine = page.find(key).is_some_and(|s| match s.status_at(now()) {
+                        SessionStatus::Idle => true,
+                        SessionStatus::Working => s.tip.is_empty(),
+                        _ => false,
+                    });
+                    let is_other = |s: &Arc<Session>| s.key() != key && s.questions.iter().all(|q| q.agent != *key);
+                    let asks = |s: &Arc<Session>| is_other(s) && s.status_at(now()) == SessionStatus::NeedsYou;
                     assert!(!is_fine || !page.look.tables.iter().any(asks) || header["next"] == "go", "{said}");
                 }
                 assert_eq!(serde_json::to_value(&page.card).unwrap(), card, "{said}");
