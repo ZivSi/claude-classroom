@@ -1014,6 +1014,8 @@ guide.addEventListener('toggle', () => {
 });
 try {
   [talk, $('question').value] = JSON.parse(sessionStorage.guide);
+  // The page was closed before the answer came.
+  $('question').value ||= talk.find(one => !one.a && !one.wrong)?.q || '';
   talk = talk.filter(one => one.a || one.wrong);
 } catch { /* Nothing yet. */ }
 
