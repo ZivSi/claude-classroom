@@ -4,6 +4,7 @@
 mod autostart;
 mod helper;
 mod page;
+mod remote;
 mod removal;
 mod room;
 mod server;

@@ -1,9 +1,11 @@
 //! Who is in the room, for everybody who looks at the page.
 
+use super::remote::Remote;
 use super::settings::{folder, Settings};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
 use classroom_core::room_state::{hash_without_beats, RoomAct, RoomState};
+use crate::t3_api::T3Api;
 use classroom_core::links::{self, Opened};
 use classroom_core::{duration, local_doc, text, time, Share, SystemClock, Time, Timeline, HOUR, SECOND};
 use classroom_core::{Look, Session, SessionReport, SessionStatus, SessionStore};
@@ -55,6 +57,10 @@ struct Told {
 }
 
 pub struct Room {
+    /// Itself, for what goes on in threads of its own.
+    me: Weak<Room>,
+    /// The computers whose Claudes T3 Code tells about.
+    remote: Remote,
     store: SessionStore,
     folder: PathBuf,
     bell: Arc<Bell>,
@@ -200,6 +206,7 @@ impl Room {
             ring.rung.notify_all();
         }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
+        let itself = me.clone();
         let notes = Notes::new(Some(folder.join("notes.json")), Box::new(move |key| {
             let (room, key) = (me.clone(), key.map(str::to_owned));
             let work = move || if let Some(room) = room.upgrade() { room.noticed(key.as_deref()) };
@@ -210,7 +217,7 @@ impl Room {
         let knows_sofa = AtomicBool::new(folder.join(KNOWS_SOFA).exists());
         let no_suggestions = AtomicBool::new(folder.join(NO_SUGGESTIONS).exists());
         Room {
-            notes, wants_notes, monitoring, no_suggestions,
+            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, knows_sofa,
@@ -280,6 +287,16 @@ impl Room {
             }
             RoomAct::Say { key, text, id } => return self.say(&key, &text, &id, false),
             RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, true),
+            RoomAct::Link { text } => {
+                let result = self.remote.link(&text);
+                self.follow_computers();
+                self.tell_page();
+                return result.err();
+            }
+            RoomAct::Unlink { key } => {
+                self.remote.unlink(&key);
+                self.forget_computer(&key);
+            }
             RoomAct::Dismiss { key } => to_settle = self.store.dismiss(&key),
             RoomAct::Remove { key } => self.store.remove(&key),
             RoomAct::ClearSofa => self.store.clear_sofa(),
@@ -310,9 +327,48 @@ impl Room {
         to_settle.and_then(|session| self.settle(&session))
     }
 
+    pub fn remote(&self) -> &Remote {
+        &self.remote
+    }
+
+    /// Call this now and then, too: somebody can have come while the last thread for that computer was about to end.
+    pub fn follow_computers(&self) {
+        if let Some(room) = self.me.upgrade() {
+            Remote::follow(&room);
+        }
+    }
+
+    /// Its Claudes leave.
+    pub fn forget_computer(&self, environment: &str) {
+        self.store.remove_account(environment);
+        self.is_urgent.store(true, Ordering::Relaxed);
+        self.tell_page();
+    }
+
+    /// Something besides the sessions has changed.
+    pub fn tell_page(&self) {
+        self.ring(|state| state.news += 1);
+    }
+
+    /// When a session has last said something, and whether nobody sees it. None: nobody knows it.
+    pub fn last_word(&self, key: &str) -> Option<(Time, bool)> {
+        self.store.last_word(key)
+    }
+
+    /// The T3 Code of another computer, if this session runs there.
+    fn far(&self, session: &Session) -> Option<Result<T3Api, String>> {
+        self.remote.api(session.t3_environment.as_deref()?)
+    }
+
+    /// The name alone does not tell: the Linux in Windows has the same one.
+    fn is_here(&self, session: &Session) -> bool {
+        session.machine == process::machine_name() && !session.t3_environment.as_deref().is_some_and(|id| self.remote.has(id))
+    }
+
     /// Its Claude is on the sofa, so its thread is done as well.
     fn settle(&self, session: &Session) -> Option<&'static str> {
-        let thread = session.t3_thread.as_deref().filter(|_| session.machine == process::machine_name())?;
+        let far = self.far(session);
+        let thread = session.t3_thread.as_deref().filter(|_| far.is_some() || self.is_here(session))?;
         if !self.knows_sofa.load(Ordering::Relaxed) {
             self.switch(&self.knows_sofa, KNOWS_SOFA, true);
         }
@@ -320,7 +376,12 @@ impl Room {
         if plugin_t3::is_home(self.state_dir(), thread) {
             return None;
         }
-        let Err(problem) = (self.settle)(&local_files::t3_home(), thread) else {
+        let is_far = far.is_some();
+        let result = far.map_or_else(|| (self.settle)(&local_files::t3_home(), thread), |api| plugin_t3::settle_to(&api?, thread));
+        let Err(problem) = result else {
+            if is_far {
+                return None;
+            }
             t3_threads::settled(crate::watcher::Watcher::new(self.state_dir()).folder(), session.key());
             return None;
         };
@@ -335,7 +396,7 @@ impl Room {
 
     /// The text of a file that Claude has read, by its place in the list of its session. A path never comes from the page.
     pub fn doc(&self, key: &str, number: usize) -> Option<String> {
-        let session = self.find(key).filter(|s| s.machine == process::machine_name())?;
+        let session = self.find(key).filter(|s| self.is_here(s))?;
         session.docs.get(number).map(|doc| local_doc::read(&doc.path))
     }
 
@@ -345,7 +406,7 @@ impl Room {
         let Some(session) = self.find(key) else { return Some(GONE) };
         let Some(link) = session.t3_link() else { return Some(NOT_FROM_T3) };
         // T3 Code would show an empty page, as if everything in it was lost.
-        let thread = session.t3_thread.as_deref().filter(|_| session.machine == process::machine_name());
+        let thread = session.t3_thread.as_deref().filter(|_| self.is_here(&session));
         if thread.and_then(|thread| t3_threads::look_up(&local_files::t3_home(), thread)).is_some_and(|thread| thread.is_deleted) {
             return Some(DELETED);
         }
@@ -399,18 +460,26 @@ impl Room {
     fn say(&self, key: &str, words: &str, id: &str, aside: bool) -> Option<&'static str> {
         let words: String = words.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| *c == '\n' || !c.is_control() && !text::is_unseen(*c)).take(MAX_SAID).collect();
         let Some(session) = self.find(key) else { return Some(GONE) };
-        let Some(thread) = session.t3_thread.as_deref().filter(|_| session.t3_link().is_some() && session.machine == process::machine_name()) else {
+        let far = self.far(&session);
+        let Some(thread) = session.t3_thread.as_deref().filter(|_| session.t3_link().is_some() && (far.is_some() || self.is_here(&session))) else {
             return Some(NOT_FROM_T3);
         };
-        if words.trim().is_empty() {
+        let words = words.trim();
+        if words.is_empty() {
             return None;
         }
-        let result = if aside { (self.ask)(&local_files::t3_home(), thread, words.trim(), id) } else { (self.say)(thread, words.trim(), id) };
+        let result = if let Some(api) = far {
+            api.and_then(|api| if aside { plugin_t3::ask_to(&api, thread, words, id) } else { plugin_t3::say_to(&api, thread, words, id) })
+        } else if aside { 
+            (self.ask)(&local_files::t3_home(), thread, words, id)
+        } else {
+            (self.say)(thread, words, id)
+        };
         match result {
             Ok(()) => None,
             Err(problem) => {
                 // Its words can repeat what the person wrote, and that is nobody else's business.
-                log(self.state_dir(), &format!("plugin: {}", problem.to_string().replace(words.trim(), "...")));
+                log(self.state_dir(), &format!("plugin: {}", problem.replace(words, "...")));
                 Some(if problem.starts_with(t3_api::NO_ANSWER) { NOT_SURE } else { NOT_SENT })
             }
         }
@@ -419,7 +488,8 @@ impl Room {
     /// Takes time, and nobody waits for it. One after the other: a click on the page asks for a look and for closing at about the same time,
     /// and if one of the two were left out, the chat could open behind the page.
     fn uncover(&self, key: &str, covers: Covers) {
-        let Some(thread) = self.find(key).filter(|s| s.t3_link().is_some()).and_then(|s| s.t3_thread.clone()) else { return };
+        // Our page stands only beside chats of this computer.
+        let Some(thread) = self.find(key).filter(|s| s.t3_link().is_some() && self.is_here(s)).and_then(|s| s.t3_thread.clone()) else { return };
         let state_dir = self.state_dir().to_owned();
         let Some(turn) = self.uncovering.take() else { return };
         let remembered = self.covers.clone();
@@ -444,7 +514,7 @@ impl Room {
         drop(std::thread::Builder::new().stack_size(512 * 1024).spawn(work));
     }
 
-    fn state_dir(&self) -> &Path {
+    pub fn state_dir(&self) -> &Path {
         self.folder.parent().unwrap_or(&self.folder)
     }
 
@@ -500,6 +570,7 @@ impl Room {
             let mut state = RoomState::new(&look, self.store.table_order(), lock(&self.theme).clone());
             state.notes = Notes::WORK.then(|| self.wants_notes.load(Ordering::Relaxed));
             state.monitoring = self.monitoring.load(Ordering::Relaxed);
+            state.computers = self.remote.list();
             state.knows_sofa = self.knows_sofa.load(Ordering::Relaxed);
             state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.

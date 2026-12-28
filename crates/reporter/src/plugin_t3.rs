@@ -155,16 +155,23 @@ pub fn say(thread: &str, words: &str, mark: &str) -> Result<(), String> {
 }
 
 fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    let api = T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?;
-    dispatch(&api, thread, words, &mark_or_new(mark), |id| message(thread, words, id)).map(drop)
+    say_to(&T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?, thread, words, mark)
+}
+
+/// The same on any computer.
+pub fn say_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), String> {
+    dispatch(api, thread, words, &mark_or_new(mark), |id| message(thread, words, id)).map(drop)
 }
 
 /// What `/btw` in T3 Code does: a side chat that knows all that the thread knows, while that one goes on with its work.
 pub fn ask(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    let api = T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?;
+    ask_to(&T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?, thread, words, mark)
+}
+
+pub fn ask_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), String> {
     let (mark, side_of) = (mark_or_new(mark), |id: &str| format!("{}{id}", Aside::THREAD));
     // First only the side chat. If its message has to be sent again, that one is used again, and no empty one is left behind.
-    let id = dispatch(&api, thread, words, &mark, |id| {
+    let id = dispatch(api, thread, words, &mark, |id| {
         let members = [("type", "thread.fork"), ("sourceThreadId", thread), ("targetThreadId", &side_of(id)), ("commandId", &format!("{id}-fork")),
             ("title", "By the way"), ("createdBy", "user"), ("creationSource", "web")];
         let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
@@ -173,7 +180,7 @@ pub fn ask(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), 
         Json::Object(members)
     })?;
     let (side, prompt) = (side_of(&id), Aside::prompt(words));
-    dispatch(&api, &side, words, &mark, |id| message(&side, &prompt, id)).map(drop)
+    dispatch(api, &side, words, &mark, |id| message(&side, &prompt, id)).map(drop)
 }
 
 fn mark_or_new(mark: &str) -> String {
@@ -197,7 +204,10 @@ fn dispatch<'a>(api: &T3Api, thread: &str, words: &str, mark: &str, command: imp
 
 /// What "Settle" in T3 Code does. It refuses while the thread works or waits for an answer.
 pub fn settle(t3_home: &Path, thread: &str) -> Result<(), String> {
-    let api = T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?;
+    settle_to(&T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?, thread)
+}
+
+pub fn settle_to(api: &T3Api, thread: &str) -> Result<(), String> {
     let members = [("type", "thread.settle"), ("threadId", thread), ("commandId", &new_id())].map(|(name, value)| (Cow::from(name), Json::string(value)));
     api.call("orchestration.dispatchCommand", Json::Object(members.into())).map(drop)
 }

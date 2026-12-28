@@ -174,7 +174,7 @@ impl HubLink {
 }
 
 /// Asks only the local network itself, never a name server: that could be on the internet.
-fn look_up(name: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+pub fn look_up(name: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     let name = name.strip_suffix(".local").unwrap_or(&name);
     let (own, here) = (crate::process::machine_name().to_ascii_lowercase(), vec![SocketAddr::from(([127, 0, 0, 1], port))]);

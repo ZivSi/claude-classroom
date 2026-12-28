@@ -54,6 +54,37 @@ mod unix {
         text.split('.').next().unwrap_or_default().to_owned()
     }
 
+    /// The ports on which programs with these names listen for this computer alone.
+    #[cfg(target_os = "linux")]
+    pub fn ports_of(names: &[&str]) -> Vec<u16> {
+        // "0: 0100007F:BF40 00000000:0000 0A ... inode"; 0A means listening.
+        let table = std::fs::read_to_string("/proc/net/tcp").unwrap_or_default();
+        let listens = table.lines().filter_map(|line| {
+            let words: Vec<&str> = line.split_ascii_whitespace().collect();
+            let port = words.get(1)?.strip_prefix("0100007F:").filter(|_| words.get(3) == Some(&"0A"))?;
+            Some((format!("socket:[{}]", words.get(9)?), u16::from_str_radix(port, 16).ok()?))
+        });
+        let listens: Vec<(String, u16)> = listens.collect();
+        let mut ports = Vec::new();
+        for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let name = std::fs::read_to_string(process.path().join("comm")).unwrap_or_default();
+            if !names.contains(&name.trim()) {
+                continue;
+            }
+            for file in std::fs::read_dir(process.path().join("fd")).into_iter().flatten().flatten() {
+                let link = std::fs::read_link(file.path()).unwrap_or_default();
+                ports.extend(listens.iter().filter(|(socket, _)| link.as_os_str() == socket.as_str()).map(|(_, port)| *port));
+            }
+        }
+        ports
+    }
+
+    /// Only Windows and Linux are asked.
+    #[cfg(not(target_os = "linux"))]
+    pub fn ports_of(_names: &[&str]) -> Vec<u16> {
+        Vec::new()
+    }
+
     /// Closing the terminal also signals this process.
     pub fn ignore_goodbyes(also_terminate: bool) {
         // SAFETY: SIG_IGN is always allowed for these.
@@ -239,7 +270,8 @@ mod windows {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::ptr::{null, null_mut};
     use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FILETIME, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FARPROC, FILETIME, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
     use windows_sys::Win32::System::Console::{FreeConsole, GetStdHandle, SetConsoleCtrlHandler, SetStdHandle, CTRL_BREAK_EVENT, CTRL_C_EVENT, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
     use windows_sys::Win32::System::SystemInformation::{ComputerNameNetBIOS, GetComputerNameExW};
     use windows_sys::Win32::System::Threading::{
@@ -292,9 +324,6 @@ mod windows {
 
     /// Starts the watcher on its own. The options are plain words. The normal way would give it the pipes that Claude Code waits for.
     pub fn start_watcher(program: &Path, options: &[&str], folder: &Path) -> io::Result<()> {
-        fn wide(text: OsString) -> Vec<u16> {
-            text.encode_wide().chain([0]).collect()
-        }
         let mut line = OsString::from("\"");
         line.push(program);
         line.push("\" watch");
@@ -333,6 +362,42 @@ mod windows {
             }
         }
         Err(io::Error::last_os_error())
+    }
+
+    fn wide(text: OsString) -> Vec<u16> {
+        text.encode_wide().chain([0]).collect()
+    }
+
+    /// The ports on which programs with these names listen for this computer alone. The library is loaded only now: hooks have to start quickly.
+    pub fn ports_of(names: &[&str]) -> Vec<u16> {
+        type GetExtendedTcpTable = unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32, i32, u32, i32, u32) -> u32;
+        const LISTENERS: i32 = 3; // TCP_TABLE_OWNER_PID_LISTENER
+        const IPV4: u32 = 2;
+        let mut table = vec![0u32; 1 << 12];
+        // SAFETY: the names end with a zero, the type is the one that Windows documents, and the size given is the one of the buffer.
+        unsafe {
+            let library = LoadLibraryExW(wide("iphlpapi.dll".into()).as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            let found = if library.is_null() { None } else { GetProcAddress(library, c"GetExtendedTcpTable".as_ptr().cast()) };
+            let Some(get) = std::mem::transmute::<FARPROC, Option<GetExtendedTcpTable>>(found) else { return Vec::new() };
+            let mut done = false;
+            for _ in 0..5 {
+                let mut size = u32::try_from(table.len() * 4).unwrap_or(u32::MAX);
+                done = get(table.as_mut_ptr().cast(), &mut size, 0, IPV4, LISTENERS, 0) == 0;
+                if done || size > 16 << 20 {
+                    break;
+                }
+                table.resize(size as usize / 4 + 1024, 0); // It says how much it needs.
+            }
+            if !done {
+                return Vec::new();
+            }
+        }
+        let count = table.first().map_or(0, |n| *n as usize);
+        // State, own address, own port, other address, other port, process. Addresses and ports are written as in the network.
+        let rows = table.get(1..).unwrap_or_default().chunks_exact(6).take(count);
+        let here = rows.filter(|row| row[1].to_ne_bytes() == [127, 0, 0, 1]);
+        let is_it = |id: u32| i32::try_from(id).ok().and_then(|id| open(id).ok()).is_some_and(|p| names.contains(&&*name(&p)));
+        here.filter(|row| is_it(row[5])).map(|row| u16::from_be((row[2] & 0xffff) as u16)).collect()
     }
 
     /// Err(true) means that the process exists, but we may not look at it.

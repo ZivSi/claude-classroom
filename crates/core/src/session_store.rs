@@ -310,6 +310,28 @@ impl SessionStore {
     }
 
     /// Takes a session off the table or the sofa. It comes back when something happens in it.
+    /// When a session has last said something, and whether nobody sees it. None: nobody knows it.
+    pub fn last_word(&self, key: &str) -> Option<(Time, bool)> {
+        let room = self.room();
+        let known = room.sessions.get(key).or_else(|| room.completed.get(key)).or_else(|| room.lost.get(key));
+        known.map(|s| (s.last_sent_at, s.hidden))
+    }
+
+    /// Everybody of an account goes, wherever they are.
+    pub fn remove_account(&self, account: &str) {
+        let keys: Vec<String> = {
+            let room = self.room();
+            let all = [&room.sessions, &room.completed, &room.lost].into_iter().flat_map(|place| place.iter());
+            all.filter(|(_, s)| s.account_id == account).map(|(key, _)| key.clone()).collect()
+        };
+        for key in keys {
+            self.remove(&key);
+            let mut room = self.room();
+            room.lost.remove(&key);
+            room.ended.remove(&key); // They all come back if that account does.
+        }
+    }
+
     pub fn remove(&self, key: &str) {
         {
             let mut room = self.room();
