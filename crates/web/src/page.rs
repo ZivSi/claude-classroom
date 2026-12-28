@@ -1191,6 +1191,8 @@ mod tests {
         let mut page = Page::new();
         assert!(page.set_state(state(json!([doc("/code/blog/docs/a.md", ""), doc("/code/blog/b.md", "x")])).as_bytes()));
         page.command(br#"{"do":"select","key":"a"}"#);
+        assert_eq!(json!([]), said(&mut page)["card"]["docs"], "only behind \"More\"");
+        page.command(br#"{"do":"more"}"#);
         let card = said(&mut page)["card"].clone();
         assert_eq!((json!("/code/blog/docs/a.md"), json!("a.md")), (card["docs"][0]["path"].clone(), card["docs"][0]["name"].clone()));
         page.command(br#"{"do":"doc","path":"/etc/other.md"}"#);

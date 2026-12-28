@@ -445,6 +445,11 @@ function sessionCard(c) {
     all.push(said);
   }
   if (c.way) all.push(wayBox(key, c.way));
+  if (c.works) {
+    const works = make('div', 'said works');
+    works.append(make('b', '', 'Why Claude thinks it works'), make('p', 'text', c.works));
+    all.push(works);
+  }
   for (const [name, value] of c.rows) {
     const row = make('div', name === 'Error' ? 'part failed' : name === 'Task' ? 'part task-part' : 'part');
     row.append(make('h4', '', name), make('p', 'text', value));
@@ -454,9 +459,8 @@ function sessionCard(c) {
     const docs = make('div', 'part docs');
     docs.append(make('h4', '', c.docsTitle));
     for (const { path, name, about } of c.docs) {
-      const doc = path ? control(undefined, { do: 'doc', path }, 'doc') : make('div');
-      if (path) doc.append(make('b', '', name));
-      doc.append(make('small', '', about));
+      const doc = control(undefined, { do: 'doc', path }, 'doc');
+      doc.append(make('b', '', name), make('small', '', about));
       docs.append(doc);
     }
     all.push(docs);
@@ -618,9 +622,8 @@ function chosen(boosts, picked) {
   return some.length || picked && !picked.length ? some : boosts.all.filter(b => b.id === boosts.first);
 }
 function turned(boosts, picked, id) {
-  const now = chosen(boosts, picked).map(b => b.id), isAlone = i => boosts.all.find(b => b.id === i)?.text.startsWith('/');
-  if (now.includes(id)) return now.filter(i => i !== id);
-  return [...now.filter(i => !isAlone(i) && !isAlone(id)), id];
+  const now = chosen(boosts, picked).map(b => b.id);
+  return now.includes(id) ? now.filter(i => i !== id) : [...now, id];
 }
 
 /** Messages that make this Claude work better: the one that fits, and the others behind a button. Several can be picked, and go out as one.

@@ -8,8 +8,6 @@ use serde::Serialize;
 use std::sync::Arc;
 
 const NO_CHAT: &str = "It was not started in T3 Code, so there is no chat to open. Look for its own window.";
-/// So many files are shown at once.
-const DOCS: usize = 5;
 
 /// For a session that an error stopped, outside of T3 Code.
 pub fn go_on(session: &Session) -> String {
@@ -63,7 +61,9 @@ pub struct Details {
     way: Option<Way>,
     /// Messages that make it work better.
     boosts: Option<Help>,
-    /// What Claude wrote last. It stands out.
+    /// Once it is done: why it thinks that its work is right.
+    works: String,
+    /// What Claude wrote last, while it works. It stands out.
     said: String,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
@@ -170,7 +170,7 @@ pub struct Step {
     took: Option<i64>,
 }
 
-/// A file that was read. Without a path it only says how many more there are.
+/// A file that was read.
 #[derive(Clone, Default, PartialEq, Serialize)]
 pub struct File {
     path: String,
@@ -226,9 +226,10 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     if monitoring {
         (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| suggests));
     }
-    if !s.waits_for_reply() {
+    if !s.waits_for_reply() && !s.is_done() {
         card.said.clone_from(&s.said);
     }
+    card.works = s.why_it_works(now).unwrap_or_default().to_owned();
     if failed {
         card.row("Error", s.failure().unwrap_or_default());
         if !card.has_link {
@@ -239,8 +240,8 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
         card.row("Chat", NO_CHAT);
     }
     card.row("Task", &s.task);
-    card.read(s, &s.docs.iter().collect::<Vec<_>>(), "", if more { usize::MAX } else { DOCS });
     if more {
+        card.read(s, &s.docs.iter().collect::<Vec<_>>(), "");
         card.add_more(s, now);
     }
     card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
@@ -254,7 +255,7 @@ pub fn agent(s: &Session, agent: &SubAgent) -> Card {
     let mut card = Details {
         key: s.key().to_owned(), name: name.to_owned(), status: status.to_owned(), color: color.to_owned(), leader: s.name().to_owned(), has_link: s.t3_link().is_some(), ..Details::default()
     };
-    card.read(s, &s.docs.iter().filter(|d| d.agent == agent.id).collect::<Vec<_>>(), &agent.id, usize::MAX);
+    card.read(s, &s.docs.iter().filter(|d| d.agent == agent.id).collect::<Vec<_>>(), &agent.id);
     Card::Session(Box::new(card))
 }
 
@@ -283,12 +284,12 @@ impl Details {
     }
 
     /// The Markdown files that someone has read. `agent`: whose card it is, or empty for the session itself.
-    fn read(&mut self, s: &Session, docs: &[&ReadDoc], agent: &str, most: usize) {
+    fn read(&mut self, s: &Session, docs: &[&ReadDoc], agent: &str) {
         if docs.is_empty() {
             return;
         }
         self.docs_title = format!("Read {} .md file{}", docs.len(), if docs.len() == 1 { "" } else { "s" });
-        for doc in docs.iter().take(most) {
+        for doc in docs {
             let (folder, name) = split_path(&doc.path);
             let by = match agent.is_empty() && !doc.agent.is_empty() {
                 true => format!("by {}", if doc.agent_name.is_empty() { "an agent" } else { &doc.agent_name }),
@@ -298,9 +299,6 @@ impl Details {
             let at = format!("{} {} {}", day.day, month(day.month).get(..3).unwrap_or_default(), clock(doc.at));
             let about: Vec<&str> = [without_own(folder, &s.folder), &by, &at].into_iter().filter(|t| !t.is_empty()).collect();
             self.docs.push(File { path: doc.path.clone(), name: name.to_owned(), about: about.join("  ·  ") });
-        }
-        if docs.len() > most {
-            self.docs.push(File { about: format!("and {} more", docs.len() - most), ..File::default() });
         }
     }
 

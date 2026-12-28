@@ -162,6 +162,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   the work goes on. The side chat has no character of its own: `SessionStore::look` puts the latest question and its answer on the card of its parent (`Aside`).
   With `--no-text`, the answer stays in the side chat.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
+- `proof`: at the end of a turn, the sentences of the whole last message that say how Claude has checked its work (`core/src/proof.rs`).
   Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again every 50 ms, until they are there, or
   their call (`tool_use_id`), which always comes after them, or 0.6 seconds are over. It only opens the transcript again if that has grown.
 - `productive.rs`: who comes next while advanced monitoring is on. `Productive::next` is the session that needs the person most, and `Session::advice` what they can do. It goes

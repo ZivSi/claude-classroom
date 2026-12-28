@@ -351,12 +351,16 @@ impl MainWindow {
         if let (true, Some(boosts)) = (suggests, self.show_boosts(&session, &writing, now)) {
             parts.push(boosts);
         }
-        if !session.said.is_empty() && !session.waits_for_reply() {
+        if !session.said.is_empty() && !session.waits_for_reply() && !session.is_done() {
             let words = vec![text("Claude wrote", 15.0, Color::hex("#1B45B0"), Weight::Bold), selectable(&session.said, 15.0, false)];
             parts.push(part("#DFE8FF", column(3.0, words)));
         }
         if self.settings.monitoring {
             parts.push(show_steps(&session, &self.opened, now));
+        }
+        if let Some(why) = session.why_it_works(now) {
+            let words = vec![text("Why Claude thinks it works", 15.0, Color::hex("#11632F"), Weight::Bold), selectable(why, 15.0, false)];
+            parts.push(part("#DDF3E2", column(3.0, words)));
         }
         self.late = None;
         if failed {
@@ -373,10 +377,10 @@ impl MainWindow {
         if !writes.is_empty() {
             parts.push(part(LILAC, column(10.0, writes)));
         }
-        if !session.docs.is_empty() {
-            parts.push(part(MINT, self.docs(&session, &session.docs.iter().collect::<Vec<_>>(), if self.more { usize::MAX } else { 5 })));
-        }
         if self.more {
+            if !session.docs.is_empty() {
+                parts.push(part(MINT, self.docs(&session, &session.docs.iter().collect::<Vec<_>>())));
+            }
             let facts = facts(&session, now);
             if !facts.is_empty() {
                 parts.push(part("#EDF1F6", column(6.0, facts)));
@@ -652,18 +656,18 @@ impl MainWindow {
         let name = if helper.name.is_empty() { "Agent" } else { &helper.name };
         let below = vec![text(state, 14.0, color, Weight::SemiBold), text(&format!("Agent of {}", session.name()), 14.0, INK, Weight::Regular)];
         let show = button(&format!("Show {}", session.name()), Act::Select(Some(session.key().to_owned())));
-        join(head_of(session, name, ORANGE, self.is_opening(session), below), vec![part(MINT, self.docs(session, &docs, usize::MAX))], vec![show])
+        join(head_of(session, name, ORANGE, self.is_opening(session), below), vec![part(MINT, self.docs(session, &docs))], vec![show])
     }
 
     /// The Markdown files that someone has read. Those on this computer can be opened.
-    fn docs(&self, session: &Session, docs: &[&ReadDoc], most: usize) -> Node {
+    fn docs(&self, session: &Session, docs: &[&ReadDoc]) -> Node {
         let title = if docs.is_empty() { "Read".to_owned() } else { format!("Read {} .md file{}", docs.len(), plural(docs.len())) };
         let mut list = vec![heading(&title).margin(Edges::new(0.0, 0.0, 0.0, 2.0))];
         if docs.is_empty() {
             list.push(text("No .md files yet", 14.0, INK, Weight::Regular));
         }
         let here = session.machine == self.machine;
-        for doc in docs.iter().take(most) {
+        for doc in docs {
             let (folder, name) = split_path(&doc.path);
             let folder = without_own(folder, &session.folder);
             let by = match (&self.agent, doc.agent.is_empty()) {
@@ -679,9 +683,6 @@ impl MainWindow {
                 continue;
             }
             list.push(button_with(lines, WHITE, Edges::both(10.0, 6.0), Act::OpenDoc(doc.path.clone())).side(Side::Stretch));
-        }
-        if docs.len() > most {
-            list.push(text(&format!("and {} more", docs.len() - most), 12.0, MUTED, Weight::Regular));
         }
         if !docs.is_empty() && !here {
             list.push(text(&format!("These files are on {}, so they cannot be opened here.", session.machine), 12.0, MUTED, Weight::Regular));
@@ -918,14 +919,12 @@ mod tests {
         // As wide as the box in the card.
         let height = |words: &str, size| text(words, size, INK, Weight::Regular).measure(classroom_gfx::Size::new(288.0, 900.0), 1.0).h;
         let both = |why: &str, from: &str| height(why, 13.0) + 6.0 + height(from, 12.0);
-        let session = |status| Session { status, last_seen: 5, last_sent_at: 5, context: Some(190_000), context_size: Some(200_000), ..Default::default() };
-        for status in [SessionStatus::Working, SessionStatus::Finished] {
-            let Boosts { first, more } = session(status).boosts(5);
-            assert!(more.len() > 4);
-            for boost in first.into_iter().chain(more) {
-                assert!(both(boost.why, boost.from) <= BOOST_WORDS, "{}", boost.id);
-                assert_eq!(boost.color.is_empty(), look_of(boost).fill == SAND.fill, "{}", boost.id);
-            }
+        let session = Session { status: SessionStatus::Working, last_seen: 5, last_sent_at: 5, context: Some(190_000), context_size: Some(200_000), ..Default::default() };
+        let Boosts { first, more } = session.boosts(5);
+        assert!(more.len() > 4);
+        for boost in first.into_iter().chain(more) {
+            assert!(both(boost.why, boost.from) <= BOOST_WORDS, "{}", boost.id);
+            assert_eq!(boost.color.is_empty(), look_of(boost).fill == SAND.fill, "{}", boost.id);
         }
     }
 

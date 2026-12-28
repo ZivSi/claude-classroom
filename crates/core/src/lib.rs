@@ -19,6 +19,7 @@ mod permission;
 mod plain_task;
 mod plan;
 mod productive;
+mod proof;
 #[cfg(not(target_family = "wasm"))]
 mod prompt;
 mod question;
@@ -49,4 +50,5 @@ pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
 pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};
 pub use productive::{NextStep, Productive, SOFA_LESSON};
 pub use plan::{in_view, shorten, Plan, PlanStep, State as StepState, Todo, TodoStep};
+pub use proof::proof;
 pub use trouble::Trouble;

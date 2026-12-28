@@ -84,7 +84,7 @@ fn advice() {
     session(&t, "a", Working, None);
     work("edit a.rs");
     t.store.apply(&SessionReport { session_id: "a".into(), ..t.report(Some(Finished), 1) });
-    assert_eq!("It ran no tests. Send it \"Prove it works\".", of("a"));
+    assert_eq!("It ran no tests. Ask it to test its work.", of("a"));
     session(&t, "a", Working, None);
     work("edit a.rs");
     work("cargo test");

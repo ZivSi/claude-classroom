@@ -379,6 +379,7 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
             let (status, open) = Question::after(old.status, old.questions.as_deref().unwrap_or_default(), report, report.sent_at);
             (old.status, old.questions) = (status, Some(open));
             (old.said, old.tip) = (report.said.clone().or(old.said.take()), report.tip.clone().or(old.tip.take()));
+            old.proof.clone_from(&report.proof);
             write(path, before)?;
             return Ok(true);
         }
@@ -423,6 +424,8 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
     }
     // What was said before a prompt has nothing to do with it.
     let (said, tip) = if report.task.is_some() { (None, None) } else { (old.said, old.tip) };
+    // Why its work is right is only said at the end of a turn.
+    let proof = old.proof.filter(|_| report.task.is_none() && report.said.is_none());
     let report = report.clone();
     let state = SessionReport {
         account_id: report.account_id.or(old.account_id),
@@ -454,6 +457,7 @@ fn merge(path: &Path, report: &SessionReport, config_dir: &str, delivered: bool,
         trouble: None,
         said: report.said.or(said),
         tip: report.tip.or(tip),
+        proof: report.proof.or(proof),
         todo,
         // Both are in the questions.
         error: None,

@@ -208,9 +208,9 @@ Right-click a character to give it a name. It keeps the name for good, also afte
 of its chat in T3 Code, or else the name of its folder. Whoever has finished has a green tick in front of the name.
 
 The card of a character says **how it goes**: whether all is well, or what Claude seems to struggle with ("Seems to struggle to find the git repository"), what you can
-do about it, and what Claude wrote last. This changes while it works. It is worked out on your computers and costs no tokens.
+do about it, and what Claude wrote last. Once it has finished, it says why Claude thinks that its work is right. This changes while it works. It is worked out on your computers and costs no tokens.
 
-Click a character for details, among them the .md files that Claude read with its Read tool, latest first. Click one of its
+Click a character for details. Behind **More** are also the .md files that Claude read with its Read tool, latest first. Click one of its
 agents to see only that agent's files. For sessions on the app's own computer, click a file to read it right there, with its headings and lists. For other
 computers only the name is shown, because the app never fetches files. Files that Claude Code loads by itself, such as
 `CLAUDE.md`, are not in the list.

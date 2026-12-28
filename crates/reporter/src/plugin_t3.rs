@@ -82,6 +82,9 @@ struct Room {
     /// So many in a row were made again without T3 Code ever showing one of them.
     #[serde(default)]
     lost: u32,
+    /// The person's own name for the thread, or empty. The next one gets it too, if this one is deleted.
+    #[serde(default)]
+    name: String,
 }
 
 /// Then something is wrong there, and no more are made until the next installation: or there would be more and more of them.
@@ -370,7 +373,10 @@ impl Keeper {
         }
         let Some(room) = place.room() else { return Ok(()) };
         // What cannot be read is left alone. One that is not made yet, because T3 Code has refused or was closed halfway, is not in its place.
-        let is_there = || look(&room.id).is_none_or(|(thread, others)| Json::parse(&thread).map_or(true, |t| Standing::of(&t).is_in_place(&others)));
+        let is_there = || look(&room.id).is_none_or(|(thread, others)| Json::parse(&thread).map_or(true, |t| {
+            place.keep_name(&room, &t);
+            Standing::of(&t).is_in_place(&others)
+        }));
         if room.is_made && is_there() {
             self.in_place = Some((marks, Instant::now()));
             return Ok(());
@@ -598,6 +604,21 @@ impl Place {
         Ok(Shown::InList)
     }
 
+    /// Also of a thread that was just deleted: the next one gets the same name.
+    fn keep_name(&self, room: &Room, thread: &Json) {
+        let Some(title) = thread.text("title") else { return };
+        let name = if is_our_title(&title) { "" } else { title.trim() };
+        if name == room.name {
+            return;
+        }
+        // Without a turn, it is for the next look.
+        let Some(_turn) = self.take_turn() else { return };
+        if let Some(mut now) = self.room().filter(|now| now.id == room.id) {
+            now.name = name.to_owned();
+            let _ = self.remember(&now);
+        }
+    }
+
     /// None if it was deleted. An address that T3 Code does not know (any more) is an error: or each start would make another thread.
     fn standing(&self, api: &T3Api, room: &Room) -> Result<Option<Standing>, String> {
         let (status, answer) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
@@ -618,7 +639,7 @@ impl Place {
         if api.project(old, "project.delete", Vec::new())? || is_without(&api.http("GET", "/api/projects", "")?, &old.id) {
             self.remove_folder(old);
         }
-        let room = Room { id: new_id(), lost: old.lost + 1, ..Room::default() };
+        let room = Room { id: new_id(), lost: old.lost + 1, name: old.name.clone(), ..Room::default() };
         self.remember(&room)?;
         Ok(room)
     }
@@ -666,7 +687,7 @@ impl Place {
             ("createdBy", Json::string("user")),
             ("creationSource", Json::string("server")),
             ("projectId", Json::string(&room.id)),
-            ("title", Json::string(TITLE)),
+            ("title", Json::string(if room.name.is_empty() { TITLE } else { &room.name })),
             ("titleRenamed", Json::Bool(true)),
             // Nothing runs until the person writes there, and then Claude has to ask for everything.
             ("modelSelection", model),
@@ -741,7 +762,7 @@ impl Place {
     fn lost_room(&self) -> Option<Room> {
         let mut folders = std::fs::read_dir(self.state_dir.join("t3")).ok()?.flatten();
         let id = folders.next()?.file_name().into_string().ok()?;
-        folders.next().is_none().then_some(Room { id, is_begun: true, is_made: true, lost: 0 })
+        folders.next().is_none().then_some(Room { id, is_begun: true, is_made: true, ..Room::default() })
     }
 
     fn remember(&self, room: &Room) -> Result<(), String> {
@@ -1314,7 +1335,7 @@ mod tests {
     fn a_room_that_was_made_is_not_forgotten_while_t3_code_is_closed() {
         let (_temp, place) = rig(None);
         place.place(URL).unwrap();
-        place.remember(&Room { id: "classroom-1".into(), is_begun: true, is_made: true, lost: 0 }).unwrap();
+        place.remember(&Room { id: "classroom-1".into(), is_begun: true, is_made: true, ..Room::default() }).unwrap();
         place.set_look(true).unwrap();
         assert!(place.unplace().is_err());
         assert!(place.room().is_some());
@@ -1825,6 +1846,14 @@ mod tests {
             assert!(theme.contains(&room.id) && !theme.contains(&before.id), "the look belongs to the new one");
             assert_eq!((Ok(()), String::new()), look_again(&mut keeper, &place, &t3), "only once");
         }
+        // It has the name that the person gave it, and not ours. One of ours is not kept.
+        for (name, next) in [("My room", "My room"), ("Classroom · 2 finished", "Classroom")] {
+            t3.lock().unwrap().thread["title"] = name.into();
+            look_again(&mut keeper, &place, &t3).0.unwrap();
+            delete(&t3);
+            look_again(&mut keeper, &place, &t3).0.unwrap();
+            assert_eq!(next, t3.lock().unwrap().thread["title"]);
+        }
         // Their own thread in our project stays, with its folder.
         let before = place.room().unwrap();
         t3.lock().unwrap().has_more = true;
@@ -1986,7 +2015,7 @@ mod tests {
         assert_eq!(None, place.room(), "without the file, the thread is not ours any more");
         for text in ["", "{ half", "\0\0\0"] {
             std::fs::write(place.room_file(), text).unwrap();
-            assert_eq!(Some(Room { id: "classroom-1".into(), is_begun: true, is_made: true, lost: 0 }), place.room());
+            assert_eq!(Some(Room { id: "classroom-1".into(), is_begun: true, is_made: true, ..Room::default() }), place.room());
         }
         std::fs::create_dir(place.state_dir.join("t3/classroom-2")).unwrap();
         assert_eq!(None, place.room(), "which of them?");

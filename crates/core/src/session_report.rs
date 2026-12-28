@@ -105,6 +105,9 @@ pub struct SessionReport {
     /// What Claude has just written to the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+    /// Why Claude thinks that its work is right, from its last message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
     /// News about the to-do list of Claude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<Todo>,

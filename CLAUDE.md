@@ -60,7 +60,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The program stays clean and simple: few controls, few words.
 - Small and light: the installer stays far below 10 MB, and memory use as low as possible.
 - Hovering over a character shows its original mission in two words.
-- Clicking a character, or one of its agents, shows the .md files it has read. Clicking a file shows it as
+- The card of a character shows the .md files it has read, but only under "More". The card of one of its agents shows them at once. Clicking a file shows it as
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
 - "Advanced monitoring" is a switch beside Timeline and Settings, with a brain chip as its picture. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long. At most 8 are in view, the present one among
@@ -68,7 +68,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`), never a model.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
-  message, and "Fan out agents" has its own colour.
+  message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. Whoever has finished gets none.
+- "Claude wrote" is only for the middle of the work. Whoever has finished has "Why Claude thinks it works" instead, below the steps: the sentences of
+  its last message about its checks, or else what its steps show (`proof.rs`). Nobody is asked for it.
 - Teacher is short: a few words on what is wrong, then what to do: "The tests fail. Send it "No shortcuts"." Without the first part the user
   asks why. What is clear by itself has none: "Allow or deny it.", "Nobody needs you." No long explanations and no alternatives.
 - The one who gives advice is called Teacher, with that name above its words, big round glasses and a pointer stick (`teacher.rs`).

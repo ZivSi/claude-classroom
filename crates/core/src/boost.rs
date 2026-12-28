@@ -25,11 +25,6 @@ const PLAIN: Boost = Boost { id: "", name: "", why: "", text: "", from: "", colo
 impl Boost {
     /// Between two that go out as one message. The page gets it from here too.
     pub const BETWEEN: &'static str = "\n\n";
-
-    /// A command such as "/compact" takes all that follows as its own words, so it only goes out alone.
-    pub fn is_alone(&self) -> bool {
-        self.text.starts_with('/')
-    }
 }
 
 const TEST: Boost = Boost {
@@ -69,13 +64,6 @@ const FRESH: Boost = Boost {
     text: "Put everything into one message that I can paste into a new chat: all that I asked for, what is done, what you have learned, what did not \
         work, and what comes next.",
     from: "Anthropic: Claude Code best practices. Paper: LLMs Get Lost in Multi-Turn Conversation",
-    ..PLAIN
-};
-const COMPACT: Boost = Boost {
-    id: "compact", name: "Clear its head",
-    why: "The fuller its memory, the more it forgets. This keeps only what matters.",
-    text: "/compact Keep what I asked for, all decisions, the changed files, the test commands and what is still open.",
-    from: "Anthropic: Effective context engineering. Papers: GLM-5, Lost in the Middle",
     ..PLAIN
 };
 const STEPS: Boost = Boost {
@@ -137,7 +125,7 @@ const THINK: Boost = Boost {
     ..PLAIN
 };
 
-const ALL: [&Boost; 14] = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &STEPS, &ASK, &NOTES, &FAN_OUT, &LOOK, &LIST, &OFFLINE, &THINK];
+const ALL: [&Boost; 13] = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &STEPS, &ASK, &NOTES, &FAN_OUT, &LOOK, &LIST, &OFFLINE, &THINK];
 
 /// What the "?" beside the switch "Suggestions" says. The page in T3 Code has the same words (`plugin/page/index.html`). The first are above
 /// the cards of `SHOWN`, and the others below them.
@@ -192,7 +180,6 @@ impl Boosts {
         let before = chosen.len();
         chosen.retain(|boost| boost.id != id);
         if let Some(new) = self.all().find(|boost| boost.id == id).filter(|_| chosen.len() == before) {
-            chosen.retain(|boost| !boost.is_alone() && !new.is_alone());
             chosen.push(new);
         }
         chosen.iter().map(|boost| boost.id).collect()
@@ -206,21 +193,15 @@ impl Boosts {
 
 impl Session {
     pub fn boosts(&self, now: Time) -> Boosts {
-        let is_at_work = match self.status_at(now) {
-            SessionStatus::Working | SessionStatus::Quiet => true,
-            SessionStatus::Finished => false,
-            // A question or an error comes first, and has buttons of its own.
-            _ => return Boosts::default(),
-        };
+        // A question or an error comes first, and has buttons of its own. Whoever has finished needs no boost.
+        if !matches!(self.status_at(now), SessionStatus::Working | SessionStatus::Quiet) {
+            return Boosts::default();
+        }
         let has_changed = self.plan.is_tested().is_some();
-        let full = self.fullness().unwrap_or_default();
+        let is_long = self.fullness().unwrap_or_default() >= 0.6;
         let first = self.best_boost(now);
-        let all: &[(&'static Boost, bool)] = if is_at_work {
-            &[(&FAN_OUT, true), (&RETHINK, true), (&STEPS, true), (&ASK, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true), (&NOTES, true), (&THINK, true)]
-        } else {
-            &[(&FAN_OUT, true), (&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&RETHINK, true), (&CAUSE, has_changed), (&LOOK, true),
-                (&COMPACT, full >= 0.4), (&FRESH, true), (&THINK, true)]
-        };
+        let all: [(&'static Boost, bool); 13] = [(&FAN_OUT, true), (&RETHINK, true), (&STEPS, true), (&ASK, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true),
+            (&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&NOTES, true), (&FRESH, is_long), (&THINK, true)];
         let more = all.iter().filter(|(boost, fits)| *fits && first != Some(*boost)).map(|(boost, _)| *boost).collect();
         Boosts { first, more }
     }
@@ -246,19 +227,6 @@ impl Session {
             }),
             SessionStatus::Working if full >= FULL => Some(&NOTES),
             SessionStatus::Working if head == "Reading up first" => Some(&ASK),
-            SessionStatus::Finished => {
-                let (done, all) = self.plan.progress();
-                match self.plan.is_tested() {
-                    _ if is_stuck && !self.trail.can_think_about_it() => None,
-                    _ if is_stuck && full >= 0.6 => Some(&FRESH),
-                    _ if is_stuck => Some(&RETHINK),
-                    _ if all > done => Some(&STEPS),
-                    Some(false) => Some(&TEST),
-                    _ if full >= FULL => Some(&COMPACT),
-                    Some(true) if self.trail.changed_files() >= 4 => Some(&REVIEW),
-                    _ => None,
-                }
-            }
             _ => None,
         }
     }

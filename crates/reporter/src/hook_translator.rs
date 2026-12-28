@@ -148,7 +148,9 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             if include_text && !is_agent {
                 let words = last.unwrap_or_default();
                 (report.tip, report.todo) = (words.tip, words.todo);
-                report.said = if report.reply { None } else { in_short(&words.said) };
+                if !report.reply {
+                    (report.said, report.proof) = (in_short(&words.said), classroom_core::proof(&words.said));
+                }
             }
         }
         "StopFailure" => {

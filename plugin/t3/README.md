@@ -46,7 +46,7 @@ update. Then it is left alone, and the action still works.
 
 - The first time, they click **Open the classroom**. Without the theme, they open the right panel of the thread and maximize it. T3 Code
   remembers both.
-- What they rename stays that way. If they delete the thread, a new one is there within seconds, also by a new installation. Only a removal takes it away.
+- What they rename stays that way, and then the number of those who wait is not in it. If they delete the thread, a new one with the same name is there within seconds, also by a new installation. Only a removal takes it away.
 - `unplace()` keeps a thread in which they wrote something, with the folder that it works in, and says so.
 - If T3 Code was removed first, nobody can take the entry away. `plugin uninstall --leave-t3` then removes everything else.
 

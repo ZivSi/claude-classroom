@@ -71,22 +71,26 @@ fn a_step_that_hangs_needs_no_words() {
 }
 
 #[test]
-fn a_finished_one_proves_its_work_or_gets_fresh_eyes() {
+fn whoever_has_finished_gets_no_boost_but_says_why_it_works() {
     let t = start();
-    for file in ["a.rs", "b.rs", "c.rs", "d.rs"] {
-        step(&t, &format!("edit {file}"), None);
-    }
+    step(&t, "edit a.rs", None);
+    assert!(t.only().why_it_works(t.now()).is_none(), "it still works");
     finish(&t);
-    assert_eq!("test", first(&t));
-    assert_eq!("It ran no tests. Send it \"Prove it works\".", t.only().advice(t.now()));
-    step(&t, "npm test", None);
+    let one = t.only();
+    assert_eq!((classroom_core::Boosts::default(), "It ran no tests. Ask it to test its work.".to_owned()), (one.boosts(t.now()), one.advice(t.now())));
+    assert_eq!(Some("It ran no tests after its last change."), one.why_it_works(t.now()));
     let t = start();
-    for file in ["a.rs", "b.rs", "c.rs", "d.rs"] {
-        step(&t, &format!("edit {file}"), None);
-    }
+    step(&t, "edit a.rs", None);
     step(&t, "npm test", None);
     finish(&t);
-    assert_eq!("review", first(&t));
+    assert_eq!(Some("It ran a test or a build after its last change."), t.only().why_it_works(t.now()));
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { said: some("Done."), proof: some("All 3 tests pass."), ..t.report(Some(Finished), 0) });
+    assert_eq!(Some("All 3 tests pass."), t.only().why_it_works(t.now()), "its own words count more");
+    t.clock.add(HOUR);
+    assert_eq!(Some("All 3 tests pass."), t.only().why_it_works(t.now()), "also later");
+    t.store.apply(&SessionReport { task: some("Now the other one"), ..t.report(Some(Working), 0) });
+    assert!(t.only().proof.is_empty() && t.only().why_it_works(t.now()).is_none());
 }
 
 #[test]
@@ -130,15 +134,6 @@ fn a_boost_is_no_new_task() {
 }
 
 #[test]
-fn an_untested_one_with_a_full_memory_is_told_the_right_reason() {
-    let t = start();
-    t.store.apply(&SessionReport { context: Some(190_000), context_size: Some(200_000), ..t.report(Some(Working), 0) });
-    step(&t, "edit a.rs", None);
-    finish(&t);
-    assert_eq!("It ran no tests. Send it \"Prove it works\".", t.only().advice(t.now()));
-}
-
-#[test]
 fn next_step_leads_to_one_who_would_work_better_only_once() {
     let t = start();
     t.store.apply(&SessionReport { context: Some(190_000), context_size: Some(200_000), ..t.report(Some(Working), 0) });
@@ -168,8 +163,6 @@ fn agents_can_always_be_fanned_out() {
         step(&t, "npm test", Some("tests"));
     }
     fan_out(&t);
-    finish(&t);
-    fan_out(&t);
 }
 
 #[test]
@@ -177,17 +170,14 @@ fn several_go_out_as_one_message() {
     let t = start();
     t.store.apply(&SessionReport { context: Some(190_000), context_size: Some(200_000), ..t.report(Some(Working), 0) });
     step(&t, "edit a.rs", None);
-    finish(&t);
     let boosts = t.only().boosts(t.now());
     let ids = |picked: Option<&[&str]>| boosts.chosen(picked).iter().map(|b| b.id).collect::<Vec<_>>();
-    assert_eq!(vec!["test"], ids(None), "the one that fits best, until the person chooses");
-    assert_eq!(vec!["test", "fan-out"], boosts.turned(None, "fan-out"), "it is picked too");
-    assert_eq!(vec!["test", "fan-out", "list"], ids(Some(&["list", "fan-out", "test"])), "always in the order of the list");
-    assert!(boosts.turned(None, "test").is_empty() && ids(Some(&[])).is_empty(), "nothing is chosen, and that stays");
-    assert_eq!(vec!["test"], ids(Some(&["steps"])), "that one helps no more");
-    assert_eq!(vec!["compact"], boosts.turned(Some(&["test", "list"]), "compact"), "a command goes out alone");
-    assert_eq!(vec!["list"], boosts.turned(Some(&["compact"]), "list"));
-    let chosen = boosts.chosen(Some(&["fan-out", "test"]));
+    assert_eq!(vec!["notes"], ids(None), "the one that fits best, until the person chooses");
+    assert_eq!(vec!["notes", "fan-out"], boosts.turned(None, "fan-out"), "it is picked too");
+    assert_eq!(vec!["notes", "fan-out", "list"], ids(Some(&["list", "fan-out", "notes"])), "always in the order of the list");
+    assert!(boosts.turned(None, "notes").is_empty() && ids(Some(&[])).is_empty(), "nothing is chosen, and that stays");
+    assert_eq!(vec!["notes"], ids(Some(&["gone"])), "that one helps no more");
+    let chosen = boosts.chosen(Some(&["fan-out", "notes"]));
     assert_eq!(format!("{}\n\n{}", chosen[0].text, chosen[1].text), classroom_core::Boosts::text(&chosen));
     assert!(classroom_core::Boosts::text(&boosts.all().collect::<Vec<_>>()).len() <= classroom_core::Prompt::MAX_TEXT);
 }

@@ -110,6 +110,9 @@ pub struct Session {
     /// What Claude has just written, or empty.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub said: String,
+    /// Why Claude thinks that its work is right, from its last message. See `proof`.
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
+    pub proof: String,
     /// What Claude itself says that it needs from the person, since the latest prompt. Never made up here.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tip: String,
@@ -180,6 +183,7 @@ impl Default for Session {
             agents: Vec::new(),
             docs: Vec::new(),
             said: String::new(),
+            proof: String::new(),
             tip: String::new(),
             trail: Trail::default(),
             plan: Plan::default(),
@@ -518,10 +522,16 @@ impl Session {
         if report.task.is_some() {
             self.task_sent_at = at;
             self.said.clear();
+            self.proof.clear();
             self.tip.clear();
         }
         let most = if self.is_aside() { 1500 } else { 240 };
         set(&mut self.said, &report.said, most);
+        // Whoever has finished anew has other reasons, or none.
+        if report.status == Some(SessionStatus::Finished) && report.said.is_some() {
+            self.proof.clear();
+        }
+        set(&mut self.proof, &report.proof, 320);
         set(&mut self.tip, &report.tip, 160);
         self.agents = clean_agents(&SubAgent::after(&self.agents, report, at));
         set(&mut self.model, &report.model, 80);

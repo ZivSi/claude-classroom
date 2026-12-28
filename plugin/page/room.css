@@ -135,7 +135,9 @@ input:focus { border-color: var(--accent); outline: 1px solid var(--accent); out
 .tasks { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere }
 .docs { display: grid; gap: 5px }
 .said { background: #DFE8FF }
+.works { background: #DDF3E2 }
 .said b { display: block; margin-bottom: 3px; font-size: 15px; font-weight: 700; color: #1B45B0 }
+.works b { color: #11632F }
 #card .said p { font-size: 15px; line-height: 21px; font-weight: 500; color: var(--ink) }
 .how { width: 100%; display: grid; grid-template-columns: 20px 1fr; gap: 0 9px; padding: 12px 14px; border-radius: 10px }
 .how > div { display: grid; gap: 3px; min-width: 0 }
