@@ -120,6 +120,9 @@ Names that the person gave are kept by session id in `names`, apart from the ses
 
 `Session::docs` (`read_doc.rs`) are the .md files that were read, at most 50, latest first, each with the agent that read it. A
 hook reports each file as it is read. `local_files.rs` takes the earlier ones from the transcript. Only paths travel.
+
+A transcript above 5 MB is only read when a turn starts or ends, and then after the status was sent: its tokens, model, start and files follow in a
+second report without a status, with the same `sentAt` and rank, so whatever overtakes the first one overtakes the second one too.
 `local_doc.rs` opens a file only if the session runs on the app's own computer, and only a full local path to an .md file.
 
 ## How it goes
@@ -147,7 +150,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   Each answer has a mark of the page (`id`), from which `plugin_t3::say` makes the id of the command. T3 Code does each id once, so whoever sends
   an answer again after a silence does not write it twice.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
-  Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again after 0.6 seconds.
+  Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again every 50 ms, until they are there, or
+  their call (`tool_use_id`), which always comes after them, or 0.6 seconds are over. It only opens the transcript again if that has grown.
 - `productive.rs`: who comes next while advanced monitoring is on. `Productive::next` is the session that needs the person most, and `Session::advice` what they can do. It goes
   there once at the start (`go`) and after each "Next step" (`step`), never by itself. `next_step` says how that button is. It is green when the one in view needs
   nothing more, or has just finished without a wish, or its tip was just answered, or nobody is in view, and somebody else waits.

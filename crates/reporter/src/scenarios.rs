@@ -525,3 +525,30 @@ fn subagents_arrive_and_leave() {
     });
     assert_eq!("x", r.crew());
 }
+
+/// After a long conversation, what the transcript tells comes in a second report from the same moment.
+#[test]
+fn what_a_long_transcript_tells_changes_nothing_else() {
+    let tokens = Some(TokenTotals { input: 1, output: 2, cache_read: 3, cache_write: 4 });
+    let asks = e("Stop", r#""last_assistant_message":"Shall I push it?""#);
+    for (hook, status) in [(PROMPT, Working), (&*e("Stop", ""), Finished), (&asks, NeedsYou)] {
+        let r = Room::after(&[PROMPT.into(), t("PreToolUse", "ls"), t("PostToolUse", "ls")]);
+        r.wait(SECOND);
+        let first = r.hook(hook, 0);
+        let (machine, session_id) = (first.machine.clone(), first.session_id.clone());
+        let facts = SessionReport { sent_at: first.sent_at, rank: first.rank, session_id, machine, tokens, context: Some(5), ..Default::default() };
+        r.store.apply(&first);
+        let before = r.only();
+        r.wait(200);
+        assert!(r.store.apply(&facts));
+        let after = r.only();
+        assert_eq!((status, tokens, Some(5)), (after.status, after.tokens, after.context));
+        let rest = |s: &Session| (s.completed_at, s.questions.clone(), s.activity.clone(), s.task.clone());
+        assert_eq!(rest(&before), rest(&after));
+        // Something newer was quicker.
+        r.wait(SECOND);
+        r.go(PROMPT);
+        assert!(!r.store.apply(&facts));
+        assert_eq!(Working, r.status());
+    }
+}

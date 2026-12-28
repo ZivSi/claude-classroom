@@ -145,16 +145,37 @@ fn add_usage(root: &Json, usage: &mut BTreeMap<String, TokenTotals>, facts: &mut
     }
 }
 
-/// What Claude has written last in this turn. Only the end of the transcript is read, because this happens at every step.
-pub fn last_words(path: &str) -> Option<String> {
+/// The end of a turn so far.
+#[derive(Debug, Default, PartialEq)]
+pub struct LastWords {
+    /// What Claude has written last in this turn.
+    pub said: Option<String>,
+    /// The call that was asked for is there. What Claude says in front of a call stands before it.
+    pub has_call: bool,
+}
+
+/// Only the end of the transcript is read, because this happens at every step. `tool_use` is the id of a call, or empty.
+pub fn last_words(path: &str, tool_use: &str) -> LastWords {
+    let mut has_call = false;
+    let said = read_end(path).and_then(|end| words_in(&end, tool_use, &mut has_call));
+    LastWords { said, has_call }
+}
+
+fn read_end(path: &str) -> Option<Vec<u8>> {
     const END: u64 = 96 * 1024;
     let mut file = std::fs::File::open(path).ok()?;
     let size = file.metadata().ok().filter(|m| m.is_file())?.len();
     file.seek(SeekFrom::Start(size.saturating_sub(END))).ok()?;
-    let mut end = Vec::new();
+    let mut end = Vec::with_capacity(size.min(END) as usize + 1);
     file.take(END).read_to_end(&mut end).ok()?;
+    Some(end)
+}
+
+fn words_in(end: &[u8], tool_use: &str, has_call: &mut bool) -> Option<String> {
     for line in end.rsplit(|b| *b == b'\n') {
-        let is_reply = has(line, "\"assistant\"") && has(line, "\"text\"");
+        let is_of_claude = has(line, "\"assistant\"");
+        *has_call |= is_of_claude && !tool_use.is_empty() && has(line, "\"tool_use\"") && has(line, tool_use);
+        let is_reply = is_of_claude && has(line, "\"text\"");
         // What the person writes while Claude works stands there in another way.
         let is_prompt = has(line, "\"user\"") && !has(line, "\"tool_result\"") || has(line, "\"queued_command\"");
         if !is_reply && !is_prompt {
@@ -262,6 +283,7 @@ mod tests {
 
     #[test]
     fn the_last_words_are_those_of_this_turn() {
+        let last_words = |path: &str| last_words(path, "").said;
         let temp = TempDir::new();
         let path = temp.path("t.jsonl");
         let mut text = String::from(r#"{"type":"user","message":{"content":"Fix it"}}"#);
@@ -290,6 +312,29 @@ mod tests {
         write(r#","commandMode":"prompt""#);
         assert_eq!(None, last_words(&path), "the person has answered while Claude works");
         assert_eq!(None, last_words(&temp.path("missing")));
+    }
+
+    #[test]
+    fn a_call_is_found_where_claude_makes_it() {
+        let temp = TempDir::new();
+        let path = temp.path("t.jsonl");
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"I look."}]}}"#;
+        let call = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash"}]}}"#;
+        // Newer versions note the start of a call before what Claude said in front of it.
+        let start = r#"{"type":"call-started","toolUseId":"toolu_1"}"#;
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1"}]}}"#;
+        for (lines, id, has_call) in [
+            (vec![said], "toolu_1", false),
+            (vec![start, said], "toolu_1", false),
+            (vec![said, start, result], "toolu_1", false),
+            (vec![said, call], "toolu_1", true),
+            (vec![said, call, result], "toolu_1", true),
+            (vec![said, call], "toolu_2", false),
+            (vec![said, call], "", false),
+        ] {
+            std::fs::write(&path, lines.join("\n")).unwrap();
+            assert_eq!(LastWords { said: Some("I look.".into()), has_call }, last_words(&path, id), "{lines:?}");
+        }
     }
 
     #[test]

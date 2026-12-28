@@ -425,14 +425,23 @@ impl Program {
             report.t3_environment = Some(environment);
             report.t3_thread = Some(thread);
         }
+        let transcript = hook.text("transcript_path").unwrap_or_default();
+        let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some() && config.include_text;
+        let tool_use = hook.text("tool_use_id").unwrap_or_default();
+        // To read a long one takes longer than all the rest, and the status must not wait for it.
+        let is_long = !local_files::is_small(&transcript);
         if !report.ended {
-            add_facts(&mut report, &hook, is_turn, &config_dir, &config);
+            add_place(&mut report, &config_dir, &config);
+            if is_own_step {
+                add_words(&mut report, &transcript, &tool_use);
+            }
+            if !is_long {
+                add_facts(&mut report, &transcript, is_turn, &config);
+            }
         }
         // Claude Code waits for these two.
         let blocking = report.ended || event == "Interrupt";
-        // The helper of the plugin is on this computer, so it comes first. If one of the two did not get it, the watcher tells both again.
-        let is_told = !config.plugin || plugin::tell(self, &report);
-        let delivered = (config.hub.is_empty() || self.deliver(&config, &report, blocking)) && is_told;
+        let delivered = self.tell(&config, &report, blocking);
         let watcher = Watcher::new(&self.state_dir);
         let mut kept = Ok(());
         if config.allow_prompts && is_turn {
@@ -448,23 +457,35 @@ impl Program {
             watcher.ensure_running().map_err(|e| e.to_string())?;
         }
         kept.and(noted).map_err(|e| e.to_string())?;
-        let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some();
-        if matches!(&*event, "PreToolUse" | "PermissionRequest") && config.include_text && is_own_step {
+        // From the same moment, so that whatever overtakes this one overtakes the rest of it too.
+        let (machine, session_id) = (report.machine.clone(), report.session_id.clone());
+        let more = SessionReport { sent_at, rank: report.rank, machine, session_id, ..Default::default() };
+        let tell_more = |more: &SessionReport| {
+            let delivered = self.tell(&config, more, false);
+            watcher.note(more, &installed_in, delivered, false).map(drop).map_err(|e| e.to_string())
+        };
+        if is_turn && is_long {
+            let mut facts = SessionReport { model: report.model.clone(), ..more.clone() };
+            if add_facts(&mut facts, &transcript, is_turn, &config) {
+                tell_more(&facts)?;
+            }
+        }
+        if matches!(&*event, "PreToolUse" | "PermissionRequest") && is_own_step {
             // Claude Code writes the words in front of a step a moment later, and the step itself can take long, or wait for the person.
             // Only the later one of these two still counts then.
-            std::thread::sleep(Duration::from_millis(600));
-            let (machine, session_id) = (report.machine.clone(), report.session_id.clone());
-            let mut late = SessionReport { sent_at: sent_at + 1, rank: report.rank, machine, session_id, ..Default::default() };
-            add_words(&mut late, &hook.text("transcript_path").unwrap_or_default());
-            // It can also be nothing but a line for us.
-            let has_words = late.said.is_some() || late.tip.is_some() || late.todo.is_some();
-            if (&late.said, &late.tip, &late.todo) != (&report.said, &report.tip, &report.todo) && has_words {
-                let is_told = !config.plugin || plugin::tell(self, &late);
-                let delivered = (config.hub.is_empty() || self.deliver(&config, &late, false)) && is_told;
-                watcher.note(&late, &installed_in, delivered, false).map_err(|e| e.to_string())?;
+            let mut late = SessionReport { sent_at: sent_at + 1, ..more };
+            if wait_for_words(&mut late, &report, &transcript, &tool_use) {
+                tell_more(&late)?;
             }
         }
         Ok(())
+    }
+
+    /// Tells the helper and the app about a session. The helper is on this computer, so it comes first. False if one of the two did not
+    /// get it: then the watcher tells both again.
+    fn tell(&self, config: &ReporterConfig, report: &SessionReport, blocking: bool) -> bool {
+        let is_told = !config.plugin || plugin::tell(self, report);
+        (config.hub.is_empty() || self.deliver(config, report, blocking)) && is_told
     }
 
     /// Sends a hook's report. Returns false if the app did not take it.
@@ -681,23 +702,18 @@ impl Program {
     }
 }
 
-/// Adds what the hook's input does not say: whose session it is, where it was started, and what its transcript tells.
-fn add_facts(report: &mut SessionReport, hook: &Json, is_turn: bool, config_dir: &str, config: &ReporterConfig) {
+/// Adds whose session it is and where it was started, which the hook's input does not say.
+fn add_place(report: &mut SessionReport, config_dir: &str, config: &ReporterConfig) {
     let (account_id, account_name) = local_files::read_account(config_dir, &report.machine).unzip();
     report.account_id = account_id;
     report.account_name = config.label.clone().or(account_name);
     // The hook's own "cwd" follows every "cd".
     report.folder = variable("CLAUDE_PROJECT_DIR").or(report.folder.take());
-    // A long transcript takes time to read, so then only when a turn starts or ends.
-    let transcript = hook.text("transcript_path").unwrap_or_default();
-    let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some();
-    if config.include_text && is_own_step {
-        add_words(report, &transcript);
-    }
-    if !is_turn && !local_files::is_small(&transcript) {
-        return;
-    }
-    let Some(facts) = local_files::read_transcript(&transcript, config.include_text && is_turn) else { return };
+}
+
+/// Adds what the transcript tells. False if it cannot be read.
+fn add_facts(report: &mut SessionReport, transcript: &str, is_turn: bool, config: &ReporterConfig) -> bool {
+    let Some(facts) = local_files::read_transcript(transcript, config.include_text && is_turn) else { return false };
     report.started_at = facts.started_at;
     report.model = report.model.take().or(facts.model);
     report.tokens = facts.tokens;
@@ -706,18 +722,48 @@ fn add_facts(report: &mut SessionReport, hook: &Json, is_turn: bool, config_dir:
     if config.include_text && is_turn {
         report.docs = Some(facts.docs);
     }
+    true
 }
 
-/// What Claude has written last. A report of its to-do list keeps that.
-fn add_words(report: &mut SessionReport, transcript: &str) {
-    let Some(said) = local_files::last_words(transcript) else { return };
-    let words = hook_translator::sort_out(&said);
-    (report.said, report.tip) = (hook_translator::in_short(&words.said), words.tip);
-    report.todo = report.todo.take().or(words.todo);
+/// What Claude has written last. A report of its to-do list keeps that. Returns whether this call stands in the transcript already.
+fn add_words(report: &mut SessionReport, transcript: &str, tool_use: &str) -> bool {
+    let last = local_files::last_words(transcript, tool_use);
+    if let Some(said) = last.said {
+        let words = hook_translator::sort_out(&said);
+        (report.said, report.tip) = (hook_translator::in_short(&words.said), words.tip);
+        report.todo = report.todo.take().or(words.todo);
+    }
+    last.has_call
+}
+
+/// Looks now and then for words that were not there when the hook began. True if `late` has some.
+fn wait_for_words(late: &mut SessionReport, first: &SessionReport, transcript: &str, tool_use: &str) -> bool {
+    let size = || std::fs::metadata(transcript).map_or(0, |m| m.len());
+    let mut seen = None;
+    for _ in 0..12 {
+        // Only its size, most of the time.
+        let now = size();
+        if seen != Some(now) {
+            seen = Some(now);
+            (late.said, late.tip, late.todo) = (None, None, None);
+            let has_call = add_words(late, transcript, tool_use);
+            // It can also be nothing but a line for us.
+            let has_words = late.said.is_some() || late.tip.is_some() || late.todo.is_some();
+            if has_words && (&late.said, &late.tip, &late.todo) != (&first.said, &first.tip, &first.todo) {
+                return true;
+            }
+            // The words stand in front of their call, so nothing comes any more.
+            if has_call {
+                return false;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
 }
 
 fn read_input() -> Res<String> {
-    let mut input = Vec::new();
+    let mut input = Vec::with_capacity(16 * 1024);
     io::stdin().lock().read_to_end(&mut input).map_err(|e| e.to_string())?;
     Ok(String::from_utf8(input).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
@@ -849,6 +895,39 @@ mod tests {
         std::fs::write(program.state_dir.join(format!("offline-{}", fingerprint::of(&config.hub, 4))), "").unwrap();
         let words = SessionReport { session_id: "s".into(), said: Some("I look at it.".into()), ..Default::default() };
         assert!(!program.deliver(&config, &words, false));
+    }
+
+    #[test]
+    fn words_are_told_as_soon_as_they_are_there() {
+        let temp = TempDir::new();
+        let path = temp.path("t.jsonl");
+        let say = |text: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{text}"}}]}}}}"#) + "\n";
+        let call = |id: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"{id}","name":"Bash"}}]}}}}"#) + "\n";
+        let look = |first: &SessionReport| {
+            let (start, mut late) = (Instant::now(), SessionReport::default());
+            let has_news = wait_for_words(&mut late, first, &path, "b");
+            (has_news.then_some(late), start.elapsed() < Duration::from_millis(500))
+        };
+        // The words of an earlier step are still there, with a list.
+        let before = say("I read it.\\nSTEPS: Read > Fix") + &call("a");
+        std::fs::write(&path, &before).unwrap();
+        let mut first = SessionReport::default();
+        assert!(!add_words(&mut first, &path, "b") && first.todo.is_some());
+        assert_eq!((None, false), look(&first), "nothing comes");
+        let writer = std::thread::spawn({
+            let (path, more) = (path.clone(), before.clone() + &say("Now I fix it.\\nSTEP: Fix"));
+            move || {
+                std::thread::sleep(Duration::from_millis(120));
+                std::fs::write(path, more).unwrap();
+            }
+        });
+        let (late, is_quick) = look(&first);
+        writer.join().unwrap();
+        let late = late.unwrap();
+        assert_eq!((Some("Now I fix it."), Some("Fix"), true), (late.said.as_deref(), late.todo.unwrap().now.as_deref(), is_quick));
+        // Its call is there, so nothing comes any more.
+        std::fs::write(&path, before + &call("b")).unwrap();
+        assert_eq!((None, true), look(&first));
     }
 
     #[test]

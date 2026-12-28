@@ -81,7 +81,10 @@ impl HubLink {
         let failed = |why: &str| Problem::Failed(format!("{why} ({}:{})", self.host, self.port));
         // Without a name there is nothing to choose from, as for the helper on this computer.
         if let Some(address) = parse_address(&self.host) {
-            let stream = connect_to(with_port(address, self.port), deadline).map_err(|e| if e.kind() == ErrorKind::TimedOut { Problem::Timeout } else { failed(&explain(&e)) })?;
+            let stream = connect_to(with_port(address, self.port), deadline).map_err(|e| match e.kind() {
+                ErrorKind::TimedOut => Problem::Timeout,
+                _ => failed(&explain(&e)),
+            })?;
             let _ = stream.set_nodelay(true);
             return Ok(stream);
         }
