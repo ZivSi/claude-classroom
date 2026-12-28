@@ -13,42 +13,60 @@ pub const HEIGHT: f64 = 66.0;
 const LINE: f64 = 17.0;
 const SIZE: f64 = 14.5;
 
+type Lines = Rc<[String]>;
+
 thread_local! {
-    /// The lines of each name, because they are looked for in each picture.
-    static NAMES: RefCell<HashMap<(String, u8, bool), Rc<[String]>>> = RefCell::default();
+    /// The lines of each name, because they are looked for in each picture. One for each of the ways to write it.
+    static NAMES: RefCell<HashMap<String, [Option<Lines>; 4]>> = RefCell::default();
 }
 
-/// What is written, and how wide that can be. Whoever has finished has a green tick, and no word for it that takes room from the name.
-fn lines(session: &Session, status: SessionStatus) -> (Rc<[String]>, f64) {
-    let (most, close) = (if status == SessionStatus::Finished { 3 } else { 2 }, has_close(session, status));
-    let room = WIDTH - if close { 38.0 } else { 20.0 } - if most == 3 { 17.0 } else { 0.0 };
-    let fits = |words: &str| Text::new(words, SIZE, WHITE, Weight::SemiBold, f64::INFINITY).width() <= room;
-    let split = |name: &str| {
-        let (mut all, mut rest) = (Vec::new(), name.trim());
-        while all.len() + 1 < most as usize && !fits(rest) {
-            // Between two words, or in the middle of a very long one.
-            let ends = rest.match_indices([' ', '-', '_', '/']).map(|(at, sign)| at + usize::from(sign != " "));
-            let end = ends.take_while(|at| fits(rest.get(..*at).unwrap_or_default())).last().filter(|at| *at > 0);
-            let end = end.or_else(|| rest.char_indices().map(|(at, _)| at).take_while(|at| fits(rest.get(..*at).unwrap_or_default())).last()).unwrap_or(0);
-            let (first, more) = rest.split_at(end);
-            all.push(first.to_owned());
-            rest = more.trim_start();
+/// Where a line of the name begins, and how wide it can be. Only the first one leaves room for the tick and the ×.
+fn place(line: usize, is_done: bool, close: bool) -> (f64, f64) {
+    let (tick, cross) = (if is_done && line == 0 { 17.0 } else { 0.0 }, if close && line == 0 { 18.0 } else { 0.0 });
+    (11.0 + tick, WIDTH - 20.0 - tick - cross)
+}
+
+/// What is written. Whoever has finished has a green tick, and no word for it that takes room from the name.
+fn lines(session: &Session, status: SessionStatus) -> Lines {
+    let (is_done, close) = (status == SessionStatus::Finished, has_close(session, status));
+    let (name, way) = (session.name(), usize::from(is_done) * 2 + usize::from(close));
+    NAMES.with_borrow_mut(|known| {
+        if let Some(all) = known.get(name).and_then(|ways| ways[way].clone()) {
+            return all;
         }
-        all.push(rest.to_owned());
-        all.into()
-    };
-    let all = NAMES.with_borrow_mut(|known| {
         if known.len() > 300 {
             known.clear();
         }
-        known.entry((session.name().to_owned(), most, close)).or_insert_with(|| split(session.name())).clone()
-    });
-    (all, room)
+        let all = split(name, is_done, close);
+        known.entry(name.to_owned()).or_default()[way] = Some(all.clone());
+        all
+    })
+}
+
+fn split(name: &str, is_done: bool, close: bool) -> Lines {
+    let most = if is_done { 3 } else { 2 };
+    let (mut all, mut rest) = (Vec::new(), name.trim());
+    while all.len() + 1 < most {
+        let room = place(all.len(), is_done, close).1;
+        let fits = |words: &str| Text::new(words, SIZE, WHITE, Weight::SemiBold, f64::INFINITY).width() <= room;
+        if fits(rest) {
+            break;
+        }
+        // Between two words, or in the middle of a very long one.
+        let ends = rest.match_indices([' ', '-', '_', '/']).map(|(at, sign)| at + usize::from(sign != " "));
+        let end = ends.take_while(|at| fits(rest.get(..*at).unwrap_or_default())).last().filter(|at| *at > 0);
+        let end = end.or_else(|| rest.char_indices().map(|(at, _)| at).take_while(|at| fits(rest.get(..*at).unwrap_or_default())).last()).unwrap_or(0);
+        let (first, more) = rest.split_at(end);
+        all.push(first.to_owned());
+        rest = more.trim_start();
+    }
+    all.push(rest.to_owned());
+    all.into()
 }
 
 /// Where it is drawn.
-fn shown(center: Point, session: &Session, status: SessionStatus) -> Rect {
-    let count = lines(session, status).0.len() + usize::from(status != SessionStatus::Finished);
+pub fn shown(center: Point, session: &Session, status: SessionStatus) -> Rect {
+    let count = lines(session, status).len() + usize::from(status != SessionStatus::Finished);
     let high = 15.0 + LINE * count as f64;
     Rect::new(center.x - WIDTH / 2.0, center.y - high / 2.0, WIDTH, high)
 }
@@ -154,10 +172,10 @@ pub fn draw(c: &mut Canvas, center: Point, session: &Session, now: Time, time: f
     c.rect(if attention { color } else { WHITE }, edge(selected, hovered), area, 14.0, 14.0);
 
     let is_done = status == SessionStatus::Finished;
-    let (all, room) = lines(session, status);
-    for (i, line) in all.iter().enumerate() {
+    for (i, line) in lines(session, status).iter().enumerate() {
+        let (x, room) = place(i, is_done, gone);
         let name = Text::new(line, SIZE, ink(Color::hex("#3A0F2B")), Weight::SemiBold, room);
-        c.text(&name, area.top_left() + Point::new(if is_done { 28.0 } else { 11.0 }, 6.5 + LINE * i as f64));
+        c.text(&name, area.top_left() + Point::new(x, 6.5 + LINE * i as f64));
     }
     if gone {
         let x = close_area(center, session, status).center();
@@ -166,7 +184,7 @@ pub fn draw(c: &mut Canvas, center: Point, session: &Session, now: Time, time: f
         c.line(pen, x + Point::new(-4.0, 4.0), x + Point::new(4.0, -4.0));
     }
     if is_done {
-        return draw_icon(c, Point::new(area.x + 17.0, area.center().y), status, color, time);
+        return draw_icon(c, Point::new(area.x + 17.0, area.y + 16.0), status, color, time);
     }
     draw_icon(c, Point::new(area.x + 18.0, area.bottom() - 14.5), status, ink(color), time);
     c.text(&Text::new(&text, 13.5, ink(color), Weight::SemiBold, WIDTH - 40.0), Point::new(area.x + 30.0, area.bottom() - 23.5));
@@ -191,5 +209,41 @@ fn draw_icon(c: &mut Canvas, at: Point, status: SessionStatus, color: Color, tim
             c.line(pen, near(-1.5, 3.5), near(4.5, -3.5));
         }
         _ => c.line(pen, near(-3.0, 0.0), near(3.0, 0.0)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_use_all_the_room_they_have() {
+        let of = |name: &str, status| {
+            let session = Session { nickname: name.into(), status, completed_at: (status == SessionStatus::Finished).then_some(1), ..Session::default() };
+            lines(&session, status).to_vec()
+        };
+        use SessionStatus::{Finished, Working};
+        assert_eq!(vec!["Docs"], of(" Docs ", Finished));
+        assert_eq!(vec!["Make the", "parser accept", "empty lines"], of("Make the parser accept empty lines", Finished));
+        assert_eq!(vec!["Fix the login", "page on mobile"], of("Fix the login page on mobile", Working));
+        assert_eq!(vec!["update-", "dependencies-", "and-lockfiles"], of("update-dependencies-and-lockfiles", Finished));
+        // Nothing of it gets lost, whatever it is. What does not fit is cut off when it is drawn.
+        let family = "👩‍👩‍👧‍👦".repeat(7);
+        for name in ["Internationalizationconfigurationmanager", "תקן את דף הכניסה לנייד", &family, "   a   b   ", "--------------------------", ""] {
+            for status in [Finished, Working] {
+                let (all, bare) = (of(name, status), |text: &str| text.replace(' ', ""));
+                assert!(all.len() <= if status == Finished { 3 } else { 2 });
+                assert_eq!(bare(if name.is_empty() { &all[0] } else { name }), bare(&all.concat()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_is_measured_once() {
+        let session = Session { nickname: "Fix the login page on mobile".into(), ..Session::default() };
+        let one = lines(&session, SessionStatus::Working);
+        assert!(Rc::ptr_eq(&one, &lines(&session, SessionStatus::Working)));
+        assert!(!Rc::ptr_eq(&one, &lines(&session, SessionStatus::Finished)));
+        assert!(Rc::ptr_eq(&one, &lines(&session, SessionStatus::Working)), "each way to write it is kept");
     }
 }
