@@ -281,10 +281,7 @@ pub fn run(title: &str, single: bool, create: impl FnOnce(&mut Window) -> Box<dy
         // On the screen where the mouse is, in its middle.
         let mut mouse = POINT { x: 0, y: 0 };
         GetCursorPos(&mut mouse);
-        let mut screen: MONITORINFO = std::mem::zeroed();
-        screen.cbSize = size_of::<MONITORINFO>() as u32;
-        GetMonitorInfoW(MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY), &mut screen);
-        let work = screen.rcWork;
+        let work = work_area(MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY));
         let handle = CreateWindowExW(0, class.as_ptr(), wide(title).as_ptr(), STYLE, work.left, work.top, 100, 100, null_mut(), null_mut(), instance, null());
         if handle.is_null() {
             return;
@@ -338,6 +335,19 @@ pub fn run(title: &str, single: bool, create: impl FnOnce(&mut Window) -> Box<dy
             }
             MsgWaitForMultipleObjectsEx(handles, &timer, milliseconds, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
+    }
+}
+
+/// A screen without the taskbar.
+fn work_area(screen: HMONITOR) -> RECT {
+    // SAFETY: Plain call with a structure that knows its size.
+    unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(screen, &mut info) == 0 {
+            info.rcWork = RECT { left: 0, top: 0, right: 1280, bottom: 800 };
+        }
+        info.rcWork
     }
 }
 
@@ -462,8 +472,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             }
             WM_GETMINMAXINFO => {
                 let (width, height) = outer_size(MIN_WIDTH, MIN_HEIGHT, GetDpiForWindow(window));
+                // Large letters on a small screen: it must still fit there.
+                let work = work_area(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
                 let info = &mut *(l as *mut MINMAXINFO);
-                info.ptMinTrackSize = POINT { x: width, y: height };
+                info.ptMinTrackSize = POINT { x: width.min(work.right - work.left), y: height.min(work.bottom - work.top) };
                 return 0;
             }
             WM_SETCURSOR if l & 0xFFFF == HTCLIENT as isize => {
