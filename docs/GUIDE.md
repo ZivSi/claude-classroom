@@ -123,7 +123,7 @@ Claude itself says what it needs from you, such as a file or a decision. "Nothin
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Prove it works", "Stop and rethink" or "Fan out agents". The card shows the one that fits best, and more behind "more ways". Pick one or several, then press **Send to Claude**. Nothing is sent until you click. They come from Anthropic's guides and research papers. Only a Claude that works gets them. Turn **Suggestions** off to hide them.
+Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card shows the one that fits best, and more behind "more ways". Pick some, then press **Send to Claude**. Nothing is sent until you click. They come from Anthropic's guides and research papers. Only a Claude that works gets them. Turn **Suggestions** off to hide them.
 
 ### Motivation boost
 

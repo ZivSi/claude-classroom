@@ -143,6 +143,10 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   name of a missing program or package. The output itself never travels.
 - `insight.rs`: `Trail` counts the steps of the session itself since its latest prompt, not those of its agents. `Session::insight` makes a mood,
   a few words, one short line and the latest 8 steps as marks. Trouble is over when the same step goes well, or after some good ones.
+- `checks.rs`: what a step says about tests (`tests`: whether all of them ran, and whether they passed) and whether it surely changed no file (`looks`).
+  The reporter works both out from the command, which stays there. In `core`, `Checks` in the `Trail` follows them for two of the boosts: when the tests
+  passed with all changes in, and how long the runs of all tests took. T3 Code of another computer gives real times but no output, so there
+  "npm test | tail" counts as unknown (`result_of` in `remote.rs`).
 - `plan.rs`: `Session::steps` are the steps of the to-do list that Claude keeps itself (`todo`: `TodoWrite`, `TaskCreate`, `TaskUpdate`), in at
   most three words, with the reason and the time. Without a list they are the kinds of work it did, and what usually comes next is a `Guess`.
   Claude Code switches its to-do list off in sessions that a program starts, as T3 Code does, and for models after Claude 4.7 (`has_list`, seen

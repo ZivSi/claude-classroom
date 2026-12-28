@@ -81,7 +81,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   "Guide: no change needed". A Stop hook (`.claude/settings.json`, `scripts/guide-stop.sh`) and `scripts/hooks/commit-msg` ask for that.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
-  message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. Whoever has finished gets none.
+  message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. "Wrap up" and
+  "Only needed tests" (`checks.rs`) have one too, but are only there while they fit. They must never push a Claude to skip a check that is needed. Whoever has finished gets none.
 - "Claude wrote" is only for the middle of the work. Whoever has finished has "Why Claude thinks it works" instead, below the steps: the sentences of
   its last message about its checks, or else what its steps show (`proof.rs`). Nobody is asked for it.
 - While nobody needs the person and it has no other advice, the teacher offers "Click here for a motivation boost." A click makes it tell, large,
