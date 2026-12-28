@@ -31,6 +31,7 @@ pub struct Themes {
     pub all: [&'static str; 6],
     /// The switch for the note on the screen, on a computer that has notes.
     pub notes: Option<bool>,
+    pub computers: Vec<classroom_core::room_state::Computer>,
 }
 
 /// The text of a file that somebody has read. The script asks the helper for it.

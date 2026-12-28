@@ -930,7 +930,7 @@ function finishedCard(c) {
   return [title('Settled'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
 }
 
-let explains = false; // The "?" beside the reminder
+const explains = new Set(); // Which "?" are open
 function themesCard(c) {
   const choice = make('div', 'choice'), scale = (devicePixelRatio || 1) * 0.8;
   const width = Math.round(110 * scale), height = Math.round(100 * scale);
@@ -942,27 +942,72 @@ function themesCard(c) {
     b.append(picture, name);
     choice.append(b);
   });
-  if (c.notes === null) return [title('Settings'), choice];
+  if (c.notes === null) return [title('Settings'), choice, ...computers(c.computers)];
   const line = make('label', 'switch'), box = make('input');
   [box.type, box.checked] = ['checkbox', c.notes];
   box.dataset.name = 'notes';
   box.onchange = () => command({ do: 'notes', on: box.checked });
   line.append(box, 'Keep a reminder on my screen while a Claude needs me');
-  const both = make('div', 'line reminder'), ask = make('button', 'ask', '?'), why = make('p', 'why');
-  why.textContent = 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.';
+  return [title('Settings'), choice, explained(line, 'notes', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.'), ...computers(c.computers)];
+}
+
+/** With a "?" that says more. */
+function explained(line, name, words) {
+  const both = make('div', 'line reminder'), ask = make('button', 'ask', '?'), why = make('p', 'why', words);
   ask.type = 'button';
   ask.title = 'What does this do?';
+  ask.dataset.name = 'why ' + name;
   const show = () => {
-    why.hidden = !explains;
-    ask.setAttribute('aria-expanded', explains);
+    why.hidden = !explains.has(name);
+    ask.setAttribute('aria-expanded', !why.hidden);
   };
   ask.onclick = () => {
-    explains = !explains;
+    if (!explains.delete(name)) explains.add(name);
     show();
   };
   show();
   both.append(line, ask, why);
-  return [title('Settings'), choice, both];
+  return both;
+}
+
+/** Computers whose Claudes T3 Code tells about, and a line to connect one. */
+const HOW_TO_LINK = 'For Claudes that T3 Code runs on another computer, such as a Linux server. In T3 Code, open Settings and Sharing & access for that computer. Under "Authorized clients", click "Create link". Paste the link or its code here. Nothing has to be installed there.';
+let linking; // The same line for as long as the page is open: a card that is made anew takes nothing away
+function computers(all) {
+  if (!linking) {
+    linking = make('form', 'link');
+    const input = make('input'), send = make('button', '', 'Connect'), said = make('small');
+    input.placeholder = 'Pairing link or code';
+    input.setAttribute('aria-label', input.placeholder);
+    input.maxLength = 1000;
+    [input.autocomplete, input.spellcheck] = ['off', false];
+    said.setAttribute('role', 'status');
+    linking.onsubmit = async e => {
+      e.preventDefault();
+      if (send.disabled || !input.value.trim()) return;
+      send.disabled = true;
+      said.className = '';
+      said.textContent = 'Connecting...';
+      const problem = await sendTo('', input.value, '', 'link');
+      send.disabled = false;
+      said.className = problem ? 'wrong' : '';
+      said.textContent = problem;
+      if (!problem) input.value = '';
+    };
+    linking.append(input, send, said);
+  }
+  const list = make('div', 'computers');
+  for (const one of all) {
+    const line = make('div', 'line'), about = make('div'), remove = make('button', '', 'Remove');
+    about.append(make('b', '', one.name), make('small', one.fine ? '' : 'wrong', one.state));
+    remove.type = 'button';
+    remove.dataset.name = 'remove ' + one.id;
+    remove.setAttribute('aria-label', 'Remove ' + one.name);
+    remove.onclick = () => sendTo(one.id, '', '', 'unlink');
+    line.append(about, remove);
+    list.append(line);
+  }
+  return [explained(make('h4', '', 'Other computers'), 'computers', HOW_TO_LINK), list, linking];
 }
 
 /** Who worked how long. The longest bar has all the room, and the others are as long beside it as their time is. */

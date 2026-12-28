@@ -394,7 +394,7 @@ mod windows {
         }
         let count = table.first().map_or(0, |n| *n as usize);
         // State, own address, own port, other address, other port, process. Addresses and ports are written as in the network.
-        let rows = table.get(1..).unwrap_or_default().chunks_exact(6).take(count);
+        let rows = table.get(1..).unwrap_or_default().as_chunks::<6>().0.iter().take(count);
         let here = rows.filter(|row| row[1].to_ne_bytes() == [127, 0, 0, 1]);
         let is_it = |id: u32| i32::try_from(id).ok().and_then(|id| open(id).ok()).is_some_and(|p| names.contains(&&*name(&p)));
         here.filter(|row| is_it(row[5])).map(|row| u16::from_be((row[2] & 0xffff) as u16)).collect()
@@ -506,6 +506,21 @@ mod tests {
         for name in ["bash", "explorer", "2", "2.x", "", "nodejs", "1.2.3.4.5", "2.-1"] {
             assert!(!is_claude(name), "{name}");
         }
+    }
+
+    /// So a tunnel is found again after its port has changed.
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn finds_the_ports_of_a_program() {
+        let (near, open) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::TcpListener::bind("0.0.0.0:0").unwrap());
+        #[cfg(windows)]
+        let me = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().to_lowercase();
+        #[cfg(target_os = "linux")]
+        let me = std::fs::read_to_string("/proc/self/comm").unwrap().trim().to_owned();
+        let ports = ports_of(&[&me]);
+        assert!(ports.contains(&near.local_addr().unwrap().port()), "{me}: {ports:?}");
+        assert!(!ports.contains(&open.local_addr().unwrap().port()), "only what this computer alone can reach");
+        assert!(ports_of(&["no-such-program"]).is_empty());
     }
 
     #[test]

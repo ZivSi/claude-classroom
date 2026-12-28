@@ -1,7 +1,7 @@
 //! Everybody in the room, what the mouse does there, and which card is open. The rules are those of the desktop app (`main_window.rs`).
 
 use crate::card::{self, Card, Sent, Themes};
-use classroom_core::room_state::{RoomAct, RoomState};
+use classroom_core::room_state::{Computer, RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
 use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND, SOFA_LESSON};
 use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
@@ -167,6 +167,7 @@ pub struct Page {
     header: Header,
     card: Option<Card>,
     notes: Option<bool>,
+    computers: Vec<Computer>,
     /// The cards say how it goes, and with which steps.
     monitoring: bool,
     /// The boosts too.
@@ -191,7 +192,7 @@ impl Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
-            news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false, suggests: true,
+            news: News::default(), header: Header::default(), card: None, notes: None, computers: Vec::new(), monitoring: false, suggests: true,
             productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
@@ -216,6 +217,7 @@ impl Page {
         self.answered = answered;
         self.scene.table_order = state.order;
         self.notes = state.notes;
+        self.computers = state.computers;
         self.knows_sofa |= state.knows_sofa;
         self.told = (state.monitoring, !state.no_suggestions);
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
@@ -422,7 +424,7 @@ impl Page {
             Shown::Nothing => None,
             Shown::Finished => Some(card::finished(&self.look.sofa)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
-            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes })),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, computers: self.computers.clone() })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
                 if let Some(path) = &self.doc {
                     return card::doc(s, path);

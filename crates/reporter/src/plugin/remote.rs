@@ -34,7 +34,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// Whoever thinks for a long time is still there.
 const STILL_THERE: i64 = 5 * MINUTE;
 
-const NO_CODE: &str = "This is no pairing link and no code. Make one in T3 Code: Settings, that computer, Sharing & access.";
+const NO_CODE: &str = "This is no pairing link and no code. In T3 Code, a link begins with http.";
 const NOT_FOUND: &str = "That computer was not found. Connect to it in T3 Code first, then try again.";
 const USED_UP: &str = "T3 Code did not take this code. It works only once and for a short time, so make a new one.";
 const ENCRYPTED: &str = "Links with https do not work here. Connect through SSH in T3 Code, or use an address in your own network.";

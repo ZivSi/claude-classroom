@@ -269,7 +269,13 @@ i.Readagain, dt.Readagain::before { background: #E3B7C9 }
 .bar i { min-width: 4px; border-radius: 5px }
 label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; cursor: pointer }
 .reminder { gap: 0 10px; align-items: center; margin-top: 14px }
-.reminder label.switch { flex: 1; margin: 0 }
+.reminder label.switch, .reminder h4 { flex: 1; margin: 0 }
+.reminder h4 ~ .why { padding-left: 0 }
+.computers .line { justify-content: space-between; margin-top: 8px }
+.computers small, .link small { display: block; color: var(--muted) }
+.link { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; margin-top: 8px }
+.link small { grid-column: 1 / -1 }
+.link .wrong, .computers .wrong { color: #B3261E }
 .reminder .why { flex-basis: 100%; padding: 6px 0 0 27px; color: var(--muted) }
 label.switch input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
 .choice { display: flex; flex-wrap: wrap; gap: 10px }
