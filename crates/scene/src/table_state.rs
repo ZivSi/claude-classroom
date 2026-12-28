@@ -41,6 +41,8 @@ pub struct TableState {
     chairs: Vec<Chair>,
     /// Those who are still on the way back from the sofa.
     pub walking: HashSet<String>,
+    /// Whoever is on the way to the whiteboard or back. Their label is with them.
+    pub(crate) strolls: Option<String>,
     /// Current length in seats per side. A fraction while the table grows or shrinks.
     pub(crate) columns: f64,
     pub(crate) target_columns: usize,
@@ -58,6 +60,7 @@ impl TableState {
             account_id: account_id.to_owned(),
             chairs: Vec::new(),
             walking: HashSet::new(),
+            strolls: None,
             columns: 0.0,
             target_columns: MIN_COLUMNS,
             together: RefCell::default(),
@@ -100,6 +103,7 @@ impl TableState {
     /// Everybody keeps their seat, but whatever happened there is old news.
     pub fn forget_changes(&mut self) {
         self.walking.clear();
+        self.strolls = None;
         self.together = RefCell::default();
         for chair in &mut self.chairs {
             (chair.status, chair.crew) = (None, None);

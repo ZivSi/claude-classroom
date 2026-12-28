@@ -1,6 +1,7 @@
 //! The pink room with one table per account. The wheel zooms, dragging moves, dragging with the right button (or Ctrl)
 //! turns, a double-click on the floor resets. Whoever is selected comes close, and a click on the floor shows the whole room again.
 
+mod life;
 mod mouse;
 mod walking;
 
@@ -13,11 +14,14 @@ use crate::floor_plan::{self, Layout, Which};
 use crate::iso::{Camera, Sprite, P3};
 use crate::lesson::Lesson;
 use crate::lounge::{self, Lounge};
+use crate::phone::Phone;
 use crate::place::{self, Place, Scene};
 use crate::spotlight::{self, Spotlight};
 use crate::table_state::TableState;
-use crate::walk::Walk;
+use crate::walk::{Errand, Walk};
+use crate::whiteboard::Board;
 use crate::{bubble, draw_order, night};
+use crate::sorting::sort_by;
 use classroom_core::{mission, time, Session, SessionStatus, Time};
 use classroom_gfx::{Canvas, Instant, Matrix, Picture, Point, Rect, Size};
 use std::collections::{HashMap, HashSet};
@@ -129,6 +133,8 @@ pub struct SceneView {
     /// In the room as soon as there is anybody.
     sofa: Option<Lounge>,
     walks: Vec<Walk>,
+    phone: Phone,
+    board: Board,
     has_opened: bool,
     /// By session, for those that an error stopped.
     offers: HashMap<String, Offer>,
@@ -230,6 +236,8 @@ impl SceneView {
             tables: Vec::new(),
             sofa: None,
             walks: Vec::new(),
+            phone: Phone::new(),
+            board: Board::new(),
             has_opened: false,
             offers: HashMap::new(),
             camera: Camera::new(0.0),
@@ -395,11 +403,7 @@ impl SceneView {
                 walk.session = Arc::clone(s);
             }
         }
-        for table in &mut self.tables {
-            let walking = &mut table.state_mut().walking;
-            walking.clear();
-            walking.extend(self.walks.iter().filter(|w| w.back).map(|w| w.session.key().to_owned()));
-        }
+        self.mark_walkers();
         self.has_opened = true;
         self.cast.keep(&here);
         self.look_under_pointer();
@@ -409,7 +413,7 @@ impl SceneView {
     /// One table for each account, with the seats and everything else that the tables had until now.
     fn set_tables(&mut self, sessions: &[Arc<Session>], kept: &[Arc<Session>]) {
         let mut all: Vec<&Arc<Session>> = sessions.iter().chain(kept).collect();
-        all.sort_by(|a, b| (a.first_seen, a.key()).cmp(&(b.first_seen, b.key())));
+        sort_by(&mut all, |a, b| (a.first_seen, a.key()).cmp(&(b.first_seen, b.key())));
         let mut accounts: Vec<(&str, Sessions)> = Vec::new();
         for s in all {
             match accounts.iter_mut().find(|a| a.0 == s.account_id) {
@@ -426,7 +430,8 @@ impl SceneView {
                 states.push(TableState::new(id));
             }
         }
-        states.sort_by_key(|s| self.table_order.iter().position(|id| *id == s.account_id).unwrap_or(usize::MAX));
+        let place = |s: &TableState| self.table_order.iter().position(|id| *id == s.account_id).unwrap_or(usize::MAX);
+        sort_by(&mut states, |a, b| place(a).cmp(&place(b)));
         for state in states {
             let Some((_, seated)) = accounts.iter().find(|a| a.0 == state.account_id) else { continue };
             self.tables.push(AccountTable::new(state, seated, &mut |s, agent| self.cast.figure(s, agent), &free));
@@ -502,6 +507,7 @@ impl SceneView {
         match which {
             Which::Table(i) => self.tables.get(i).map(|t| t as &dyn Place),
             Which::Sofa => self.sofa.as_ref().map(|s| s as &dyn Place),
+            Which::Board => Some(&self.board),
         }
     }
 
@@ -535,6 +541,7 @@ impl SceneView {
         self.follow_selected();
         self.update_zoom();
         self.finish_walks(time);
+        self.live(time, now);
         if let Some(sofa) = &mut self.sofa {
             sofa.advance(time);
         }
@@ -562,7 +569,7 @@ impl SceneView {
         if let Some(lesson) = &self.lesson {
             lesson.draw(c, window, self.window_part());
         }
-        self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(|s| s.is_moving() || s.is_playing()) {
+        self.interval = if self.walks.iter().any(|w| w.stand.is_none()) || self.sofa.as_ref().is_some_and(|s| s.is_moving() || s.is_playing()) {
             33
         } else if self.tables.iter().any(|t| t.is_lively(now, time)) {
             50
@@ -659,7 +666,9 @@ impl SceneView {
         if !places.is_empty() {
             for (at, i) in self.walkers(time) {
                 let walk = &self.walks[i];
-                if !walk.back {
+                if walk.errand != Errand::None {
+                    self.draw_stroller(c, view, walk, at, time, now);
+                } else if !walk.back {
                     let (key, tag) = (Some(walk.session.key()), self.walker_tag(at));
                     let top = view.apply(tag.top_left()).y;
                     let hidden = self.strip_end().map_or(0.0, |end| self.adviser.presence() * (1.0 - place::below(top, end)));
@@ -689,7 +698,7 @@ impl SceneView {
     /// Who is on the way, and where. The farthest first.
     fn walkers(&self, time: f64) -> Vec<(P3, usize)> {
         let mut walkers: Vec<(P3, usize)> = self.walks.iter().enumerate().map(|(i, w)| (w.position(time).0, i)).collect();
-        walkers.sort_by(|a, b| self.camera.depth(a.0).total_cmp(&self.camera.depth(b.0)));
+        sort_by(&mut walkers, |a, b| self.camera.depth(a.0).total_cmp(&self.camera.depth(b.0)));
         walkers
     }
 
@@ -837,7 +846,7 @@ impl SceneView {
                 (self.camera.depth(floor), which, Matrix { dx: on_pixel(m.dx), dy: on_pixel(m.dy), ..m })
             })
             .collect();
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        sort_by(&mut all, |a, b| a.0.total_cmp(&b.0));
         all.into_iter().map(|(_, which, matrix)| (which, matrix)).collect()
     }
 
@@ -860,7 +869,14 @@ impl SceneView {
         if self.is_arranged(layout) {
             return;
         }
-        self.layout = layout;
+        let old = std::mem::replace(&mut self.layout, layout);
+        self.board.size = layout.board_size;
+        if self.is_arranged(Layout { board: layout.board, board_size: layout.board_size, ..old }) {
+            // Only the whiteboard has another place. The others stay where they are, and the view glides.
+            self.make_plan();
+            (self.glides, self.reroute) = (true, true);
+            return;
+        }
         if let Some(sofa) = &mut self.sofa {
             sofa.rearrange(layout.sofa_behind);
         }
@@ -1056,7 +1072,7 @@ impl SceneView {
         let middle = Camera::floor_at(frame.center - self.pan / (frame.scale * self.zoom));
         let middle = Camera::new(-self.camera.angle()).rotate(middle);
         let far = |p: P3| (p - middle).dot(p - middle);
-        let Some((which, place, floor)) = self.places().min_by(|a, b| far(a.2).total_cmp(&far(b.2))) else { return };
+        let Some((which, place, floor)) = self.places().filter(|p| p.0 != Which::Board).min_by(|a, b| far(a.2).total_cmp(&far(b.2))) else { return };
         let from = middle - (floor - place.center());
         let name = self.account_of(which);
         // This happens in every picture, so the name is used again.
@@ -1067,7 +1083,7 @@ impl SceneView {
     fn account_of(&self, which: Which) -> Option<&str> {
         match which {
             Which::Table(i) => self.tables.get(i).map(AccountTable::account_id),
-            Which::Sofa => None,
+            Which::Sofa | Which::Board => None,
         }
     }
 

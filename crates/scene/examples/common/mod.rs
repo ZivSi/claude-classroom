@@ -1,7 +1,7 @@
 //! Made-up sessions and a way to look at a SceneView without a window.
 #![allow(dead_code)] // Nobody uses all of it.
 
-use classroom_core::{time, Session, SessionReport, SessionStatus, SessionStore, SubAgent, SystemClock, DAY, HOUR, MINUTE, SECOND};
+use classroom_core::{time, Session, SessionReport, SessionStatus, SessionStore, SubAgent, SystemClock, Todo, TodoStep, DAY, HOUR, MINUTE, SECOND};
 use classroom_gfx::{Canvas, Size, Surface};
 use classroom_scene::scene_view::SceneView;
 use std::sync::Arc;
@@ -46,6 +46,10 @@ pub fn demo() -> People {
             call: (i == 1).then(|| "demo-call".into()),
             ..Default::default()
         });
+        let todo = plan_of(project);
+        if todo.is_some() {
+            store.apply(&SessionReport { sent_at: now + 1, machine: machine.into(), session_id: format!("demo-{i}"), todo, ..Default::default() });
+        }
     }
     for (i, name) in ["Explore", "Explore", "Plan", "code-reviewer"].into_iter().enumerate() {
         store.apply(&SessionReport { sent_at: now, machine: "WORK-PC".into(), session_id: "demo-5".into(), agent: Some(format!("agent-{i}")), agent_name: Some(name.into()), ..Default::default() });
@@ -70,6 +74,19 @@ pub fn demo() -> People {
     });
     let look = store.look();
     People { tables: look.tables, sofa: sofa.collect(), kept: look.kept }
+}
+
+/// What some of them have written down for themselves.
+fn plan_of(project: &str) -> Option<Todo> {
+    let steps = match project {
+        "weather-app" => ["Read the forecast API", "Draw the week", "Test on phones"],
+        "chess-bot" => ["Measure the speed", "Cache the moves", "Run all tests"],
+        "admin-portal" => ["Move the table", "Check the filters", "Tell you"],
+        "stock-sync" => ["Find slow queries", "Add an index", "Measure again"],
+        _ => return None,
+    };
+    let step = |words: &str| TodoStep { words: words.into(), ..Default::default() };
+    Some(Todo { all: true, told: true, steps: steps.into_iter().map(step).collect(), now: None })
 }
 
 /// That many at three tables, most of them at work, one of ten with a team, and a third as many on the sofa.
@@ -118,6 +135,7 @@ impl Screen {
     pub fn new(people: &People, width: u32, height: u32, scale: f64) -> Screen {
         let mut view = SceneView::new();
         let start = time::now();
+        view.set_pastimes(false);
         view.set_time(0, start);
         view.resize(Size::new(width as f64 / scale, height as f64 / scale), scale);
         view.set_sessions(&people.tables, &people.sofa, &people.kept);

@@ -10,6 +10,7 @@ use crate::place::{Place, Scene};
 use crate::walk::{half_turn, smooth};
 use crate::gamepad::{self, Pad};
 use crate::{dust, label, night, paint, spotlight, stride};
+use crate::sorting::sort_by;
 use classroom_core::{time, Session, Time};
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, PathBuilder, Point, Rect, Text, Weight};
 use std::f64::consts::PI;
@@ -110,7 +111,7 @@ fn order(behind: bool) -> &'static [usize; PLACES] {
     static ORDERS: LazyLock<[[usize; PLACES]; 2]> = LazyLock::new(|| {
         [false, true].map(|behind| {
             let mut all: [usize; PLACES] = std::array::from_fn(|i| i);
-            all.sort_by(|a, b| distance(behind, *a).total_cmp(&distance(behind, *b)));
+            sort_by(&mut all, |a, b| distance(behind, *a).total_cmp(&distance(behind, *b)));
             all
         })
     });
@@ -535,7 +536,7 @@ impl Lounge {
         }
         let mut items: Vec<(f64, Result<usize, usize>)> = beans(corner).map(|i| (camera.depth(SPOTS[i].at), Ok(i))).collect();
         items.extend(visitors.iter().map(|(at, number)| (camera.depth(*at), Err(*number))));
-        items.sort_by(|a, b| a.0.total_cmp(&b.0));
+        sort_by(&mut items, |a, b| a.0.total_cmp(&b.0));
         for (_, item) in items {
             match item {
                 Ok(bean) => self.draw_bean(c, camera, m, bean, time, now),

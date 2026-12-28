@@ -4,7 +4,7 @@ use crate::figure::Figure;
 use crate::iso::Camera;
 use crate::night;
 use crate::walk::smooth;
-use classroom_gfx::{Brush, Canvas, Color, Matrix, Point, Rect, Size, Text, Weight};
+use classroom_gfx::{between, Brush, Canvas, Color, Matrix, Point, Rect, Size, Text, Weight};
 use std::f64::consts::PI;
 
 /// All times are in seconds.
@@ -164,7 +164,7 @@ impl Teacher {
             });
             let Some((text, ..)) = self.text.as_ref().filter(|_| area.w > 0.0) else { return };
             // It points at the figure.
-            let tail = Point::new(area.x, (foot.y - 32.0).clamp(area.y + 14.0, (area.bottom() - 14.0).max(area.y + 14.0)));
+            let tail = Point::new(area.x, between(foot.y - 32.0, area.y + 14.0, (area.bottom() - 14.0).max(area.y + 14.0)));
             draw_box(c, area.translate(Point::new(0.0, 3.0)), tail + Point::new(0.0, 3.0), Color::hex("#2AA0205F"));
             draw_box(c, area, tail, Color::WHITE);
             c.text(&name(), area.top_left() + PAD - Point::new(0.0, 1.0));

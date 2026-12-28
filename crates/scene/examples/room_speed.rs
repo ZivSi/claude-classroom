@@ -60,6 +60,28 @@ fn main() {
             }
             let middle = Point::new(width as f64 / scale / 2.0, height as f64 / scale / 2.0);
             measure("rest", &mut screen, 50, |_, _| {});
+            screen.view.call_now();
+            for _ in 0..80 {
+                screen.frame(50);
+            }
+            measure("call", &mut screen, 50, |_, _| {});
+            for _ in 0..200 {
+                screen.frame(50);
+            }
+            screen.view.write_now();
+            for _ in 0..1200 {
+                screen.frame(50);
+                if screen.view.writer().is_some_and(|w| w.1) {
+                    break;
+                }
+            }
+            for _ in 0..40 {
+                screen.frame(50);
+            }
+            measure("board", &mut screen, 50, |_, _| {});
+            for _ in 0..1000 {
+                screen.frame(50);
+            }
             screen.view.wheel(middle, 4.0);
             for _ in 0..80 {
                 screen.frame(16);

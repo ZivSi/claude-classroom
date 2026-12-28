@@ -3,7 +3,7 @@
 use super::SceneView;
 use crate::floor_plan::Which;
 use crate::iso::P3;
-use crate::walk::Walk;
+use crate::walk::{Errand, Walk};
 use crate::{lounge, path_finder};
 use classroom_core::{Session, SessionStatus, Time};
 use classroom_gfx::{Instant, Point, Rect};
@@ -78,7 +78,7 @@ impl SceneView {
             let walk = &mut walks[i];
             walk.spot = spot;
             let session = walk.session.clone();
-            walk.take_another_way(time, |from| self.find_way(session.key(), spot, false, from.unwrap_or_default(), from.is_some(), &furniture));
+            walk.take_another_way(time, &|from| self.find_way(session.key(), spot, false, from.unwrap_or_default(), from.is_some(), &furniture));
             walk.wait_until(free_at);
         }
         self.walks = walks;
@@ -95,8 +95,13 @@ impl SceneView {
             let furniture = self.furniture();
             let mut walks = std::mem::take(&mut self.walks);
             for walk in &mut walks {
+                if walk.errand == Errand::ToBoard {
+                    let key = walk.session.key().to_owned();
+                    walk.take_another_way(time, &|from| self.way_to_board(&key, from, &furniture));
+                    continue;
+                }
                 let (session, spot, back, here) = (walk.session.clone(), walk.spot, walk.back, walk.position(time).0);
-                walk.take_another_way(time, |from| self.find_way(session.key(), spot, back, from.unwrap_or(here), from.is_some(), &furniture));
+                walk.take_another_way(time, &|from| self.find_way(session.key(), spot, back, from.unwrap_or(here), from.is_some(), &furniture));
             }
             self.walks = walks;
             self.reroute = growing; // Once more when everything has come to rest
@@ -111,6 +116,9 @@ impl SceneView {
         let furniture = self.furniture();
         for mut walk in std::mem::take(&mut self.walks) {
             let key = walk.session.key().to_owned();
+            if walk.errand != Errand::None {
+                continue; // It sits at its table again.
+            }
             if self.way_out(&key).is_some() {
                 if let (Some(spot), false) = (self.sofa.as_ref().and_then(|s| s.spot_of(&key)), walk.back) {
                     walk.spot = spot;
@@ -121,6 +129,7 @@ impl SceneView {
                 sofa.land(&key, 0.0); // Without a chair there is no whole way.
             }
         }
+        self.mark_walkers();
     }
 
     pub(super) fn finish_walks(&mut self, time: f64) {
@@ -131,7 +140,9 @@ impl SceneView {
             let walk = self.walks.remove(i);
             if walk.back {
                 for table in &mut self.tables {
-                    table.state_mut().walking.remove(walk.session.key());
+                    let state = table.state_mut();
+                    state.walking.remove(walk.session.key());
+                    state.strolls.take_if(|key| *key == walk.session.key());
                 }
             } else if let Some(sofa) = &mut self.sofa {
                 sofa.land(walk.session.key(), time);
@@ -153,7 +164,7 @@ impl SceneView {
     }
 
     /// The table where someone has a chair, the chair, and the place behind it.
-    fn way_out(&self, key: &str) -> Option<(Which, (P3, P3))> {
+    pub(super) fn way_out(&self, key: &str) -> Option<(Which, (P3, P3))> {
         self.tables.iter().enumerate().find_map(|(i, t)| Some((Which::Table(i), t.way_out(key)?)))
     }
 
@@ -192,7 +203,7 @@ impl SceneView {
     }
 
     /// Everything one can bump into.
-    fn furniture(&self) -> Vec<Rect> {
+    pub(super) fn furniture(&self) -> Vec<Rect> {
         let mut all = Vec::new();
         for (_, place, floor) in self.places() {
             let corner = floor - place.center();

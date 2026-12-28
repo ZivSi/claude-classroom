@@ -4,12 +4,13 @@ use classroom_core::{time, Session, SessionStatus, SubAgent};
 use classroom_gfx::{Point, Rect, Size, Surface};
 use classroom_scene::account_table::{AccountTable, Seat};
 use classroom_scene::figure::{Figure, FigureTheme};
-use classroom_scene::floor_plan::{self, Which};
+use classroom_scene::floor_plan::{self, Layout, Which};
 use classroom_scene::iso::{p3, Camera, P3};
 use classroom_scene::lounge::{self, Lounge};
 use classroom_scene::place::{Place, Scene};
 use classroom_scene::table_shape::PITCH;
 use classroom_scene::table_state::TableState;
+use classroom_scene::whiteboard::Board;
 use classroom_scene::{draw_order, path_finder};
 use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::PI;
@@ -67,7 +68,7 @@ fn invite(sofa: &mut Lounge, count: usize) {
 }
 
 /// Everything on the floor, one list for each place.
-fn furniture(tables: &[AccountTable], sofa: &Option<Lounge>, plan: &[(Which, P3)]) -> Vec<Vec<Rect>> {
+fn furniture(tables: &[AccountTable], sofa: &Option<Lounge>, plan: &[(Which, P3)], layout: Layout) -> Vec<Vec<Rect>> {
     let on_floor = |place: &dyn Place, floor: P3| {
         let corner = floor - place.center();
         place.footprints().iter().map(|f| f.translate(Point::new(corner.x, corner.y))).collect()
@@ -76,6 +77,11 @@ fn furniture(tables: &[AccountTable], sofa: &Option<Lounge>, plan: &[(Which, P3)
         .map(|(which, floor)| match (which, sofa) {
             (Which::Table(i), _) => on_floor(&tables[*i], *floor),
             (Which::Sofa, Some(sofa)) => on_floor(sofa, *floor),
+            (Which::Board, _) => {
+                let mut board = Board::new();
+                board.size = layout.board_size;
+                on_floor(&board, *floor)
+            },
             (Which::Sofa, None) => panic!("There is no sofa"),
         })
         .collect()
@@ -107,7 +113,7 @@ fn tables_never_touch_while_they_grow_and_shrink() {
             if let Some(sofa) = &mut sofa {
                 sofa.grow(0.05);
             }
-            let places = furniture(&tables, &sofa, &floor_plan::make(&tables, sofa.as_ref(), layout));
+            let places = furniture(&tables, &sofa, &floor_plan::make(&tables, sofa.as_ref(), layout), layout);
             // Nor may a table run into its own chairs, whatever way it turns.
             for own in &places[..tables.len()] {
                 for (i, a) in own.iter().enumerate() {
@@ -234,11 +240,12 @@ fn walkers_find_a_way_around_everything_even_in_a_huge_room() {
         let sofa = Some(sofa);
         let layout = floor_plan::choose(&tables, sofa.as_ref(), Size::new(1230.0, 680.0), 1.25);
         let plan = floor_plan::make(&tables, sofa.as_ref(), layout);
-        let furniture: Vec<Rect> = furniture(&tables, &sofa, &plan).concat();
+        let furniture: Vec<Rect> = furniture(&tables, &sofa, &plan, layout).concat();
         let i = random.next(0, tables.len());
         let seat = &tables[i].seats()[random.next(0, tables[i].seats().len())];
         let (_, behind) = tables[i].way_out(seat.session.key()).expect("everybody has a chair");
-        let goal = plan[plan.len() - 1].1 + lounge::SPOTS[spot].approach - lounge::CENTER;
+        let rests = plan.iter().find(|p| p.0 == Which::Sofa).expect("there is a sofa").1;
+        let goal = rests + lounge::SPOTS[spot].approach - lounge::CENTER;
         let way = path_finder::find(plan[i].1 + behind - tables[i].center(), goal, &furniture);
         for pair in way.windows(2) {
             for k in 0..=100 {

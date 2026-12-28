@@ -3,6 +3,7 @@
 //! seen from one direction these answers never contradict each other.
 
 use crate::iso::{p3, Camera};
+use crate::sorting::sort_by;
 use classroom_gfx::Rect;
 
 pub fn sort(floor: &[Rect], camera: Camera) -> Vec<usize> {
@@ -22,7 +23,7 @@ pub fn sort(floor: &[Rect], camera: Camera) -> Vec<usize> {
             before: floor.iter().enumerate().filter(|(j, other)| *j != index && compare(r, other, right, front) > 0).count(),
         })
         .collect();
-    left.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    sort_by(&mut left, |a, b| a.depth.total_cmp(&b.depth));
     let mut result = Vec::with_capacity(floor.len());
     while !left.is_empty() {
         // Without one that is free, somebody stands inside of something. Then the farthest goes first.

@@ -2,7 +2,7 @@
 
 use crate::iso::{p3, Camera, P3};
 use crate::figure::{beside, raise, raised_side};
-use crate::paint;
+use crate::{paint, whiteboard};
 use classroom_gfx::{Canvas, Color, Matrix};
 use std::f64::consts::TAU;
 
@@ -54,7 +54,9 @@ pub fn raised_hand(camera: Camera, up: f64) -> P3 {
     raise(p3(raised_side(camera) * 36.0, 5.0, 66.0), beside(camera, 58.0) + p3(0.0, 0.0, 118.0), up) + p3(0.0, 0.0, HIP - SEAT)
 }
 
-pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Colors, (up, sway): (f64, f64), body: &dyn Fn(&mut Canvas)) {
+pub fn draw(
+    c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Colors, (up, sway): (f64, f64), writes: Option<P3>, body: &dyn Fn(&mut Canvas),
+) {
     let hip = HIP + (SEAT - HIP) * (1.0 - legs);
     if legs > 0.05 {
         let mut feet = [(-11.0, step.lift.0, step.reach.0), (11.0, step.lift.1, step.reach.1)];
@@ -65,6 +67,11 @@ pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Color
             c.line(paint::round_pen(colors.leg, 11.0), camera.project(p3(x * 0.9, 0.0, hip + step.hop + 3.0)), camera.project(foot));
             c.line(paint::round_pen(colors.sole, 10.5), camera.project(foot), camera.project(foot + p3(0.0, 7.0, 0.0)));
         }
+    }
+    // Whoever writes on the whiteboard has one arm there: the one that is behind the body.
+    let writer = if camera.facing(p3(1.0, 0.0, 0.0)) > 0.0 { -1.0 } else { 1.0 };
+    if let Some(goal) = writes {
+        whiteboard::draw_pen(c, camera, p3(writer * 23.0, 0.0, 78.0 - DROP), goal, colors.sleeve, colors.hand);
     }
     // Seen from the front it leans to the other side than from behind. From the side one would hardly see it, so a little is left.
     let facing = camera.facing(p3(0.0, 1.0, 0.0));
@@ -83,7 +90,9 @@ pub fn draw(c: &mut Canvas, camera: Camera, step: Step, legs: f64, colors: Color
             c.line(paint::round_pen(colors.sleeve, 8.0), camera.project(from), camera.project(to));
             c.ellipse(colors.hand, None, camera.project(to), 6.0, 5.8);
         };
-        arm(c, arms[0]);
+        if writes.is_none() {
+            arm(c, arms[0]);
+        }
         body(c);
         arm(c, arms[1]);
     });

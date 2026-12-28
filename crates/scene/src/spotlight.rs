@@ -214,7 +214,7 @@ fn draw_beam(c: &mut Canvas) {
 
 /// The middle of the light and its size, also for somebody who lies.
 fn place(at: Matrix) -> (Point, f64) {
-    (at.apply(MIDDLE), at.m11.hypot(at.m12))
+    (at.apply(MIDDLE), Point::new(at.m11, at.m12).length())
 }
 
 /// How far they have turned to the camera, and how far the arm is up.
