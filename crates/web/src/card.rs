@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Aside, Boost, Boosts, Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY, HOUR, MINUTE};
+use classroom_core::{in_view, Aside, Boost, Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY, HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -117,15 +117,17 @@ pub struct Help {
     /// The id of the one that fits best, or empty.
     first: &'static str,
     all: Vec<&'static Boost>,
+    /// Stands between several that go out as one message.
+    between: &'static str,
     /// They go into its chat. Otherwise the person copies them.
     can_send: bool,
     sent: bool,
 }
 
 fn help(s: &Session, now: Time) -> Option<Help> {
-    let Boosts { first, more } = s.boosts(now);
-    let all: Vec<_> = first.into_iter().chain(more).collect();
-    (!all.is_empty()).then(|| Help { first: first.map_or("", |b| b.id), all, can_send: s.takes_words(now), sent: false })
+    let boosts = s.boosts(now);
+    let all: Vec<_> = boosts.all().collect();
+    (!all.is_empty()).then(|| Help { first: boosts.first.map_or("", |b| b.id), all, between: Boost::BETWEEN, can_send: s.takes_words(now), sent: false })
 }
 
 /// How it goes: a sign for the mood, a few words, one short line, and whether each of the latest steps went well.
