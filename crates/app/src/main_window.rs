@@ -65,6 +65,7 @@ pub enum Act {
     Monitoring,
     Suggestions,
     AboutSuggestions,
+    AboutReminder,
     NextStep,
     /// Picks this message that makes a Claude work better or lets it go, or shows the names of all of them.
     Boost(&'static str),
@@ -177,6 +178,8 @@ pub struct MainWindow {
     /// Finished tasks, and whether the card lists them all.
     resting: Vec<Arc<Session>>,
     lists_finished: bool,
+    /// The "?" beside the reminder in the settings was pressed.
+    explains_reminder: bool,
     listed: String,
     connect_answers: bool,
     connect_windows: bool,
@@ -265,7 +268,7 @@ impl MainWindow {
             store, desk, prompts, timeline, settings, demo, busy, news, waker, scene, surface: Surface::new(), cards: Cards::new(), size: Size::new(1280.0, 800.0), machine: net::machine_name(),
             header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())), notes,
             selected: None, shown: None, naming: None, asking: None, opening: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, opened: Default::default(), steps_at: None, productive: None,
-            drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
+            drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, explains_reminder: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
             late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, aside: false, pointed: false, dirty: true, drawn: None, second_at: start,
             refresh_at: None, refreshed: start, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
             saver: Saver::new(), save_at: start + Duration::from_secs(3), wake_at: start + Duration::from_secs(60), closed: false,
@@ -578,6 +581,10 @@ impl MainWindow {
             Act::Monitoring => self.turn_monitoring(),
             Act::Suggestions => self.turn_suggestions(),
             Act::AboutSuggestions => self.show_about_suggestions(),
+            Act::AboutReminder => {
+                self.explains_reminder = !self.explains_reminder;
+                self.show_settings();
+            }
             Act::NextStep => self.next_step(),
             Act::Boost(id) => {
                 self.pick_boost(id);

@@ -17,6 +17,10 @@ const TIMELINE_HELP: &str = "Click somebody for details.";
 
 const MIDDLE: [Layer; 3] = [Layer::Connect, Layer::Settings, Layer::Timeline];
 
+/// The page has the same words (`themesCard` in `plugin/page/room.js`).
+const REMINDER: &str = "Keep a reminder on my screen while a Claude needs me";
+const ABOUT_REMINDER: &str = "A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.";
+
 impl MainWindow {
     pub(super) fn is_middle_open(&self) -> bool {
         MIDDLE.iter().any(|layer| self.cards.is_open(*layer))
@@ -105,20 +109,28 @@ impl MainWindow {
             let content = column(4.0, vec![Node::new(Kind::Preview(FigurePreview::new(theme))), centered(theme.name(), 13.0, INK, Weight::SemiBold)]);
             themes.push(button_with(content, look, Edges::both(8.0, 6.0), Act::Theme(theme)));
         }
+        let is_open = self.explains_reminder;
+        let mut ask = button_with(centered("?", 12.0, if is_open { Color::WHITE } else { INK }, Weight::Bold), if is_open { PRIMARY } else { PLAIN }, Edges::default(), Act::AboutReminder)
+            .tip("What does this do?");
+        (ask.width, ask.height) = (Some(22.0), Some(22.0));
+        let mut reminder = vec![row(8.0, vec![check(REMINDER, self.settings.notify_needs_you, Act::NotifyNeedsYou), ask.upright(Side::Center)])];
+        if is_open {
+            reminder.push(text(ABOUT_REMINDER, 13.0, MUTED, Weight::Regular).margin(Edges::new(28.0, 0.0, 0.0, 6.0)));
+        }
         let content = column(12.0, vec![
             title_row("Settings", Act::CloseCard),
             Node::new(Kind::Wrap { gap: 10.0, children: themes }),
             dock(ghosts, text("Ghosts of ended sessions leave", 13.0, INK, Weight::Regular)),
             column(0.0, vec![
                 check("Dark in the evening", self.settings.evenings, Act::Evenings),
-                check("Notify me when a session needs me", self.settings.notify_needs_you, Act::NotifyNeedsYou),
+                column(2.0, reminder),
                 check("Notify me when a session is finished", self.settings.notify_finished, Act::NotifyFinished),
             ]),
         ]);
         self.cards.set(Layer::Settings, Some(long_card(content, 460.0)), true);
     }
 
-    /// What the "?" beside the switch says.
+    /// What the "?" beside the switch of the suggestions says.
     pub(super) fn show_about_suggestions(&mut self) {
         self.show_only(Layer::Settings);
         let mut content = vec![title_row("Suggestions", Act::CloseCard)];
@@ -224,5 +236,14 @@ impl MainWindow {
         content.push(row(8.0, buttons));
         content.push(small("Both computers must be on the same network. The command contains your pairing key: do not share it."));
         self.cards.set(Layer::Connect, Some(long_card(column(14.0, content), 620.0)), true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_page_says_the_same_about_the_reminder() {
+        let page = include_str!("../../../../plugin/page/room.js");
+        assert!(page.contains(super::REMINDER) && page.contains(super::ABOUT_REMINDER));
     }
 }

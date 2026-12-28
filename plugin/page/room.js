@@ -198,9 +198,9 @@ function listen() {
   if ('card' in news) showCard(news.card);
   const acts = news.acts || [], opening = acts.find(act => act.act === 'open');
   // The second half of a double-click.
-  if (opening && going?.key === opening.key && performance.now() - going.at < 1000) return;
-  for (const act of acts) if (act !== opening) send(act);
-  if (opening) openInT3(opening);
+  const isAgain = opening && going?.key === opening.key && performance.now() - going.at < 1000;
+  for (const act of acts) if (act !== opening && !(isAgain && act.act === 'uncover')) send(act);
+  if (opening && !isAgain) openInT3(opening);
 }
 
 // The mouse. The program knows what it is on.
@@ -916,6 +916,7 @@ function finishedCard(c) {
   return [title('Settled'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
 }
 
+let explains = false; // The "?" beside the reminder
 function themesCard(c) {
   const choice = make('div', 'choice'), scale = (devicePixelRatio || 1) * 0.8;
   const width = Math.round(110 * scale), height = Math.round(100 * scale);
@@ -933,7 +934,21 @@ function themesCard(c) {
   box.dataset.name = 'notes';
   box.onchange = () => command({ do: 'notes', on: box.checked });
   line.append(box, 'Keep a reminder on my screen while a Claude needs me');
-  return [title('Settings'), choice, line];
+  const both = make('div', 'line reminder'), ask = make('button', 'ask', '?'), why = make('p', 'why');
+  why.textContent = 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.';
+  ask.type = 'button';
+  ask.title = 'What does this do?';
+  const show = () => {
+    why.hidden = !explains;
+    ask.setAttribute('aria-expanded', explains);
+  };
+  ask.onclick = () => {
+    explains = !explains;
+    show();
+  };
+  show();
+  both.append(line, ask, why);
+  return [title('Settings'), choice, both];
 }
 
 /** Who worked how long. The longest bar has all the room, and the others are as long beside it as their time is. */
@@ -997,8 +1012,10 @@ function worker(r, longest) {
 /** One after the other: a switch that is pressed twice would otherwise end as the slower of the two says. */
 let sent = Promise.resolve();
 function send(act) {
-  const message = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) };
-  sent = sent.then(() => fetch('do', { ...message, signal: AbortSignal.timeout(5000) })).catch(() => {});
+  const post = () => fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act), signal: AbortSignal.timeout(5000) });
+  // The chat comes to the front at once, also behind something slow.
+  if (act.act === 'uncover') post().catch(() => {});
+  else sent = sent.then(post).catch(() => {});
 }
 
 /**
@@ -1013,7 +1030,7 @@ async function openInT3(act) {
   say('Opening in T3 Code…');
   let words;
   try {
-    const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) });
+    const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act), signal: AbortSignal.timeout(30000) });
     words = answer.ok ? await answer.text() : 'This did not work. Close this page, open it again and click once more.';
   } catch {
     words = 'The classroom does not answer. Wait a moment and click again.';
