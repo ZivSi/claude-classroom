@@ -32,6 +32,11 @@ impl SceneView {
     pub fn writer(&self) -> Option<(&str, bool)> {
         self.walks.iter().find(|w| w.errand != Errand::None).map(|w| (w.session.key(), w.stand.is_some()))
     }
+    /// Where on the floor of the room somebody is who walks, or stands at the board.
+    #[doc(hidden)]
+    pub fn walker_at(&self, key: &str) -> Option<Point> {
+        self.walks.iter().find(|w| w.session.key() == key).map(|w| w.position(self.seconds()).0).map(|at| Point::new(at.x, at.y))
+    }
     /// Who is on the phone.
     #[doc(hidden)]
     pub fn callers(&self) -> Vec<&str> {

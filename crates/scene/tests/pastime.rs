@@ -347,3 +347,28 @@ fn a_click_on_whoever_writes_only_makes_them_look() {
     wait(&mut screen, 1000);
     assert_eq!(writer(&screen), Some((key.clone(), true)));
 }
+
+/// Settled in T3 Code while it writes, or its × pressed on the way back.
+#[test]
+fn whoever_goes_to_the_sofa_from_the_board_does_not_leap_to_the_chair_first() {
+    for back in [false, true] {
+        let mut people = common::people(12, 3);
+        let mut screen = open(&people);
+        screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
+        let key = send(&mut screen);
+        if back {
+            change(&mut screen, &mut people, &key, CHANGES[1]);
+            wait(&mut screen, 300);
+        }
+        let i = people.tables.iter().position(|s| s.key() == key).expect("it is here");
+        let mut done = (*people.tables.remove(i)).clone();
+        (done.status, done.completed_at) = (SessionStatus::Finished, Some(screen.start + screen.ticks));
+        people.sofa.insert(0, Arc::new(done.clone()));
+        people.kept.push(Arc::new(done));
+        let before = screen.view.walker_at(&key).expect("it is on its feet");
+        screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
+        screen.frame(50);
+        let after = screen.view.walker_at(&key).expect("it goes to the sofa");
+        assert!(before.distance(after) < 40.0, "{before:?} {after:?}");
+    }
+}

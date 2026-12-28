@@ -13,16 +13,22 @@ impl SceneView {
     /// `newcomers`: who has a new place on the sofa, and which. `exits`: where they get up.
     pub(super) fn send_to_sofa(&mut self, newcomers: Vec<(Arc<Session>, usize)>, exits: &[(&str, P3, P3)], calm: bool, time: f64) {
         for (session, spot) in newcomers {
-            self.walks.retain(|w| w.session.key() != session.key());
+            // Whoever is on their feet, such as at the whiteboard, goes from there and not from their chair.
+            let walk = self.walks.iter().position(|w| w.session.key() == session.key()).map(|i| self.walks.remove(i));
             if calm {
                 continue;
             }
             let Some((_, chair, behind)) = exits.iter().copied().find(|e| e.0 == session.key()) else { continue };
             let goal = self.in_room(Which::Sofa, lounge::SPOTS[spot].approach);
             let figure = self.cast.figure(&session, "");
-            let mut path = vec![chair];
-            path.extend(path_finder::find(behind, goal, &self.furniture()));
-            let mut walk = Walk::new(session, figure, path, spot, false, time, 1.0);
+            let mut walk = match walk.and_then(|w| w.is_on_its_way(time)) {
+                Some((at, size)) => Walk::new(session, figure, path_finder::find(at, goal, &self.furniture()), spot, false, time, size).without_rising(),
+                None => {
+                    let mut path = vec![chair];
+                    path.extend(path_finder::find(behind, goal, &self.furniture()));
+                    Walk::new(session, figure, path, spot, false, time, 1.0)
+                }
+            };
             if let Some(sofa) = &mut self.sofa {
                 walk.wait_until(sofa.free_at());
                 sofa.expect(walk.session.key());

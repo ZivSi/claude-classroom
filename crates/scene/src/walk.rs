@@ -82,6 +82,17 @@ impl Walk {
         Walk { errand: Errand::FromBoard, speed, before: Some(0.0), ..Walk::new(self.session, self.figure, path, 0, true, start, 1.0) }
     }
 
+    /// It is on its feet already.
+    pub fn without_rising(self) -> Walk {
+        Walk { before: Some(0.0), ..self }
+    }
+
+    /// Where it is and its size, or none while it still gets up from its chair.
+    pub fn is_on_its_way(&self, time: f64) -> Option<(P3, f64)> {
+        let (at, size, _) = self.position(time);
+        (self.errand != Errand::ToBoard || self.before.is_some() || self.stand.is_some() || self.walked(time) > 0.0).then_some((at, size))
+    }
+
     /// It is at the whiteboard.
     pub fn has_arrived(&self, time: f64) -> bool {
         self.clock(time) - self.start > self.wait() + self.walk_time()
