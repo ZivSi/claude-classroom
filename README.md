@@ -1,6 +1,8 @@
 # Claude Classroom
 
-A Windows 11 app that shows your running Claude Code sessions as robots in a classroom. Each account
+> Only the version inside T3 Code (`ClaudeClassroom-for-T3Code-Setup.exe`) is supported now. The app with its own window gets no more updates.
+
+Shows your running Claude Code sessions as robots in a classroom. Each account
 has its own table, each session has its own seat, and a big orange bubble shows who needs you.
 
 ![The classroom with demo data](docs/images/classroom.png)
@@ -120,7 +122,7 @@ time in which the app, or T3 Code's classroom, was running.
 Switch on **Advanced monitoring**, and the card of a character also says how it goes, and lists its steps: done, going on, and still to come.
 A click on **?** says why a step is on the list, and how long it took. If Claude keeps no list of its own, you see what it did.
 
-It also takes you to the character that needs you most. **Next step** beside it takes you to the next one, and turns green when it is time for that: once the one in view has what it needs, or when nobody is in view and somebody still needs help. While it is gray, it is off. When it is green, you can also click the teacher. While nobody needs you, a click on the teacher tells how much more got done in the last day because your Claudes worked side by side.
+It also takes you to the character that needs you most. **Next step** beside it takes you to the next one, and turns green when it is time for that: once the one in view has what it needs, or when nobody is in view and somebody still needs help. While it is gray, it is off. When it is green, you can also click the teacher. "Send to sofa" takes you to the next one too. While nobody needs you, a click on the teacher tells how much more got done in the last day because your Claudes worked side by side.
 
 **Suggestions** is a second switch, and only there while advanced monitoring is on. With it, the card offers short messages that help a Claude work better, taken from Anthropic's guides and from research papers. Nothing is sent until you click. **?** beside it explains it.
 

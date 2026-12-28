@@ -510,7 +510,7 @@ impl Page {
                 let act = if session.waits_to_be_seen() { RoomAct::Dismiss { key: key.clone() } } else { RoomAct::Remove { key: key.clone() } };
                 self.news.acts.push(act);
                 if matches!(&self.shown, Shown::Session(shown, _) if *shown == key) {
-                    self.select(Shown::Nothing);
+                    if session.waits_to_be_seen() { self.go_on_from(&key) } else { self.select(Shown::Nothing) }
                 }
             }
             SceneEvent::TeacherClicked => self.follow_teacher(),
@@ -548,9 +548,14 @@ impl Page {
             return;
         }
         let from = if let Shown::Session(key, _) = &self.shown { key.clone() } else { String::new() };
+        self.go_on_from(&from);
+    }
+
+    /// Whoever goes to the sofa is done, so that does the same as "Next step". Without a next one, the card only closes.
+    fn go_on_from(&mut self, key: &str) {
         self.show(Shown::Nothing);
         if let Some(mode) = &mut self.productive {
-            mode.step(&from);
+            mode.step(key);
         }
         self.refresh();
     }
@@ -576,8 +581,8 @@ impl Page {
             }
             Command::Dismiss { key } => {
                 self.explain_sofa(&key);
-                self.news.acts.push(RoomAct::Dismiss { key });
-                self.select(Shown::Nothing);
+                self.news.acts.push(RoomAct::Dismiss { key: key.clone() });
+                self.go_on_from(&key);
             }
             Command::Remove { key } => {
                 self.news.acts.push(RoomAct::Remove { key });
@@ -888,6 +893,29 @@ mod tests {
         page.switched = time::MIN;
         assert!(page.set_state(state(false, json!([])).as_bytes()));
         assert!(page.productive.is_none() && page.scene.teacher.is_none());
+    }
+
+    #[test]
+    fn whoever_goes_to_the_sofa_leads_to_the_next_one() {
+        let one = |id: &str, status: &str| json!({ "sessionId": id, "status": status, "lastSeen": iso(now()), "completedAt": iso(now()) });
+        let state = |on: bool, tables: Value| json!({ "monitoring": on, "tables": tables }).to_string();
+        let shown = |page: &Page| page.scene.selected_key.clone().unwrap_or_default();
+        for (on, tables, next) in [
+            (true, json!([one("a", "Finished"), one("b", "NeedsYou")]), "b"),
+            (true, json!([one("a", "Finished"), one("b", "Finished")]), "b"),
+            (true, json!([one("a", "Finished"), one("b", "Idle")]), ""),
+            (false, json!([one("a", "Finished"), one("b", "NeedsYou")]), ""),
+        ] {
+            let mut page = Page::new();
+            assert!(page.set_state(state(on, tables.clone()).as_bytes()));
+            page.command(br#"{"do":"select","key":"a"}"#);
+            page.command(br#"{"do":"dismiss","key":"a"}"#);
+            assert_eq!(next, shown(&page), "{tables}");
+            assert!(page.news.acts.contains(&RoomAct::Dismiss { key: "a".into() }));
+            // The next news does not take the person anywhere else.
+            assert!(page.set_state(state(on, json!([tables[1], one("c", "NeedsYou")])).as_bytes()));
+            assert_eq!(next, shown(&page), "{tables}");
+        }
     }
 
     #[test]

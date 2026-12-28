@@ -1,7 +1,10 @@
 # Claude Classroom: notes for Claude
 
-Windows 11 desktop app in Rust, without a UI framework: Claude Code sessions as characters, one table per account. Read
-`docs/ARCHITECTURE.md` before changing the protocol, hooks or drawing. All code is in `crates/`: `core`, `gfx`, `scene`, `app`, `reporter`.
+Claude Code sessions as characters in a classroom, inside T3 Code: a page in its browser panel and a helper, in Rust. Read
+`docs/ARCHITECTURE.md` before changing the protocol, hooks or drawing. All code is in `crates/`: `core`, `gfx`, `scene`, `web`, `note`, `reporter`, and the page is in `plugin/page`.
+
+**Only the version for T3 Code is supported.** The user stopped the app with its own window (`crates/app`, `installer/classroom.nsi`), also for
+other computers. Its code stays and must compile, but gets no new features, checks or setups. What is said about "the app" below is about that one.
 
 ## Commands
 
@@ -10,7 +13,7 @@ cargo test --workspace                                  # everything
 cargo clippy --workspace --all-targets                  # no warnings
 cargo run --release -p claude-classroom -- --demo       # made-up sessions, no server; add --busy for more life
 scripts/page.sh                                         # dist/page/: the page of the T3 Code plugin (docs/plugin/PLAN.md)
-scripts/publish.sh                                      # dist/: Windows installer, reporters for all systems
+scripts/publish.sh                                      # dist/: the setup for T3 Code; APP=1 also the old app
 ```
 
 The app also runs on Linux, which is how to look at a change without Windows:
@@ -92,7 +95,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   they need the person or an error has stopped them. "Next step", the
   button beside the switch, goes to the next one. It never jumps by itself. That button is gray and off, so a click does nothing,
   while nobody else needs the person or the one in view still needs something. When it is time to go on, it turns bright green and beats by itself, so that nobody
-  misses it. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
+  misses it. "Send to sofa" goes to the next one as well, if there is one. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
   while that is green: otherwise it does nothing. It always stands at the top left, below the title,
   whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`teacher.rs`).
 - Everyone works on a tiny computer.

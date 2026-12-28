@@ -139,12 +139,17 @@ impl MainWindow {
             return;
         }
         let from = self.selected.clone().unwrap_or_default();
+        self.go_on_from(&from);
+    }
+
+    /// Whoever goes to the sofa is done, so that does the same as "Next step". Without a next one, the card only closes.
+    pub(super) fn go_on_from(&mut self, from: &str) {
         self.leave();
         self.close_middle();
         self.lists_finished = false;
         self.go_free();
         if let Some(mode) = &mut self.productive {
-            mode.step(&from);
+            mode.step(from);
         }
         self.refresh();
     }

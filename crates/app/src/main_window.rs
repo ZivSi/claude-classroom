@@ -547,7 +547,7 @@ impl MainWindow {
             }
             Act::ToSofa(key) => {
                 self.send_to_sofa(&key);
-                self.select(None, None);
+                self.go_on_from(&key);
             }
             Act::ClearSofa => {
                 self.store.clear_sofa();
@@ -674,13 +674,14 @@ impl MainWindow {
     fn scene_event(&mut self, event: SceneEvent) {
         match event {
             SceneEvent::RemoveClicked(session) => {
-                if session.waits_to_be_seen() {
+                let is_done = session.waits_to_be_seen();
+                if is_done {
                     self.send_to_sofa(session.key());
                 } else {
                     self.store.remove(session.key());
                 }
                 if self.selected.as_deref() == Some(session.key()) {
-                    self.select(None, None);
+                    if is_done { self.go_on_from(session.key()) } else { self.select(None, None) }
                 } else {
                     self.refresh();
                 }
