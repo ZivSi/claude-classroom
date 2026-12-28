@@ -28,13 +28,22 @@
       <span class="long">Advanced monitoring</span><span class="short">Monitor</span></button>
     <button id="timeline">Timeline</button>
     <button id="themes">Settings</button>
-    <button id="whole" title="Show the whole room. Or double-click on the floor" disabled><span class="long">Whole room</span><span class="short">Room</span></button>
+    <span id="ends"><button id="help" popovertarget="guide" title="Ask about the classroom" aria-label="Ask about the classroom">?</button>
+      <button id="whole" title="Show the whole room. Or double-click on the floor" disabled><span class="long">Whole room</span><span class="short">Room</span></button></span>
   </div>
   <p id="summary"></p>
   <p id="note" role="status"></p>
 </header>
 <main id="empty" hidden><h2></h2><p></p></main>
 <section id="card" hidden></section>
+<p id="who" role="status"></p>
+<section id="guide" popover aria-label="Ask about the classroom">
+  <div class="title"><h3>Ask about the classroom</h3><button popovertarget="guide" popovertargetaction="hide">Close</button></div>
+  <div id="answers" class="text" role="log" tabindex="-1"></div>
+  <div id="examples" class="ways"><button>What does the sofa do?</button><button>What do the signs mean?</button><button>What costs tokens?</button></div>
+  <form id="asking"><textarea id="question" rows="2" maxlength="2000" placeholder="Ask how something works…" aria-label="Your question"></textarea>
+    <div class="line"><button class="main">Ask</button><small>A new Claude reads the guide and answers. That uses some tokens.</small></div></form>
+</section>
 <div id="about" popover>
   <h3>Suggestions</h3>
   <p>Short messages that help a Claude work better. For example:</p>

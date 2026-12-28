@@ -15,6 +15,8 @@ T3 Code has no plugin system (checked in its source, December 2026). So the plug
 - `GET /state`: the same as one `data:` of the events, for a page that hears nothing for 40 seconds because a virus scanner holds the stream back.
 - `GET /work?hours=4`: who worked and waited how long, for the timeline.
 - `GET /cheer`: how much got done in the last day, in a sentence, for the teacher.
+- `POST /ask`: a question about the program, `{"question":"...","before":[{"q":"...","a":"..."}]}`. 200 with the answer as Markdown, or 503 with a
+  sentence for the person. Takes up to 90 seconds, and ends when the page hangs up.
 - `GET /events`: server-sent events. `beat` comes every 15 seconds, `trouble` is a line that stays under the title, `hint` one that goes. The first, `event: page`, names the version of the page; an open page of another
   version loads itself again. After that, each `data:` is a whole `RoomState` (`crates/core/src/room_state.rs`), at once and after each change that
   somebody can see. That includes what time alone does: a ghost leaves, heartbeats stop, a working session becomes quiet. The page never decides

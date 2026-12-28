@@ -23,9 +23,15 @@ struct Rig {
 
 impl Rig {
     fn new() -> Rig {
+        Rig::with(|_| {})
+    }
+
+    fn with(change: impl FnOnce(&mut Room)) -> Rig {
         let temp = TempDir::new();
         std::fs::create_dir(temp.path("plugin")).unwrap();
-        let room = Arc::new(Room::load(Path::new(&temp.path("")), Default::default()));
+        let mut room = Room::load(Path::new(&temp.path("")), Default::default());
+        change(&mut room);
+        let room = Arc::new(room);
         let settings = Settings::new(0);
         let server = Server::start(room.clone(), &settings).unwrap();
         Rig { port: server.port(), room, server: Some(server), settings, _temp: temp }
@@ -223,4 +229,43 @@ fn a_page_that_comes_back_hears_that_a_problem_is_over() {
     // As from a helper that has just started: it does not know what the one before it said.
     rig.room.set_trouble((String::new(), false));
     assert_eq!("data: ", first()[1]);
+}
+
+#[test]
+fn a_question_about_the_program_is_answered_and_nobody_answers_for_a_closed_page() {
+    use crate::guide::{Problem, Way};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static HAS_LEFT: AtomicBool = AtomicBool::new(false);
+    let way: Way = |_, text, is_wanted| {
+        if text.ends_with("Question: wait\n") {
+            while is_wanted() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            HAS_LEFT.store(true, Ordering::Relaxed);
+            return Err(Problem::Left);
+        }
+        if text.ends_with("Question: no\n") { Err(Problem::SignedOut) } else { Ok("The **sofa** \u{e9}".into()) }
+    };
+    let rig = Rig::with(|room| room.guide.ways = vec![way]);
+    let ask = |body: &str, more: &str| format!("POST /ask HTTP/1.1\r\nHost: localhost:{}\r\n{more}Content-Length: {}\r\n\r\n{body}", rig.port, body.len());
+    let good = rig.raw(ask(r#"{"question":"What?","before":[{"q":"a","a":"b"}]}"#, &rig.key()).as_bytes());
+    assert!(good.starts_with("HTTP/1.1 200 ") && good.ends_with("\r\n\r\nThe **sofa** \u{e9}"), "{good}");
+    let bad = rig.raw(ask(r#"{"question":"no"}"#, &rig.key()).as_bytes());
+    assert!(bad.starts_with("HTTP/1.1 503 ") && bad.contains("signed out"), "{bad}");
+    // The same guard as for everything else.
+    assert_eq!(401, rig.status(ask(r#"{"question":"What?"}"#, "").as_bytes()));
+    assert_eq!(403, rig.status(ask(r#"{"question":"What?"}"#, &format!("Origin: http://evil.example\r\n{}", rig.key())).as_bytes()));
+    assert_eq!(404, rig.get("/ask", &rig.key()));
+    assert_eq!([400, 400], ["{}", "x"].map(|body| rig.post("/ask", &rig.key(), body.as_bytes())));
+    let mut page = rig.connect();
+    page.write_all(ask(r#"{"question":"wait"}"#, &rig.key()).as_bytes()).unwrap();
+    let start = Instant::now();
+    while !rig.raw(ask(r#"{"question":"What?"}"#, &rig.key()).as_bytes()).contains("another question") {
+        assert!(start.elapsed() < Duration::from_secs(5), "one at a time");
+    }
+    drop(page);
+    while !HAS_LEFT.load(Ordering::Relaxed) {
+        assert!(start.elapsed() < Duration::from_secs(10), "a closed page needs no answer");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

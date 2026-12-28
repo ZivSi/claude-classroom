@@ -51,6 +51,12 @@ fn print_of(value: &str) -> String {
     fingerprint::of(value, 8)
 }
 
+/// Which servers the settings in this config folder of Claude Code choose, and which model is the small one there. No passwords.
+pub fn own_servers(config_dir: &str) -> Vec<(&'static str, String)> {
+    let Some(settings) = std::fs::read(Path::new(config_dir).join("settings.json")).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok()) else { return Vec::new() };
+    SERVERS.iter().chain(&SILENCERS).chain(&["ANTHROPIC_DEFAULT_HAIKU_MODEL"]).filter_map(|name| Some((*name, settings["env"][*name].as_str()?.to_owned()))).collect()
+}
+
 impl Known {
     /// Of the session that this hook belongs to.
     pub fn of_hook(session_id: &str, installed_in: &str, folder: &str) -> Known {
@@ -323,11 +329,7 @@ fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
     if !Path::new(&known.folder).is_dir() {
         return Err(format!("Its folder {} does not exist any more.", known.folder));
     }
-    let home = local_files::home();
-    let mut places = vec![home.join(".local/bin"), home.join(".claude/local")];
-    places.extend(local_files::variable("APPDATA").map(|dir| Path::new(&dir).join("npm")));
-    places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    let program = find("claude", &places).ok_or("Claude Code was not found on that computer.")?;
+    let program = find_claude().ok_or("Claude Code was not found on that computer.")?;
     let mut command = quiet(&program);
     command.args(["--resume", &known.session_id, "--print"]).env(FROM_APP, &known.session_id).current_dir(&known.folder);
     match &known.claude_dir {
@@ -342,6 +344,15 @@ fn resume(known: &Known, text: &str, folder: &Path) -> Result<(), String> {
     // Somebody has to take note of its end.
     let _ = std::thread::Builder::new().stack_size(64 * 1024).spawn(move || child.wait());
     Ok(())
+}
+
+/// Claude Code on this computer.
+pub fn find_claude() -> Option<PathBuf> {
+    let home = local_files::home();
+    let mut places = vec![home.join(".local/bin"), home.join(".claude/local")];
+    places.extend(local_files::variable("APPDATA").map(|dir| Path::new(&dir).join("npm")));
+    places.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    find("claude", &places)
 }
 
 /// The first of these that exists: in the usual places, then where the system looks.

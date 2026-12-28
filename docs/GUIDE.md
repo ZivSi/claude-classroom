@@ -1,0 +1,199 @@
+# Guide to Claude Classroom
+
+Claude Classroom shows your Claude Code sessions as small characters in a classroom, inside of T3 Code. You see at a glance who works, who needs you and who is done.
+"A Claude" here is one Claude Code session, which is one chat in T3 Code.
+
+## The room
+
+- Each Claude has a seat and a tiny computer at a big table. Each account has its own table. With several tables, the name above each is the part of the email address before the @.
+- A new session takes a seat by itself. A session that was open before the installation appears after its next prompt.
+- A session keeps the same character for ever, also after a restart.
+- Under each character is its name, and its status in words and colour.
+- The speech bubble shows what it really does right now: a command, a file, or three dots while it thinks.
+- The line below the title counts: working, waiting for you, stopped, finished today.
+- The furthest corner has a sofa with beanbags, for those whose work is done and seen.
+
+## What the states mean
+
+| State | Look | Meaning |
+| --- | --- | --- |
+| Working | blue | Claude thinks or uses a tool |
+| Needs you | orange label, big orange bubble that beats | It asks something, wants a permission, or has a plan to read. Answer in its chat |
+| Stopped | red label, lightning in the eyes, a red warning sign that spins above | An error or a usage limit stopped it. Point at it to read the error |
+| Finished | green tick, it waves now and then | Its task is done, and you have not sent it to the sofa yet |
+| Settled | on the sofa | You have seen it. Its chat is settled |
+| Idle | gray | Open, but nothing runs, or you interrupted it |
+| No signal | gray | It was working, but was silent for 15 minutes. It may hang |
+| Gone | a ghost | It closed or died before its work was done |
+
+After you allow something in the chat, "Needs you" can stay until that tool is finished.
+
+**Ghosts** leave after 10 minutes, or when you press their ×. If the computer only slept, they come back as they were. Whoever is stopped, waits for an answer or has finished is no ghost, even if its Claude Code is closed.
+
+**Stopped:** click it, then **Open in T3 Code**, and write "continue" there. If the chat is full, write "/compact". If a limit is used up, wait until it resets. If it is signed out, sign in first.
+
+## The sofa
+
+"**Send to sofa**" means: I have seen this, it is done. Press it on the card of a finished Claude, or the × on its label.
+
+- The character stands up, walks to the sofa and rests there.
+- Its chat is also **settled** in T3 Code, which puts it away in T3 Code's list. Nothing is deleted.
+- You can take it back: un-settle the chat in T3 Code, or write in it again. Then the same character goes back to its table.
+- If T3 Code cannot settle the chat, the page says so. Settle it there yourself.
+- The newest sits nearest to the tables. At most 20 rest there, for up to 7 days.
+- Click the sofa to see the list of all who rest there. **Clear the sofa** there sends all away. **Remove from sofa** on a card sends one away. Their chats stay.
+- If you settle or archive a chat in T3 Code itself, its character just leaves the room. When the chat goes on, the character is back.
+- Click somebody who is walking to the sofa, and they stop and wait until you close the card.
+- White game controllers lie around the sofa. Whoever walks into one kicks it away. Only for fun.
+
+## Mouse and keys
+
+| Do this | What happens |
+| --- | --- |
+| Click a character | The view goes close to it and its card opens |
+| Click the floor, or **Whole room** | The whole room again |
+| Mouse wheel | Zoom |
+| Drag | Move the room |
+| Drag with the right button, or Ctrl and drag | Turn the room |
+| Right click on a character | Give it a name |
+| Hold the mouse over a character | Its name if it has one from you, or its task in two words |
+| Arrow right or down | The next Claude at the tables, then those on the sofa, then from the start |
+| Arrow left or up | The one before |
+| Escape | Closes the card |
+
+The arrow keys work once you have clicked into the room, and not while you type.
+
+## The buttons at the top
+
+- **Timeline**: who worked how long in the last 1, 4 or 12 hours. Blue is work, orange is time it waited for you. Click a row to go to that Claude.
+- **Settings**: the look of the characters, and more. See below.
+- **Advanced monitoring** (short: Monitor): a switch. See below.
+- **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
+- **Next step**: only there while advanced monitoring is on.
+- The violet **?**: ask questions about this program. A new Claude reads this guide and answers.
+- **Whole room**: shows the whole room again. It is gray when you see it already.
+
+## The card of a Claude
+
+Click a character to see its card. From top to bottom:
+
+- **Open in T3 Code**: opens its chat. Orange, and red when it needs you. It is missing for a session that was not started in T3 Code: look for its own window.
+- Its name, status and what it does now.
+- With advanced monitoring: how it goes, a tip, boosts and its steps.
+- **Claude wrote**: its latest words while it works.
+- **Why Claude thinks it works**: only when it has finished. What it said about its checks, or what its steps show.
+- **Task**: your prompt. **Error**: what stopped it.
+- **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, how full its conversation is, and its tokens. **Less** hides that.
+- **By the way**: ask it something on the side while it goes on working. A side chat that knows the same answers, on the card. This uses tokens.
+- **Send to sofa** or **Remove from sofa**.
+
+You answer questions and permissions in the chat in T3 Code, not on the card.
+
+### Names
+
+Right-click a character, write a name (up to 40 letters) and press **Save name**. It stays for good. **Use its own name** takes it away. Without a name from you, it has the title of its chat in T3 Code, or else the name of its folder.
+
+### Tokens so far
+
+Under **More**: all tokens of that chat, in three parts. "Written" is what Claude wrote. "Read" is new text it read. "Read again" is old text it went over again, which is much cheaper.
+
+## Agents
+
+When a Claude starts agents (subagents), they sit with it as a team at one big screen, each with its own keyboard. Click one to see its card. An agent that is done is pulled into its Claude like by a magnet.
+
+## Advanced monitoring
+
+Switch it on, and:
+
+- The room gets a bit darker, and the Claude who needs you most stands in a **spotlight**. The one in the light waves.
+- The **Teacher** at the top left, with round glasses and a stick, says in a few words what is wrong and what to do.
+- The card says how it goes: green tick for good, blue dots for calm, orange exclamation mark for trouble. The row of small marks is its last steps, and a cross is one that went wrong.
+- The card lists its **steps**, in at most three words each: green is done, blue is now, empty is still to come, dashed is only a guess. "?" says why, and how long it took. "Claude's plan" is its own list. "What Claude did" is what was seen, when it wrote no list. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
+
+All of that is worked out by fixed rules on your computer, without a model.
+
+### Next step
+
+It takes you to the next Claude who needs you. **Green and beating**: it is time to go on, so click it. **Gray**: it is off, because nobody else needs you, or the one in view still needs something. It never jumps by itself. When it is green, a click on the Teacher does the same. **Send to sofa** also takes you to the next one.
+
+### Tip from Claude
+
+Claude itself says what it needs from you, such as a file or a decision. "Nothing, I'm good" is a fine answer. If it asks for something, answer in the line below: that goes into its chat at once, also while it works.
+
+### Boosts (Suggestions)
+
+Short messages that help a Claude work better, such as "Prove it works", "Stop and rethink" or "Fan out agents". The card shows the one that fits best, and more behind "more ways". Pick one or several, then press **Send to Claude**. Nothing is sent until you click. They come from Anthropic's guides and research papers. Only a Claude that works gets them. Turn **Suggestions** off to hide them.
+
+### Motivation boost
+
+When nobody needs you, the Teacher offers one. Click it, and it says how much more got done in the last day because your Claudes worked side by side. It is measured, never made up.
+
+## Settings
+
+- The characters: Robots, Smirks, Goofs, Ninjas, Pips or Claude. This changes only the look, at once, for all.
+- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays at the bottom right of the screen until you answer. Click it to open the chat. Its × puts it away until that Claude asks something else.
+- **Other computers**: see below.
+
+## Other computers
+
+(New.) Claudes that T3 Code runs on another computer, such as a Linux server, can sit in this room too. The classroom reads them from T3 Code there.
+
+1. In T3 Code on the other computer, make a pairing link or code.
+2. Here, open **Settings**, then **Other computers**, and paste it.
+
+They then appear like all others. If they do not, check that T3 Code runs there and that both computers can reach each other, then make a new link. Nothing is installed on the other computer.
+
+## What is only for fun, and what has a meaning
+
+- **Laboratory** (new): while a Claude runs tests, its computer is replaced by test tubes. It wears a white coat and square glasses, and "testing..." stands above it. It is still working.
+- **Phone calls** (new): now and then a Claude calls another one who does not sit beside it. They talk, nod or shake the head, and go on. Only for fun: they do not really talk.
+- **Whiteboard** (new): now and then a Claude who works goes to the board at the side and writes. Only one at a time. Only for fun.
+- High five: a neighbour greets somebody who has just finished. Things tossed across the table are only for fun.
+- Mug: its conversation is less than 25 % full. The black can with the green claw: it has been there longest with a fuller conversation. One can per table.
+- Dust, then cobwebs: nothing happened there for more than a day.
+- The room gets dark from six in the evening, with lamps on, and light again in the morning.
+
+## Classroom in T3 Code's list
+
+- It is always the first entry. Its name says how many need you or have finished.
+- Soft blue: nothing for you. Warm yellow and beating: somebody needs you or was stopped. Green: somebody has finished and is not on the sofa yet. These colours need the look "T3 Code + Classroom", which the setup asks about.
+- If you settle, archive, snooze, unpin or delete it, it comes back. Only removing the program takes it away.
+- If you rename the entry, it keeps your name and shows no numbers.
+
+## What costs tokens
+
+- Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
+- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. That is the only thing that uses tokens by itself. Switch it off to save them.
+- What you send yourself: an answer to a tip, a boost, "By the way", and a question behind the violet **?**. Each question there reads this whole guide with a small model, so it costs little.
+
+## Privacy
+
+- The page and its helper talk only to this computer (127.0.0.1), and to the other computers that you added yourself. No website, no telemetry, no update check.
+- The program itself never asks a model. Only when you press **Ask** behind the **?**, it starts your own Claude Code for that one question. That Claude has no tools, sees none of your files or chats, and is not saved. Claude Code sends your question to Claude, as with any chat.
+- Your sign-in is never read.
+
+## Install, update, remove
+
+- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code and click **Classroom** at the top of the list. The first time, click **Open the classroom**. The setup asks whether the classroom may fill the window. Yes is best for most people. Say No if you chose a theme of your own in T3 Code. Windows may warn about an unknown publisher, because the program is not signed.
+- **Mac and Linux:** run `claude-reporter plugin install`, then `claude-reporter plugin look on` for the full window.
+- **Update:** run the new setup, or the install command, again. Names, sofa and settings stay. An open page loads itself again.
+- **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code has to be open. Your chats stay.
+- The old app with its own window gets no more updates.
+
+## When something does not work
+
+- **Somebody does not appear:** send that session a prompt or start it again. Look at the line below the title: it says what is wrong. Sessions in WSL, in the claude.ai cloud and of other agents such as Codex are not shown.
+- **"Not connected":** wait, it comes back by itself. If not, start T3 Code or a Claude Code session, or restart the computer.
+- **Nobody new appears at all:** run the setup again. If Claude Code's hooks are switched off, remove "disableAllHooks" from its settings.
+- **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make the page smaller with the two arrows at the top right.
+- **An answer or boost was not sent:** open the chat and write there.
+- **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
+- **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in.
+- **More help:** `claude-reporter plugin status` says what is wrong. The program is in `.claude-classroom/bin` in your home folder, and `reporter.log` in `.claude-classroom` has the errors.
+
+## Limits
+
+- Only Claude Code sessions are shown, up to 20 on the sofa.
+- The timeline knows only the time in which the classroom ran.
+- .md files can be read only from this computer.
+- Questions behind the **?** can have up to 2,000 letters, one at a time. It knows this guide and your last three questions there, but not what your Claudes do right now.

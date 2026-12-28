@@ -100,6 +100,11 @@ fn hello() -> SessionReport {
     SessionReport { sent_at: time::now(), machine: process::machine_name(), ..Default::default() }
 }
 
+/// The config folders of Claude Code whose hooks report to us.
+pub fn folders_of(state_dir: &Path) -> Vec<String> {
+    Settings::load(state_dir).map(|s| s.folders).unwrap_or_default()
+}
+
 /// Whether "Advanced monitoring" is on in the page.
 pub fn is_monitoring(state_dir: &Path) -> bool {
     is_installed(state_dir) && folder(state_dir).join(room::MONITORING).is_file()

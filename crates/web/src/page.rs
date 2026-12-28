@@ -51,6 +51,8 @@ pub enum Command {
     Suggestions { on: bool },
     /// To the next one who needs the person.
     NextStep,
+    /// The arrow keys: to the next one at the tables and then on the sofa, or back.
+    Step { on: bool },
     /// The answer to this tip has arrived in the chat of its session, or a boost, which answers no tip.
     Answered { key: String, tip: Option<String> },
     WholeRoom,
@@ -96,6 +98,7 @@ impl TryFrom<Said> for Command {
             "monitoring" => Command::Monitoring { on: on? },
             "suggestions" => Command::Suggestions { on: on? },
             "nextStep" => Command::NextStep,
+            "step" => Command::Step { on: on? },
             "answered" => Command::Answered { key: key?, tip },
             "wholeRoom" => Command::WholeRoom,
             _ => return Err("unknown"),
@@ -553,6 +556,18 @@ impl Page {
         self.go_on_from(&from);
     }
 
+    /// To the neighbour of the one in view. The same as a click.
+    fn go_along(&mut self, forward: bool) {
+        let mut from = if let Shown::Session(key, _) = &self.shown { &**key } else { "" };
+        // An agent with a card of its own sits with its session.
+        if let Some(leader) = self.look.tables.iter().find(|s| s.agents.iter().any(|a| a.id == from)) {
+            from = leader.key();
+        }
+        if let Some(key) = self.scene.neighbour(from, &self.look.sofa, forward) {
+            self.select(Shown::Session(key, None));
+        }
+    }
+
     /// Whoever goes to the sofa is done, so that does the same as "Next step". Without a next one, the card only closes.
     fn go_on_from(&mut self, key: &str) {
         self.show(Shown::Nothing);
@@ -640,6 +655,7 @@ impl Page {
                 }
             }
             Command::NextStep => self.go_on(),
+            Command::Step { on } => self.go_along(on),
             Command::WholeRoom => {
                 self.scene.show_all();
                 self.update_moved();
@@ -759,6 +775,45 @@ mod tests {
         let news = said(&mut page);
         assert_eq!((json!([{ "act": "dismiss", "key": "a" }]), Value::Null), (news["acts"].clone(), news["card"].clone()));
         assert!(news.as_object().unwrap().contains_key("card"), "null closes the card");
+    }
+
+    #[test]
+    fn the_arrow_keys_go_around_the_tables_and_then_to_the_sofa() {
+        let at = |n: i64| iso(now() - n * MINUTE);
+        let one = |id: &str, account: &str, status: &str, n: i64| {
+            json!({ "sessionId": id, "accountId": account, "folder": "/code/x", "status": status, "firstSeen": at(n), "lastSeen": at(0), "lastSentAt": at(0),
+                "completedAt": if status == "Finished" { json!(at(n)) } else { Value::Null } })
+        };
+        let mut tables: Vec<Value> = ["a", "b", "c", "d", "e"].iter().zip([50, 40, 30, 20, 10]).map(|(id, n)| one(id, "me", "Working", n)).collect();
+        tables.push(one("z", "work", "Working", 5));
+        let state = json!({ "tables": tables, "order": ["work", "me"], "sofa": [one("s", "me", "Finished", 1), one("t", "me", "Finished", 9)] });
+        let mut page = page(&state);
+        let walk = |page: &mut Page, on: bool, times: usize| -> String {
+            let mut keys = String::new();
+            for _ in 0..times {
+                page.command(json!({ "do": "step", "on": on }).to_string().as_bytes());
+                let Shown::Session(key, None) = &page.shown else { panic!("nobody") };
+                assert_eq!(Some(key), page.scene.selected_key.as_ref());
+                keys += key;
+            }
+            keys
+        };
+        // The first table first. Its seats alternate between the sides, and the way goes along one side and back along the other.
+        assert_eq!("zacedbstza", walk(&mut page, true, 10));
+        assert_eq!("ztsbdecazt", walk(&mut page, false, 10));
+        for (on, first) in [(true, "z"), (false, "t")] {
+            page.command(br#"{"do":"close"}"#);
+            assert_eq!(first, walk(&mut page, on, 1), "with nobody in view");
+        }
+        // Also with the spotlight, and not from one who has left.
+        page.command(br#"{"do":"monitoring","on":true}"#);
+        assert_eq!("zac", walk(&mut page, true, 3));
+        assert!(page.scene.teacher.is_some());
+        assert!(page.set_state(json!({ "tables": [one("a", "me", "Working", 5)] }).to_string().as_bytes()));
+        assert_eq!("aa", walk(&mut page, true, 2));
+        let mut empty = Page::new();
+        empty.command(br#"{"do":"step","on":true}"#);
+        assert!(empty.shown == Shown::Nothing);
     }
 
     #[test]
@@ -1111,7 +1166,7 @@ mod tests {
                 let key = ["a", "b", "c", "d", "nobody"][roll(5) as usize];
                 let at = Point::new(roll(700) as f64, roll(900) as f64);
                 let is_on = roll(2) == 0;
-                let what = roll(25);
+                let what = roll(26);
                 let mut tell = |command: Value| page.command(command.to_string().as_bytes());
                 match what {
                     0 => tell(json!({ "do": "close" })),
@@ -1134,6 +1189,7 @@ mod tests {
                     21 => page.lost(),
                     22 => page.switched = time::MIN,
                     23 => tell(json!({ "do": "answered", "key": key, "tip": "Give me a card" })),
+                    24 => tell(json!({ "do": "step", "on": is_on })),
                     _ => {
                         if roll(3) == 0 {
                             state = anybody(roll(6561));
@@ -1191,7 +1247,7 @@ mod tests {
                 assert!(shown.is_none_or(|key| page.find(&key).is_some() && card["key"] == *key), "{said}");
                 assert!(page.productive.is_some() || page.scene.teacher.is_none(), "{said}");
                 // News and the mouse never take somebody away who is there, nor what is read or written.
-                if (what == 3 || what == 6 || what == 9 || what == 12 || what == 17 || what > 20) && was.0 != page.shown {
+                if (what == 3 || what == 6 || what == 9 || what == 12 || what == 17 || what > 20 && what != 24) && was.0 != page.shown {
                     let is_gone = match &was.0 {
                         Shown::Session(key, agent) => agent.is_some() || page.find(key).is_none(),
                         Shown::Finished => page.look.sofa.is_empty(),

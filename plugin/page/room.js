@@ -301,7 +301,7 @@ function showHeader(news) {
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
   // Its words are in the picture, where a screen reader does not see them.
-  canvas.setAttribute('aria-label', 'The room. ' + (header.advice ? 'Teacher: ' + header.advice : ''));
+  canvas.setAttribute('aria-label', 'The room. The arrow keys go from one Claude to the next. ' + (header.advice ? 'Teacher: ' + header.advice : ''));
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
   $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || problem;
@@ -333,8 +333,16 @@ function showWaiting() {
   showCard(next);
 }
 addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || e.isComposing) return;
-  command({ do: card ? 'close' : 'endLesson' });
+  if (e.isComposing) return;
+  // The browser closes what is open there.
+  if (e.key === 'Escape') return document.querySelector(':popover-open') || command({ do: card ? 'close' : 'endLesson' });
+  const way = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: 0, ArrowUp: 0 }[e.key];
+  if (way === undefined || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || button >= 0) return;
+  if (e.target.closest?.('textarea, input:not([type=checkbox]), [popover]')) return;
+  e.preventDefault(); // Nothing scrolls.
+  document.querySelector(':popover-open')?.hidePopover();
+  command({ do: 'step', on: !!way });
+  if (card?.kind === 'session') $('who').textContent = card.name + ', ' + card.status; // For screen readers
 });
 
 const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' ' + (c.path || '');
@@ -400,8 +408,8 @@ function showCard(news) {
 
 /** Moves the room aside so that the card covers nothing, and the teacher below the buttons, which can take several rows. */
 function cover() {
-  const isNarrow = matchMedia('(max-width: 819px)').matches;
-  const covered = card ? (isNarrow ? innerHeight - cardBox.offsetTop + 12 : cardBox.offsetWidth + 48) : 0;
+  const isNarrow = matchMedia('(max-width: 819px)').matches, box = isAsking() ? guide : cardBox;
+  const covered = card || box === guide ? (isNarrow ? innerHeight - box.offsetTop + 12 : box.offsetWidth + 48) : 0;
   document.body.style.setProperty('--note', (isNarrow && covered || 16) + 'px');
   safely(() => {
     room.covered(isNarrow ? 0 : covered, isNarrow ? covered : 0, header.monitoring ? $('tools').parentNode.getBoundingClientRect().bottom + 6 : 0);
@@ -568,7 +576,7 @@ function howBox(key, how) {
 const replies = new Map();
 /** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
 const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
-const isWriting = () => [...replies.values()].some(({ input }) => input.value && cardBox.contains(input));
+const isWriting = () => thinks || isAsking() && $('question').value || [...replies.values()].some(({ input }) => input.value && cardBox.contains(input));
 function replyBox(key, tip, aside) {
   const name = aside ? key + ' aside' : key, old = replies.get(name);
   if (old) {
@@ -929,6 +937,81 @@ function finishedCard(c) {
   }
   return [title('Settled'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
 }
+
+/**
+ * The "?" beside "Whole room": questions about the program itself. The helper has a new Claude answer them from docs/GUIDE.md, and nothing goes
+ * out without a click. This card is no part of the program's, so no news can take away what somebody writes there.
+ */
+const guide = $('guide');
+const isAsking = () => guide.matches(':popover-open');
+let talk = [], thinks = false; // The last questions, each with its answer (`a`) or what went wrong (`wrong`)
+function keepTalk() {
+  // For when the page loads itself again.
+  try { sessionStorage.guide = JSON.stringify([talk, $('question').value]); } catch { /* Then not. */ }
+}
+function showTalk() {
+  const answers = $('answers');
+  let last;
+  answers.replaceChildren(...talk.flatMap(({ q, a, wrong }) => {
+    const box = make('div', wrong ? 'wrong read' : 'read');
+    if (a) box.append(...paragraphs(a));
+    else if (wrong) box.textContent = wrong;
+    else {
+      const line = make('p', 'thinking', 'Thinking');
+      line.append(make('i'), make('i'), make('i'));
+      box.append(line);
+    }
+    return [last = make('b', '', q), box];
+  }));
+  if (last) answers.scrollTop = last.offsetTop;
+  $('asking').querySelector('button').setAttribute('aria-disabled', thinks);
+  cover();
+}
+$('asking').onsubmit = async e => {
+  e.preventDefault();
+  const words = $('question'), q = words.value.replace(UNSEEN, '').trim();
+  if (!q || thinks) return;
+  const before = talk.filter(one => one.a).slice(-3), one = { q };
+  talk = [...before, one];
+  words.value = '';
+  thinks = true;
+  showTalk();
+  keepTalk();
+  try {
+    const body = JSON.stringify({ question: q, before });
+    const answer = await fetch('ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(120000) });
+    const said = await answer.text();
+    one[answer.ok ? 'a' : 'wrong'] = said || 'This did not work. Try again.';
+  } catch {
+    one.wrong = 'The classroom does not answer. Try again.';
+  }
+  thinks = false;
+  // It can be sent again as it was.
+  if (one.wrong) words.value ||= q;
+  showTalk();
+  keepTalk();
+};
+$('question').oninput = keepTalk;
+$('question').onkeydown = e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  $('asking').requestSubmit();
+};
+for (const b of $('examples').children) b.onclick = () => {
+  $('question').value = b.textContent;
+  $('question').focus();
+  keepTalk();
+};
+guide.addEventListener('toggle', () => {
+  if (isAsking()) {
+    showTalk();
+    $('question').focus({ preventScroll: true });
+  } else cover();
+});
+try {
+  [talk, $('question').value] = JSON.parse(sessionStorage.guide);
+  talk = talk.filter(one => one.a || one.wrong);
+} catch { /* Nothing yet. */ }
 
 const explains = new Set(); // Which "?" are open
 function themesCard(c) {

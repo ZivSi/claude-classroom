@@ -17,11 +17,15 @@ header p { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-over
 #tools { grid-column: 3; display: flex; flex-wrap: wrap; gap: 6px 10px }
 .short { display: none }
 /* Always at the far right, also where the buttons have a row of their own. */
-#whole { margin-left: auto }
+#ends { display: flex; gap: inherit; margin-left: auto }
+/* A colour that no other button has. */
+#help { width: 34px; height: 34px; padding: 0; border-radius: 50%; font-size: 18px; font-weight: 700; color: #FFF; background: #7B4BC9 }
+#help:hover { background: #683CB0 }
+#help:active { background: #562F95 }
 /* A long note ends before the card. */
-@media (min-width: 920px) { body:not(.guided) header:has(~ #card:not([hidden])) #note { max-width: calc(100% - 372px) } }
+@media (min-width: 964px) { body:not(.guided) header:has(~ #card:not([hidden])) #note { max-width: calc(100% - 372px) } }
 /* With all buttons there is no room beside the title. */
-@media (max-width: 919px) {
+@media (max-width: 963px) {
   header { padding-top: 10px; row-gap: 4px } #tools { grid-row: 3; grid-column: 1 / -1 }
   #summary { grid-row: 2 }
 }
@@ -33,11 +37,11 @@ header p { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-over
    a note goes to the bottom, above the card. */
 #summary { min-height: 1.35em }
 .guided #note { position: fixed; left: 28px; bottom: var(--note, 16px); max-width: min(100% - 40px, 400px) }
-@media (max-width: 919px) { #note { position: fixed; left: 28px; bottom: var(--note, 16px); max-width: min(100% - 40px, 400px) } }
+@media (max-width: 963px) { #note { position: fixed; left: 28px; bottom: var(--note, 16px); max-width: min(100% - 40px, 400px) } }
 /* With "Next step", the last button would have a row for itself. */
-@media (max-width: 1119px) { .guided #next { min-width: 104px } .guided header { padding-top: 10px; row-gap: 4px } .guided #tools { grid-row: 3; grid-column: 1 / -1 } .guided #summary { grid-row: 2 } }
-@media (max-width: 899px) { .guided #tools .long { display: none } .guided #tools .short { display: inline } }
-@media (max-width: 430px) { .guided #tools { gap: 6px 4px } .guided header button { padding: 7px 6px } .guided #monitoring .short { display: none } }
+@media (max-width: 1163px) { .guided #next { min-width: 104px } .guided header { padding-top: 10px; row-gap: 4px } .guided #tools { grid-row: 3; grid-column: 1 / -1 } .guided #summary { grid-row: 2 } }
+@media (max-width: 943px) { .guided #tools .long { display: none } .guided #tools .short { display: inline } }
+@media (max-width: 430px) { #tools { gap: 6px 4px } header button { padding: 7px 6px } .guided #monitoring .short { display: none } }
 /* The room is darker around a spotlight. */
 .dim header p { color: var(--ink) }
 .dim header #note { color: #8C1712 }
@@ -86,17 +90,20 @@ main { position: absolute; inset: 0; display: grid; place-content: center; gap: 
 h2 { font-size: 26px; line-height: 1.2 }
 main p { font-size: 15px; color: var(--muted) }
 
-#card { position: absolute; top: 84px; right: 24px; width: 360px; max-height: calc(100% - 108px); overflow: auto; overscroll-behavior: contain; padding: 22px; background: #FFF; border-radius: 18px;
+#guide { inset: auto; margin: 0; border: 0; color: inherit }
+#guide:not(:popover-open) { display: none }
+#card:has(~ #guide:popover-open) { visibility: hidden }
+#card, #guide { position: absolute; top: 84px; right: 24px; width: 360px; max-height: calc(100% - 108px); overflow: auto; overscroll-behavior: contain; padding: 22px; background: #FFF; border-radius: 18px;
   box-shadow: 0 10px 34px #C0306F40; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; scrollbar-width: thin; scrollbar-color: #D9A9BF transparent }
-@media (max-width: 919px) { #card { top: 108px; max-height: calc(100% - 132px) } }
+@media (max-width: 963px) { #card, #guide { top: 108px; max-height: calc(100% - 132px) } }
 /* In a narrow panel it stands at the bottom, and the room moves up. */
-@media (min-width: 820px) and (max-width: 1119px) { .guided #card { top: 108px; max-height: calc(100% - 132px) } }
-@media (max-width: 819px) { #card { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-width: 520px; margin: 0 auto; max-height: 46%; padding: 18px } }
+@media (min-width: 820px) and (max-width: 1163px) { .guided :is(#card, #guide) { top: 108px; max-height: calc(100% - 132px) } }
+@media (max-width: 819px) { #card, #guide { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-width: 520px; margin: 0 auto; max-height: 46%; padding: 18px } #guide { max-height: 72% } }
 /* So low that there would be no room for both: the card has it all until it is closed. */
 @media (max-width: 819px) and (max-height: 300px) { #card { max-height: calc(100% - 24px) } }
-#card > * { flex: none; max-width: 100% }
-#card .title { width: 100%; display: flex; gap: 10px; align-items: flex-start }
-#card .title > button:last-child { margin-left: auto }
+:is(#card, #guide) > * { flex: none; max-width: 100% }
+.title { width: 100%; display: flex; gap: 10px; align-items: flex-start }
+.title > button:last-child { margin-left: auto }
 .title h3 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.25; padding-top: 4px }
 /* What belongs to the name is closer to it than anything else. */
 .head { width: 100%; display: grid; gap: 3px }
@@ -117,6 +124,24 @@ dl.part { background: #EDF1F6 }
 .foot { background: none; padding: 0 }
 #card h4 { font-size: 13px; line-height: 17px; font-weight: 700; color: var(--muted) }
 .part h4 { margin-bottom: 3px }
+/* The questions about the program, and its answers. They scroll, and the line for the next question stays. */
+#guide > #answers { flex: 0 1 auto; min-height: 0; width: 100%; position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
+#answers:empty, #answers:not(:empty) + #examples { display: none }
+#answers > b { display: block; padding: 7px 11px; border-radius: 10px; background: #F0E8FC; color: #4E2A8C; font-weight: 600 }
+#answers .read { padding: 9px 11px 14px; white-space: normal; font-size: 14px }
+#answers .wrong { color: #B3261E }
+#examples { gap: 7px }
+#examples button { background: #F0E8FC; padding: 6px 12px }
+#examples button:hover { background: #E3D5F8 }
+#asking textarea { display: block; resize: none; field-sizing: content; min-height: 58px; max-height: 120px }
+#asking .line { flex-wrap: nowrap; align-items: center }
+#asking [aria-disabled=true] { opacity: .5; cursor: default }
+.thinking i { display: inline-block; width: 5px; height: 5px; margin-left: 4px; border-radius: 50%; background: #7B4BC9; animation: think 1.2s infinite }
+.thinking i:nth-child(2) { animation-delay: .2s }
+.thinking i:nth-child(3) { animation-delay: .4s }
+@keyframes think { 0%, 60%, to { transform: none } 30% { transform: translateY(-5px) } }
+@media (prefers-reduced-motion: reduce) { .thinking i { animation: none } }
+#who { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 .none { font-size: 13px; color: var(--muted) }
 dl { display: grid; grid-template-columns: 94px 1fr; gap: 6px 10px; font-size: 13px }
 dt { color: var(--muted) }
@@ -127,9 +152,9 @@ small { display: block; font-size: 12px; color: var(--muted) }
 .text { white-space: pre-wrap; user-select: text }
 .line { display: flex; flex-wrap: wrap; gap: 10px }
 form { width: 100%; display: grid; gap: 8px }
-input { width: 100%; font: 14px/20px Inter, "Segoe UI", system-ui, sans-serif; color: var(--ink); padding: 8px 11px;
+input, textarea { width: 100%; font: 14px/20px Inter, "Segoe UI", system-ui, sans-serif; color: var(--ink); padding: 8px 11px;
   border: 1px solid #C9A3B5; border-radius: 10px }
-input:focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0 }
+:is(input, textarea):focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0 }
 .task { width: 100%; text-align: left; font-weight: 400; padding: 8px 12px }
 .task b, .docs b { display: block; font-weight: 600 }
 .tasks { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere }
@@ -220,7 +245,7 @@ i.Readagain, dt.Readagain::before { background: #E3B7C9 }
 #next.inviting:active { background: #0D5427 }
 #next.inviting > span::after { content: " \2192" }
 /* Where others stand to its right, they stay in their places when the arrow comes. */
-@media (max-width: 919px) { #next { min-width: 104px } }
+@media (max-width: 963px) { #next { min-width: 104px } }
 @media (max-width: 599px) { #next { min-width: 64px } }
 #next.inviting::after { content: ""; position: absolute; inset: -3px; border-radius: 13px; border: 4px solid #22C55E; pointer-events: none; animation: invite 1.6s ease-out infinite }
 @keyframes beat { 0%, 45%, to { transform: none } 20% { transform: scale(1.1) } }
@@ -237,9 +262,9 @@ i.Readagain, dt.Readagain::before { background: #E3B7C9 }
 .why { grid-column: 2 / -1; font-size: 13px; line-height: 18px; padding-top: 3px; user-select: text }
 .doc { text-align: left; font-weight: 400; padding: 6px 10px }
 .read { width: 100%; font-size: 13px; user-select: text }
-#card .read h4 { font-size: 14px; line-height: 1.35; margin: 12px 0 0; color: var(--ink); overflow-wrap: anywhere }
-#card .read .h1 { font-size: 18px }
-#card .read .h2 { font-size: 16px }
+:is(#card, #answers) h4[class] { font-size: 14px; line-height: 1.35; margin: 12px 0 0; color: var(--ink); overflow-wrap: anywhere }
+:is(#card, #answers) .h1 { font-size: 18px }
+:is(#card, #answers) .h2 { font-size: 16px }
 .read > :first-child { margin-top: 0 !important }
 .read p, .read pre, .read blockquote { margin: 8px 0 0; white-space: pre-wrap }
 .read li { position: relative; margin-top: 4px; list-style: none; overflow-wrap: anywhere }
@@ -287,5 +312,5 @@ label.switch input { width: 18px; height: 18px; margin: 0; accent-color: var(--a
 /* The high contrast of Windows takes away all colours, and most of these are nothing else. */
 @media (forced-colors: active) {
   button { border: 1px solid }
-  .sign, .marks, .bar, .key i, .node, .reply button, button.main, button.switch, [aria-pressed=true], .chosen { forced-color-adjust: none }
+  .sign, .marks, .bar, .key i, .node, .reply button, button.main, #help, button.switch, [aria-pressed=true], .chosen { forced-color-adjust: none }
 }
