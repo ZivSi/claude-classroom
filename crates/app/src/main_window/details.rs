@@ -1,7 +1,7 @@
 //! The card at the side: one session, one of its agents, a file that was read, or all finished tasks.
 
 use super::monitor::{show_steps, Opened};
-use super::{title_row, Act, MainWindow, PROBLEM};
+use super::{long_card, title_row, Act, MainWindow, PROBLEM};
 use crate::services::{links, local_doc};
 use crate::timeline_view::clock;
 use crate::ui::cards::Layer;
@@ -434,11 +434,7 @@ impl MainWindow {
 
     /// Changes the content of the card at the side. The same card stays scrolled where it was.
     fn fill_details(&mut self, panel: Node, same: bool) {
-        // The content goes up to the edge of the card when it is scrolled, and the scroll bar stands beside it.
-        let panel = panel.margin(Edges::new(0.0, 22.0, 16.0, 22.0));
-        let (child, padding) = (Some(Box::new(scroll(panel))), Edges::new(22.0, 0.0, 6.0, 0.0));
-        let card = Node::new(Kind::Frame { child, fill: Color::WHITE, border: None, radius: 18.0, padding, shadow: true });
-        self.cards.set(Layer::Details, Some(card.with_width(360.0)), same);
+        self.cards.set(Layer::Details, Some(long_card(panel, 360.0)), same);
     }
 
     /// One subagent, with what it has read itself.

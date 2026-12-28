@@ -921,6 +921,12 @@ fn card(content: Node, width: f64) -> Node {
     Node::new(frame).with_width(width)
 }
 
+/// The content goes up to the edge of the card when it is scrolled, and the scroll bar stands beside it.
+fn long_card(content: Node, width: f64) -> Node {
+    let (child, padding) = (Some(Box::new(scroll(content.margin(Edges::new(0.0, 22.0, 16.0, 22.0))))), Edges::new(22.0, 0.0, 6.0, 0.0));
+    Node::new(Kind::Frame { child, fill: Color::WHITE, border: None, radius: 18.0, padding, shadow: true }).with_width(width)
+}
+
 fn title_row(title: &str, close: Act) -> Node {
     dock(button("Close", close), text(title, 20.0, INK, Weight::Bold))
 }
