@@ -1,4 +1,4 @@
-use crate::plain_task;
+use crate::plain_task::{plain_task, GO_ON};
 use crate::text::{clean, len, short_number as short};
 use crate::{json, time, Plan, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
@@ -390,7 +390,7 @@ impl Session {
             set(&mut self.folder, &report.folder, 400);
         }
         set(&mut self.cwd, &report.cwd, 400);
-        let task = report.task.as_deref().map(|t| plain_task(t).into_owned());
+        let task = report.task.as_deref().map(|t| plain_task(t).into_owned()).filter(|t| t != GO_ON || self.task.is_empty());
         set(&mut self.task, &task, 300);
         if self.goal.is_empty() {
             set(&mut self.goal, &task, 300);

@@ -711,6 +711,21 @@ fn in_t3(t: &Test, id: &str, status: SessionStatus, parent: Option<&str>) -> Ses
 }
 
 #[test]
+fn going_on_after_a_restart_is_no_new_task() {
+    let t = test();
+    let long = "Continue where you left off. Your last turn was cut short, so a command may still be running.";
+    for (prompt, task) in [("Fix the login", "Fix the login"), (long, "Fix the login"), ("Continue where you left off.", "Fix the login"), ("Now the menu", "Now the menu")] {
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { task: some(prompt), ..t.by(Some(Working), "") });
+        assert_eq!(task, t.only().task);
+    }
+    // Whoever hears of it only now has nothing better.
+    let t = test();
+    t.store.apply(&SessionReport { task: some(long), ..t.by(Some(Working), "") });
+    assert_eq!("Continue where you left off", t.only().task);
+}
+
+#[test]
 fn t3_code_keeps_a_question_when_it_starts_again() {
     for (call, thread, wanted) in [("AskUserQuestion", true, NeedsYou), ("AskUserQuestion", false, Gone), ("Bash", true, Gone)] {
         let t = test();

@@ -44,10 +44,13 @@ fn notification(prompt: &str) -> Option<String> {
     Some(summary.unwrap_or("Background task finished").into())
 }
 
-/// After a restart, T3 Code tells a session that was at work to go on, with a paragraph of advice.
+/// Says nothing about the task, so the one before is still the task.
+pub(crate) const GO_ON: &str = "Continue where you left off";
+
+/// After a restart, T3 Code tells a session that was at work to go on, with a paragraph of advice. After a limit, it says only these words.
 fn resumed(prompt: &str) -> Option<String> {
-    const START: &str = "Continue where you left off";
-    prompt.strip_prefix(START)?.starts_with(". Your last turn was cut short").then(|| START.into())
+    let rest = prompt.strip_prefix(GO_ON)?;
+    (rest.trim() == "." || rest.starts_with(". Your last turn was cut short")).then(|| GO_ON.into())
 }
 
 #[cfg(test)]
@@ -70,6 +73,7 @@ mod tests {
             ("[T3 Code: only this]\n\n".into(), "[T3 Code: only this]\n\n"),
             ("Delegated task lists are slow, fix them".into(), "Delegated task lists are slow, fix them"),
             ("Continue where you left off. Your last turn was cut short, so a command may still be running.".into(), "Continue where you left off"),
+            ("Continue where you left off.".into(), "Continue where you left off"),
             ("Continue where you left off. Then fix the tests".into(), "Continue where you left off. Then fix the tests"),
             ("Fix the login".into(), "Fix the login"),
         ] {
