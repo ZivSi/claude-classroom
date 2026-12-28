@@ -143,7 +143,7 @@ const ALL: [&Boost; 14] = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &COMPACT, &
 /// the cards of `SHOWN`, and the others below them.
 pub const ABOUT_SUGGESTIONS: [&str; 3] = [
     "Short messages that help a Claude work better. For example:",
-    "The card of a Claude offers the one that fits best, and more behind a button. Tick as many as you like. Nothing is sent until you click.",
+    "The card of a Claude offers the one that fits best, and more behind a button. Pick as many as you like. Nothing is sent until you click.",
     "They come from Anthropic's guides and from research papers, also those on GLM, Qwen and DeepSeek. Each one says where it is from.",
 ];
 pub const SHOWN: [&Boost; 2] = [&TEST, &RETHINK];
@@ -179,16 +179,16 @@ impl Boosts {
         self.first.into_iter().chain(self.more.iter().copied())
     }
 
-    /// What goes out with a click, in the order of the list. `ticked`: the ids that the person has chosen, or None before the first tick, when it
+    /// What goes out with a click, in the order of the list. `picked`: the ids that the person has chosen, or None before the first click, when it
     /// is the one that fits best. It is that again if none of them helps any more. `chosen` in `plugin/page/room.js` does the same.
-    pub fn chosen(&self, ticked: Option<&[&str]>) -> Vec<&'static Boost> {
-        let chosen: Vec<_> = self.all().filter(|boost| ticked.is_some_and(|ids| ids.contains(&boost.id))).collect();
-        if chosen.is_empty() && ticked.is_none_or(|ids| !ids.is_empty()) { self.first.into_iter().collect() } else { chosen }
+    pub fn chosen(&self, picked: Option<&[&str]>) -> Vec<&'static Boost> {
+        let chosen: Vec<_> = self.all().filter(|boost| picked.is_some_and(|ids| ids.contains(&boost.id))).collect();
+        if chosen.is_empty() && picked.is_none_or(|ids| !ids.is_empty()) { self.first.into_iter().collect() } else { chosen }
     }
 
     /// What is chosen after a click on this one. `turned` in `plugin/page/room.js` does the same.
-    pub fn turned(&self, ticked: Option<&[&str]>, id: &str) -> Vec<&'static str> {
-        let mut chosen = self.chosen(ticked);
+    pub fn turned(&self, picked: Option<&[&str]>, id: &str) -> Vec<&'static str> {
+        let mut chosen = self.chosen(picked);
         let before = chosen.len();
         chosen.retain(|boost| boost.id != id);
         if let Some(new) = self.all().find(|boost| boost.id == id).filter(|_| chosen.len() == before) {

@@ -613,24 +613,24 @@ function replyBox(key, tip, aside) {
 }
 
 /** What goes out with a click, and what is chosen after a click on one: the same rules as `Boosts::chosen` and `turned` in `core/src/boost.rs`. */
-function chosen(boosts, ticked) {
-  const some = boosts.all.filter(b => ticked?.includes(b.id));
-  return some.length || ticked && !ticked.length ? some : boosts.all.filter(b => b.id === boosts.first);
+function chosen(boosts, picked) {
+  const some = boosts.all.filter(b => picked?.includes(b.id));
+  return some.length || picked && !picked.length ? some : boosts.all.filter(b => b.id === boosts.first);
 }
-function turned(boosts, ticked, id) {
-  const now = chosen(boosts, ticked).map(b => b.id), isAlone = i => boosts.all.find(b => b.id === i)?.text.startsWith('/');
+function turned(boosts, picked, id) {
+  const now = chosen(boosts, picked).map(b => b.id), isAlone = i => boosts.all.find(b => b.id === i)?.text.startsWith('/');
   if (now.includes(id)) return now.filter(i => i !== id);
   return [...now.filter(i => !isAlone(i) && !isAlone(id)), id];
 }
 
-/** Messages that make this Claude work better: the one that fits, and the others behind a button. Several can be ticked, and go out as one.
+/** Messages that make this Claude work better: the one that fits, and the others behind a button. Several can be picked, and go out as one.
     Nothing goes out without a click. */
 const boosting = new Map(); // What is chosen, sent or went wrong, by the key of the session
 function boostBox(key, boosts) {
   if (!boosting.has(key)) {
     // What is on its way, or did not arrive, is still told when the person comes back.
     for (const [other, { busy, wrong }] of boosting) if (!busy && !wrong) boosting.delete(other);
-    boosting.set(key, { ticked: null, all: false, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` });
+    boosting.set(key, { picked: null, all: false, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` });
   }
   const mine = boosting.get(key), box = make('div', 'boost');
   // The card can have been made anew since then.
@@ -643,11 +643,11 @@ function boostBox(key, boosts) {
     focusAgain(focused);
     cover();
   };
-  const ticked = chosen(boosts, mine.ticked), text = ticked.map(b => b.text).join(boosts.between);
+  const picked = chosen(boosts, mine.picked), text = picked.map(b => b.text).join(boosts.between);
   const line = make('div', 'line');
   box.append(make('h4', '', 'Boost this Claude'));
   if (boosts.sent) {
-    Object.assign(mine, { ticked: null, all: false, said: '' });
+    Object.assign(mine, { picked: null, all: false, said: '' });
     box.append(make('small', '', 'Sent to Claude'));
     return box;
   }
@@ -658,23 +658,23 @@ function boostBox(key, boosts) {
     b.onclick = e => { if (e.detail < 2) click(); };
     return b;
   };
-  if (ticked.length || mine.all) {
-    const [name, why, from] = !ticked.length ? ['Nothing is ticked', 'Tick what Claude should do.', '']
-      : ticked.length > 1 ? [`${ticked.length} together`, 'Claude gets all of them in one message.', ''] : [ticked[0].name, ticked[0].why, ticked[0].from];
+  if (picked.length || mine.all) {
+    const [name, why, from] = !picked.length ? ['Nothing is picked', 'Pick what Claude should do.', '']
+      : picked.length > 1 ? [`${picked.length} together`, 'Claude gets all of them in one message.', ''] : [picked[0].name, picked[0].why, picked[0].from];
     // How it went stands where it comes from, so that no button moves.
     const about = make('div', 'about'), said = make('small', mine.wrong ? 'wrong' : '', mine.said || from);
     if (mine.said) said.setAttribute('role', 'status');
     about.append(make('p', '', why), said);
     box.append(make('b', '', name), about);
   }
-  if (ticked.length) {
-    const some = ticked.length > 1 ? ticked.length + ' ' : '';
+  if (picked.length) {
+    const some = picked.length > 1 ? picked.length + ' ' : '';
     const send = button('main', boosts.canSend ? `Send ${some}to Claude` : `Copy ${some}for Claude`, async () => {
       if (mine.busy) return;
       set({ busy: true, said: '', wrong: false });
-      const problem = boosts.canSend ? await sendTo(key, text, mine.mark + ticked.map(b => b.id)) : await copy(text);
+      const problem = boosts.canSend ? await sendTo(key, text, mine.mark + picked.map(b => b.id)) : await copy(text);
       if (!problem && boosts.canSend) {
-        Object.assign(mine, { mark: `${Date.now()} ${Math.random()}`, ticked: null });
+        Object.assign(mine, { mark: `${Date.now()} ${Math.random()}`, picked: null });
         command({ do: 'answered', key });
       }
       set({ busy: false, said: problem || (boosts.canSend ? '' : 'Copied. Paste it into its chat.'), wrong: !!problem });
@@ -685,21 +685,21 @@ function boostBox(key, boosts) {
     send.setAttribute('aria-disabled', mine.busy);
     line.append(send);
   }
-  // What is ticked is always in view, and so is one with a colour of its own.
-  const shown = boosts.all.filter(b => mine.all || ticked.includes(b) || b.color);
+  // What is picked is always in view, and so is one with a colour of its own.
+  const shown = boosts.all.filter(b => mine.all || picked.includes(b) || b.color);
   const hidden = boosts.all.length - shown.length;
   const more = button('', mine.all ? 'Fewer ways' : hidden === 1 ? '1 more way' : `${hidden} more ways`, () => set({ all: !mine.all }));
   more.dataset.name = 'ways';
   more.setAttribute('aria-expanded', mine.all);
-  // With a tick on each of them, all are in view anyway.
+  // With each of them picked, all are in view anyway.
   if (mine.all || hidden) line.append(more);
   const list = make('div', 'ways');
   for (const b of shown) {
     // With the news of this moment, and not of when it was drawn.
-    const pick = button('', b.name, () => { if (!mine.busy) set({ ticked: turned(mine.boosts, mine.ticked, b.id), said: '', wrong: false }); });
+    const pick = button('', b.name, () => { if (!mine.busy) set({ picked: turned(mine.boosts, mine.picked, b.id), said: '', wrong: false }); });
     pick.title = b.why;
     if (b.color) pick.style.setProperty('--own', b.color);
-    pick.setAttribute('aria-pressed', ticked.includes(b));
+    pick.setAttribute('aria-pressed', picked.includes(b));
     list.append(pick);
   }
   box.append(line, list);

@@ -30,7 +30,7 @@ pub(super) struct Opened {
     /// The steps above and below those in view.
     earlier: bool,
     later: bool,
-    /// The boosts that the person has ticked, or None before the first tick, and whether all are in view.
+    /// The boosts that the person has picked, or None before the first click, and whether all are in view.
     pub(super) boosts: Option<Vec<&'static str>>,
     pub(super) all_boosts: bool,
 }

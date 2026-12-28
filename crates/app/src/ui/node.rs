@@ -176,8 +176,6 @@ pub enum Kind {
     /// One step on the line that connects it to the one before and the one after. Without a state, it stands for several.
     Step { child: Box<Node>, state: Option<StepState>, is_first: bool, is_last: bool },
     Icon(Icon, Color),
-    /// The small box on a button that can be ticked.
-    Tick(bool),
     /// A bar with its parts, each with its share from 0 to 1.
     Shares(Vec<(f64, Color)>),
     Dot(Color),
@@ -563,7 +561,6 @@ impl Node {
                 Size::new(size.w + STEP_LEFT, size.h)
             }
             Kind::Icon(..) => Size::new(25.0, 25.0),
-            Kind::Tick(_) => Size::new(14.0, 14.0),
             Kind::Switch(_) => Size::new(28.0, 16.0),
             Kind::Preview(_) => Size::new(FigurePreview::WIDTH, FigurePreview::HEIGHT),
             Kind::Timeline(view) => Size::new(space.w, view.height()),
@@ -905,13 +902,6 @@ impl Node {
                 child.draw(c, state);
             }
             Kind::Icon(icon, color) => c.with_transform(Matrix::translate(b.x, b.y), |c| draw_icon(c, *icon, *color)),
-            Kind::Tick(on) => {
-                c.rect(if *on { ACCENT } else { Color::WHITE }, None, b, 4.0, 4.0);
-                if *on {
-                    let tick = PathBuilder::new().begin(b.top_left() + Point::new(3.4, 7.2), false).line_to(b.top_left() + Point::new(5.9, 9.7)).line_to(b.top_left() + Point::new(10.6, 4.6)).end(false).build();
-                    c.geometry(Color::TRANSPARENT, Some(Pen::new(Color::WHITE, 1.8).round()), &tick);
-                }
-            }
             Kind::Switch(on) => {
                 let (fill, knob, x) = if let Some(knob) = *on { (Color::WHITE, knob, b.right() - 8.0) } else { (Color::hex("#C9A3B5"), Color::WHITE, b.x + 8.0) };
                 c.rect(fill, None, b, 8.0, 8.0);

@@ -166,13 +166,11 @@ input:focus { border-color: var(--accent); outline: 1px solid var(--accent); out
 .boost button:not(.main) { background: #FBE3A8 }
 .boost button:not(.main):hover { background: #F7D78B }
 .boost .main[aria-disabled=true] { opacity: .5; cursor: default }
-/* Each can be ticked. One can have a colour of its own (`--own`). */
-.boost .ways button { position: relative; display: flex; align-items: center; gap: 7px; padding: 6px 11px; background: var(--own, #FBE3A8) }
+/* Chips: an outline says which are picked. One can have a colour of its own (`--own`). */
+.boost .ways button { padding: 6px 13px; background: var(--own, #FBE3A8) }
 .boost .ways button:hover { background: color-mix(in srgb, var(--own, #F7D78B), var(--ink) var(--more, 0%)) }
 .ways [style] { --more: 6% }
-.ways button::before { content: ""; width: 14px; height: 14px; border-radius: 4px; background: #FFF }
-.ways button[aria-pressed=true]::before { background: var(--accent) }
-.ways button[aria-pressed=true]::after { content: ""; position: absolute; left: 14px; top: 11px; width: 8px; height: 5px; border: solid #FFF; border-width: 0 0 2px 2px; transform: rotate(-45deg) }
+.ways button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent) }
 /* As high for each of them, so that the buttons below stay where they are. */
 .about { display: grid; gap: 5px; align-content: start; min-height: 73px }
 .boost .wrong { color: #B3261E }

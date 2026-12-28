@@ -66,10 +66,10 @@ pub enum Act {
     Suggestions,
     AboutSuggestions,
     NextStep,
-    /// Ticks this message that makes a Claude work better or takes the tick away, or shows the names of all of them.
+    /// Picks this message that makes a Claude work better or lets it go, or shows the names of all of them.
     Boost(&'static str),
     AllBoosts,
-    /// All that are ticked, as one message.
+    /// All that are picked, as one message.
     SendBoosts(String),
     /// The sentence of a step.
     Why((String, usize)),
@@ -580,7 +580,7 @@ impl MainWindow {
             Act::AboutSuggestions => self.show_about_suggestions(),
             Act::NextStep => self.next_step(),
             Act::Boost(id) => {
-                self.tick_boost(id);
+                self.pick_boost(id);
                 self.refresh();
             }
             Act::AllBoosts => {

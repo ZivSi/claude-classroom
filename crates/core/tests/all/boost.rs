@@ -179,9 +179,9 @@ fn several_go_out_as_one_message() {
     step(&t, "edit a.rs", None);
     finish(&t);
     let boosts = t.only().boosts(t.now());
-    let ids = |ticked: Option<&[&str]>| boosts.chosen(ticked).iter().map(|b| b.id).collect::<Vec<_>>();
+    let ids = |picked: Option<&[&str]>| boosts.chosen(picked).iter().map(|b| b.id).collect::<Vec<_>>();
     assert_eq!(vec!["test"], ids(None), "the one that fits best, until the person chooses");
-    assert_eq!(vec!["test", "fan-out"], boosts.turned(None, "fan-out"), "it is ticked too");
+    assert_eq!(vec!["test", "fan-out"], boosts.turned(None, "fan-out"), "it is picked too");
     assert_eq!(vec!["test", "fan-out", "list"], ids(Some(&["list", "fan-out", "test"])), "always in the order of the list");
     assert!(boosts.turned(None, "test").is_empty() && ids(Some(&[])).is_empty(), "nothing is chosen, and that stays");
     assert_eq!(vec!["test"], ids(Some(&["steps"])), "that one helps no more");

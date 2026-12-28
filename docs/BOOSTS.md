@@ -1,7 +1,7 @@
 # Boosts
 
 A boost is a short message that makes a Claude work better. The classroom shows the one that fits, and the person sends it with one click. Several can be
-ticked, and then go out as one message with an empty line between them. A command such as `/compact` only goes out alone. Nothing is
+picked, and then go out as one message with an empty line between them. A command such as `/compact` only goes out alone. Nothing is
 sent by itself, and choosing one costs no tokens: `crates/core/src/boost.rs` works it out from the steps that were reported.
 **Fan out agents** has its own colour.
 

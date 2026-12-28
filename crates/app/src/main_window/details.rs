@@ -173,8 +173,8 @@ fn words_to_send(count: usize, can_send: bool) -> String {
 
 /// Above the button for several.
 const TOGETHER: &str = "Claude gets all of them in one message.";
-/// There while all are in view and none is ticked, so that the buttons below stay in place.
-const NOTHING: [&str; 2] = ["Nothing is ticked", "Tick what Claude should do."];
+/// There while all are in view and none is picked, so that the buttons below stay in place.
+const NOTHING: [&str; 2] = ["Nothing is picked", "Pick what Claude should do."];
 
 /// Two lines for what a boost is good for, and two for where it comes from.
 const BOOST_WORDS: f64 = 68.0;
@@ -511,16 +511,16 @@ impl MainWindow {
                 let send = primary_button(&words_to_send(chosen.len(), can_send), act);
                 buttons.push(if let [boost] = chosen.as_slice() { send.tip(boost.text) } else { send });
             }
-            // What is ticked is always in view, and so is one with a colour of its own.
-            let is_ticked = |b: &Boost| chosen.iter().any(|one| one.id == b.id);
-            let shown: Vec<_> = all.iter().filter(|b| is_open || is_ticked(b) || !b.color.is_empty()).collect();
+            // What is picked is always in view, and so is one with a colour of its own.
+            let is_picked = |b: &Boost| chosen.iter().any(|one| one.id == b.id);
+            let shown: Vec<_> = all.iter().filter(|b| is_open || is_picked(b) || !b.color.is_empty()).collect();
             let words = match all.len().saturating_sub(shown.len()) {
                 _ if is_open => "Fewer ways".into(),
                 1 => "1 more way".into(),
                 hidden => format!("{hidden} more ways"),
             };
             let name = |words: &str| text(words, 13.0, INK, Weight::SemiBold);
-            // With a tick on each of them, all are in view anyway.
+            // With each of them picked, all are in view anyway.
             if is_open || shown.len() < all.len() {
                 // As high as the button beside it, so that nothing moves when that one comes.
                 buttons.push(button_with(name(&words), SAND, Edges::both(11.0, 7.0), Act::AllBoosts));
@@ -530,8 +530,10 @@ impl MainWindow {
                 lines.push(text(&problem, 13.0, PROBLEM, Weight::SemiBold));
             }
             let entry = |b: &&&Boost| {
-                let inside = row(7.0, vec![Node::new(Kind::Tick(is_ticked(b))).upright(Side::Center), name(b.name)]);
-                button_with(inside, look_of(b), Edges::both(11.0, 4.0), Act::Boost(b.id)).tip(b.why)
+                // Chips: only an outline says which are picked. It grows inwards, so that no name moves.
+                let look = Look { border: is_picked(b).then_some((2.0, ACCENT)), ..look_of(b) };
+                let edge = look.border.map_or(0.0, |_| 1.0);
+                button_with(name(b.name), look, Edges::both(12.0 - edge, 4.0 - edge), Act::Boost(b.id)).tip(b.why)
             };
             lines.push(Node::new(Kind::Wrap { gap: 7.0, children: shown.iter().map(entry).collect() }));
         }
@@ -567,7 +569,7 @@ impl MainWindow {
         self.refresh();
     }
 
-    pub(super) fn tick_boost(&mut self, id: &str) {
+    pub(super) fn pick_boost(&mut self, id: &str) {
         let Some(shown) = &self.shown else { return };
         self.opened.boosts = Some(shown.session.boosts(now()).turned(self.opened.boosts.as_deref(), id));
     }
@@ -595,7 +597,7 @@ impl MainWindow {
                 drafts.remove(key);
             }
             if is_over {
-                // What has just arrived is not ticked again.
+                // What has just arrived is not picked again.
                 if !sent.is_written() && selected == Some(key) {
                     (opened.boosts, opened.all_boosts) = (None, false);
                 }
