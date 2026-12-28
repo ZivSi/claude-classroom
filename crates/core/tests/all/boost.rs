@@ -49,12 +49,12 @@ fn what_failed_decides() {
 }
 
 #[test]
-fn the_guide_and_the_card_say_the_same() {
+fn the_teacher_names_the_boost_of_the_card() {
     let t = start();
     for _ in 0..4 {
         step(&t, "curl x", Some("network"));
     }
-    assert_eq!("Can't reach a server. Check that the server is running. Or send it \"Use what's here\".", t.only().advice(t.now()));
+    assert_eq!("Send it \"Use what's here\".", t.only().advice(t.now()));
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn a_finished_one_proves_its_work_or_gets_fresh_eyes() {
     }
     finish(&t);
     assert_eq!("test", first(&t));
-    assert_eq!("It changed files, but ran no tests after that. Send it \"Prove it works\".", t.only().advice(t.now()));
+    assert_eq!("Send it \"Prove it works\".", t.only().advice(t.now()));
     step(&t, "npm test", None);
     let t = start();
     for file in ["a.rs", "b.rs", "c.rs", "d.rs"] {
@@ -127,7 +127,7 @@ fn an_untested_one_with_a_full_memory_is_told_the_right_reason() {
     t.store.apply(&SessionReport { context: Some(190_000), context_size: Some(200_000), ..t.report(Some(Working), 0) });
     step(&t, "edit a.rs", None);
     finish(&t);
-    assert_eq!("It changed files, but ran no tests after that. Send it \"Prove it works\".", t.only().advice(t.now()));
+    assert_eq!("Send it \"Prove it works\".", t.only().advice(t.now()));
 }
 
 #[test]

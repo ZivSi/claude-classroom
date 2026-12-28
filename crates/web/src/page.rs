@@ -791,7 +791,7 @@ mod tests {
         assert!(page.shown == Shown::Nothing);
         page.lost();
         assert!(page.set_state(state(true, json!([one("c", SessionStatus::Idle)])).as_bytes()));
-        assert_eq!((Some("Nobody needs you. Good time for a coffee."), ""), (page.scene.teacher.as_deref(), &*chosen(&page)));
+        assert_eq!((Some("Nobody needs you."), ""), (page.scene.teacher.as_deref(), &*chosen(&page)));
         page.switched = time::MIN;
         assert!(page.set_state(state(false, json!([])).as_bytes()));
         assert!(page.productive.is_none() && page.scene.teacher.is_none());

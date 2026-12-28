@@ -90,7 +90,7 @@ impl Productive {
     }
 
     /// What the teacher says while the next step invites.
-    pub const GO_ON: &str = "All good here. Click me or \"Next step\".";
+    pub const GO_ON: &str = "All good here. Click me.";
 
     /// The person has chosen for themselves.
     pub fn stay(&mut self) {
@@ -156,12 +156,12 @@ impl Productive {
     pub fn nobody(&self, tables: &[Arc<Session>], now: Time) -> &'static str {
         if self.next_step(None, false, tables, now) == NextStep::Go {
             if tables.iter().any(|s| self.need(s, now).is_some_and(|need| need < BOOST)) {
-                "Somebody needs you. Click me or \"Next step\"."
+                "Somebody needs you. Click me."
             } else {
-                "Somebody could work better. Click me or \"Next step\"."
+                "Somebody could work better. Click me."
             }
         } else {
-            "Nobody needs you. Good time for a coffee."
+            "Nobody needs you."
         }
     }
 
@@ -248,120 +248,72 @@ impl Session {
         }
     }
 
-    /// One of these, always the same one for the same situation of this session.
-    fn one_of(&self, all: &[&str]) -> String {
-        let mark = self.how_it_is().bytes().chain(self.key().bytes()).fold(7u32, |sum, b| sum.wrapping_mul(31).wrapping_add(b.into()));
-        all.get(mark as usize % all.len().max(1)).copied().unwrap_or_default().to_owned()
-    }
-
-    /// One or two short sentences: what the person can do now to get this session on. Only from what is known about it.
+    /// What the person can do for it: one short sentence. Why, is on its card.
     pub fn advice(&self, now: Time) -> String {
-        let is_full = self.fullness().is_some_and(|full| full >= 0.85);
-        if let Some(boost) = self.best_boost(now) {
-            let why = if self.status_at(now) == SessionStatus::Finished { self.advice_at_end(now, is_full) } else { self.advice_at_work(now, is_full) };
-            // What is wrong, and then the message that helps.
-            let what = why.split(". ").next().unwrap_or_default().trim_end_matches('.');
-            // Its card shows this hint too, so both are said.
-            let help = self.insight(now).filter(|_| boost.id == "offline").map_or(String::new(), |i| format!(" {} Or", i.hint));
-            return format!("{what}.{help} {} it \"{}\".", if help.is_empty() { "Send" } else { "send" }, boost.name);
-        }
-        self.plain_advice(now)
+        self.best_boost(now).map_or_else(|| self.plain_advice(now), |boost| format!("Send it \"{}\".", boost.name))
     }
 
     /// Without a boost.
     #[inline(never)]
     fn plain_advice(&self, now: Time) -> String {
-        let is_full = self.fullness().is_some_and(|full| full >= 0.85);
         match self.status_at(now) {
-            SessionStatus::NeedsYou => self.advice_for_question(),
-            SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()).into(),
-            SessionStatus::Quiet => "It has been silent for long. Open its chat and see whether a command hangs there.".into(),
-            SessionStatus::Finished => self.advice_at_end(now, is_full),
-            SessionStatus::Working => self.advice_at_work(now, is_full),
-            SessionStatus::Gone if self.completed_at.is_none() => "It was closed, or its computer is off. Go on in its chat, or press × and it leaves.".into(),
-            _ => "It rests. Give it a new task when you have one.".into(),
+            SessionStatus::NeedsYou => match self.questions.last().and_then(|q| q.action.as_deref()).unwrap_or_default().trim_end_matches('?') {
+                "plan" => "Read its plan. Say yes or no.",
+                "question" => "Answer its question.",
+                _ if self.waits_for_reply() => "Answer its question.",
+                _ => "Allow or deny it.",
+            },
+            SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()),
+            SessionStatus::Quiet => "See if it hangs.",
+            SessionStatus::Working | SessionStatus::Finished if self.wish().is_some() => "Give it what it asks for.",
+            SessionStatus::Finished => return self.advice_at_end(now),
+            SessionStatus::Working => return self.advice_at_work(now),
+            SessionStatus::Gone if self.completed_at.is_none() => "Go on in its chat, or press ×.",
+            _ => "Give it a new task.",
         }
+        .into()
     }
 
-    fn advice_for_question(&self) -> String {
-        let action = self.questions.last().and_then(|q| q.action.as_deref()).unwrap_or_default().trim_end_matches('?');
-        match action {
-            _ if self.waits_for_reply() => self.one_of(&[
-                "It ended with a question. One short answer is enough to get it going.",
-                "It wants to know something before it goes on. Write back what you prefer.",
-                "Answer its question. If you don't mind either way, say \"you decide\".",
-            ]),
-            "question" => self.one_of(&[
-                "It lets you choose. Pick one, and it goes on at once.",
-                "Answer its question, so it can move on. You can also write an answer of your own.",
-                "It needs a decision from you. If you are not sure, take its first choice.",
-            ]),
-            "plan" => "Read its plan. Say yes, or what to change, because changes are cheap before it starts.".into(),
-            "" => "It waits for your yes or no. Open its chat and answer.".into(),
-            tool => format!("It wants to use \"{tool}\". Allow it if that looks right. If not, deny it and say what to do instead."),
-        }
-    }
-
-    #[inline(never)] // Smaller, which counts on the page.
-    fn advice_at_work(&self, now: Time, is_full: bool) -> String {
-        if let Some(wish) = self.wish() {
-            return format!("Give it what it asks for: {wish}");
-        }
+    fn advice_at_work(&self, now: Time) -> String {
         let insight = self.insight(now);
-        if let Some(i) = insight.as_ref().filter(|i| i.mood == Mood::Stuck) {
-            let more = match self.trail.worst_kind() {
-                "tests" => "Tell it which test matters, or what the right result is.",
-                "build" => "Paste the error that you see yourself, or tell it what worked last time.",
-                "" if i.head.starts_with("Keeps") => "Tell it to stop, and to explain the problem before the next change.",
-                "" => "Ask it what it tries to do. A hint of yours may save it many steps.",
-                _ => &i.hint,
-            };
-            return format!("{}. {more}", i.head);
-        }
-        if is_full {
-            return "Its memory is almost full. Repeat what matters most in your next message.".into();
-        }
         match insight.as_ref().map_or("", |i| &i.head) {
-            "Repeats the same step" => return "It does the same step again and again. Ask it what it waits for.".into(),
-            "One step takes long" => return "One step takes long. Look whether it really has to run now, or can run in the background.".into(),
-            "Reading up first" => return "It still reads a lot. Tell it which files matter, and it gets there sooner.".into(),
-            _ => {}
+            "One step takes very long" | "One step takes long" => "See if it hangs.",
+            "Several steps went wrong" => "Ask it what goes wrong.",
+            "Keeps changing one file" => "Tell it to stop and rethink.",
+            "Repeats the same step" => "Ask it what it waits for.",
+            "Reading up first" => "Tell it which files matter.",
+            _ if insight.as_ref().is_some_and(|i| i.mood == Mood::Stuck) => match self.trail.worst_kind() {
+                "tests" => "Tell it what the right result is.",
+                "build" => "Tell it what worked last time.",
+                // Nothing is known that helps.
+                _ => insight.as_ref().map(|i| &*i.hint).filter(|hint| !hint.starts_with("It failed")).unwrap_or("Give it a hint."),
+            },
+            _ if self.has_little_room() => "Repeat what matters most.",
+            _ => "Let it work.",
         }
-        let (done, all) = self.plan.progress();
-        if all > done && done > 0 {
-            return format!("{done} of its {all} steps are done. Let it work, or write the next task meanwhile.");
-        }
-        if self.is_fine() {
-            return "It says that it needs nothing. Let it work.".into();
-        }
-        self.one_of(&["It goes well. Let it work.", "All is well here. Write the next task meanwhile.", "Nothing to do for you here. It is on its way."])
+        .into()
     }
 
-    #[inline(never)]
-    fn advice_at_end(&self, now: Time, is_full: bool) -> String {
-        if let Some(wish) = self.wish() {
-            let is_stuck = self.insight(now).is_some_and(|i| i.mood == Mood::Stuck);
-            return format!("{} asks for something: {wish}", if is_stuck { "It stopped with a problem, and" } else { "It is done, but it" });
-        }
-        if let Some(i) = self.insight(now).filter(|i| i.mood == Mood::Stuck) {
-            return format!("It stopped with a problem. {} Tell it how to go on.", i.hint);
-        }
+    fn advice_at_end(&self, now: Time) -> String {
         let (done, all) = self.plan.progress();
-        if all > done {
-            let rest = all - done;
-            return format!("{rest} step{} of its list {} not done yet. Tell it to go on.", if rest == 1 { "" } else { "s" }, if rest == 1 { "is" } else { "are" });
+        if self.insight(now).is_some_and(|i| i.mood == Mood::Stuck) {
+            "Tell it how to go on."
+        } else if all > done {
+            "Tell it to go on."
+        } else if self.plan.is_tested() == Some(false) {
+            "Ask it to test its work."
+        } else if self.has_little_room() {
+            "Start a new chat."
+        } else if self.plan.is_tested().is_some() {
+            "Look at its changes."
+        } else {
+            "Read its answer."
         }
-        if is_full && self.plan.is_tested() != Some(false) {
-            return "Its memory is almost full. Start a new chat for the next task.".into();
-        }
-        match self.plan.is_tested() {
-            Some(false) => "It changed files, but ran no tests after that. Ask it to test its work.".into(),
-            Some(true) => "It changed files and tested them. Look at the changes, then save them in git.".into(),
-            None => self.one_of(&[
-                "It is done. Read its answer, then give it the next task or dismiss it.",
-                "It is done. If the answer helps, give it the next step. If not, say what is missing.",
-            ]),
-        }
+        .into()
+    }
+
+    fn has_little_room(&self) -> bool {
+        self.fullness().is_some_and(|full| full >= 0.85)
     }
 }
 
@@ -378,33 +330,33 @@ fn advice_for_error(error: &str) -> &'static str {
     let has = |words: &[&str]| words.iter().any(|word| why.contains(word));
     // "API Error: 529 Overloaded", but not a line with 500 files in it.
     let has_code = |codes: &[&str]| codes.iter().any(|code| ["error: ", "error ", "status code ", "("].iter().any(|before| why.contains(&format!("{before}{code}"))));
-    const BROKE: &str = "The connection to Claude broke, not its work. Just resume it.";
+    const RESUME: &str = "Resume it.";
     if has(&["not your usage limit"]) {
-        BROKE
+        RESUME
     } else if is_full(error) {
-        "Its chat is full. Write \"/compact\" in it, or start a new one."
+        "Write \"/compact\" in its chat."
     } else if has(&["output token maximum", "max output tokens", "max_output_tokens"]) {
-        "Its answer got too long. Resume it, and ask for smaller steps."
+        "Ask it for smaller steps."
     } else if has(&["too large", "exceeds the maximum", "exceeds maximum", "too many pages"]) {
-        "Something in its chat is too large, perhaps a picture or a file. Start a new chat without it."
+        "Start a new chat without the big file."
     } else if has(&["credit balance", "billing"]) {
-        "Its account has no credit left. Add some, then resume it."
+        "Add credit, then resume it."
     } else if has(&["usage limit", "rate limit", "rate_limit", "limit reached", "hit your", "session limit", "weekly limit", "spend limit", "extra usage"]) || has_code(&["429"]) {
-        "Its limit is used up. Resume it when the limit starts anew, and take another one until then."
+        "Resume it when its limit resets."
     } else if has(&["usage policy"]) {
-        "Claude does not answer this. Say it in other words, or start a new chat."
+        "Say it in other words."
     } else if has(&["selected model", "model not found", "model_not_found", "claude pro plan"]) {
-        "It cannot use this model. Choose another one in its chat, then resume it."
+        "Choose another model in its chat."
     } else if has(&["overloaded", "high load", "server error", "connection", "unable to connect", "timed out", "timeout", "stalled", "fetch failed", "unavailable", "bad gateway"])
         || has_code(&["500", "502", "503", "504", "529"])
     {
-        BROKE
+        RESUME
     } else if has(&["login", "logged in", "authenticat", "oauth", "api key"]) || has_code(&["401"]) {
-        "It is signed out. Sign in on its computer, then resume it."
+        "Sign in, then resume it."
     } else if has(&["invalid request", "invalid_request"]) || has_code(&["400"]) {
-        "It stopped with an error. Resume it. If it stops again, start a new chat."
+        "Resume it, or start a new chat."
     } else {
-        "It stopped with an error. Resume it, and it goes on where it was."
+        RESUME
     }
 }
 
@@ -421,38 +373,38 @@ mod tests {
     #[test]
     fn every_error_of_claude_code_has_its_own_advice() {
         for (said, advice) in [
-            ("Context limit reached \u{b7} /compact or /clear to continue", "chat is full"),
-            ("API Error: 400 input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000", "chat is full"),
-            ("Prompt is too long", "chat is full"),
-            ("max output tokens", "answer got too long"),
-            ("API Error: Claude's response exceeded the 32000 output token maximum.", "answer got too long"),
-            ("Request too large (max 32MB).", "too large"),
-            ("Credit balance is too low", "no credit"),
-            ("billing error", "no credit"),
-            ("rate limit", "limit is used up"),
-            ("You've hit your session limit \u{b7} resets 3:45pm", "limit is used up"),
-            ("Claude usage limit reached. Your limit will reset at 3pm.", "limit is used up"),
-            ("This request would exceed your organization's rate limit of 8,000 output tokens per minute", "limit is used up"),
-            ("API Error: Request rejected (429)", "limit is used up"),
-            ("API Error: Server is temporarily limiting requests (not your usage limit)", "connection"),
-            ("API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy", "does not answer"),
-            ("There's an issue with the selected model (x). It may not exist or you may not have access to it.", "this model"),
-            ("model not found", "this model"),
-            ("API Error: 529 Overloaded.", "connection"),
-            ("API Error: 500 Internal server error", "connection"),
-            ("server error", "connection"),
-            ("Unable to connect to API (ECONNREFUSED)", "connection"),
-            ("Request timed out", "connection"),
-            ("Not logged in \u{b7} Please run /login", "signed out"),
-            ("authentication failed", "signed out"),
-            ("oauth org not allowed", "signed out"),
-            ("API Error: 401 Unauthorized", "signed out"),
-            ("invalid request", "stops again"),
-            ("API Error: 400 tool use concurrency issues", "stops again"),
-            ("API error", "where it was"),
-            ("The author of 500 files hit a wall", "where it was"),
+            ("Context limit reached \u{b7} /compact or /clear to continue", "/compact"),
+            ("API Error: 400 input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000", "/compact"),
+            ("Prompt is too long", "/compact"),
+            ("max output tokens", "smaller steps"),
+            ("API Error: Claude's response exceeded the 32000 output token maximum.", "smaller steps"),
+            ("Request too large (max 32MB).", "the big file"),
+            ("Credit balance is too low", "Add credit"),
+            ("billing error", "Add credit"),
+            ("rate limit", "limit resets"),
+            ("You've hit your session limit \u{b7} resets 3:45pm", "limit resets"),
+            ("Claude usage limit reached. Your limit will reset at 3pm.", "limit resets"),
+            ("This request would exceed your organization's rate limit of 8,000 output tokens per minute", "limit resets"),
+            ("API Error: Request rejected (429)", "limit resets"),
+            ("API Error: Server is temporarily limiting requests (not your usage limit)", "Resume it."),
+            ("API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy", "other words"),
+            ("There's an issue with the selected model (x). It may not exist or you may not have access to it.", "another model"),
+            ("model not found", "another model"),
+            ("API Error: 529 Overloaded.", "Resume it."),
+            ("API Error: 500 Internal server error", "Resume it."),
+            ("server error", "Resume it."),
+            ("Unable to connect to API (ECONNREFUSED)", "Resume it."),
+            ("Request timed out", "Resume it."),
+            ("Not logged in \u{b7} Please run /login", "Sign in"),
+            ("authentication failed", "Sign in"),
+            ("oauth org not allowed", "Sign in"),
+            ("API Error: 401 Unauthorized", "Sign in"),
+            ("invalid request", "start a new chat"),
+            ("API Error: 400 tool use concurrency issues", "start a new chat"),
+            ("API error", "Resume it."),
+            ("The author of 500 files hit a wall", "Resume it."),
         ] {
-            assert!(advice_for_error(said).contains(advice), "{said}: {}", advice_for_error(said));
+            assert!(advice_for_error(said).contains(advice) && advice_for_error(said).len() < 40, "{said}: {}", advice_for_error(said));
         }
     }
 }
