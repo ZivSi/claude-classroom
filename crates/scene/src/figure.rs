@@ -6,7 +6,7 @@ use crate::iso::{p3, Baked, Camera, Sprite, P3};
 use crate::pips::Drop;
 use crate::walk::half_turn;
 use crate::{critters, goofs, ninja, paint, pips, robot, smirk, spotlight, stride};
-use classroom_core::SessionStatus;
+use classroom_core::{Session, SessionStatus};
 use classroom_gfx::{Canvas, Color, Matrix, Pen, Point, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -132,6 +132,8 @@ pub struct Figure {
     pub has_mouse: Cell<bool>,
     /// Waves to the camera: 0 not at all, 0.5 turned to it, 1 with the arm up (`spotlight.rs`).
     pub greets: Cell<f64>,
+    /// How much of the spotlight it has. The person looks at it, so it does not have to wave because it has finished.
+    pub lit: Cell<f64>,
 }
 
 impl Figure {
@@ -145,12 +147,12 @@ impl Figure {
             *pick = (choices % count) as usize;
             choices /= count;
         }
-        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0) }
+        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), lit: Cell::new(0.0) }
     }
 
     /// The one that gives advice (`teacher.rs`). It has a look of its own, so that its images are not those of somebody in the room.
     pub(crate) fn teacher() -> Figure {
-        Figure { phase: 0.0, look: Rc::new(Look { face: Face::Teacher, ..critters::build([0, 1, 2, 0, 0]) }), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0) }
+        Figure { phase: 0.0, look: Rc::new(Look { face: Face::Teacher, ..critters::build([0, 1, 2, 0, 0]) }), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), lit: Cell::new(0.0) }
     }
 
     fn look(theme: FigureTheme, picks: Picks) -> Rc<Look> {
@@ -206,6 +208,12 @@ impl Figure {
             1.0 => now,
             rest => Typing { lift: now.lift * rest, fists: now.fists * rest, jump: now.jump * rest, bend: now.bend * rest, winks: false, ..now },
         })
+    }
+
+    /// Before each picture: what the spotlight makes it do.
+    pub fn greet(&self, session: &Session) {
+        self.greets.set(spotlight::greeting(session));
+        self.lit.set(spotlight::level(session));
     }
 
     /// How far it has turned to the camera, and how far its arm is up to wave.
@@ -331,7 +339,7 @@ impl Figure {
         }
         let now = (time + self.phase).rem_euclid(WAVE_EVERY);
         let up = (now / 0.35).min((WAVE_FOR - now) / 0.35).clamp(0.0, 1.0);
-        up * up * (3.0 - 2.0 * up)
+        up * up * (3.0 - 2.0 * up) * (1.0 - self.lit.get())
     }
 
     /// `face`: the status that its face shows.

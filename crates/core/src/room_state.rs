@@ -33,6 +33,9 @@ pub struct RoomState<S = Session> {
     pub monitoring: bool,
     /// Without the boosts, which are there otherwise.
     pub no_suggestions: bool,
+    /// The person has heard what the sofa means for a chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_sofa: bool,
 }
 
 /// What the person did on the page. `key` is that of the session.
@@ -56,6 +59,8 @@ pub enum RoomAct {
     /// What the person answers to a tip. The helper gives it to the thread in T3 Code.
     /// `id`: the page's own mark for this answer, the same one for each attempt to send it.
     Say { key: String, text: String, #[serde(default)] id: String },
+    /// A question by the way, in a side chat, while it goes on with its work.
+    Ask { key: String, text: String, #[serde(default)] id: String },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
     /// Closes this page where it stands beside that thread in T3 Code: a maximized page hides the chat.
@@ -77,6 +82,7 @@ impl<'a> RoomState<&'a Session> {
             notes: None,
             monitoring: false,
             no_suggestions: false,
+            knows_sofa: false,
         }
     }
 }

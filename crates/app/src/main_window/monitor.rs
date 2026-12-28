@@ -1,6 +1,6 @@
 //! "Advanced monitoring": the steps of a session on its card, and "Next step", which goes to whoever needs the person most.
 
-use super::details::{heading, Part, INSIDE};
+use super::details::{heading, part, LILAC, WHITE};
 use super::{Act, MainWindow};
 use crate::ui::cards::Layer;
 use crate::ui::node::*;
@@ -124,7 +124,7 @@ impl MainWindow {
             return None;
         }
         if self.steps_at.is_none_or(|at| at <= start) {
-            let (Part::Box(new) | Part::Plain(new)) = show_steps(&shown.session, &self.opened, now);
+            let new = show_steps(&shown.session, &self.opened, now);
             self.cards.renew_steps(Layer::Details, &new);
             self.steps_at = Some(start + Duration::from_secs(1));
         }
@@ -177,7 +177,7 @@ impl MainWindow {
             self.productive = Some(mode);
             // It goes to whoever needs the person most, whoever is on the card now. Not while the person reads or writes there.
             let has_draft = self.selected.as_ref().and_then(|key| self.drafts.get(key)).is_some_and(|draft| !draft.borrow().text().is_empty());
-            if is_wanted && self.doc.is_none() && self.naming.is_none() && !has_draft {
+            if is_wanted && self.doc.is_none() && self.naming.is_none() && self.asking.is_none() && !has_draft {
                 self.go_free();
             } else if let (Some(mode), Some(_)) = (&mut self.productive, &self.selected) {
                 mode.stay(); // It does not jump later, when that one leaves.
@@ -199,6 +199,7 @@ impl MainWindow {
     /// Nobody is looked at any more.
     fn go_free(&mut self) {
         (self.selected, self.scene.selected_key, self.agent, self.doc, self.naming) = (None, None, None, None, None);
+        self.asking = None;
     }
 
     /// The person turned away from whoever is on the card.
@@ -234,13 +235,12 @@ impl MainWindow {
 }
 
 /// Around the way of a session.
-const SOFT: Color = Color::hex("#F0D3DF");
 
 /// The way of a session from top to bottom, in a box of its own.
-pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Part {
+pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node {
     let steps = session.steps(now);
     if steps.is_empty() {
-        return Part::Plain(text("No steps yet.", 13.0, MUTED, Weight::Regular));
+        return part(LILAC, text("No steps yet.", 13.0, MUTED, Weight::Regular));
     }
     let mut parts = vec![heading(if session.has_plan() { "Claude's plan" } else { "What Claude did" })];
     if !session.has_plan() {
@@ -253,7 +253,7 @@ pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Part 
         if let Some((is_open, is_later)) = fold.filter(|_| !range.is_empty()) {
             let words = format!("{}{} {} steps", if is_open { "Hide " } else { "" }, range.len(), if is_later { "later" } else { "earlier" });
             let words = text(&words, 12.0, MUTED, Weight::SemiBold);
-            let content = button_with(words, PLAIN, Edges::both(9.0, 4.0), Act::Fold { is_later }).margin(Edges::new(0.0, 1.0, 0.0, 9.0));
+            let content = button_with(words, WHITE, Edges::both(9.0, 4.0), Act::Fold { is_later }).margin(Edges::new(0.0, 1.0, 0.0, 9.0));
             list.push(step_node(content, None));
             if !is_open {
                 return;
@@ -276,7 +276,7 @@ pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Part 
     }
     // The space below the last step is its own.
     parts.push(column(0.0, list).margin(Edges::new(0.0, 6.0, 0.0, -4.0)));
-    Part::Box(frame(column(0.0, parts), Color::WHITE, Some((1.0, SOFT)), 10.0, INSIDE))
+    part(LILAC, column(0.0, parts))
 }
 
 fn step_node(child: Node, state: Option<StepState>) -> Node {
@@ -285,7 +285,7 @@ fn step_node(child: Node, state: Option<StepState>) -> Node {
 
 fn show_step(step: &PlanStep, runs: bool, is_open: bool, why: Why) -> Node {
     let ink = if matches!(step.state, StepState::Next | StepState::Guess) { MUTED } else { INK };
-    let look = if is_open { PRIMARY } else { PLAIN };
+    let look = if is_open { PRIMARY } else { WHITE };
     let mut ask = button_with(centered("?", 12.0, if is_open { Color::WHITE } else { INK }, Weight::Bold), look, Edges::default(), Act::Why(why));
     (ask.width, ask.height, ask.margin) = (Some(20.0), Some(20.0), Edges::both(0.0, 4.0));
     let time = text(&step.took.map(time).unwrap_or_default(), 12.0, MUTED, Weight::Regular);

@@ -4,7 +4,7 @@
 use crate::files::{is_settled, write_file_quickly};
 use crate::fingerprint;
 use crate::sqlite::{Database, Value};
-use classroom_core::{time, SessionReport, SessionStore};
+use classroom_core::{Aside, time, SessionReport, SessionStore};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -24,6 +24,8 @@ pub struct Thread {
     pub parent: Option<String>,
     /// Settled, archived or deleted: it is in none of the usual lists.
     pub is_away: bool,
+    /// Archived or deleted, which is more than settled.
+    pub is_archived: bool,
     /// T3 Code would show an empty page instead of it.
     pub is_deleted: bool,
 }
@@ -39,11 +41,13 @@ fn thread_in(database: &Database, id: &str) -> Option<Thread> {
     let more: serde_json::Value = serde_json::from_str(text("payload_json")).ok()?;
     let lineage = &more["lineage"];
     let is_agent = lineage["relationshipToParent"] == "subagent" || lineage["workflowStep"] == true;
+    let is_archived = !text("archived_at").is_empty() || !text("deleted_at").is_empty();
     Some(Thread {
         title: text("title").into(),
-        parent: lineage["parentThreadId"].as_str().filter(|_| is_agent).map(str::to_owned),
+        parent: lineage["parentThreadId"].as_str().filter(|_| is_agent || id.starts_with(Aside::THREAD)).map(str::to_owned),
         is_deleted: !text("deleted_at").is_empty(),
-        is_away: !text("archived_at").is_empty() || !text("deleted_at").is_empty() || more["settledOverride"] == "settled",
+        is_away: is_archived || more["settledOverride"] == "settled",
+        is_archived,
     })
 }
 
@@ -65,6 +69,12 @@ pub fn look_closely(t3_home: &Path, id: &str) -> Option<(String, Vec<String>)> {
     Some((thread, listed.into_iter().filter_map(place).collect()))
 }
 
+/// T3 Code removes what it had about a deleted thread some time later. False if its database cannot be read as we know it.
+pub fn is_gone(t3_home: &Path, id: &str) -> bool {
+    let Some(database) = Database::open(&database_in(t3_home)) else { return false };
+    database.row(TABLE, id).is_none() && database.entries(LISTED, ["thread_id", "'$.pinnedAt'", "'$.pinOrderKey'"]).is_some()
+}
+
 /// Something else after each change of the database.
 pub fn changes(t3_home: &Path) -> Marks {
     let database = database_in(t3_home);
@@ -82,6 +92,9 @@ pub struct Followed {
     pub thread: String,
     /// What the app was told.
     pub is_away: bool,
+    pub is_archived: bool,
+    /// The name of the chat. None: the person does not want texts to be sent.
+    pub title: Option<String>,
 }
 
 /// As long as finished sessions rest in the app.
@@ -97,8 +110,18 @@ pub fn follow(watched: &Path, new: Followed) -> io::Result<()> {
     let folder = folder_in(watched);
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(fingerprint::of(&new.session_id, 12) + ".json");
-    let is_away = new.is_away || read(&path).is_some_and(|old| old.thread == new.thread && old.is_away);
-    write_file_quickly(&path, &serde_json::to_string(&Followed { is_away, ..new })?, true)
+    let old = read(&path).filter(|old| old.thread == new.thread).unwrap_or_default();
+    let (is_away, is_archived) = (new.is_away || old.is_away, new.is_archived || old.is_archived);
+    write_file_quickly(&path, &serde_json::to_string(&Followed { is_away, is_archived, title: new.title.clone().or(old.title), ..new })?, true)
+}
+
+/// We have settled its thread ourselves. So it is news at once if the person takes that back.
+pub fn settled(watched: &Path, session_id: &str) {
+    let path = folder_in(watched).join(fingerprint::of(session_id, 12) + ".json");
+    // Not before its database says so, or the next look would bring it back.
+    if let Some(known) = read(&path).filter(|known| !known.is_away && look_up(&known.t3_home, &known.thread).is_some_and(|thread| thread.is_away)) {
+        let _ = write_file_quickly(&path, &serde_json::to_string(&Followed { is_away: true, ..known }).unwrap_or_default(), true);
+    }
 }
 
 fn read(path: &Path) -> Option<Followed> {
@@ -180,18 +203,21 @@ impl Threads {
             let mut complete = true;
             for (path, known) in sessions {
                 let Some(thread) = thread_in(&open, &known.thread) else { continue };
-                if thread.is_away == known.is_away {
+                let is_same = (thread.is_away, thread.is_archived) == (known.is_away, known.is_archived);
+                let title = known.title.is_some().then_some(thread.title);
+                if is_same && title == known.title {
                     continue;
                 }
                 // An app that does not know this field yet ignores the report, because of `if_working`.
                 let news = SessionReport {
-                    sent_at: time::now(), machine: crate::process::machine_name(), session_id: known.session_id.clone(), hidden: Some(thread.is_away), if_working: true, ..Default::default()
+                    sent_at: time::now(), machine: crate::process::machine_name(), session_id: known.session_id.clone(), hidden: Some(thread.is_away).filter(|_| !is_same), archived: thread.is_archived,
+                    t3_title: title.clone().filter(|_| title != known.title), if_working: true, ..Default::default()
                 };
                 if send(&news, &known.installed_in) {
                     self.known.borrow_mut().remove(&path); // It keeps its date.
                     // Its age counts from its last turn.
                     let age = std::fs::metadata(&path).and_then(|m| m.modified());
-                    let text = serde_json::to_string(&Followed { is_away: thread.is_away, ..known }).unwrap_or_default();
+                    let text = serde_json::to_string(&Followed { is_away: thread.is_away, is_archived: thread.is_archived, title, ..known }).unwrap_or_default();
                     if let (Ok(()), Ok(age)) = (write_file_quickly(&path, &text, true), age) {
                         let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(age));
                     }
@@ -260,7 +286,7 @@ mod tests {
         std::fs::write(crate::reporter_config::ReporterConfig::path_in(&dir.path("")), "{}").unwrap();
         let threads = Threads::new(&watched);
         assert!(!threads.tend(|_, _| panic!()));
-        let add = |n: i32| follow(&watched, Followed { session_id: format!("s{n}"), installed_in: dir.path(""), t3_home: home.clone(), thread: format!("thread:{n}"), is_away: false }).unwrap();
+        let add = |n: i32| follow(&watched, Followed { session_id: format!("s{n}"), installed_in: dir.path(""), t3_home: home.clone(), thread: format!("thread:{n}"), is_away: false, is_archived: false, title: None }).unwrap();
         for n in [1, 7, 8] {
             add(n);
         }

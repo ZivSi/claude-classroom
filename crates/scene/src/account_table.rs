@@ -120,6 +120,8 @@ thread_local! {
 
 pub struct AccountTable {
     pub name: String,
+    /// What stands above it: nothing for the only table, and otherwise a short name, so that no email address is in the way.
+    pub title: String,
     state: TableState,
     total: usize,
     shape: TableShape,
@@ -163,7 +165,7 @@ impl AccountTable {
         }
         state.give_can(here().map(|s| &**s));
         let shape = TableShape::new(&state.account_id, state.columns, |seat| state.room_of(seat, false));
-        let mut table = AccountTable { name, state, total: sessions.len(), shape, final_shape: OnceCell::new(), seats, moment_at: Cell::new(f64::NAN) };
+        let mut table = AccountTable { title: name.clone(), name, state, total: sessions.len(), shape, final_shape: OnceCell::new(), seats, moment_at: Cell::new(f64::NAN) };
         table.arrange();
         table
     }
@@ -421,7 +423,7 @@ impl AccountTable {
                     }
                     if let Some(seat) = seat.filter(|s| self.is_here(s)) {
                         let status = seat.session.status_at(now);
-                        seat.figure.greets.set(spotlight::greeting(&seat.session));
+                        seat.figure.greet(&seat.session);
                         if status == SessionStatus::Gone {
                             spotlight::mark(c, &seat.session, -12.0);
                             ghost::draw(c, own, &seat.figure, time);
@@ -707,8 +709,8 @@ impl Place for AccountTable {
 
     fn draw_plate(&self, c: &mut Canvas, camera: Camera, now: Time) {
         let bounds = self.bounds(camera);
-        // Long email addresses get smaller letters before they get cut off.
-        let natural = Text::new(&self.name, 25.0, night::title(), Weight::Bold, f64::INFINITY).width();
+        // Long names get smaller letters before they get cut off.
+        let natural = Text::new(&self.title, 25.0, night::title(), Weight::Bold, f64::INFINITY).width();
         let size = (25.0 * (bounds.w - 4.0) / natural.max(1.0)).clamp(15.0, 25.0);
         let waiting = self.seats.iter().filter(|s| s.session.status_at(now) == SessionStatus::NeedsYou).count();
         let mut summary = format!("{} session{}", self.total, if self.total == 1 { "" } else { "s" });
@@ -722,7 +724,7 @@ impl Place for AccountTable {
         if stopped > 0 {
             summary += &format!("  ·  {stopped} stopped");
         }
-        let title = Text::new(&self.name, size, night::title(), Weight::Bold, bounds.w);
+        let title = Text::new(&self.title, size, night::title(), Weight::Bold, bounds.w);
         let line = Text::new(&summary, 16.0, night::subtitle(), Weight::Medium, bounds.w);
         // In a turned room, the name can end up in front of another table.
         if camera.angle() != 0.0 {
@@ -734,7 +736,7 @@ impl Place for AccountTable {
 
     fn plate_area(&self, camera: Camera) -> Rect {
         let bounds = self.bounds(camera);
-        Rect::new(bounds.x, bounds.y, (self.name.chars().count() as f64 * 14.0).max(240.0).min(bounds.w), 54.0)
+        Rect::new(bounds.x, bounds.y, (self.title.chars().count() as f64 * 14.0).max(240.0).min(bounds.w), 54.0)
     }
 
     fn taken(&self, camera: Camera, now: Time, out: &mut Vec<Rect>) {
@@ -787,7 +789,7 @@ impl Place for AccountTable {
     }
 
     fn hit_close(&self, camera: Camera, point: Point, now: Time) -> Option<Arc<Session>> {
-        let on = |s: &&Seat| label::has_close(&s.session, s.session.status_at(now)) && label::close_area(self.shown_label(camera, s, now)).contains(point);
+        let on = |s: &&Seat| label::has_close(&s.session, s.session.status_at(now)) && label::close_area(self.shown_label(camera, s, now), &s.session, s.session.status_at(now)).contains(point);
         self.seats.iter().find(on).map(|s| s.session.clone())
     }
 
@@ -924,7 +926,9 @@ fn is_near(scene: &Scene, position: P3, width: f64) -> bool {
 fn label_center(camera: Camera, position: P3, angle: f64, bubble: f64) -> Point {
     let own = camera.turned(angle);
     let facing = own.facing(AHEAD);
-    let row = if facing < 0.0 { Point::new(12.0, 48.0) } else { Point::new(4.0, -193.0 - bubble::SPACE * bubble) };
+    // It grows away from the table.
+    let half = label::HEIGHT / 2.0;
+    let row = if facing < 0.0 { Point::new(12.0, 23.0 + half) } else { Point::new(4.0, -168.0 - half - bubble::SPACE * bubble) };
     let outward = if own.project(p3(0.0, -1.0, 0.0)).x < 0.0 { -1.0 } else { 1.0 };
     let end = Point::new(outward * 122.0, -100.0);
     let k = (facing.abs() / 0.45).clamp(0.0, 1.0);

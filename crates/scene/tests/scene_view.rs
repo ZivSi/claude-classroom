@@ -537,7 +537,7 @@ fn after_a_week_everybody_is_still_where_they_belong() {
             if random(2) == 0 {
                 let look = store.look();
                 if let Some(s) = look.tables.get(random(look.tables.len().max(1) as u64) as usize) {
-                    if random(6) == 0 { store.remove(s.key()) } else { store.dismiss(s.key()) }
+                    if random(6) == 0 { store.remove(s.key()) } else { drop(store.dismiss(s.key())) }
                 }
             }
             let ms = 1 + random(4000) as i64;

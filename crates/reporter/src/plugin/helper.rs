@@ -117,7 +117,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         if std::mem::take(&mut is_first) {
             // They were told to the helper before this one, or to the app before there was a helper.
             for away in threads.all().into_iter().filter(|t| t.is_away) {
-                room.apply(&hidden(away.session_id));
+                room.apply(&hidden(away.session_id, away.is_archived));
             }
         }
         let tell = |report: &SessionReport, dir: &str| {
@@ -190,8 +190,8 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(work).is_ok()
 }
 
-fn hidden(session_id: String) -> SessionReport {
-    SessionReport { sent_at: time::now(), session_id, hidden: Some(true), if_working: true, ..Default::default() }
+fn hidden(session_id: String, archived: bool) -> SessionReport {
+    SessionReport { sent_at: time::now(), session_id, hidden: Some(true), archived, if_working: true, ..Default::default() }
 }
 
 /// Sends to the app of a config folder, if one is connected, but not all the time while it is off.

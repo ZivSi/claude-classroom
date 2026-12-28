@@ -43,7 +43,14 @@ pub struct Prompt {
     pub to: String,
     pub id: String,
     pub session_id: String,
+    /// Empty with `settle` or `aside`, so that a reporter that does not know that yet starts nothing.
     pub text: String,
+    /// Nothing to start: its thread in T3 Code is settled, because the person has sent it to the sofa.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settle: bool,
+    /// A question by the way, also without a `text`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aside: String,
 }
 
 impl Prompt {
@@ -98,6 +105,7 @@ pub struct PromptDesk {
 }
 
 const MAX_READERS: usize = 100;
+const NOT_SETTLED: &str = "T3 Code did not settle its chat. Settle it there.";
 
 /// Whether that was at most so long ago. Not if it is ahead: then the clock was set back, and nobody knows.
 fn is_recent(at: Time, most: i64, now: Time) -> bool {
@@ -147,8 +155,37 @@ impl PromptDesk {
         if text.is_empty() || text::len(text) > Prompt::MAX_TEXT || !self.can_send(session_id) || self.progress(session_id) == Some(Progress::Sending) {
             return false;
         }
+        self.push(session_id, text, "", false);
+        true
+    }
+
+    /// Settles its thread in T3 Code, if its computer can be reached. A card only tells if that went wrong.
+    /// Returns whether it is on its way.
+    pub fn settle(&self, session_id: &str) -> bool {
+        let is_free = self.is_free(session_id);
+        if is_free {
+            self.push(session_id, "", "", true);
+        }
+        is_free
+    }
+
+    /// Asks it something by the way, while it goes on with its work.
+    pub fn ask(&self, session_id: &str, question: &str) -> bool {
+        let question = question.trim();
+        let is_free = !question.is_empty() && text::len(question) <= Prompt::MAX_TEXT && self.is_free(session_id);
+        if is_free {
+            self.push(session_id, "", question, false);
+        }
+        is_free
+    }
+
+    fn is_free(&self, session_id: &str) -> bool {
+        self.can_send(session_id) && self.last(session_id).is_none_or(|(_, progress)| progress != Progress::Sending)
+    }
+
+    fn push(&self, session_id: &str, text: &str, aside: &str, settle: bool) {
         let id = crate::envelope::hex(&crate::envelope::random_bytes::<16>());
-        let prompt = Prompt { to: String::new(), id, session_id: session_id.into(), text: text.into() };
+        let prompt = Prompt { to: String::new(), id, session_id: session_id.into(), text: text.into(), settle, aside: aside.into() };
         {
             let mut state = self.state();
             state.entries.retain(|e| e.prompt.session_id != session_id);
@@ -156,11 +193,24 @@ impl PromptDesk {
         }
         self.news.notify_all();
         self.tell();
-        true
     }
 
     /// Of the last prompt of this session. Looked at once in a while, because silence is an answer, too.
     pub fn progress(&self, session_id: &str) -> Option<Progress> {
+        let (prompt, progress) = self.last(session_id)?;
+        match progress {
+            _ if !prompt.aside.is_empty() => None,
+            Progress::Failed(_) if prompt.settle => Some(Progress::Failed(NOT_SETTLED.into())),
+            progress => Some(progress).filter(|_| !prompt.settle),
+        }
+    }
+
+    /// The same for the last question by the way.
+    pub fn ask_progress(&self, session_id: &str) -> Option<Progress> {
+        self.last(session_id).filter(|(prompt, _)| !prompt.aside.is_empty()).map(|(_, progress)| progress)
+    }
+
+    fn last(&self, session_id: &str) -> Option<(Prompt, Progress)> {
         let now = self.clock.now();
         let mut state = self.state();
         let entry = state.entries.iter_mut().find(|e| e.prompt.session_id == session_id)?;
@@ -171,7 +221,7 @@ impl PromptDesk {
             );
             entry.taken.get_or_insert(now);
         }
-        Some(entry.progress.clone())
+        Some((entry.prompt.clone(), entry.progress.clone()))
     }
 
     /// It works again, or the person has read what went wrong.

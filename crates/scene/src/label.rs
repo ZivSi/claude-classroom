@@ -3,9 +3,55 @@
 use crate::paint::{self, WHITE};
 use classroom_core::{Mood, Session, SessionStatus, Time};
 use classroom_gfx::{Canvas, Color, Pen, Point, Rect, Text, Weight};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
-const WIDTH: f64 = 128.0;
-const HEIGHT: f64 = 50.0;
+/// With three lines: a name of two and the status, or a longer name of whoever has finished. A shorter one is lower, in the middle of that.
+pub const WIDTH: f64 = 140.0;
+pub const HEIGHT: f64 = 66.0;
+const LINE: f64 = 17.0;
+const SIZE: f64 = 14.5;
+
+thread_local! {
+    /// The lines of each name, because they are looked for in each picture.
+    static NAMES: RefCell<HashMap<(String, u8, bool), Rc<[String]>>> = RefCell::default();
+}
+
+/// What is written, and how wide that can be. Whoever has finished has a green tick, and no word for it that takes room from the name.
+fn lines(session: &Session, status: SessionStatus) -> (Rc<[String]>, f64) {
+    let (most, close) = (if status == SessionStatus::Finished { 3 } else { 2 }, has_close(session, status));
+    let room = WIDTH - if close { 38.0 } else { 20.0 } - if most == 3 { 17.0 } else { 0.0 };
+    let fits = |words: &str| Text::new(words, SIZE, WHITE, Weight::SemiBold, f64::INFINITY).width() <= room;
+    let split = |name: &str| {
+        let (mut all, mut rest) = (Vec::new(), name.trim());
+        while all.len() + 1 < most as usize && !fits(rest) {
+            // Between two words, or in the middle of a very long one.
+            let ends = rest.match_indices([' ', '-', '_', '/']).map(|(at, sign)| at + usize::from(sign != " "));
+            let end = ends.take_while(|at| fits(rest.get(..*at).unwrap_or_default())).last().filter(|at| *at > 0);
+            let end = end.or_else(|| rest.char_indices().map(|(at, _)| at).take_while(|at| fits(rest.get(..*at).unwrap_or_default())).last()).unwrap_or(0);
+            let (first, more) = rest.split_at(end);
+            all.push(first.to_owned());
+            rest = more.trim_start();
+        }
+        all.push(rest.to_owned());
+        all.into()
+    };
+    let all = NAMES.with_borrow_mut(|known| {
+        if known.len() > 300 {
+            known.clear();
+        }
+        known.entry((session.name().to_owned(), most, close)).or_insert_with(|| split(session.name())).clone()
+    });
+    (all, room)
+}
+
+/// Where it is drawn.
+fn shown(center: Point, session: &Session, status: SessionStatus) -> Rect {
+    let count = lines(session, status).0.len() + usize::from(status != SessionStatus::Finished);
+    let high = 15.0 + LINE * count as f64;
+    Rect::new(center.x - WIDTH / 2.0, center.y - high / 2.0, WIDTH, high)
+}
 
 pub fn describe(status: SessionStatus) -> (&'static str, Color) {
     match status {
@@ -22,9 +68,9 @@ pub fn describe(status: SessionStatus) -> (&'static str, Color) {
 /// The colours for how it goes: of the title, and behind it.
 pub fn mood(mood: Mood) -> (Color, Color) {
     match mood {
-        Mood::Good => (Color::hex("#15803D"), Color::hex("#EDF8F0")),
-        Mood::Calm => (Color::hex("#2457D6"), Color::hex("#EEF3FE")),
-        Mood::Stuck => (Color::hex("#B4400A"), Color::hex("#FFF3E2")),
+        Mood::Good => (Color::hex("#15803D"), Color::hex("#E3F5E8")),
+        Mood::Calm => (Color::hex("#2457D6"), Color::hex("#EBEFF3")),
+        Mood::Stuck => (Color::hex("#B4400A"), Color::hex("#FFE6D6")),
     }
 }
 
@@ -65,8 +111,9 @@ pub fn has_close(session: &Session, status: SessionStatus) -> bool {
     status == SessionStatus::Gone || (status != SessionStatus::Working && (session.waits_closed() || session.waits_to_be_seen()))
 }
 
-pub fn close_area(center: Point) -> Rect {
-    Rect::new(center.x + WIDTH / 2.0 - 26.0, center.y - HEIGHT / 2.0, 26.0, 26.0)
+pub fn close_area(center: Point, session: &Session, status: SessionStatus) -> Rect {
+    let area = shown(center, session, status);
+    Rect::new(area.right() - 26.0, area.y, 26.0, 26.0)
 }
 
 /// Shows which label is selected, or under the mouse.
@@ -99,23 +146,30 @@ pub fn draw(c: &mut Canvas, center: Point, session: &Session, now: Time, time: f
         }
     }
     let attention = matches!(status, SessionStatus::NeedsYou | SessionStatus::Failed);
-    let area = area(center);
+    let gone = has_close(session, status);
+    let area = shown(center, session, status);
     let ink = |normal: Color| if attention { WHITE } else { normal };
 
     c.rect(Color::hex("#22A0205F"), None, area.translate(Point::new(0.0, 3.0)), 14.0, 14.0);
     c.rect(if attention { color } else { WHITE }, edge(selected, hovered), area, 14.0, 14.0);
 
-    let gone = has_close(session, status);
-    let name = Text::new(session.name(), 15.5, ink(Color::hex("#3A0F2B")), Weight::SemiBold, WIDTH - if gone { 38.0 } else { 20.0 });
-    c.text(&name, area.top_left() + Point::new(11.0, 5.0));
+    let is_done = status == SessionStatus::Finished;
+    let (all, room) = lines(session, status);
+    for (i, line) in all.iter().enumerate() {
+        let name = Text::new(line, SIZE, ink(Color::hex("#3A0F2B")), Weight::SemiBold, room);
+        c.text(&name, area.top_left() + Point::new(if is_done { 28.0 } else { 11.0 }, 6.5 + LINE * i as f64));
+    }
     if gone {
-        let x = close_area(center).center();
+        let x = close_area(center, session, status).center();
         let pen = paint::round_pen(ink(Color::hex("#5A1440")), 2.2);
         c.line(pen, x + Point::new(-4.0, -4.0), x + Point::new(4.0, 4.0));
         c.line(pen, x + Point::new(-4.0, 4.0), x + Point::new(4.0, -4.0));
     }
-    draw_icon(c, area.top_left() + Point::new(18.0, 35.5), status, ink(color), time);
-    c.text(&Text::new(&text, 13.5, ink(color), Weight::SemiBold, WIDTH - 40.0), area.top_left() + Point::new(30.0, 26.5));
+    if is_done {
+        return draw_icon(c, Point::new(area.x + 17.0, area.center().y), status, color, time);
+    }
+    draw_icon(c, Point::new(area.x + 18.0, area.bottom() - 14.5), status, ink(color), time);
+    c.text(&Text::new(&text, 13.5, ink(color), Weight::SemiBold, WIDTH - 40.0), Point::new(area.x + 30.0, area.bottom() - 23.5));
 }
 
 fn draw_icon(c: &mut Canvas, at: Point, status: SessionStatus, color: Color, time: f64) {

@@ -3,6 +3,7 @@ mod core;
 mod golden;
 mod hostile;
 mod insight;
+mod markdown;
 mod permission;
 mod plan;
 mod productive;

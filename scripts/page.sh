@@ -10,8 +10,10 @@ if command -v node >/dev/null; then sed '/^ *\/\/ /d' plugin/page/room.js | node
 mkdir -p "$out"
 rm -f "$out"/*.gz
 cp plugin/page/* "$out/"
-# Lines that are only a comment are for us, not for the browser.
-sed '/^ *\/\/ /d' plugin/page/room.js > "$out/room.js"
+# Comments and the space before a line are for us, not for the browser.
+sed -E '/^ *\/\/ /d; /^\/\*\*.*\*\/$/d; /^\/\*\*/,/\*\/$/d; s/^ +//; /^$/d' plugin/page/room.js > "$out/room.js"
+sed -E 's/\/\*[^*]*\*\///g; s/^ +//; /^$/d' plugin/page/room.css > "$out/room.css"
+if command -v node >/dev/null; then node --check "$out/room.js"; fi
 cp "$target/wasm32-unknown-unknown/web/classroom_web.wasm" "$out/room.wasm"
 size=$(cat "$out"/index.html "$out"/room.* | wc -c)
 # The helper has only these in it, and sends them as they are. No names or times, so the same page is always the same file.

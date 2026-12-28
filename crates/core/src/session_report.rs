@@ -135,6 +135,9 @@ pub struct SessionReport {
     /// The only news in a report: its thread was settled or archived there, or brought back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
+    /// With `hidden`: it is archived or deleted. Then it does not even rest on the sofa.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
 
     /// The kind of subagent, such as "Explore".
     #[serde(skip_serializing_if = "Option::is_none")]

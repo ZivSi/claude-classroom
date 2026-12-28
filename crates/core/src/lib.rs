@@ -11,6 +11,7 @@ pub mod links;
 mod listeners;
 #[cfg(not(target_family = "wasm"))]
 pub mod local_doc;
+pub mod markdown;
 pub mod mission;
 #[cfg(not(target_family = "wasm"))]
 pub mod near;
@@ -32,7 +33,7 @@ pub mod time;
 mod timeline;
 mod trouble;
 
-pub use boost::{Boost, Boosts, ABOUT_SUGGESTIONS};
+pub use boost::{Boost, Boosts, ABOUT_SUGGESTIONS, SHOWN};
 pub use insight::{Insight, Mood, Trail};
 pub use permission::{Answer, Ask, AskDesk};
 pub use plain_task::plain_task;
@@ -40,12 +41,12 @@ pub use plain_task::plain_task;
 pub use prompt::{Outcome, Progress, Prompt, PromptDesk, Ready};
 pub use question::Question;
 pub use read_doc::ReadDoc;
-pub use session::Session;
+pub use session::{Aside, Session, TokenPart, TokenUse};
 pub use session_report::{SessionReport, SessionStatus, TokenTotals};
 pub use session_store::{MAX_RESTING, Goodbye, Look, Nickname, SavedSessions, SessionStore, StatusChange};
 pub use sub_agent::SubAgent;
 pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
 pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};
-pub use productive::{NextStep, Productive};
+pub use productive::{NextStep, Productive, SOFA_LESSON};
 pub use plan::{in_view, shorten, Plan, PlanStep, State as StepState, Todo, TodoStep};
 pub use trouble::Trouble;

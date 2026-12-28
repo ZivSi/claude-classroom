@@ -88,6 +88,10 @@ pub fn answer_prompts(prompts: Arc<PromptDesk>, store: Arc<SessionStore>) {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             };
+            if prompt.settle {
+                done = Some(Outcome { id: prompt.id, problem: String::new() });
+                continue;
+            }
             std::thread::sleep(Duration::from_millis(1500));
             let own = prompt.session_id.starts_with("demo-done").then(|| "Personal".to_owned());
             store.apply(&SessionReport {

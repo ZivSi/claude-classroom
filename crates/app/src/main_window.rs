@@ -77,6 +77,9 @@ pub enum Act {
     NotifyNeedsYou,
     NotifyFinished,
     SaveName,
+    /// Opens the line for a question by the way, and sends what stands there.
+    ByTheWay,
+    AskIt,
     OwnName,
     Answers,
     /// Whether the command for another computer is for Windows.
@@ -148,6 +151,10 @@ pub struct MainWindow {
     shown: Option<Shown>,
     /// Who gets a new name, and what was written so far.
     naming: Option<(String, field::Shared)>,
+    /// The line for a question by the way.
+    asking: Option<field::Shared>,
+    /// Whose chat was opened last, and when.
+    opening: Option<(String, Instant)>,
     /// Sessions that work as agents of others.
     helpers: Vec<Arc<Session>>,
     /// The subagent whose card is open, and the file that is shown on it.
@@ -256,7 +263,7 @@ impl MainWindow {
         let mut this = MainWindow {
             store, desk, prompts, timeline, settings, demo, busy, news, waker, scene, surface: Surface::new(), cards: Cards::new(), size: Size::new(1280.0, 800.0), machine: net::machine_name(),
             header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())), notes,
-            selected: None, shown: None, naming: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, opened: Default::default(), steps_at: None, productive: None,
+            selected: None, shown: None, naming: None, asking: None, opening: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, opened: Default::default(), steps_at: None, productive: None,
             drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
             late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, aside: false, pointed: false, dirty: true, drawn: None, second_at: start,
             refresh_at: None, refreshed: start, frame_at: None, cover_at: start, demo_at: demo.then(|| start + Duration::from_secs(3)), demo_step: 0, hub: None, hub_at: (!demo).then_some(start),
@@ -408,6 +415,9 @@ impl MainWindow {
             self.leave();
         }
         (self.agent, self.doc, self.more, self.naming, self.opened) = (agent, None, false, None, Default::default());
+        if self.selected != key {
+            self.asking = None;
+        }
         // Whoever comes back to it may write again. A click on the one in view is no way back.
         if let Some(key) = key.as_ref().filter(|k| self.selected.as_ref() != Some(k) && self.prompts.progress(k) == Some(Progress::Started)) {
             self.prompts.forget(key);
@@ -502,6 +512,8 @@ impl MainWindow {
             }
             Act::SendPrompt(key) => self.send_prompt(&key),
             Act::SaveName => self.save_name(),
+            Act::ByTheWay => self.start_asking(),
+            Act::AskIt => self.ask(),
             Act::OwnName => {
                 if let Some((_, editor)) = &self.naming {
                     let mut editor = editor.borrow_mut();
@@ -528,7 +540,7 @@ impl MainWindow {
                 self.select(None, None);
             }
             Act::ToSofa(key) => {
-                self.store.dismiss(&key);
+                self.send_to_sofa(&key);
                 self.select(None, None);
             }
             Act::ClearSofa => {
@@ -640,11 +652,20 @@ impl MainWindow {
         }
     }
 
+    /// Its chat in T3 Code is done as well.
+    fn send_to_sofa(&mut self, key: &str) {
+        if self.store.dismiss(key).is_some() && self.prompts.settle(key) && !self.settings.knows_sofa {
+            self.settings.knows_sofa = true;
+            self.settings.save();
+            self.scene.teach(classroom_core::SOFA_LESSON);
+        }
+    }
+
     fn scene_event(&mut self, event: SceneEvent) {
         match event {
             SceneEvent::RemoveClicked(session) => {
                 if session.waits_to_be_seen() {
-                    self.store.dismiss(session.key());
+                    self.send_to_sofa(session.key());
                 } else {
                     self.store.remove(session.key());
                 }
@@ -874,7 +895,8 @@ impl App for MainWindow {
                 let (used, done) = self.cards.key(key, ctrl, shift);
                 self.done(window, done);
                 if !used && key == Key::Escape {
-                    if self.is_middle_open() {
+                    if self.scene.end_lesson() {
+                    } else if self.is_middle_open() {
                         self.close_middle();
                         self.refresh();
                     } else {

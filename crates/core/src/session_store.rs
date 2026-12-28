@@ -1,3 +1,4 @@
+use crate::session::Aside;
 use crate::boost::is_boost;
 use crate::listeners::Listeners;
 use crate::room_state::hash_without_beats;
@@ -179,8 +180,18 @@ impl SessionStore {
             let mut room = self.room();
             let key = clean(&report.session_id, 80);
             let now = self.clock.now();
+            let title = report.t3_title.is_some() && report.if_working && !report.ended;
+            if title {
+                let room = &mut *room;
+                [&mut room.sessions, &mut room.completed, &mut room.lost].into_iter().filter_map(|p| p.get_mut(&key)).for_each(|s| Arc::make_mut(s).set_title(&report.t3_title));
+            }
+            if title && report.hidden.is_none() {
+                drop(room);
+                self.tell(None);
+                return true;
+            }
             if let Some(hidden) = report.hidden.filter(|_| !report.ended) {
-                room.hide(&key, hidden);
+                room.hide(&key, hidden, report.archived, now);
                 drop(room);
                 self.tell(None);
                 return true;
@@ -195,7 +206,7 @@ impl SessionStore {
             // A thread of T3 Code that was settled together with its session.
             if let (true, Some(hidden)) = (applied, report.hidden) {
                 has_more = true;
-                room.hide(&key, hidden);
+                room.hide(&key, hidden, report.archived, now);
                 change = change.filter(|_| !hidden);
             }
             // Also from a report that is too late for anything else.
@@ -322,12 +333,16 @@ impl SessionStore {
         }
     }
 
-    /// The person has seen that its task is done: it goes to the sofa. It comes back when something happens in it.
-    pub fn dismiss(&self, key: &str) {
-        if let Some(s) = self.room().sessions.get_mut(key).filter(|s| s.waits_to_be_seen()) {
-            Arc::make_mut(s).dismissed = true;
-        }
+    /// The person has seen that its task is done: it goes to the sofa. It comes back when something happens in it. Returns it if it has a
+    /// thread in T3 Code, which the caller settles: whoever brings that back there brings it back to its table.
+    pub fn dismiss(&self, key: &str) -> Option<Arc<Session>> {
+        let gone = self.room().sessions.get_mut(key).filter(|s| s.waits_to_be_seen()).map(|s| {
+            let session = Arc::make_mut(s);
+            (session.dismissed, session.sent_off) = (true, true);
+            s.clone()
+        });
         self.tell(None);
+        gone.filter(|s| s.t3_link().is_some())
     }
 
     /// The person calls it by this name from now on, also when it comes back after a restart. Empty: by its own name again.
@@ -361,17 +376,27 @@ impl SessionStore {
         // unfinished work become ghosts.
         let helpers = room.gather_teams(&mut all, now);
         let rests = |s: &Session| s.completed_at.is_some() && s.dismissed && s.crew(now).next().is_none();
-        let (mut sofa, tables): (Vec<_>, Vec<_>) = all.into_iter().partition(|s| rests(s));
+        let (mut sofa, mut tables): (Vec<_>, Vec<_>) = all.into_iter().partition(|s| rests(s));
         let mut today = None;
         let mut is_from_today = |s: &Session| {
             let today = *today.get_or_insert_with(|| time::local(now).day_number);
             s.completed_at.is_none_or(|at| time::local(at).day_number >= today)
         };
-        let has_a_team = |s: &Session| tables.iter().any(|t| t.key() == s.key());
+        let at_tables: Vec<String> = tables.iter().map(|t| t.key().to_owned()).collect();
+        let has_a_team = |s: &Session| at_tables.iter().any(|t| t == s.key());
         let rested = room.completed.iter().filter(|(key, _)| !room.sessions.contains_key(*key)).map(|(_, s)| s);
-        sofa.extend(rested.filter(|s| !s.hidden && !has_a_team(s) && room.leader_of(s).is_none()).cloned());
+        sofa.extend(rested.filter(|s| !s.is_away() && !s.is_aside() && !has_a_team(s) && room.leader_of(s).is_none()).cloned());
         sofa.sort_by(|a, b| b.completed_at.cmp(&a.completed_at).then_with(|| a.key().cmp(b.key())));
         sofa.truncate(MAX_RESTING);
+        let mut asides: Vec<_> = room.sessions.values().chain(room.completed.values()).filter(|s| s.is_aside()).collect();
+        asides.sort_by_key(|s| s.started_at);
+        for s in asides {
+            // The latest one stays.
+            let Some(leader) = room.leader_of(s) else { continue };
+            if let Some(leader) = tables.iter_mut().chain(&mut sofa).find(|l| l.key() == leader.key()) {
+                Arc::make_mut(leader).aside = Some(Aside::of(s, now));
+            }
+        }
         let kept = sofa.iter().filter(|s| room.sessions.contains_key(s.key()) && s.gone_since(now).is_none() && is_from_today(s)).cloned().collect();
         Look { tables, sofa, kept, helpers }
     }
@@ -515,10 +540,23 @@ impl Room {
         self.names.iter().find(|n| n.session_id == key).map_or(String::new(), |n| n.name.clone())
     }
 
-    fn hide(&mut self, key: &str, hidden: bool) {
+    fn hide(&mut self, key: &str, hidden: bool, archived: bool, now: Time) {
+        let mut is_back = false;
         for people in [&mut self.sessions, &mut self.completed, &mut self.lost] {
-            if let Some(s) = people.get_mut(key).filter(|s| s.hidden != hidden) {
-                Arc::make_mut(s).hidden = hidden;
+            // It can be brought back before anybody has told that it was settled.
+            if let Some(s) = people.get_mut(key).filter(|s| s.hidden != hidden || s.sent_off && (archived || !hidden)) {
+                let s = Arc::make_mut(s);
+                is_back |= s.hidden || s.sent_off;
+                s.hidden = hidden;
+                s.sent_off &= hidden && !archived;
+                // Back to its table, where it waits as before.
+                s.dismissed &= hidden;
+            }
+        }
+        if let Some(mut s) = self.completed.remove(key).filter(|_| is_back && !hidden) {
+            if !self.sessions.contains_key(key) {
+                Arc::make_mut(&mut s).first_seen = now;
+                self.sessions.insert(key.into(), s);
             }
         }
     }
@@ -552,7 +590,7 @@ impl Room {
 
     /// Whether a change is worth a notification.
     fn is_for_the_person(&self, session: &Session, now: Time) -> bool {
-        if session.hidden {
+        if session.is_away() || session.is_aside() && !Self::asks_the_person(session, now) {
             return false;
         }
         if session.t3_parent.is_some() && self.leader_of(session).is_some() {
@@ -570,16 +608,16 @@ impl Room {
         let mut absent: Vec<Arc<Session>> = Vec::new();
         all.retain(|s| {
             let leader = s.t3_parent.as_ref().and_then(|_| self.leader_of(s));
-            if let Some(leader) = leader.filter(|_| !s.hidden && Self::is_busy(s, now)) {
+            if let Some(leader) = leader.filter(|_| !s.is_away() && Self::is_busy(s, now) && (!s.is_aside() || Self::asks_the_person(s, now))) {
                 teams.entry(leader.key().into()).or_default().push(s.clone());
                 if !self.sessions.contains_key(leader.key()) && !absent.iter().any(|a| a.key() == leader.key()) {
                     absent.push(leader.clone());
                 }
             }
-            !s.hidden && leader.is_none()
+            !s.is_away() && !s.is_aside() && leader.is_none()
         });
         // T3 Code closes a session that only waits, and starts it again when its agents are done.
-        all.extend(absent.into_iter().filter(|s| !s.hidden));
+        all.extend(absent.into_iter().filter(|s| !s.is_away()));
         let mut helpers = Vec::new();
         for (key, team) in teams {
             let Some(leader) = all.iter_mut().find(|s| s.key() == key) else { continue };

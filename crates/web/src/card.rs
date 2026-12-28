@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Boost, Boosts, Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, DAY, HOUR, MINUTE};
+use classroom_core::{in_view, Aside, Boost, Boosts, Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY, HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -69,6 +69,10 @@ pub struct Details {
     rows: Vec<(String, String)>,
     /// What only matters now and then: names with what they are.
     facts: Vec<(String, String)>,
+    /// What it was asked by the way.
+    aside: Option<Aside>,
+    /// All tokens until now, with the facts.
+    tokens: Option<TokenUse>,
     docs: Vec<File>,
     docs_title: String,
     /// Whether everything is shown. None: there is nothing more.
@@ -215,7 +219,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     let activity = if failed || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
-        has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), ..Details::default()
+        has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), aside: s.aside.clone(), ..Details::default()
     };
     if monitoring {
         (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| suggests));
@@ -317,7 +321,7 @@ impl Details {
         if let Some(full) = s.fullness() {
             self.fact("Conversation", &format!("{}% full", (full * 100.0).round()));
         }
-        self.row("Tokens so far", &s.tokens_so_far());
+        self.tokens = s.tokens_so_far();
     }
 }
 

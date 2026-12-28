@@ -244,7 +244,7 @@ fn ask_app(folder: &Path, app: &(String, String), post: &Post, log: &Log) {
                 };
                 // Looked up again: the person can have forbidden it while we waited.
                 let known = all(folder).into_iter().find(|(k, c)| k.session_id == prompt.session_id && (&c.hub, &c.key) == (&app.0, &app.1));
-                let result = known.map_or(Err("This computer does not know this session any more.".into()), |(known, _)| start_again(&known, &prompt.text, folder));
+                let result = known.map_or(Err("This computer does not know this session any more.".into()), |(known, _)| if prompt.settle { settle(&known, folder) } else if !prompt.aside.is_empty() { ask(&known, &prompt) } else { start_again(&known, &prompt.text, folder) });
                 if let Err(problem) = &result {
                     log(&format!("restart: {problem}"));
                 }
@@ -265,6 +265,21 @@ fn ask_app(folder: &Path, app: &(String, String), post: &Post, log: &Log) {
             }
         }
     }
+}
+
+/// The person has sent it to the sofa.
+fn settle(known: &Known, folder: &Path) -> Result<(), String> {
+    let thread = known.t3_thread.as_deref().filter(|thread| is_name(thread)).ok_or("This session is not from T3 Code.")?;
+    crate::plugin_t3::settle(&known.t3_home.clone().unwrap_or_else(local_files::t3_home), thread)?;
+    if let Some(watched) = folder.parent() {
+        crate::t3_threads::settled(watched, &known.session_id);
+    }
+    Ok(())
+}
+
+fn ask(known: &Known, prompt: &Prompt) -> Result<(), String> {
+    let thread = known.t3_thread.as_deref().filter(|thread| is_name(thread)).ok_or("This session is not from T3 Code.")?;
+    crate::plugin_t3::ask(&known.t3_home.clone().unwrap_or_else(local_files::t3_home), thread, prompt.aside.trim(), &prompt.id)
 }
 
 /// The error is for the person at the app.
@@ -587,7 +602,7 @@ mod tests {
             let ready = envelope::open_ready(body, &key).unwrap();
             let mut count = lock(&count);
             *count += 1;
-            let prompt = Prompt { to: ready.id.clone(), id: "p".into(), session_id: "s1".into(), text: "go".into() };
+            let prompt = Prompt { to: ready.id.clone(), id: "p".into(), session_id: "s1".into(), text: "go".into(), settle: false, aside: String::new() };
             tell.send(ready).unwrap();
             Ok(match *count {
                 1 => (200, envelope::seal_prompt(&prompt, &key)),
@@ -668,7 +683,7 @@ mod tests {
         let (tell, told) = mpsc::channel();
         let post: Post = Arc::new(move |_, _, _, _| {
             tell.send(()).unwrap();
-            Ok((200, envelope::seal_prompt(&Prompt { to: "another".into(), id: "p".into(), session_id: "s1".into(), text: "go".into() }, &key)))
+            Ok((200, envelope::seal_prompt(&Prompt { to: "another".into(), id: "p".into(), session_id: "s1".into(), text: "go".into(), settle: false, aside: String::new() }, &key)))
         });
         Restarts::new(&rig.watched(), post, Arc::new(|_| ())).tend();
         told.recv_timeout(Duration::from_secs(5)).unwrap();

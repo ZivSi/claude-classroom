@@ -1,12 +1,13 @@
 //! The cards in the middle: the timeline, the settings and connecting. And what an empty room says.
 
+use super::details::{part, words_of, CREAM};
 use super::{card, long_card, title_row, Act, MainWindow, PROBLEM};
 use crate::services::{connect, lock, net};
 use crate::timeline_view::{self, TimelineView};
 use crate::ui::cards::Layer;
 use crate::ui::node::*;
 use classroom_core::time::now;
-use classroom_core::{ABOUT_SUGGESTIONS, HOUR};
+use classroom_core::{ABOUT_SUGGESTIONS, HOUR, SHOWN};
 use classroom_gfx::{Color, Weight};
 use classroom_scene::figure::FigureTheme;
 use classroom_scene::figure_preview::FigurePreview;
@@ -120,8 +121,12 @@ impl MainWindow {
     /// What the "?" beside the switch says.
     pub(super) fn show_about_suggestions(&mut self) {
         self.show_only(Layer::Settings);
-        let words = ABOUT_SUGGESTIONS.iter().map(|words| text(words, 14.0, INK, Weight::Regular));
-        let content = [title_row("Suggestions", Act::CloseCard)].into_iter().chain(words).collect();
+        let mut content = vec![title_row("Suggestions", Act::CloseCard)];
+        content.extend(ABOUT_SUGGESTIONS.iter().map(|words| text(words, 14.0, INK, Weight::Regular)));
+        // As on the card of a Claude.
+        for (i, boost) in SHOWN.iter().enumerate() {
+            content.insert(2 + i, part(CREAM, column(5.0, words_of(boost))));
+        }
         self.cards.set(Layer::Settings, Some(long_card(column(12.0, content), 420.0)), false);
     }
 

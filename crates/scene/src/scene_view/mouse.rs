@@ -77,6 +77,10 @@ impl SceneView {
         if self.pressed_at.is_some() {
             return;
         }
+        // The first click is only for the lesson.
+        if self.end_lesson() {
+            return;
+        }
         self.right_button = right;
         self.pressed_at = Some(at);
         self.last_pointer = at;
@@ -87,6 +91,11 @@ impl SceneView {
 
     pub fn pointer_moved(&mut self, at: Point) {
         self.is_pointer_over = true;
+        if self.lesson().is_some() {
+            self.is_stale |= self.hovered.take().is_some();
+            self.cursor = SceneCursor::Hand;
+            return;
+        }
         if let Some(start) = self.pressed_at {
             // A few pixels of movement still count as a click.
             if !self.dragging && start.distance(at) > 5.0 {

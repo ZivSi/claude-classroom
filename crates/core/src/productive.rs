@@ -7,6 +7,9 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// The teacher says this when somebody goes to the sofa for the first time.
+pub const SOFA_LESSON: &str = "Sending a Claude to the sofa means the thread is settled. You can revert it later.";
+
 /// After so long, a session that still waits may be shown again.
 const AGAIN_AFTER: i64 = 2 * MINUTE;
 

@@ -3,7 +3,7 @@
 use crate::card::{self, Card, Sent, Themes};
 use classroom_core::room_state::{RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
-use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND};
+use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND, SOFA_LESSON};
 use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::figure::FigureTheme;
@@ -25,9 +25,11 @@ const MAX_SIZE: u32 = 8192;
 
 /// What the person does on a card.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", tag = "do")]
+#[serde(try_from = "Said")]
 pub enum Command {
     Close,
+    /// The person has read what the teacher explains.
+    EndLesson,
     Select { key: String },
     More,
     Open { key: String },
@@ -50,6 +52,52 @@ pub enum Command {
     /// The answer to this tip has arrived in the chat of its session, or a boost, which answers no tip.
     Answered { key: String, tip: Option<String> },
     WholeRoom,
+}
+
+/// A command as the script writes it. Read in this way, it takes far less room in the page than an enum with a tag.
+#[derive(Deserialize)]
+struct Said {
+    r#do: String,
+    key: Option<String>,
+    name: Option<String>,
+    path: Option<String>,
+    tip: Option<String>,
+    hours: Option<i64>,
+    on: Option<bool>,
+}
+
+impl TryFrom<Said> for Command {
+    type Error = &'static str;
+
+    fn try_from(said: Said) -> Result<Command, &'static str> {
+        let Said { r#do, key, name, path, tip, hours, on } = said;
+        let key = key.ok_or("no key");
+        let name = name.ok_or("no name");
+        let on = on.ok_or("on or off?");
+        Ok(match &*r#do {
+            "close" => Command::Close,
+            "endLesson" => Command::EndLesson,
+            "select" => Command::Select { key: key? },
+            "more" => Command::More,
+            "open" => Command::Open { key: key? },
+            "dismiss" => Command::Dismiss { key: key? },
+            "remove" => Command::Remove { key: key? },
+            "rename" => Command::Rename { key: key?, name: name? },
+            "doc" => Command::Doc { path: path.ok_or("no path")? },
+            "closeDoc" => Command::CloseDoc,
+            "clearSofa" => Command::ClearSofa,
+            "showThemes" => Command::ShowThemes,
+            "showTimeline" => Command::ShowTimeline { hours },
+            "theme" => Command::Theme { name: name? },
+            "notes" => Command::Notes { on: on? },
+            "monitoring" => Command::Monitoring { on: on? },
+            "suggestions" => Command::Suggestions { on: on? },
+            "nextStep" => Command::NextStep,
+            "answered" => Command::Answered { key: key?, tip },
+            "wholeRoom" => Command::WholeRoom,
+            _ => return Err("unknown"),
+        })
+    }
 }
 
 /// For the script. Only what has changed.
@@ -124,6 +172,8 @@ pub struct Page {
     /// Both switches as the helper told them last, and when the person pressed one here.
     told: (bool, bool),
     switched: Time,
+    /// The teacher has explained the sofa.
+    knows_sofa: bool,
     /// A mouse button is down in the room.
     is_pressed: bool,
 }
@@ -134,7 +184,7 @@ impl Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false, suggests: true,
-            productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false,
+            productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false, knows_sofa: false,
         }
     }
 
@@ -158,6 +208,7 @@ impl Page {
         self.answered = answered;
         self.scene.table_order = state.order;
         self.notes = state.notes;
+        self.knows_sofa |= state.knows_sofa;
         self.told = (state.monitoring, !state.no_suggestions);
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
@@ -338,7 +389,7 @@ impl Page {
         let next = self.next_step(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), dim: night::is_dim(), empty,
-            monitoring: self.monitoring, suggestions: self.suggests, next, advice: self.scene.teacher.clone().unwrap_or_default(),
+            monitoring: self.monitoring, suggestions: self.suggests, next, advice: self.scene.lesson().or(self.scene.teacher.as_deref()).unwrap_or_default().to_owned(),
         };
         if header != self.header {
             self.header.clone_from(&header);
@@ -440,6 +491,9 @@ impl Page {
         match event {
             SceneEvent::RemoveClicked(session) => {
                 let key = session.key().to_owned();
+                if session.waits_to_be_seen() {
+                    self.explain_sofa(&key);
+                }
                 let act = if session.waits_to_be_seen() { RoomAct::Dismiss { key: key.clone() } } else { RoomAct::Remove { key: key.clone() } };
                 self.news.acts.push(act);
                 if matches!(&self.shown, Shown::Session(shown, _) if *shown == key) {
@@ -461,6 +515,15 @@ impl Page {
         }
     }
 
+    /// The first time, the teacher says what that does to its chat.
+    fn explain_sofa(&mut self, key: &str) {
+        if !self.knows_sofa && self.find(key).is_some_and(|s| s.t3_link().is_some()) {
+            self.knows_sofa = true;
+            self.scene.teach(SOFA_LESSON);
+            self.refresh();
+        }
+    }
+
     /// To the next one who needs the person.
     fn go_on(&mut self) {
         if self.next_step(now()) != NextStep::Go {
@@ -478,6 +541,7 @@ impl Page {
         let Ok(command) = serde_json::from_slice(json) else { return };
         match command {
             Command::Close => self.select(Shown::Nothing),
+            Command::EndLesson => drop(self.scene.end_lesson()),
             Command::Select { key } => self.select(Shown::Session(key, None)),
             Command::More => {
                 self.more = !self.more;
@@ -489,6 +553,7 @@ impl Page {
                 }
             }
             Command::Dismiss { key } => {
+                self.explain_sofa(&key);
                 self.news.acts.push(RoomAct::Dismiss { key });
                 self.select(Shown::Nothing);
             }

@@ -26,7 +26,7 @@ mod testing;
 mod watcher;
 
 use classroom_core::envelope::{self, MAX_BYTES, REPORT_PATH_TIPS};
-use classroom_core::{time, Ask, AskDesk, SessionReport, SessionStatus};
+use classroom_core::{time, Aside, Ask, AskDesk, SessionReport, SessionStatus};
 use files::{copy_to_stable_place, full_path, paths_equal};
 use hub_link::{HubLink, Problem};
 use json::Json;
@@ -419,8 +419,12 @@ impl Program {
                 }
             }
             // T3 Code closes the session of a thread that gets settled, and with it often the watcher that would tell.
-            if report.ended && t3_threads::look_up(&local_files::t3_home(), &thread).is_some_and(|known| known.is_away) {
-                report.hidden = Some(true);
+            if let Some(known) = report.ended.then(|| t3_threads::look_up(&local_files::t3_home(), &thread)).flatten().filter(|known| known.is_away) {
+                (report.hidden, report.archived) = (Some(true), known.is_archived);
+            }
+            // A side chat has nothing but its answer, which the card of the one who was asked shows.
+            if let (true, "Stop", Some(said)) = (config.include_text && thread.starts_with(Aside::THREAD), &*event, hook.text("last_assistant_message")) {
+                report.said = Some(classroom_core::text::clean(&hook_translator::sort_out(&said).said, 1500));
             }
             report.t3_environment = Some(environment);
             report.t3_thread = Some(thread);
@@ -448,7 +452,7 @@ impl Program {
             kept = restart::remember(watcher.folder(), &Known::of_hook(&report.session_id, &installed_in, report.folder.as_deref().unwrap_or_default()));
         }
         if let (Some(thread), true) = (&report.t3_thread, is_turn || report.hidden == Some(true)) {
-            let known = Followed { session_id: report.session_id.clone(), installed_in: installed_in.clone(), t3_home: local_files::t3_home(), thread: thread.clone(), is_away: report.hidden == Some(true) };
+            let known = Followed { session_id: report.session_id.clone(), installed_in: installed_in.clone(), t3_home: local_files::t3_home(), thread: thread.clone(), is_away: report.hidden == Some(true), is_archived: report.archived, title: report.t3_title.clone() };
             kept = kept.and(t3_threads::follow(watcher.folder(), known));
         }
         let noted = watcher.note(&report, &installed_in, delivered, blocking);

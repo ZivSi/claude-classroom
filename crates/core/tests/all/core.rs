@@ -648,7 +648,7 @@ fn no_more_rest_than_there_are_places() {
         t.clock.add(SECOND);
     }
     assert_eq!(MAX_RESTING + 4, t.store.look().tables.len());
-    (0..MAX_RESTING + 4).for_each(|i| t.store.dismiss(&format!("r{i:02}")));
+    (0..MAX_RESTING + 4).for_each(|i| drop(t.store.dismiss(&format!("r{i:02}"))));
     let look = t.store.look();
     let names = |all: &[Arc<Session>]| all.iter().map(|s| s.session_id.clone()).collect::<Vec<_>>();
     let latest: Vec<String> = (4..MAX_RESTING + 4).rev().map(|i| format!("r{i:02}")).collect();
@@ -888,6 +888,88 @@ fn whoever_is_settled_or_archived_is_away_until_it_works_again() {
     t.store.apply(&in_t3(&t, "x", Finished, None));
     t.store.apply(&SessionReport { ended: true, hidden: Some(true), ..in_t3(&t, "x", Finished, None) });
     assert_eq!((0, 0), count());
+}
+
+#[test]
+fn whoever_is_sent_to_the_sofa_rests_there_until_its_thread_is_brought_back() {
+    let t = test();
+    let set = |hidden: bool, archived: bool| t.store.apply(&SessionReport { session_id: "x".into(), hidden: Some(hidden), archived, if_working: true, sent_at: t.clock.now(), ..Default::default() });
+    let count = || (t.store.look().tables.len(), t.store.look().sofa.len());
+    t.store.apply(&in_t3(&t, "x", Working, None));
+    assert!(t.store.dismiss("x").is_none(), "not in the middle of its work");
+    t.clock.add(SECOND);
+    t.store.apply(&in_t3(&t, "x", Finished, None));
+    assert_eq!(Some("thread:x"), t.store.dismiss("x").and_then(|s| s.t3_thread.clone()).as_deref());
+    assert!(t.store.dismiss("x").is_none(), "only once");
+    set(true, false);
+    assert_eq!((0, 1), count(), "settled, and on the sofa");
+    set(false, false);
+    assert_eq!((1, 0), count(), "back at its table");
+    // Brought back before anybody has told that it was settled.
+    t.store.dismiss("x");
+    set(false, false);
+    assert_eq!((1, 0), count());
+    // T3 Code closes it, its ghost leaves, and the app starts again.
+    t.store.dismiss("x");
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { ended: true, hidden: Some(true), ..in_t3(&t, "x", Finished, None) });
+    assert_eq!((0, 1), count());
+    t.clock.add(HOUR);
+    assert_eq!((0, 1), count());
+    let next = SessionStore::new(t.clock.clone());
+    next.load(&t.store.save());
+    assert_eq!((0, 1), (next.look().tables.len(), next.look().sofa.len()));
+    set(false, false);
+    assert_eq!((1, 0), count());
+    t.clock.add(HOUR);
+    assert_eq!((1, 0), count(), "and it stays there");
+    // An archived one is nowhere, as if it had been archived at the table.
+    t.store.dismiss("x");
+    set(true, false);
+    set(true, true);
+    assert_eq!((0, 0), count());
+    set(false, false);
+    assert_eq!((1, 0), count());
+}
+
+#[test]
+fn a_question_by_the_way_is_answered_on_the_card_of_who_was_asked() {
+    use classroom_core::Aside;
+    let t = test();
+    t.store.apply(&in_t3(&t, "x", Working, None));
+    let side = |status, said: &str| SessionReport {
+        t3_thread: Some("classroom-btw-1".into()), task: Some(format!("Before that: By the way: no\n{}", Aside::prompt("Which port?"))),
+        said: Some(said.into()), ..in_t3(&t, "side", status, Some("x"))
+    };
+    let aside = || t.store.look().tables[0].aside.clone().unwrap();
+    assert!(t.store.look().tables[0].aside.is_none());
+    t.clock.add(SECOND);
+    t.store.apply(&side(Working, "Let me see"));
+    assert_eq!(Aside { question: "Which port?".into(), answer: String::new(), busy: true }, aside());
+    assert_eq!(0, t.store.look().helpers.len(), "it is no helper either");
+    t.clock.add(SECOND);
+    t.store.apply(&side(Finished, "4242"));
+    assert_eq!(("4242", false), (&*aside().answer, aside().busy));
+    let look = t.store.look();
+    assert_eq!((1, 0, 0), (look.tables.len(), look.sofa.len(), look.helpers.len()), "it is nobody of its own");
+    // The one who was asked has left, and the side chat does not take its place.
+    t.store.remove("x");
+    assert_eq!((0, 0), (t.store.look().tables.len(), t.store.look().sofa.len()));
+}
+
+#[test]
+fn a_chat_has_the_name_that_it_has_in_t3_code() {
+    let t = test();
+    t.store.apply(&in_t3(&t, "x", Working, None));
+    let name = || t.store.look().tables[0].name().to_owned();
+    assert_eq!("shop", name());
+    let call = |title: &str| t.store.apply(&SessionReport { session_id: "x".into(), t3_title: Some(title.into()), if_working: true, sent_at: t.clock.now(), ..Default::default() });
+    call("New thread");
+    assert_eq!("shop", name(), "that is no name yet");
+    call("Fix the login page");
+    assert_eq!("Fix the login page", name());
+    t.store.rename("x", "Login");
+    assert_eq!("Login", name());
 }
 
 #[test]

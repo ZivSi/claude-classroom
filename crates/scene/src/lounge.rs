@@ -567,7 +567,7 @@ impl Lounge {
         c.with_transform(lying, |c| {
             spotlight::mark(c, &guest.session, 0.0);
             c.rect(Color::hex("#FFF6FA"), None, Rect::new(-42.0, -160.0, 84.0, 58.0), 20.0, 20.0); // Pillow
-            guest.figure.greets.set(spotlight::greeting(&guest.session));
+            guest.figure.greet(&guest.session);
             guest.figure.draw_resting(c, Camera::new(0.0), time);
             c.with_opacity(((since - 0.5) * 1.6).clamp(0.0, 1.0), |c| {
                 let (color, high) = (guest.figure.accent(), guest.figure.chin());
@@ -612,7 +612,7 @@ impl Lounge {
             c.with_opacity(clear, |c| {
                 c.with_transform(sitting, |c| {
                     spotlight::mark(c, &guest.session, 0.0);
-                    guest.figure.greets.set(spotlight::greeting(&guest.session));
+                    guest.figure.greet(&guest.session);
                     guest.figure.draw_resting(c, camera, time);
                 });
                 let dust = dust_on(&guest.session, now);

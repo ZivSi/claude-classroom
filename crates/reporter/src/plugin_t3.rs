@@ -3,7 +3,7 @@
 //!   settings.json, which T3 Code's own command writes in the same way while the server runs;
 //! - in the desktop app, a pinned thread "Classroom" at the top of the list, which holds the page in its browser panel. It never
 //!   starts Claude. T3 Code forgets the tabs of its browser at each start, so `Keeper` puts this one back. Nor can T3 Code forbid to settle,
-//!   archive, snooze, unpin or move a single thread, so `Keeper` takes that back at once. Only a deleted thread stays away;
+//!   archive, snooze, unpin or move a single thread, so `Keeper` takes that back at once. If the person deletes it, it makes a new one: only a removal takes it away;
 //! - a theme, T3 Code's own look with a soft blue Classroom entry. It rests on T3 Code's documented custom CSS. With it, the empty chat of
 //!   our thread is one big button that opens the page, and the page gets the whole window beside the list.
 //!
@@ -12,6 +12,7 @@
 use crate::files::{lock_file, write_file};
 use crate::json::{decode, is_name, Json};
 use crate::t3_api::{self, T3Api};
+use classroom_core::Aside;
 use crate::plugin::PORTS;
 use crate::{fingerprint, local_files, t3_threads};
 use classroom_core::{time, Session};
@@ -72,7 +73,7 @@ struct Room {
     id: String,
     /// From then on, something of it can be in T3 Code, even if the computer stopped halfway.
     is_begun: bool,
-    /// From then on it is never made again: if the person deletes it, it stays away.
+    /// From then on it is only made again, as a new one, if the person deletes it.
     is_made: bool,
 }
 
@@ -81,7 +82,7 @@ enum Shown {
     InList,
     /// The desktop app does not run.
     Later,
-    /// The person deleted the thread.
+    /// Nothing of ours is to be there.
     Gone,
 }
 
@@ -135,6 +136,24 @@ pub fn say(thread: &str, words: &str, mark: &str) -> Result<(), String> {
 }
 
 fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
+    send(t3_home, thread, words, mark, |api, id| api.call("orchestration.dispatchCommand", message(thread, words, id)).map(drop))
+}
+
+/// What `/btw` in T3 Code does: a side chat that knows all that the thread knows, while that one goes on with its work.
+pub fn ask(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
+    send(t3_home, thread, words, mark, |api, id| {
+        let side = format!("{}{id}", Aside::THREAD);
+        let members = [("type", "thread.fork"), ("sourceThreadId", thread), ("targetThreadId", &side), ("commandId", &format!("{id}-fork")),
+            ("title", "By the way"), ("createdBy", "user"), ("creationSource", "web")];
+        let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
+        members.push(("sourcePoint".into(), Json::Object(vec![("type".into(), Json::string("latest_stable"))])));
+        members.push(("sideChat".into(), Json::Bool(true)));
+        api.call("orchestration.dispatchCommand", Json::Object(members))?;
+        api.call("orchestration.dispatchCommand", message(&side, &Aside::prompt(words), id)).map(drop)
+    })
+}
+
+fn send(t3_home: &Path, thread: &str, words: &str, mark: &str, go: impl Fn(&T3Api, &str) -> Result<(), String>) -> Result<(), String> {
     let api = T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?;
     let mark = if mark.is_empty() { new_id() } else { mark.to_owned() };
     let mut result = Ok(());
@@ -142,12 +161,19 @@ fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), S
     // the chat was in the archive. That one has never arrived, so the next one is tried, and always in the same order.
     for attempt in 0..10 {
         let id = format!("classroom-{}", fingerprint::of(&format!("{attempt}\n{mark}\n{thread}\n{words}"), 16).to_lowercase());
-        result = api.call("orchestration.dispatchCommand", message(thread, words, &id)).map(drop);
+        result = go(&api, &id);
         if !result.as_ref().is_err_and(|why| why.contains("was previously rejected")) {
             break;
         }
     }
     result
+}
+
+/// What "Settle" in T3 Code does. It refuses while the thread works or waits for an answer.
+pub fn settle(t3_home: &Path, thread: &str) -> Result<(), String> {
+    let api = T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?;
+    let members = [("type", "thread.settle"), ("threadId", thread), ("commandId", &new_id())].map(|(name, value)| (Cow::from(name), Json::string(value)));
+    api.call("orchestration.dispatchCommand", Json::Object(members.into())).map(drop)
 }
 
 fn message<'a>(thread: &'a str, words: &'a str, id: &str) -> Json<'a> {
@@ -190,7 +216,7 @@ pub struct Keeper {
     failures: u32,
     /// So often in a row T3 Code did not do what it was asked.
     strikes: u32,
-    /// The name that was settled last, since T3 Code has started, and when: our thread has it, or one of the person, or is deleted.
+    /// The name that was settled last, since T3 Code has started, and when: our thread has it, or one of the person.
     named: Option<(String, Instant)>,
     leave_until: Option<Instant>,
     /// Each name moves this on by `NAME_EVERY`.
@@ -257,10 +283,13 @@ impl Keeper {
         result.map(drop)
     }
 
-    /// Puts our thread back if it was settled, archived, snoozed or unpinned, or if another one is above it. Looks into T3 Code's database, and
+    /// Puts our thread back if it was settled, archived, snoozed, unpinned or deleted, or if another one is above it. Looks into T3 Code's database, and
     /// only after that has changed.
     pub fn guard(&mut self, url: &str) -> Result<(), String> {
-        here().map_or(Ok(()), |place| self.guard_at(&place, url, |id| t3_threads::look_closely(&place.t3_home, id)))
+        here().map_or(Ok(()), |place| self.guard_at(&place, url, |id| {
+            let is_gone = || t3_threads::is_gone(&place.t3_home, id).then(|| (r#"{"deletedAt":"before"}"#.into(), Vec::new()));
+            t3_threads::look_closely(&place.t3_home, id).or_else(is_gone)
+        }))
     }
 
     fn guard_at(&mut self, place: &Place, url: &str, look: impl Fn(&str) -> Option<(String, Vec<String>)>) -> Result<(), String> {
@@ -278,10 +307,17 @@ impl Keeper {
             self.in_place = Some((marks, Instant::now()));
             return Ok(());
         }
+        // An installation makes a new one itself.
+        if matches!(lock_file(&place.state_dir.join("install.lock")), Ok(None)) {
+            return Ok(());
+        }
         let times = self.put_back.filter(|(times, at)| at.elapsed() < PEACE.max(pause_after(*times) * 2)).map_or(0, |(times, _)| times);
         self.put_back = Some((times + 1, Instant::now()));
         let result = self.with_key(place, |api| place.show_with(api, url).map(drop));
         self.done(&result);
+        if place.room().is_none_or(|now| now.id != room.id) {
+            self.named = None; // A new thread has no name of ours yet.
+        }
         result.map(drop)
     }
 
@@ -412,15 +448,16 @@ impl Place {
             if !matches!(thread.0, 200 | 404) {
                 return Err(BY_HAND.into());
             }
+            let is_there = thread.0 == 200 && title_in(&thread.1).is_some();
             // What stays is the person's from now on, with the folder that it works in.
-            if thread.0 == 200 && has_messages(&thread.1) {
+            if is_there && has_messages(&thread.1) {
                 if title_in(&thread.1).is_some_and(|now| now != TITLE && is_our_title(&now)) {
                     api.command(&room, RENAME, vec![("title", Json::string(TITLE))])?;
                 }
                 let _ = std::fs::remove_file(self.room_file());
                 return Ok("The button is gone. You wrote in the thread \"Classroom\", so it stays. Delete it in T3 Code if you like.".into());
             }
-            if thread.0 == 200 {
+            if is_there {
                 let only_unused = ("onlyIfUnused", Json::Bool(true));
                 api.command(&room, "thread.delete", vec![only_unused]).map_err(|why| format!("{BY_HAND} {why}"))?;
             }
@@ -457,22 +494,20 @@ impl Place {
     }
 
     fn show_with(&self, api: &T3Api, url: &str) -> Result<Shown, String> {
-        let Some(room) = self.room() else { return Ok(Shown::Gone) };
+        let Some(mut room) = self.room() else { return Ok(Shown::Gone) };
+        let mut standing = if room.is_made { self.standing(api, &room)? } else { None };
+        if room.is_made && standing.is_none() {
+            room = self.renew(api, &room)?;
+        }
         if !room.is_made {
             self.remember(&Room { is_begun: true, ..room.clone() })?;
             self.make(api, &room)?;
             self.remember(&Room { is_begun: true, is_made: true, ..room.clone() })?;
         }
-        let (status, answer) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
-        let answer = Json::parse(&answer).unwrap_or(Json::Null);
-        let standing = match (status, answer.get("projection").and_then(|p| p.get("thread"))) {
-            (200, Some(thread)) => Standing::of(thread),
-            (404, _) => return Ok(Shown::Gone),
-            _ => return Err(format!("T3 Code could not show the thread ({status}).")),
-        };
-        if standing.is_deleted {
-            return Ok(Shown::Gone);
+        if standing.is_none() {
+            standing = self.standing(api, &room)?;
         }
+        let standing = standing.ok_or("T3 Code did not keep the thread.")?;
         self.put_back(api, &room, &standing)?;
         let in_thread = || ("threadId".into(), Json::string(&room.id));
         let tabs = api.call("preview.list", Json::Object(vec![in_thread()]))?;
@@ -486,6 +521,29 @@ impl Place {
             api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
         }
         Ok(Shown::InList)
+    }
+
+    /// None if it was deleted. An address that T3 Code does not know (any more) is an error: or each start would make another thread.
+    fn standing(&self, api: &T3Api, room: &Room) -> Result<Option<Standing>, String> {
+        let (status, answer) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
+        let json = Json::parse(&answer).unwrap_or(Json::Null);
+        match (status, json.get("projection").and_then(|p| p.get("thread"))) {
+            (200, Some(thread)) => Ok(Some(Standing::of(thread)).filter(|standing| !standing.is_deleted)),
+            (404, _) if answer.contains("thread_not_found") => Ok(None),
+            _ => Err(format!("T3 Code could not show the thread ({status}).")),
+        }
+    }
+
+    /// Room for a new thread, because the person has deleted the old one. T3 Code takes no id twice, so this one gets its own project, too.
+    fn renew(&self, api: &T3Api, old: &Room) -> Result<Room, String> {
+        // Refused if there are threads of the person in it. Then it stays, with its folder.
+        if api.project(old, "project.delete", Vec::new()) == Ok(true) {
+            self.remove_folder(old);
+        }
+        let room = Room { id: new_id(), is_begun: false, is_made: false };
+        self.remember(&room)?;
+        self.publish_theme();
+        Ok(room)
     }
 
     /// Nothing here starts Claude.
@@ -744,7 +802,7 @@ impl Standing {
     /// Also true if nothing can be done about it.
     fn is_in_place(&self, others: &[String]) -> bool {
         let is_up = self.is_pinned && !self.is_archived && !self.is_resting;
-        self.is_deleted || is_up && (self.is_first(others) || first_place(others).is_none())
+        !self.is_deleted && is_up && (self.is_first(others) || first_place(others).is_none())
     }
 }
 
@@ -1280,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_deleted_thread_stays_away() {
+    fn whatever_the_person_does_to_our_thread_is_seen() {
         let stands = |more: &str, others: &[&str]| {
             let thread = format!(r#"{{"id":"x","archivedAt":null,"pinnedAt":"2026","settledOverride":"active","snoozedUntil":null{more}}}"#);
             Standing::of(&Json::parse(&thread).unwrap()).is_in_place(&others.iter().map(|o| (*o).to_owned()).collect::<Vec<_>>())
@@ -1290,7 +1348,7 @@ mod tests {
         assert!(!stands(first, &["t", "g"]) && !stands(first, &["n"]) && !stands("", &[]), "another one is, or can be, above it");
         assert!(stands(first, &["a"]), "nothing fits above that one");
         let thread = |more: &str| Standing::of(&Json::parse(&format!("{{{more}}}")).unwrap()).is_in_place(&[]);
-        assert!(thread(r#""deletedAt":"2026""#));
+        assert!(!thread(r#""deletedAt":"2026","pinnedAt":"2026","pinOrderKey":"n""#));
         assert!(!thread("") && !thread(r#""pinnedAt":null"#));
         for away in [r#""archivedAt":"2026""#, r#""settledOverride":"settled""#, r#""snoozedUntil":"2027""#] {
             assert!(!thread(&format!(r#""pinnedAt":"2026",{away}"#)), "{away}");
@@ -1332,6 +1390,9 @@ mod tests {
         refuses: bool,
         ids: Vec<String>,
         done: Vec<String>,
+        projects: Vec<String>,
+        /// It has forgotten the thread altogether.
+        is_purged: bool,
     }
 
     #[cfg(unix)]
@@ -1353,7 +1414,7 @@ mod tests {
             assert!(!self.ids.contains(&id), "T3 Code does no command twice");
             self.ids.push(id);
             self.done.push(kind.trim_start_matches("thread.").into());
-            let is_archived = !self.thread["archivedAt"].is_null();
+            let is_archived = !self.thread["archivedAt"].is_null() && kind != "thread.create";
             if self.refuses || is_archived != (kind == "thread.unarchive") {
                 return None;
             }
@@ -1367,6 +1428,11 @@ mod tests {
                     self.thread["settledOverride"] = "active".into();
                     self.thread["snoozedUntil"] = serde_json::Value::Null;
                 }
+                "thread.create" => {
+                    self.is_purged = false;
+                    self.thread = serde_json::json!({ "title": payload["title"], "id": payload["threadId"], "settledOverride": "active" });
+                }
+                "thread.auto-settle.set" => {}
                 "thread.pin.reorder" => self.thread["pinOrderKey"] = payload["orderKey"].clone(),
                 other => panic!("{other}"),
             }
@@ -1383,10 +1449,30 @@ mod tests {
                     head.push(byte[0]);
                 }
                 if !head.starts_with(b"GET /ws") {
-                    let thread = me.lock().unwrap().thread.clone();
+                    let head = String::from_utf8(head).unwrap();
+                    let size = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ").and_then(|n| n.parse().ok()));
+                    let mut body = vec![0; size.unwrap_or(0)];
+                    stream.read_exact(&mut body).unwrap();
+                    let mut me = me.lock().unwrap();
+                    if head.starts_with("POST /api/projects/mutate") {
+                        let act: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                        let (id, kind) = (act["projectId"].as_str().unwrap().to_owned(), act["type"].as_str().unwrap());
+                        me.done.push(kind.into());
+                        match kind {
+                            "project.create" => me.projects.push(id),
+                            "project.delete" => me.projects.retain(|p| *p != id),
+                            _ => {}
+                        }
+                    }
+                    if me.is_purged && head.starts_with("GET /api/orchestration/threads/") {
+                        write!(stream, "HTTP/1.0 404 Not Found\r\n\r\n{{\"code\":\"thread_not_found\"}}").unwrap();
+                        continue;
+                    }
+                    let thread = me.thread.clone();
+                    let projects: Vec<_> = me.projects.iter().map(|id| serde_json::json!({ "id": id })).collect();
                     let about = serde_json::json!({
                         "environmentId": "e", "orchestrationProtocolVersion": 2, "auth": {"bootstrapMethods": ["desktop-bootstrap"]},
-                        "projection": {"thread": thread},
+                        "projection": {"thread": thread}, "projects": projects,
                     });
                     write!(stream, "HTTP/1.0 200 OK\r\n\r\n{about}").unwrap();
                     continue;
@@ -1515,12 +1601,28 @@ mod tests {
         assert_eq!("pin.reorder", done());
         assert_eq!("e", t3.lock().unwrap().thread["pinOrderKey"]);
 
-        // Deleted is deleted.
+        // Deleted: there is a new one at once, with its own project. T3 Code can also have forgotten the old one already.
+        const ANEW: &str = "project.delete project.create create auto-settle.set project.update";
+        for is_purged in [false, true] {
+            let before = place.room().unwrap().id;
+            keeper.put_back = None;
+            keeper.named = Some(("Classroom".into(), Instant::now()));
+            {
+                let mut t3 = t3.lock().unwrap();
+                (t3.thread["deletedAt"], t3.is_purged, t3.has_tab, t3.others) = ("2026".into(), is_purged, false, Vec::new());
+            }
+            guard(&mut keeper).unwrap();
+            assert_eq!(format!("{ANEW} pin open"), done());
+            let room = place.room().unwrap();
+            assert!(room.is_made && room.id != before && keeper.named.is_none());
+            assert_eq!(vec![room.id.clone()], t3.lock().unwrap().projects);
+            assert!(!place.folder(&Room { id: before, ..room }).exists());
+        }
+        // An installation does the same, also if a version before this one had left it deleted.
         change("deletedAt", "\"2026\"");
-        change("pinnedAt", "null");
-        guard(&mut keeper).unwrap();
-        assert_eq!(Ok(Shown::Gone), place.show(URL));
-        assert_eq!("", done());
+        assert_eq!(Ok(Shown::InList), place.show(URL));
+        assert!(done().starts_with(ANEW));
+        assert_eq!((Ok(Shown::InList), String::new()), (place.show(URL), done()), "and only once");
     }
 
     #[test]

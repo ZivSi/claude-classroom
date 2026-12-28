@@ -29,6 +29,8 @@ pub struct AppSettings {
     pub monitoring: bool,
     /// With it, also messages that make a Claude work better.
     pub suggestions: bool,
+    /// The person has heard what the sofa means for a chat.
+    pub knows_sofa: bool,
 
     #[serde(skip)]
     problem: String,
@@ -76,6 +78,7 @@ impl AppSettings {
             notify_finished: true,
             monitoring: false,
             suggestions: true,
+            knows_sofa: false,
             problem: String::new(),
             may_not_save: false,
             folder,
@@ -144,6 +147,7 @@ impl AppSettings {
         self.notify_finished = get(&values, "NotifyFinished", true);
         self.monitoring = get(&values, "Monitoring", false);
         self.suggestions = get(&values, "Suggestions", true);
+        self.knows_sofa = get(&values, "KnowsSofa", false);
     }
 
     pub fn save(&self) {

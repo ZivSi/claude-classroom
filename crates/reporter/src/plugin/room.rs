@@ -12,7 +12,7 @@ use classroom_scene::figure::FigureTheme;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -79,14 +79,20 @@ pub struct Room {
     opened: Mutex<Option<(String, Instant)>>,
     open: fn(&str) -> Opened,
     say: fn(&str, &str, &str) -> Result<(), String>,
+    settle: fn(&Path, &str) -> Result<(), String>,
+    ask: fn(&Path, &str, &str, &str) -> Result<(), String>,
+    /// The person knows what the sofa means for a chat.
+    knows_sofa: AtomicBool,
     /// One at a time: each asks T3 Code for a key.
-    uncovering: Arc<AtomicBool>,
+    uncovering: Arc<Turns>,
     /// The thread that was opened last, and the page's tabs that stood beside it then.
     covers: Arc<Mutex<(String, Vec<String>)>>,
 }
 
 /// This file is there if the person wants no notes.
 const NO_NOTES: &str = "no-notes";
+/// This file is there once somebody was sent to the sofa.
+const KNOWS_SOFA: &str = "knows-sofa";
 /// This file is there while advanced monitoring is on.
 pub const MONITORING: &str = "monitoring";
 /// This file is there if the person wants no boosts.
@@ -106,6 +112,37 @@ const MAX_THEME: usize = 40;
 /// Whatever the page does, it cannot open one window after the other.
 const OPEN_EVERY: Duration = Duration::from_secs(1);
 
+/// Lets a few pieces of work wait for each other. More than that are left out.
+#[derive(Default)]
+struct Turns {
+    now: Mutex<()>,
+    count: AtomicUsize,
+}
+
+impl Turns {
+    const MOST: usize = 8;
+
+    fn take(self: &Arc<Turns>) -> Option<Turn> {
+        // Counted first: it is given back when it is dropped, also if it is one too many.
+        let turn = Turn(self.clone());
+        (self.count.fetch_add(1, Ordering::Relaxed) < Turns::MOST).then_some(turn)
+    }
+}
+
+struct Turn(Arc<Turns>);
+
+impl Turn {
+    fn wait(&self) -> MutexGuard<'_, ()> {
+        lock(&self.0.now)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.0.count.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// The page's tabs that hide a chat.
 enum Covers {
     /// Close them.
@@ -119,6 +156,7 @@ enum Covers {
 const MAX_SAID: usize = 2000;
 const NOT_SENT: &str = "T3 Code did not take it. Open the chat and write there.";
 const NOT_SURE: &str = "T3 Code does not answer. Send it once more: it cannot arrive twice.";
+const NOT_SETTLED: &str = "It is on the sofa, but T3 Code did not settle its chat. Settle it there.";
 const GONE: &str = "This session is no longer here.";
 const NOT_FROM_T3: &str = "This session was not started in T3 Code. Look for it in its own window.";
 const TOO_FAST: &str = "That was too fast. Click again.";
@@ -169,12 +207,13 @@ impl Room {
         }));
         let wants_notes = AtomicBool::new(!folder.join(NO_NOTES).exists());
         let monitoring = AtomicBool::new(folder.join(MONITORING).exists());
+        let knows_sofa = AtomicBool::new(folder.join(KNOWS_SOFA).exists());
         let no_suggestions = AtomicBool::new(folder.join(NO_SUGGESTIONS).exists());
         Room {
             notes, wants_notes, monitoring, no_suggestions,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
-            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say,
+            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, knows_sofa,
         }
     }
 
@@ -232,14 +271,16 @@ impl Room {
 
     /// What the person should know about it, if there is anything.
     pub fn act(&self, act: RoomAct) -> Option<&'static str> {
+        let mut to_settle = None;
         match act {
             RoomAct::Open { key } => return self.open(&key),
             RoomAct::Uncover { key } => {
                 self.uncover(&key, Covers::Now);
                 return None;
             }
-            RoomAct::Say { key, text, id } => return self.say(&key, &text, &id),
-            RoomAct::Dismiss { key } => self.store.dismiss(&key),
+            RoomAct::Say { key, text, id } => return self.say(&key, &text, &id, false),
+            RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, true),
+            RoomAct::Dismiss { key } => to_settle = self.store.dismiss(&key),
             RoomAct::Remove { key } => self.store.remove(&key),
             RoomAct::ClearSofa => self.store.clear_sofa(),
             RoomAct::Rename { key, name } if text::len(&key) <= 80 => self.store.rename(&key, &name),
@@ -266,7 +307,25 @@ impl Room {
         // What a person did is never done again by itself.
         self.is_urgent.store(true, Ordering::Relaxed);
         let _ = self.save(false); // Tried again soon.
-        None
+        to_settle.and_then(|session| self.settle(&session))
+    }
+
+    /// Its Claude is on the sofa, so its thread is done as well.
+    fn settle(&self, session: &Session) -> Option<&'static str> {
+        let thread = session.t3_thread.as_deref().filter(|_| session.machine == process::machine_name())?;
+        if !self.knows_sofa.load(Ordering::Relaxed) {
+            self.switch(&self.knows_sofa, KNOWS_SOFA, true);
+        }
+        // Our own always stays in the list.
+        if plugin_t3::is_home(self.state_dir(), thread) {
+            return None;
+        }
+        let Err(problem) = (self.settle)(&local_files::t3_home(), thread) else {
+            t3_threads::settled(crate::watcher::Watcher::new(self.state_dir()).folder(), session.key());
+            return None;
+        };
+        log(self.state_dir(), &format!("plugin: {problem}"));
+        Some(NOT_SETTLED)
     }
 
     fn find(&self, key: &str) -> Option<Arc<Session>> {
@@ -307,7 +366,7 @@ impl Room {
     }
 
     /// Only what the person wrote on the page, into the chat that belongs to the session. The answer is for the person.
-    fn say(&self, key: &str, words: &str, id: &str) -> Option<&'static str> {
+    fn say(&self, key: &str, words: &str, id: &str, aside: bool) -> Option<&'static str> {
         let words: String = words.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| *c == '\n' || !c.is_control() && !text::is_unseen(*c)).take(MAX_SAID).collect();
         let Some(session) = self.find(key) else { return Some(GONE) };
         let Some(thread) = session.t3_thread.as_deref().filter(|_| session.t3_link().is_some() && session.machine == process::machine_name()) else {
@@ -316,7 +375,8 @@ impl Room {
         if words.trim().is_empty() {
             return None;
         }
-        match (self.say)(thread, words.trim(), id) {
+        let result = if aside { (self.ask)(&local_files::t3_home(), thread, words.trim(), id) } else { (self.say)(thread, words.trim(), id) };
+        match result {
             Ok(()) => None,
             Err(problem) => {
                 // Its words can repeat what the person wrote, and that is nobody else's business.
@@ -326,15 +386,15 @@ impl Room {
         }
     }
 
-    /// Takes time, and nobody waits for it.
+    /// Takes time, and nobody waits for it. One after the other: a click on the page asks for a look and for closing at about the same time,
+    /// and if one of the two were left out, the chat could open behind the page.
     fn uncover(&self, key: &str, covers: Covers) {
         let Some(thread) = self.find(key).filter(|s| s.t3_link().is_some()).and_then(|s| s.t3_thread.clone()) else { return };
         let state_dir = self.state_dir().to_owned();
-        if self.uncovering.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let (uncovering, remembered) = (self.uncovering.clone(), self.covers.clone());
+        let Some(turn) = self.uncovering.take() else { return };
+        let remembered = self.covers.clone();
         let work = move || {
+            let _now = turn.wait();
             let find = || Settings::load(&state_dir).map_or(Ok(Vec::new()), |settings| plugin_t3::covers(&settings.url(), &thread));
             let result = match covers {
                 Covers::Remember => {
@@ -350,11 +410,8 @@ impl Room {
             if let Err(problem) = result {
                 log(&state_dir, &format!("plugin: {problem}"));
             }
-            uncovering.store(false, Ordering::Relaxed);
         };
-        if std::thread::Builder::new().stack_size(512 * 1024).spawn(work).is_err() {
-            self.uncovering.store(false, Ordering::Relaxed);
-        }
+        drop(std::thread::Builder::new().stack_size(512 * 1024).spawn(work));
     }
 
     fn state_dir(&self) -> &Path {
@@ -408,6 +465,7 @@ impl Room {
             let mut state = RoomState::new(&look, self.store.table_order(), lock(&self.theme).clone());
             state.notes = Notes::WORK.then(|| self.wants_notes.load(Ordering::Relaxed));
             state.monitoring = self.monitoring.load(Ordering::Relaxed);
+            state.knows_sofa = self.knows_sofa.load(Ordering::Relaxed);
             state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             told.text = serde_json::to_string(&state).unwrap_or_default().into();
@@ -614,6 +672,24 @@ mod tests {
     }
 
     #[test]
+    fn whoever_goes_to_the_sofa_has_its_chat_settled() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let mut room = Room::load(&dir, Weak::new());
+        room.settle = |_, thread| if thread == "t-1" { Ok(()) } else { Err("is still running".into()) };
+        for (id, thread) in [("a", Some("t-1")), ("b", Some("t-2")), ("c", None)] {
+            let machine = process::machine_name();
+            room.apply(&SessionReport { t3_environment: thread.map(|_| "e".into()), t3_thread: thread.map(Into::into), machine, ..report(id, SessionStatus::Finished) });
+        }
+        assert!(!state(&room).knows_sofa);
+        let dismiss = |key: &str| room.act(RoomAct::Dismiss { key: key.into() });
+        assert_eq!([None, Some(NOT_SETTLED), None, None], [dismiss("a"), dismiss("b"), dismiss("c"), dismiss("nobody")]);
+        assert_eq!(3, state(&room).sofa.len(), "all the same");
+        assert!(state(&room).knows_sofa && state(&Room::load(&dir, Weak::new())).knows_sofa);
+    }
+
+    #[test]
     fn the_timeline_stays_after_a_restart() {
         let temp = TempDir::new();
         let dir = PathBuf::from(temp.path(""));
@@ -671,6 +747,45 @@ mod tests {
         now("c", SessionStatus::Finished);
         close("c");
         assert_eq!("Classroom · 1 finished", room.title(), "it still waves");
+    }
+
+    #[test]
+    fn nobody_is_left_out_while_another_one_works() {
+        let turns: Arc<Turns> = Arc::default();
+        let done: Arc<AtomicUsize> = Arc::default();
+        let work: Vec<_> = (0..Turns::MOST)
+            .map(|_| {
+                let (turn, done) = (turns.take().unwrap(), done.clone());
+                std::thread::spawn(move || {
+                    let _now = turn.wait();
+                    let before = done.load(Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(5));
+                    done.store(before + 1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        work.into_iter().for_each(|w| w.join().unwrap());
+        assert_eq!((Turns::MOST, 0), (done.load(Ordering::SeqCst), turns.count.load(Ordering::Relaxed)));
+        let all: Vec<_> = (0..Turns::MOST).map(|_| turns.take().unwrap()).collect();
+        assert!(turns.take().is_none(), "nobody can pile up work without end");
+        drop(all);
+        assert!(turns.take().is_some());
+    }
+
+    #[test]
+    fn a_question_by_the_way_goes_into_a_side_chat_of_its_session() {
+        static ASKED: Mutex<Vec<[String; 3]>> = Mutex::new(Vec::new());
+        let temp = TempDir::new();
+        let ask = |_: &Path, thread: &str, words: &str, id: &str| {
+            lock(&ASKED).push([thread, words, id].map(str::to_owned));
+            Ok(())
+        };
+        let room = Room { ask, ..Room::load(Path::new(&temp.path("")), Weak::new()) };
+        let place = SessionReport { t3_environment: Some("env".into()), t3_thread: Some("t".into()), machine: process::machine_name(), ..Default::default() };
+        room.apply(&SessionReport { sent_at: time::now(), session_id: "a".into(), status: Some(SessionStatus::Working), ..place });
+        let say = |key: &str, text: &str| room.act(RoomAct::Ask { key: key.into(), text: text.into(), id: "1".into() });
+        assert_eq!([Some(GONE), None, None], [say("b", "Why?"), say("a", "  "), say("a", " Which port? ")]);
+        assert_eq!(vec![["t", "Which port?", "1"].map(str::to_owned)], *lock(&ASKED));
     }
 
     #[test]

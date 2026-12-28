@@ -107,6 +107,9 @@ fn both_programs_explain_the_suggestions_alike() {
     for words in classroom_core::ABOUT_SUGGESTIONS {
         assert!(page.contains(&format!("<p>{words}</p>")), "{words}");
     }
+    for b in classroom_core::SHOWN {
+        assert!(page.contains(&format!("<div class=\"boost\"><b>{}</b><p>{}</p><small>{}</small></div>", b.name, b.why, b.from)), "{}", b.name);
+    }
 }
 
 #[test]

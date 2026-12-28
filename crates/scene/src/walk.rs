@@ -263,7 +263,7 @@ impl Walk {
         let rise = if self.back || self.before.is_some() { 1.0 } else { ((time - self.start) / RISE_TIME).clamp(0.0, 1.0) };
         c.with_transform(Matrix::scale(size, size) * Matrix::translate(foot.x, foot.y - (rise * PI).sin() * 9.0), |c| {
             spotlight::mark(c, &self.session, stride::DROP * rise);
-            self.figure.greets.set(spotlight::greeting(&self.session));
+            self.figure.greet(&self.session);
             self.figure.draw_walking(c, own, walked, swing, time, rise, turned > 0.5);
         });
     }

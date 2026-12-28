@@ -323,7 +323,7 @@ function showWaiting() {
 }
 addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.isComposing) return;
-  if (card) command({ do: 'close' });
+  command({ do: card ? 'close' : 'endLesson' });
 });
 
 const id = c => c && c.kind + ' ' + (c.key || '') + ' ' + (c.leader || '') + ' ' + (c.path || '');
@@ -404,12 +404,15 @@ function title(words) {
   return line;
 }
 
+// T3 Code can take seconds, so the button itself says that the click has counted.
+const OPEN = 'Open in T3 Code', OPENING = 'Opening…';
 function sessionCard(c) {
   const key = c.key, all = [], head = make('div', 'head');
   // The way to its chat comes first.
   if (!c.hasLink) head.append(title(c.name));
   else {
-    const open = control('Open in T3 Code', { do: 'open', key }, c.urgent ? 'open urgent' : 'open'), line = make('div', 'line title');
+    const open = control(going?.key === key ? OPENING : OPEN, { do: 'open', key }, c.urgent ? 'open urgent' : 'open'), line = make('div', 'line title');
+    open.dataset.name = 'open';
     line.append(open, control('Close', { do: 'close' }));
     all.push(line);
     head.append(make('h3', '', c.name));
@@ -443,7 +446,7 @@ function sessionCard(c) {
   }
   if (c.way) all.push(wayBox(key, c.way));
   for (const [name, value] of c.rows) {
-    const row = make('div', 'part');
+    const row = make('div', name === 'Error' ? 'part failed' : name === 'Task' ? 'part task-part' : 'part');
     row.append(make('h4', '', name), make('p', 'text', value));
     all.push(row);
   }
@@ -463,16 +466,58 @@ function sessionCard(c) {
     for (const [name, value] of c.facts) facts.append(make('dt', '', name), make('dd', 'text', value));
     all.push(facts);
   }
+  if (c.tokens) all.push(tokenBox(c.tokens));
+  const canAsk = c.hasLink && !c.leader;
+  if (canAsk && (c.aside || askingWhom === key)) all.push(asideBox(key, c.aside));
   const line = make('div', 'part line foot');
   if (c.more !== null) {
     const more = control(c.more ? 'Less' : 'More', { do: 'more' });
     more.dataset.name = 'more';
     line.append(more);
   }
+  if (canAsk && askingWhom !== key) {
+    const ask = make('button', '', 'By the way');
+    ask.title = 'Ask something while it goes on with its work';
+    ask.onclick = () => {
+      askingWhom = key;
+      showCard(card);
+      cardBox.querySelector('.aside input')?.focus();
+    };
+    line.append(ask);
+  }
   if (c.leave) line.append(control(c.leave, { do: c.toSofa ? 'dismiss' : 'remove', key }));
   if (c.leader) line.append(control('Show ' + c.leader, { do: 'select', key }));
   all.push(line);
   return all;
+}
+
+/** A question by the way, as with /btw: a side chat answers it, and the answer comes here. */
+let askingWhom = '';
+function asideBox(key, aside) {
+  const box = make('div', 'aside');
+  box.append(make('h4', '', 'By the way'));
+  if (aside) {
+    if (aside.question) box.append(make('small', '', aside.question));
+    box.append(make('p', 'text', aside.busy ? 'Answering…' : aside.answer || 'The answer is in its side chat in T3 Code.'));
+  }
+  if (askingWhom === key) box.append(replyBox(key, '', true));
+  return box;
+}
+
+/** All tokens until now: the sum, a bar with its parts, and what each part is. */
+function tokenBox({ all, parts }) {
+  const box = make('div', 'tokens'), top = make('div', 'line'), bar = make('div', 'bar'), list = make('dl');
+  top.append(make('h4', '', 'Tokens so far'), make('b', '', all));
+  for (const { name, count, share } of parts) {
+    const piece = make('i');
+    piece.style.flexGrow = share;
+    if (share) bar.append(piece);
+    piece.className = name.replace(' ', '');
+    const title = make('dt', piece.className, name);
+    list.append(title, make('dd', '', count));
+  }
+  box.append(top, bar, list);
+  return box;
 }
 
 /** How it goes: a sign, a few words, one short line, the latest steps as marks, and what Claude asks for. */
@@ -509,8 +554,8 @@ const replies = new Map();
 /** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
 const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 const isWriting = () => [...replies.values()].some(({ input }) => input.value && cardBox.contains(input));
-function replyBox(key, tip) {
-  const old = replies.get(key);
+function replyBox(key, tip, aside) {
+  const name = aside ? key + ' aside' : key, old = replies.get(name);
   if (old) {
     if (old.tip !== tip) old.words.hidden = true;
     old.tip = tip;
@@ -523,10 +568,10 @@ function replyBox(key, tip) {
   // T3 Code takes the same one only once, however often it is sent.
   const newId = () => `${Date.now()} ${Math.random()}`;
   let id = newId();
-  replies.set(key, mine);
+  replies.set(name, mine);
   input.maxLength = 2000;
-  input.placeholder = 'Answer Claude…';
-  input.setAttribute('aria-label', 'Answer Claude');
+  input.placeholder = aside ? 'Ask a quick question…' : 'Answer Claude…';
+  input.setAttribute('aria-label', input.placeholder);
   button.setAttribute('aria-label', 'Send');
   button.title = 'Send';
   words.setAttribute('role', 'status');
@@ -549,15 +594,16 @@ function replyBox(key, tip) {
     if (!input.value.trim() || button.disabled) return;
     button.disabled = input.readOnly = true;
     const tip = mine.tip;
-    const problem = await sendTo(key, input.value, id);
+    const problem = await sendTo(key, input.value, id, aside ? 'ask' : 'say');
     button.disabled = input.readOnly = false;
     words.hidden = false;
-    words.textContent = problem || 'Sent to Claude';
+    words.textContent = problem || (aside ? 'Asked. The answer comes here.' : 'Sent to Claude');
     words.className = problem ? 'wrong' : '';
     if (!problem) {
       input.value = '';
       id = newId();
       // Claude can have asked for something else since then.
+      if (aside) return;
       if (mine.tip === tip) replies.delete(key);
       command({ do: 'answered', key, tip });
     }
@@ -642,9 +688,9 @@ function boostBox(key, boosts) {
 }
 
 /** Puts words into the chat of a session. The answer is what went wrong, or empty. T3 Code takes the same `id` only once. */
-async function sendTo(key, text, id) {
+async function sendTo(key, text, id, act = 'say') {
   try {
-    const body = JSON.stringify({ act: 'say', key, text, id });
+    const body = JSON.stringify({ act, key, text, id });
     const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     return answer.ok ? await answer.text() : 'This did not work. Try again.';
   } catch {
@@ -786,22 +832,50 @@ async function load(c) {
   cover();
 }
 
-/** Only ever text, with bold headings. */
+/** A Markdown file as a small page: headings, lists, code and quotes. Only ever text, never a link or HTML. As in `core/markdown.rs`. */
 function paragraphs(words) {
   const all = [];
-  let body = [];
-  const flush = () => {
-    if (body.length) all.push(make('p', '', body.join('\n')));
-    body = [];
+  // The last part, which the next line can go on with, and the signs that end a part with code
+  let last, fence;
+  const add = (tag, look, text) => all.push(last = Object.assign(make(tag, look), { words: text }));
+  const goOn = (tag, look, text) => {
+    const fits = last && (last.className === look || !look && /^(LI|BLOCKQUOTE)$/.test(last.tagName));
+    if (fits) last.words += (look === 'code' ? '\n' : ' ') + text; else add(tag, look, text);
   };
   for (const line of words.split(/\r?\n/)) {
-    if (line[0] === '#' && all.length < 2000) {
-      flush();
-      all.push(make('h4', '', line.replace(/^#+/, '').trim()));
-    } else body.push(line);
+    const text = line.trim();
+    let m;
+    if (fence) {
+      if (text.startsWith(fence) && !text.replaceAll(fence[0], '')) fence = last = undefined; else goOn('pre', 'code', line);
+    } else if (all.length > 4000) goOn('p', 'code', line);
+    else if (m = /^(`{3,}|~{3,})[^`]*$/.exec(text)) [fence, last] = [m[1]];
+    else if (!text || /^([-*_])\1\1+$/.test(text)) last = undefined;
+    else if (m = /^(#{1,6}) +(.*?)[ #]*$/.exec(text)) {
+      add('h4', `h${m[1].length}`, m[2]);
+      last = undefined;
+    } else if (text[0] === '|') {
+      if (/[^|:\- ]/.test(text)) goOn('pre', 'code', text.replaceAll('**', ''));
+    } else if (text[0] === '>') goOn('blockquote', 'quote', text.slice(1).trim());
+    else if (m = /^([-*+]|\d{1,3}[.)]) +(\[[ xX]\] )?(.*)$/.exec(text)) {
+      add('li', 'item', m[3]);
+      last.dataset.mark = m[2] ? '☐☑'[+(m[2] !== '[ ] ')] : m[1].length > 1 ? m[1] : '•';
+      last.style.marginLeft = `${20 + 14 * Math.min(4, line.search(/\S/) >> 1)}px`;
+    } else goOn('p', '', text);
   }
-  flush();
+  for (const part of all) {
+    if (part.className === 'code') part.textContent = part.words;
+    else part.append(...inline(part.words));
+  }
   return all;
+}
+
+/** Bold words and code within a line, and only the words of a link. */
+function inline(words) {
+  return words.split(/(`[^`]+`|\*\*.+?\*\*)/).map((piece, i) => {
+    if (i % 2 && piece[0] === '`') return make('code', '', piece.slice(1, -1));
+    const text = piece.replace(/\[([^[\]]*)\]\([^)]*\)/g, '$1');
+    return i % 2 ? make('b', '', text.slice(2, -2)) : text;
+  });
 }
 
 function finishedCard(c) {
@@ -907,6 +981,7 @@ let going = null, hintTimer = 0;
 async function openInT3(act) {
   const mine = going = { key: act.key, at: performance.now() };
   isPassed = false;
+  sayOpening(OPENING);
   say('Opening in T3 Code…');
   let words;
   try {
@@ -923,8 +998,13 @@ async function openInT3(act) {
   }
   if (going !== mine) return;
   going = null;
+  sayOpening(OPEN);
   say(words);
   if (isPassed) rest();
+}
+function sayOpening(words) {
+  const button = cardBox.querySelector('.open');
+  if (button) button.textContent = words;
 }
 function say(words) {
   hint = words;

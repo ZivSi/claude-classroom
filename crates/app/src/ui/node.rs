@@ -5,6 +5,7 @@ use super::field;
 use crate::main_window::Act;
 use crate::timeline_view::TimelineView;
 use classroom_gfx::{Align, Canvas, Color, Matrix, PathBuilder, Pen, Point, Rect, Size, Text, Weight};
+use classroom_core::markdown::{Block, Part};
 use classroom_core::{Mood, StepState};
 use classroom_scene::figure_preview::FigurePreview;
 use classroom_scene::label;
@@ -51,19 +52,66 @@ pub struct Words {
     weight: Weight,
     mono: bool,
     center: bool,
+    /// Room above it, and at its left, where the mark stands.
+    gap: f64,
+    indent: f64,
+    mark: String,
+    /// A soft box around it
+    back: Option<Color>,
     laid: Option<(f64, Text)>,
 }
 
 impl Words {
     pub fn new(text: &str, size: f64, color: Color, weight: Weight) -> Self {
-        Words { text: text.into(), size, color, weight, mono: false, center: false, laid: None }
+        Words { text: text.into(), size, color, weight, mono: false, center: false, gap: 0.0, indent: 0.0, mark: String::new(), back: None, laid: None }
+    }
+
+    /// One part of a Markdown file.
+    pub fn block(part: &Part, is_first: bool) -> Self {
+        let (size, weight, gap) = match part.block {
+            Block::Heading(1) => (18.0, Weight::Bold, 14.0),
+            Block::Heading(2) => (16.0, Weight::Bold, 14.0),
+            Block::Heading(_) => (14.0, Weight::Bold, 12.0),
+            Block::Plain | Block::Quote => (13.0, Weight::Regular, 8.0),
+            Block::Item(_) => (13.0, Weight::Regular, 4.0),
+            Block::Code => (12.0, Weight::Regular, 8.0),
+        };
+        let color = if part.block == Block::Quote { MUTED } else { INK };
+        let mut words = Words::new(&part.text, size, color, weight);
+        words.gap = if is_first { 0.0 } else { gap };
+        words.mark = part.mark.clone();
+        words.mono = part.block == Block::Code;
+        words.back = match part.block {
+            Block::Code => Some(Color::hex("#F1EEF4")),
+            Block::Quote => Some(Color::hex("#E6F5EF")),
+            _ => None,
+        };
+        words.indent = match part.block {
+            Block::Item(depth) => 18.0 + 14.0 * depth as f64 + if part.mark.len() > 3 { 6.0 } else { 0.0 },
+            _ => 0.0,
+        };
+        words
+    }
+
+    fn edge(&self) -> f64 {
+        if self.back.is_some() { 8.0 } else { 0.0 }
+    }
+
+    /// From its own corner to the first letter.
+    fn inside(&self) -> Point {
+        Point::new(self.indent + self.edge(), self.gap + self.edge())
+    }
+
+    /// With everything around the letters.
+    fn height(&self) -> f64 {
+        self.laid.as_ref().map_or(0.0, |l| l.1.height()) + self.gap + self.edge() * 2.0
     }
 
     fn lay(&mut self, width: f64) -> &Text {
         if self.laid.as_ref().is_none_or(|l| l.0 != width) {
             self.laid = None;
         }
-        let Words { text, size, color, weight, mono, center, laid } = self;
+        let Words { text, size, color, weight, mono, center, laid, .. } = self;
         &laid
             .get_or_insert_with(|| {
                 let made = if *mono { Text::wrapped_mono(text, *size, *color, *weight, width) } else { Text::wrapped(text, *size, *color, *weight, width) };
@@ -128,6 +176,9 @@ pub enum Kind {
     /// One step on the line that connects it to the one before and the one after. Without a state, it stands for several.
     Step { child: Box<Node>, state: Option<StepState>, is_first: bool, is_last: bool },
     Icon(Icon, Color),
+    /// A bar with its parts, each with its share from 0 to 1.
+    Shares(Vec<(f64, Color)>),
+    Dot(Color),
     /// On or off. It is a part of a button.
     Switch(Option<Color>),
     Timeline(TimelineView),
@@ -469,9 +520,10 @@ impl Node {
             Kind::Selectable { parts, .. } => {
                 let (mut width, mut height) = (0.0f64, 0.0);
                 for part in parts {
-                    let text = part.lay(space.w);
-                    width = width.max(text.width());
-                    height += text.height();
+                    let around = part.inside().x + part.edge();
+                    let text = part.lay((space.w - around).max(1.0)).width() + around;
+                    width = width.max(if part.back.is_some() { space.w } else { text });
+                    height += part.height();
                 }
                 Size::new(up(width, s), up(height, s))
             }
@@ -501,6 +553,8 @@ impl Node {
                 Size::new(space.w, height + FIELD.top + FIELD.bottom)
             }
             Kind::Mood(_) => Size::new(20.0, 20.0),
+            Kind::Shares(_) => Size::new(space.w, 8.0),
+            Kind::Dot(_) => Size::new(8.0, 8.0),
             Kind::Steps(steps) => Size::new(steps.len() as f64 * label::STEP, 8.0),
             Kind::Step { child, .. } => {
                 let size = child.measure(Size::new((space.w - STEP_LEFT).max(0.0), space.h), s);
@@ -658,10 +712,10 @@ impl Node {
         let last = parts.len().saturating_sub(1);
         for (i, part) in parts.iter().enumerate() {
             let Some((_, text)) = &part.laid else { continue };
-            if p.y < top + text.height() || i == last {
-                return (i, text.index_at(Point::new(p.x - self.bounds.x, p.y - top)));
+            if p.y < top + part.height() || i == last {
+                return (i, text.index_at(Point::new(p.x - self.bounds.x, p.y - top) - part.inside()));
             }
-            top += text.height();
+            top += part.height();
         }
         (0, 0)
     }
@@ -733,16 +787,24 @@ impl Node {
                 let (mut top, seen) = (b.y, c.visible());
                 for (i, part) in parts.iter().enumerate() {
                     let Some((_, text)) = &part.laid else { continue };
-                    let height = text.height();
+                    let height = part.height();
                     if top < seen.bottom() && top + height > seen.y {
+                        let at = Point::new(b.x, top) + part.inside();
+                        if let Some(back) = part.back {
+                            c.rect(back, None, Rect::new(b.x, top + part.gap, b.w, height - part.gap), 8.0, 8.0);
+                        }
+                        if !part.mark.is_empty() {
+                            let mark = Text::new(&part.mark, part.size, ACCENT, Weight::SemiBold, part.indent);
+                            c.text(&mark, at - Point::new(mark.width() + 6.0, 0.0));
+                        }
                         if from != to && i >= from.0 && i <= to.0 {
                             let start = if i == from.0 { from.1 } else { 0 };
                             let end = if i == to.0 { to.1 } else { part.text.len() };
                             for area in text.selection(start..end) {
-                                c.fill_rect(ACCENT, area.translate(Point::new(b.x, top)));
+                                c.fill_rect(ACCENT, area.translate(at));
                             }
                         }
-                        c.text(text, Point::new(b.x, top));
+                        c.text(text, at);
                     }
                     top += height;
                 }
@@ -821,6 +883,19 @@ impl Node {
                 editor.borrow().draw(c, self.field_area(), hint, focus && state.active);
             }
             Kind::Mood(mood) => label::draw_mood(c, Point::new(b.x + 10.0, b.y + 10.0), *mood),
+            Kind::Shares(parts) => {
+                const GAP: f64 = 2.0;
+                const LEAST: f64 = 5.0;
+                let parts: Vec<_> = parts.iter().filter(|p| p.0 > 0.0).collect();
+                let room = b.w - GAP * parts.len().saturating_sub(1) as f64 - LEAST * parts.len() as f64;
+                let mut x = b.x;
+                for (share, color) in parts {
+                    let wide = LEAST + room.max(0.0) * share;
+                    c.rect(*color, None, Rect::new(x, b.y, wide, b.h), 4.0, 4.0);
+                    x += wide + GAP;
+                }
+            }
+            Kind::Dot(color) => c.ellipse(*color, None, Point::new(b.x + 4.0, b.y + 4.0), 4.0, 4.0),
             Kind::Steps(steps) => label::draw_steps(c, Point::new(b.x + 4.0, b.y + 4.0), steps),
             Kind::Step { child, state: step, is_first, is_last } => {
                 draw_mark(c, b, *step, *is_first, *is_last);
@@ -990,13 +1065,6 @@ pub fn row(spacing: f64, children: Vec<Node>) -> Node {
 
 pub fn dock(right: Node, fill: Node) -> Node {
     Node::new(Kind::Dock { right: Box::new(right), fill: Box::new(fill) })
-}
-
-/// A hair line from side to side.
-pub fn rule(color: Color) -> Node {
-    let mut line = Node::new(Kind::Frame { child: None, fill: color, border: None, radius: 0.0, padding: Edges::default(), shadow: false });
-    line.height = Some(1.0);
-    line
 }
 
 pub fn scroll(child: Node) -> Node {

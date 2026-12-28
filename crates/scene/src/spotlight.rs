@@ -13,7 +13,7 @@ const FADE: f64 = 0.4;
 const MIDDLE: Point = Point::new(-4.0, -84.0);
 /// How far around it everything is as bright as ever, softly at the edge.
 const REACH: f64 = 138.0;
-/// The first wave starts when the light is there. Seconds from one to the next, and how long one takes.
+/// The first wave starts when the light is there. Only whoever needs the person waves again: seconds from one to the next, and how long one takes.
 const FIRST: f64 = 0.35;
 const EVERY: f64 = 11.0;
 const LONG: f64 = 3.6;
@@ -46,8 +46,8 @@ pub struct Spotlight {
 }
 
 impl Spotlight {
-    /// Before each picture. `chosen`: who should have it.
-    pub fn update(&mut self, chosen: Option<&str>, seconds: f64) {
+    /// Before each picture. `chosen`: who should have it. `needs_person`: whether they wait for the person.
+    pub fn update(&mut self, chosen: Option<&str>, needs_person: bool, seconds: f64) {
         if let Some(key) = chosen.filter(|key| self.lights.iter().all(|l| l.key != *key)) {
             self.lights.push(Light { key: key.to_owned(), level: 0.0, age: 0.0 });
         }
@@ -57,7 +57,9 @@ impl Spotlight {
             light.level = (light.level + step(Some(light.key.as_str()) == chosen)).clamp(0.0, 1.0);
             // Nobody turns around to wave in the middle of a toss. The wave comes after it.
             if !is_busy || greets(light.age) > 0.0 {
-                light.age += seconds;
+                let next = FIRST + (((light.age - FIRST) / EVERY).floor().max(0.0) + 1.0) * EVERY;
+                // It stops just before the next wave, which comes at once when they need the person after all.
+                light.age = if needs_person { light.age + seconds } else { (light.age + seconds).min(next - 1e-6) };
             }
         }
         self.lights.retain(|l| l.level > 0.0 || Some(l.key.as_str()) == chosen);
@@ -95,6 +97,11 @@ fn of(session: &Session) -> Option<(f64, f64)> {
 /// How far somebody is with waving to the camera: 0 not at all, 0.5 turned to it, 1 with the arm up.
 pub fn greeting(session: &Session) -> f64 {
     of(session).map_or(0.0, |l| l.1)
+}
+
+/// How much of the light somebody has.
+pub fn level(session: &Session) -> f64 {
+    of(session).map_or(0.0, |l| l.0)
 }
 
 /// Whether somebody has some of the light.
@@ -140,14 +147,17 @@ pub fn draw_dark(c: &mut Canvas, window: Rect) {
         return c.fill_rect(veil, window);
     }
     let (middle, size) = place(at * back);
+    darken(c, window, middle, REACH * size, [night::veil(strength), night::veil(strength * 0.5), veil]);
+}
+
+/// All but what is around the middle. The colours: in the light, at its edge and everywhere else.
+fn darken(c: &mut Canvas, window: Rect, middle: Point, reach: f64, [light, soft, veil]: [Color; 3]) {
     // On whole pixels, or there would be lines between the parts.
     let pixels = c.transform().m11;
     let on_pixel = |v: f64| (v * pixels).round() / pixels;
-    let reach = REACH * size;
     let (x0, x1) = (on_pixel(middle.x - reach), on_pixel(middle.x + reach));
     let (y0, y1) = (on_pixel(middle.y - reach), on_pixel(middle.y + reach));
     c.with_clip(window, |c| {
-        let (light, soft) = (night::veil(strength), night::veil(strength * 0.5));
         let hole = Brush::radial(&[(0.0, light), (0.8, light), (0.9, soft), (1.0, veil)]);
         c.fill_rect(hole, Rect::from_points(Point::new(x0, y0), Point::new(x1, y1)));
         let around = [
@@ -162,6 +172,13 @@ pub fn draw_dark(c: &mut Canvas, window: Rect) {
             }
         }
     });
+}
+
+/// A light in the window itself, and everything else dark. `level`: from 0 to 1.
+pub fn draw_alone(c: &mut Canvas, window: Rect, middle: Point, size: f64, level: f64) {
+    let dark = |part: f64| Color::hex("#1E0A18").with_alpha((level * part * 175.0) as u8);
+    darken(c, window, middle, REACH * size, [dark(0.0), dark(0.5), dark(1.0)]);
+    c.with_transform(Matrix::scale(size, size) * Matrix::translate(middle.x, middle.y), |c| c.with_opacity(level, draw_beam));
 }
 
 /// The light itself, over the darkness: a beam from above, and its warm spot.
@@ -216,24 +233,28 @@ mod tests {
     #[test]
     fn it_comes_goes_and_makes_them_wave_now_and_then() {
         let mut light = Spotlight::default();
-        light.update(None, 1.0);
+        light.update(None, false, 1.0);
         assert!(!light.is_moving() && night::veil(0.0).a == 0);
-        light.update(Some("a"), 0.1);
+        light.update(Some("a"), false, 0.1);
         assert!(light.is_moving());
-        let waves = (0..220).filter(|_| {
-            light.update(Some("a"), 0.1);
-            light.is_moving()
-        });
-        assert!((70..85).contains(&waves.count()), "twice in 22 seconds");
+        let mut waves = |needs: bool| {
+            (0..220).filter(|_| {
+                light.update(Some("a"), needs, 0.1);
+                light.is_moving()
+            }).count()
+        };
+        assert!((35..43).contains(&waves(false)), "once, to say hello");
+        assert_eq!(0, waves(false), "and never again");
+        assert!((70..85).contains(&waves(true)), "twice in 22 seconds, to get help");
         // From one to the next, the room does not get bright in between.
         let dark = night::veil(0.0).a;
         assert!(dark > 0);
         for _ in 0..10 {
-            light.update(Some("b"), 0.1);
+            light.update(Some("b"), false, 0.1);
             assert_eq!(dark, night::veil(0.0).a);
         }
         assert_eq!(1, light.lights.len());
-        light.update(None, 1.0);
+        light.update(None, false, 1.0);
         assert!(!light.is_moving() && night::veil(0.0).a == 0);
     }
 
@@ -241,18 +262,18 @@ mod tests {
     fn nobody_waves_in_the_middle_of_a_toss() {
         let (mut light, session) = (Spotlight::default(), Session { session_id: "a".into(), ..Session::default() });
         for _ in 0..50 {
-            light.update(Some("a"), 0.05);
+            light.update(Some("a"), false, 0.05);
             wait(&session);
             assert_eq!(0.0, greeting(&session));
         }
-        light.update(Some("a"), 0.05);
+        light.update(Some("a"), false, 0.05);
         for _ in 0..20 {
-            light.update(Some("a"), 0.05);
+            light.update(Some("a"), false, 0.05);
         }
         assert_eq!(1.0, greeting(&session), "but right after it");
         for _ in 0..60 {
             wait(&session);
-            light.update(Some("a"), 0.05);
+            light.update(Some("a"), false, 0.05);
         }
         assert_eq!(0.0, greeting(&session), "a wave that has begun goes on to its end");
     }

@@ -11,6 +11,7 @@ use crate::failure::{Card, Offer};
 use crate::figure::FigureTheme;
 use crate::floor_plan::{self, Layout, Which};
 use crate::iso::{Camera, Sprite, P3};
+use crate::lesson::Lesson;
 use crate::lounge::{self, Lounge};
 use crate::place::{self, Place, Scene};
 use crate::spotlight::{self, Spotlight};
@@ -146,6 +147,7 @@ pub struct SceneView {
     focus: Focus,
     spotlight: Spotlight,
     adviser: Teacher,
+    lesson: Option<Lesson>,
     drawn_at: i64,
     /// Seconds since the picture before, but not more than fades can use.
     passed: f64,
@@ -229,6 +231,7 @@ impl SceneView {
             focus: Focus::default(),
             spotlight: Spotlight::default(),
             adviser: Teacher::default(),
+            lesson: None,
             drawn_at: 0,
             passed: 0.0,
             plan: Vec::new(),
@@ -414,6 +417,14 @@ impl SceneView {
             let Some((_, seated)) = accounts.iter().find(|a| a.0 == state.account_id) else { continue };
             self.tables.push(AccountTable::new(state, seated, &mut |s, agent| self.cast.figure(s, agent), &free));
         }
+        let shorts: Vec<String> = self.tables.iter().map(|t| t.name.split('@').next().unwrap_or_default().to_owned()).collect();
+        for (i, table) in self.tables.iter_mut().enumerate() {
+            table.title = match &shorts[i] {
+                _ if shorts.len() == 1 => String::new(),
+                short if short.is_empty() || shorts.iter().filter(|s| *s == short).count() > 1 => table.name.clone(),
+                short => short.clone(),
+            };
+        }
     }
 
     /// Who lies or sits where in the lounge right now: the key, and a number in `lounge::SPOTS`.
@@ -502,6 +513,9 @@ impl SceneView {
         self.draw_popup(c, &places, time, now);
         Picture::end();
         self.adviser.draw(c);
+        if let Some(lesson) = &self.lesson {
+            lesson.draw(c, window, self.window_part());
+        }
         self.interval = if !self.walks.is_empty() || self.sofa.as_ref().is_some_and(Lounge::is_moving) {
             33
         } else if self.tables.iter().any(|t| t.is_lively(now, time)) {
@@ -511,11 +525,29 @@ impl SceneView {
         } else {
             200 // They only breathe.
         };
-        if self.adviser.is_lively() || self.spotlight.is_moving() {
+        if self.lesson.is_some() || self.adviser.is_lively() || self.spotlight.is_moving() {
             self.interval = self.interval.min(50);
         } else if self.adviser.is_here() {
             self.interval = self.interval.min(100); // It blinks.
         }
+    }
+
+    /// The teacher explains this once, in front of everything else, until the person clicks.
+    pub fn teach(&mut self, words: &str) {
+        (self.lesson, self.is_stale) = (Some(Lesson::new(words)), true);
+    }
+
+    /// What it explains right now.
+    pub fn lesson(&self) -> Option<&str> {
+        self.lesson.as_ref().filter(|l| l.is_open()).map(Lesson::words)
+    }
+
+    /// Returns whether there was one.
+    pub fn end_lesson(&mut self) -> bool {
+        let is_open = self.lesson().is_some();
+        self.lesson.iter_mut().for_each(Lesson::end);
+        self.is_stale |= is_open;
+        is_open
     }
 
     /// The light and the teacher come, change or leave.
@@ -525,8 +557,15 @@ impl SceneView {
         let seconds = 0.05f64.min((now - self.drawn_at) as f64 / 1000.0).max(0.0);
         (self.drawn_at, self.passed) = (now, seconds);
         let chosen = self.selected_key.as_deref().filter(|_| self.teacher.is_some());
-        self.spotlight.update(chosen, seconds);
+        // Whoever needs nobody only waves hello.
+        let needs = |s: &Session| {
+            let is_it = chosen == Some(s.key()) || s.agents.iter().any(|a| Some(&*a.id) == chosen);
+            is_it && matches!(s.status_at(time::now()), SessionStatus::NeedsYou | SessionStatus::Failed)
+        };
+        let needs_person = chosen.is_some() && self.tables.iter().any(|t| t.seats().iter().any(|seat| needs(&seat.session)));
+        self.spotlight.update(chosen, needs_person, seconds);
         self.adviser.update(self.teacher.as_deref(), seconds, now as f64 / 1000.0);
+        self.lesson.take_if(|l| !l.update(seconds, now as f64 / 1000.0));
     }
 
     fn draw_room(&self, c: &mut Canvas, window: Rect, places: &[(Which, Matrix)], time: f64, now: Time) {
@@ -993,7 +1032,7 @@ impl SceneView {
 
     /// How long after the last picture the next one should follow. None: nothing moves in an empty room.
     pub fn next_frame(&self) -> Option<Duration> {
-        (!self.is_empty() || self.adviser.is_here()).then(|| Duration::from_millis(if self.glides { GLIDE } else { self.interval }))
+        (!self.is_empty() || self.adviser.is_here() || self.lesson.is_some()).then(|| Duration::from_millis(if self.glides { GLIDE } else { self.interval }))
     }
 
     /// Whether something changed since the last picture, so that it should not wait for `next_frame`.

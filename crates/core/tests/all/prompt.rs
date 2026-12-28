@@ -57,6 +57,42 @@ fn a_prompt_reaches_the_computer_of_its_session_once() {
 }
 
 #[test]
+fn a_thread_is_settled_without_a_word() {
+    let l = life();
+    l.desk.settle("s1");
+    l.hello("a", &["s1"]);
+    assert_eq!(None, l.desk.receive(l.ready("a", &["s1"]), GONE), "nobody was there then");
+    let settle = |problem: &str| {
+        l.desk.settle("s1");
+        assert_eq!(None, l.desk.progress("s1"));
+        let prompt = l.desk.receive(l.ready("a", &["s1"]), NEVER).unwrap();
+        assert!(prompt.settle && prompt.text.is_empty());
+        l.desk.receive(Ready { done: Some(Outcome { id: prompt.id, problem: problem.into() }), ..l.ready("a", &["s1"]) }, GONE);
+        l.desk.progress("s1")
+    };
+    assert_eq!(None, settle(""));
+    assert!(matches!(settle("Thread x is still running."), Some(Progress::Failed(why)) if why.contains("Settle it there")));
+    assert!(l.desk.send("s1", "Go on"), "the person can write to it all the same");
+}
+
+#[test]
+fn a_question_by_the_way_is_no_prompt() {
+    let l = life();
+    assert!(!l.desk.ask("s1", "Why?"), "nobody is there");
+    l.hello("a", &["s1"]);
+    assert!(!l.desk.ask("s1", "  ") && l.desk.ask("s1", " Why? "));
+    assert_eq!((None, Some(Progress::Sending)), (l.desk.progress("s1"), l.desk.ask_progress("s1")));
+    assert!(!l.desk.ask("s1", "And how?") && !l.desk.settle("s1"), "one after the other");
+    let prompt = l.desk.receive(l.ready("a", &["s1"]), NEVER).unwrap();
+    // A reporter that does not know this yet starts nothing without a text.
+    assert_eq!(("Why?", ""), (&*prompt.aside, &*prompt.text));
+    l.desk.receive(Ready { done: Some(Outcome { id: prompt.id, problem: String::new() }), ..l.ready("a", &["s1"]) }, GONE);
+    assert_eq!((None, Some(Progress::Started)), (l.desk.progress("s1"), l.desk.ask_progress("s1")));
+    assert!(l.desk.send("s1", "Go on"));
+    assert_eq!((Some(Progress::Sending), None), (l.desk.progress("s1"), l.desk.ask_progress("s1")));
+}
+
+#[test]
 fn one_who_waits_gets_it_at_once() {
     let l = life();
     l.hello("a", &["s1"]);
@@ -120,7 +156,7 @@ fn prompts_are_secret_and_not_any_other_message() {
     let packet = envelope::seal_ready(&ready, &key);
     assert_eq!(Some(ready), envelope::open_ready(&packet, &key));
     assert!(envelope::open_ready(&packet, &other).is_none() && envelope::open_prompt(&packet, &key).is_none() && envelope::open_ask(&packet, &key).is_none());
-    let prompt = Prompt { to: "1".into(), id: "2".into(), session_id: "s".into(), text: "Ünï 😀\n$(rm)".into() };
+    let prompt = Prompt { to: "1".into(), id: "2".into(), session_id: "s".into(), text: "Ünï 😀\n$(rm)".into(), settle: false, aside: String::new() };
     let packet = envelope::seal_prompt(&prompt, &key);
     assert_eq!(Some(prompt), envelope::open_prompt(&packet, &key));
     assert!(envelope::open_answer(&packet, &key).is_none() && envelope::open_ready(&packet, &key).is_none());

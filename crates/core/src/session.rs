@@ -65,6 +65,12 @@ pub struct Session {
     /// Settled or archived there. Nobody sees it until it works again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// What it was asked by the way. Only in a `Look`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<Aside>,
+    /// The person has sent it to the sofa, which settles its thread. So it rests there although it is `hidden`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sent_off: bool,
     /// What the person calls it, or empty. The store keeps these names, also for sessions that are not here.
     #[serde(skip)]
     pub nickname: String,
@@ -158,6 +164,8 @@ impl Default for Session {
             t3_parent: None,
             t3_title: String::new(),
             hidden: false,
+            aside: None,
+            sent_off: false,
             nickname: String::new(),
             first_seen: time::MIN,
             last_seen: time::MIN,
@@ -179,6 +187,52 @@ impl Default for Session {
     }
 }
 
+/// A question by the way (`/btw`), which T3 Code answers in a side chat while the session goes on with its work.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Aside {
+    pub question: String,
+    /// Empty while there is none, or if only the side chat has it.
+    pub answer: String,
+    pub busy: bool,
+}
+
+impl Aside {
+    /// So begins the thread of each side chat that was opened here.
+    pub const THREAD: &'static str = "classroom-btw-";
+    const BEFORE: &'static str = "By the way: ";
+    const AFTER: &'static str = "\n\n(This is a side question. Answer it in a few sentences, and change nothing.)";
+
+    /// What Claude is told.
+    pub fn prompt(question: &str) -> String {
+        [Aside::BEFORE, question, Aside::AFTER].concat()
+    }
+
+    /// From the session of a side chat. T3 Code can put what happened before in front of the question.
+    pub fn of(s: &Session, now: Time) -> Aside {
+        let end = s.task.find(Aside::AFTER.trim_start()).unwrap_or(s.task.len());
+        let asked = s.task.get(..end).and_then(|t| t.rfind(Aside::BEFORE).and_then(|at| t.get(at + Aside::BEFORE.len()..)));
+        let busy = matches!(s.status_at(now), SessionStatus::Working | SessionStatus::Quiet);
+        let answer = if busy { "" } else { s.failure().unwrap_or(&s.said) };
+        Aside { question: asked.unwrap_or_default().trim().to_owned(), answer: answer.to_owned(), busy }
+    }
+}
+
+/// For a bar with its parts, in words for people.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TokenUse {
+    pub all: String,
+    pub parts: [TokenPart; 3],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TokenPart {
+    pub name: &'static str,
+    pub count: String,
+    /// Of all, from 0 to 1.
+    pub share: f64,
+}
+
 /// An answer to a question or tip of Claude's is seldom longer.
 const ANSWER: usize = 80;
 
@@ -190,12 +244,13 @@ impl Session {
         Some((used as f64 / size as f64).min(1.0))
     }
 
-    /// All tokens of its main conversation until now, and what they were. Empty while nobody has told.
-    pub fn tokens_so_far(&self) -> String {
-        let Some(t) = &self.tokens else { return String::new() };
+    /// All tokens of its main conversation until now, and what they were. None while nobody has told.
+    pub fn tokens_so_far(&self) -> Option<TokenUse> {
+        let t = self.tokens.as_ref()?;
         let read = t.input.saturating_add(t.cache_write);
         let all = read.saturating_add(t.output).saturating_add(t.cache_read);
-        format!("{}\n{} written  \u{b7}  {} read\n{} read again", short(all), short(t.output), short(read), short(t.cache_read))
+        let part = |name, count: i64| TokenPart { name, count: short(count), share: count as f64 / all as f64 };
+        (all > 0).then(|| TokenUse { all: short(all), parts: [part("Written", t.output), part("Read", read), part("Read again", t.cache_read)] })
     }
 
     /// The subagents that work right now, in the order in which they came.
@@ -214,11 +269,11 @@ impl Session {
         &self.session_id
     }
 
-    /// What to call it: the name that the person gave it, or that of its project. Agents share the project, but each has its own task.
+    /// What to call it: the name that the person gave it, that of its chat in T3 Code, or that of its project, which several can share.
     pub fn name(&self) -> &str {
         if !self.nickname.is_empty() {
             &self.nickname
-        } else if self.t3_parent.is_some() && !self.t3_title.is_empty() {
+        } else if !matches!(&*self.t3_title, "" | "New thread" | "Untitled thread") {
             &self.t3_title
         } else {
             self.project()
@@ -265,6 +320,21 @@ impl Session {
     /// Claude ended its turn with a question. A new prompt answers it.
     pub fn waits_for_reply(&self) -> bool {
         self.status == SessionStatus::NeedsYou && self.questions.last().is_some_and(|q| q.reply)
+    }
+
+    /// Its chat has a name, or another one.
+    pub(crate) fn set_title(&mut self, title: &Option<String>) {
+        set(&mut self.t3_title, title, 200);
+    }
+
+    /// It only answers a question by the way.
+    pub fn is_aside(&self) -> bool {
+        self.t3_thread.as_deref().is_some_and(|thread| thread.starts_with(Aside::THREAD))
+    }
+
+    /// Nobody sees it: its thread was settled or archived in T3 Code itself.
+    pub fn is_away(&self) -> bool {
+        self.hidden && !self.sent_off
     }
 
     /// Its task is done, and the person has not sent it to the sofa yet. Until then it stays at the table, also when it is closed.
@@ -450,7 +520,8 @@ impl Session {
             self.said.clear();
             self.tip.clear();
         }
-        set(&mut self.said, &report.said, 240);
+        let most = if self.is_aside() { 1500 } else { 240 };
+        set(&mut self.said, &report.said, most);
         set(&mut self.tip, &report.tip, 160);
         self.agents = clean_agents(&SubAgent::after(&self.agents, report, at));
         set(&mut self.model, &report.model, 80);
@@ -463,7 +534,7 @@ impl Session {
                 *known = Some(id.clone());
             }
         }
-        set(&mut self.t3_title, &report.t3_title, 200);
+        self.set_title(&report.t3_title);
         // Whoever works is back, whatever T3 Code says about the thread.
         self.hidden &= report.status != Some(SessionStatus::Working) || report.agent.as_ref().is_some_and(|a| !a.is_empty());
         self.ended_at = None;
@@ -474,6 +545,7 @@ impl Session {
             _ => None,
         };
         self.dismissed &= self.completed_at.is_some() && self.completed_at == completed;
+        self.sent_off &= self.dismissed;
         // Heartbeats stopped, yet it lives: stop expecting them until the next one.
         self.last_beat = self.last_beat.filter(|beat| now - beat <= LOST_AFTER);
         self.last_seen = now;
@@ -605,9 +677,12 @@ mod tests {
 
     #[test]
     fn all_tokens_so_far() {
-        assert_eq!("", Session::default().tokens_so_far());
+        assert_eq!(None, Session::default().tokens_so_far());
         let tokens = Some(TokenTotals { input: 1000, output: 2500, cache_read: 1_200_000, cache_write: 500 });
         assert_eq!(("999.9K", "1M"), (&*short(999_949), &*short(999_950)));
-        assert_eq!("1.2M\n2.5K written  \u{b7}  1.5K read\n1.2M read again", Session { tokens, ..Session::default() }.tokens_so_far());
+        let used = Session { tokens, ..Session::default() }.tokens_so_far().unwrap();
+        assert_eq!(("1.2M", "2.5K 1.5K 1.2M"), (&*used.all, &*used.parts.each_ref().map(|p| p.count.as_str()).join(" ")));
+        assert!((used.parts.iter().map(|p| p.share).sum::<f64>() - 1.0).abs() < 1e-9 && used.parts[2].share > 0.99);
+        assert_eq!(None, Session { tokens: Some(TokenTotals::default()), ..Session::default() }.tokens_so_far());
     }
 }
