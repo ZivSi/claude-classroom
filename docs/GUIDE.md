@@ -79,10 +79,11 @@ Click a character to see its card. From top to bottom:
 
 - **Open in T3 Code**: opens its chat. Orange, and red when it needs you. It is missing for a session that was not started in T3 Code: look for its own window.
 - Its name, status and what it does now.
-- With advanced monitoring: how it goes, a tip, boosts and its steps.
+- With advanced monitoring: how it goes, a tip and boosts.
 - **Claude wrote**: its latest words while it works.
+- With advanced monitoring: its steps.
 - **Why Claude thinks it works**: only when it has finished. What it said about its checks, or what its steps show.
-- **Task**: your prompt. **Error**: what stopped it.
+- **Error**: what stopped it. **Task**: your prompt.
 - **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, how full its conversation is, and its tokens. **Less** hides that.
 - **By the way**: ask it something on the side while it goes on working. A side chat that knows the same answers, on the card. This uses tokens.
 - **Send to sofa** or **Remove from sofa**.
@@ -175,7 +176,7 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 ## Privacy
 
 - The page and its helper talk only to this computer (127.0.0.1), and to the other computers that you added yourself. No website, no telemetry, no update check.
-- The program itself never asks a model. Only when you press **Ask** behind the **?**, it starts your own Claude Code for that one question. That Claude has no tools, sees none of your files or chats, and is not saved. If this computer has no Claude Code, a Claude on a computer that you connected answers, in a chat that is deleted right away. Claude Code sends your question to Claude, as with any chat.
+- The program itself never asks a model. Only when you press **Ask** behind the **?**, it starts your own Claude Code for that one question. That Claude has no tools, sees none of your files or chats, and is not saved. If the Claude Code of this computer is missing, signed out, too old or at its limit, a Claude on a computer that you connected answers. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted right away. Claude Code sends your question to Claude, as with any chat.
 - Your sign-in is never read.
 
 ## Install, update, remove
