@@ -5,7 +5,7 @@ use crate::account_table::Seat;
 use crate::figure::Figure;
 use crate::iso::P3;
 use crate::paint;
-use crate::pastime::{lot, stays_in_plain_work, Pastime};
+use crate::pastime::{has_time_to_end_it, lot, stays_in_plain_work, Pastime};
 use crate::walk::smooth;
 use classroom_core::{Time, MINUTE};
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, PathBuilder, Point, Rect};
@@ -69,14 +69,14 @@ impl Phone {
         }
         let Some(call) = &mut self.call else { return };
         let goes_on = call.both.each_ref().map(|(key, figure)| {
-            all.clone().any(|s| s.session.key() == key && Rc::ptr_eq(&s.figure, figure) && stays_in_plain_work(&s.session, now))
+            all.clone().find(|s| s.session.key() == key && Rc::ptr_eq(&s.figure, figure) && has_time_to_end_it(&s.session, now))
         });
-        if goes_on != [true; 2] {
-            // Whoever has something else to do lets go of it at once, and the other one hangs up.
+        if !goes_on.iter().all(|s| s.is_some_and(|s| stays_in_plain_work(&s.session, now))) {
+            // Whoever is needed or gone lets go of it at once. Whoever begins to test hangs up, and so does the other one.
             call.ends = call.ends.min(time);
         }
         for (i, (_, figure)) in call.both.iter().enumerate() {
-            figure.phone.set(call.pose(i, time).filter(|_| goes_on[i]));
+            figure.phone.set(call.pose(i, time).filter(|_| goes_on[i].is_some()));
         }
         if time > call.ends + LIFT {
             self.call = None;

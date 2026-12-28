@@ -40,6 +40,9 @@ pub struct Session {
     #[serde(with = "time::iso")]
     pub action_since: Time,
     pub action_done: bool,
+    /// Hub clock: so long it counts as running tests. See `is_testing`.
+    #[serde(with = "time::iso", skip_serializing_if = "is_never")]
+    pub testing_until: Time,
     #[serde(deserialize_with = "json::or_default")]
     pub model: String,
     #[serde(with = "time::iso")]
@@ -141,6 +144,10 @@ fn account_name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::
     Ok(Option::<String>::deserialize(from)?.unwrap_or_else(|| UNKNOWN_NAME.into()))
 }
 
+fn is_never(at: &Time) -> bool {
+    *at == time::MIN
+}
+
 impl Default for Session {
     fn default() -> Self {
         Session {
@@ -157,6 +164,7 @@ impl Default for Session {
             action: String::new(),
             action_since: time::MIN,
             action_done: false,
+            testing_until: time::MIN,
             model: String::new(),
             started_at: time::MIN,
             tokens: None,
@@ -576,6 +584,7 @@ impl Session {
             self.action = action;
             self.action_done = report.action_done;
         }
+        self.note_test(report.task.is_some(), report.action.is_some(), now);
         open.drain(..open.len().saturating_sub(20));
         for error in open.iter_mut().filter_map(|q| q.error.as_mut()) {
             *error = clean(error, 300);

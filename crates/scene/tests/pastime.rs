@@ -58,12 +58,14 @@ fn send(screen: &mut Screen) -> String {
 }
 
 /// Every way in which somebody has something better to do.
-const CHANGES: [fn(&mut Session); 4] = [
+const CHANGES: [fn(&mut Session); 5] = [
     |s| s.status = SessionStatus::NeedsYou,
     |s| s.status = SessionStatus::Finished,
     |s| s.status = SessionStatus::Failed,
     |s| s.status = SessionStatus::Idle,
+    TESTS,
 ];
+const TESTS: fn(&mut Session) = |s| s.testing_until = Time::MAX;
 
 #[test]
 fn two_who_only_work_and_are_no_neighbours_talk_and_go_on() {
@@ -93,7 +95,7 @@ fn two_who_only_work_and_are_no_neighbours_talk_and_go_on() {
 
 #[test]
 fn both_hang_up_when_one_has_something_else_to_do() {
-    for (i, how) in CHANGES.into_iter().enumerate() {
+    for (i, how) in CHANGES[..4].iter().enumerate() {
         let mut people = common::people(16, 3);
         let mut screen = open(&people);
         screen.view.call_now();
@@ -106,6 +108,54 @@ fn both_hang_up_when_one_has_something_else_to_do() {
         wait(&mut screen, 1000);
         assert!(callers(&screen).is_empty());
     }
+}
+
+/// The phone goes down first, and then comes the laboratory. After that, nobody calls them and they do not go to the board.
+#[test]
+fn whoever_begins_to_test_hangs_up_and_puts_the_coat_on() {
+    for (i, ms) in [1500, 5000].into_iter().enumerate() {
+        let mut people = common::people(16, 3);
+        let mut screen = open(&people);
+        screen.view.call_now();
+        wait(&mut screen, ms);
+        let both = callers(&screen);
+        assert_eq!(both.len(), 2);
+        change(&mut screen, &mut people, &both[i], TESTS);
+        for _ in 0..30 {
+            screen.frame(50);
+            assert!(callers(&screen).iter().all(|key| !screen.view.testers().contains(&key.as_str())));
+        }
+        assert!(callers(&screen).is_empty());
+        assert_eq!(screen.view.testers(), [both[i].as_str()]);
+        for _ in 0..10 {
+            screen.view.call_now();
+            screen.view.write_now();
+            for _ in 0..100 {
+                screen.frame(50);
+                assert!(!callers(&screen).contains(&both[i]) && writer(&screen).is_none_or(|w| w.0 != both[i]));
+            }
+        }
+    }
+}
+
+#[test]
+fn whoever_begins_to_test_at_the_board_puts_the_coat_on_at_the_table() {
+    let mut people = common::people(12, 3);
+    let mut screen = open(&people);
+    let key = send(&mut screen);
+    change(&mut screen, &mut people, &key, TESTS);
+    let mut time = 0;
+    loop {
+        screen.frame(50);
+        if writer(&screen).is_none() {
+            break;
+        }
+        time += 50;
+        assert!(screen.view.testers().is_empty() && writer(&screen) == Some((key.clone(), false)) && time < 20_000);
+    }
+    assert!(time > 1000, "it walks");
+    wait(&mut screen, 1000);
+    assert_eq!(screen.view.testers(), [key.as_str()]);
 }
 
 /// The person looks at whoever has the light, and that one waves.

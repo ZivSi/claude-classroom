@@ -66,7 +66,7 @@ fn at(angle: f64, z: f64) -> Point {
 }
 
 /// Where its nose is. It turns a little less than the body, because it likes to be seen.
-fn front(camera: Camera) -> f64 {
+pub(crate) fn front(camera: Camera) -> f64 {
     let front = turn_of(camera);
     front - 0.5 * front.sin()
 }

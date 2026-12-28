@@ -4,7 +4,7 @@ use super::SceneView;
 use crate::account_table::Seat;
 use crate::floor_plan::Which;
 use crate::iso::P3;
-use crate::pastime::{Pastime, is_in_plain_work, lot};
+use crate::pastime::{has_other_work, is_in_plain_work, lot, Pastime};
 use crate::phone::Phone;
 use crate::walk::{Errand, Walk};
 use crate::{alert_bubble, bubble, label, path_finder};
@@ -37,6 +37,11 @@ impl SceneView {
     pub fn callers(&self) -> Vec<&str> {
         self.tables.iter().flat_map(|t| t.seats()).filter(|s| s.figure.phone.get().is_some()).map(|s| s.session.key()).collect()
     }
+    /// Who has the white coat on.
+    #[doc(hidden)]
+    pub fn testers(&self) -> Vec<&str> {
+        self.tables.iter().flat_map(|t| t.seats()).filter(|s| s.figure.is_testing()).map(|s| s.session.key()).collect()
+    }
 
     /// Before each picture.
     pub(super) fn live(&mut self, time: f64, now: Time) {
@@ -55,7 +60,9 @@ impl SceneView {
         };
         let corner = self.in_room(Which::Board, P3::default());
         let (walk, board) = (&mut self.walks[i], &mut self.board);
-        let is_at_work = walk.session.status_at(now) == SessionStatus::Working;
+        let is_calm = walk.session.status_at(now) == SessionStatus::Working;
+        // Whoever begins to test goes back to the table, and puts the coat on there.
+        let is_at_work = is_calm && !has_other_work(&walk.session, now);
         if is_at_work && !walk.has_arrived(time) {
             return;
         }
@@ -73,7 +80,7 @@ impl SceneView {
             let mut path = path_finder::find(walk.position(time).0, self.in_room(table, behind), &self.furniture());
             path.push(self.in_room(table, chair));
             // Whoever needs the person hurries.
-            self.walks.push(walk.back_from_board(path, time, if is_at_work { 170.0 } else { 360.0 }));
+            self.walks.push(walk.back_from_board(path, time, if is_calm { 170.0 } else { 360.0 }));
         }
         self.mark_walkers();
     }
@@ -84,7 +91,8 @@ impl SceneView {
         for (i, table) in self.tables.iter().enumerate() {
             let (corner, busy) = (self.in_room(Which::Table(i), P3::default()), table.busy());
             for seat in table.seats().iter().filter(|s| table.is_here(s) && is_in_plain_work(s, now)) {
-                let is_free = !busy.contains(&Some(seat.number)) && seat.figure.phone.get().is_none() && !seat.figure.slams(time);
+                // The coat has to be off again.
+                let is_free = !seat.figure.is_testing() && !busy.contains(&Some(seat.number)) && seat.figure.phone.get().is_none() && !seat.figure.slams(time);
                 all.push((corner + seat.position, seat, is_free));
             }
         }
@@ -147,7 +155,7 @@ impl SceneView {
             }
             label::draw(c, self.label_of(walk, at, now), &walk.session, now, time, is_it(&self.selected_key), is_it(&self.hovered), None);
             if walk.stand.is_none() && status == SessionStatus::Working {
-                bubble::draw(c, foot + Point::new(-4.0, -132.0), walk.session.action_at(now), false, time);
+                bubble::draw(c, foot + Point::new(-4.0, -132.0), bubble::words(&walk.session, now), false, time);
             }
         });
     }

@@ -552,3 +552,27 @@ fn what_a_long_transcript_tells_changes_nothing_else() {
         assert_eq!(Working, r.status());
     }
 }
+
+/// The page shows it in a laboratory.
+#[test]
+fn whoever_runs_tests_is_known_from_the_hooks() {
+    let mut room = Room::after(&[PROMPT.into(), t("PreToolUse", "git commit -m 'test'"), t("PostToolUse", "git commit -m 'test'"), t("PreToolUse", "cat test.rs")]);
+    let is_testing = |room: &Room| room.store.snapshot()[0].is_testing(room.clock.now());
+    assert!(!is_testing(&room));
+    for command in ["cd app && npm run test:unit | tail -5", "cargo nextest run", "./gradlew test", "npx playwright test", "timeout 100 python -m pytest"] {
+        room.play(&[t("PreToolUse", command), t("PostToolUse", command)]);
+        room.wait(15 * SECOND);
+        assert!(is_testing(&room), "{command}: it looks at the result");
+        room.go(&t("PreToolUse", "ls"));
+        assert!(is_testing(&room), "{command}: no flicker");
+        room.wait(20 * SECOND);
+        assert!(!is_testing(&room), "{command}");
+    }
+    room.go(&t("PreToolUse", "npm test"));
+    room.go(&t("PermissionRequest", "npm test"));
+    assert!(!is_testing(&room), "it waits for the person");
+    room.go(&t("PostToolUse", "npm test"));
+    assert!(is_testing(&room));
+    room.go(&e("Stop", ""));
+    assert!(!is_testing(&room), "it has finished");
+}

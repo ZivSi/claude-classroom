@@ -19,6 +19,7 @@ pub mod floor_plan;
 pub mod ghost;
 pub mod iso;
 pub mod label;
+mod laboratory;
 mod lesson;
 pub mod lounge;
 pub mod night;

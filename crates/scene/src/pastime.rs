@@ -55,10 +55,15 @@ pub(crate) fn is_in_plain_work(seat: &Seat, now: Time) -> bool {
 
 /// The same for somebody who is at it already.
 pub(crate) fn stays_in_plain_work(session: &Session, now: Time) -> bool {
-    session.status_at(now) == SessionStatus::Working && !spotlight::is_on(session) && !has_other_work(session)
+    has_time_to_end_it(session, now) && !has_other_work(session, now)
 }
 
-/// Whoever has something in their hands that they cannot leave alone.
-fn has_other_work(_session: &Session) -> bool {
-    false // Here goes: whoever runs tests.
+/// Whoever has something else to do ends a call or a visit at once, but not in one jump, except when the person is waiting for them.
+pub(crate) fn has_time_to_end_it(session: &Session, now: Time) -> bool {
+    session.status_at(now) == SessionStatus::Working && !spotlight::is_on(session)
+}
+
+/// Whoever has something in their hands that they cannot leave alone: a test.
+pub(crate) fn has_other_work(session: &Session, now: Time) -> bool {
+    session.is_testing(now)
 }

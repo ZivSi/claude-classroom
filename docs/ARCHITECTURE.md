@@ -187,6 +187,10 @@ To teach it a new kind of trouble, add a line to `KINDS` and an example to `core
 can hold secrets. A first word in quotes is data too, unless it is a path. The end of a tool call repeats the name with
 `actionDone`, so a fast command is seen even if its first report is lost. The bubble keeps it on screen for 4 seconds.
 
+A command that runs tests keeps the word that says so ("npm test:unit", "gradlew test"), and is found behind `timeout` and after other commands.
+`core/src/testing.rs` knows these words. After each report the helper works out `testingUntil`, and the page only compares it with the clock
+(`Session::is_testing`), so the lists of words are not in the page. The step of its own list that Claude is at counts too.
+
 ## Accounts
 
 `local_files.rs` reads `oauthAccount` from Claude Code's `.claude.json`. The table's identity is account id
@@ -299,11 +303,16 @@ Everything is code, with no image files.
   moves smoothly, and `floor_plan.rs` works out all places anew for each picture, so tables never touch (`tests/room.rs`).
 - `failure.rs`: the sign, the eyes and the card of a session that an error stopped.
 - `typing.rs`: the moves of someone who works, shared by hands, head and computer. One round takes 4 minutes: a slam, then typing with short rests.
+- `laboratory.rs`: what stands on the table while somebody tests, the coat and the glasses. Four acts of 8 seconds by time and seat, so neighbours
+  differ. Rack and flask stay, and go further away while it writes. The rest is only there during its act. It is drawn with the hands
+  (`Figure::draw_hands`), so a body seen from behind covers it. Everything is in lists of small numbers, because the page has to stay small.
+  `Figure::is_testing` and `Seat::is_testing` tell the others.
 - `ghost.rs`: someone whose session is gone.
 - `together.rs`: a high five when `table_state.rs` sees that a session has just finished (with agents: when they are done too),
   and now and then tossing something. No words.
 - `pastime.rs`: when somebody makes a call or goes to the whiteboard, and who may: everything follows from a hash of the time and the
-  keys of the sessions, so every window shows nearly the same. `has_other_work` is the place for whoever cannot leave their work alone.
+  keys of the sessions, so every window shows nearly the same. `has_other_work` is true for whoever tests: a call ends, and from the board
+  they walk back before the coat goes on.
   `scene_view/life.rs` starts both. `SceneView::call_now` and `write_now` make one happen for tests and pictures, `set_pastimes` turns both off.
 - `phone.rs`: a call, as a `Pose` for each of the two in every picture. `figure.rs` draws it.
 - `whiteboard.rs`: the board, a `Place` like a table, and how somebody writes on it. Its side (`beside`) and size are part of the `Layout`

@@ -1,10 +1,18 @@
 //! The speech bubble over a robot's head: its current action, or moving dots while it thinks.
 
 use crate::paint;
+use classroom_core::{Session, Time};
 use classroom_gfx::{Canvas, Color, Matrix, Point, Rect, Text, Weight};
 
 /// How far the bubble pushes the label up.
 pub const SPACE: f64 = 50.0;
+/// Instead of an action, for whoever runs tests. Its dots move like those of somebody who thinks.
+pub const TESTING: &str = "testing...";
+
+/// What the bubble of somebody at work says.
+pub(crate) fn words(session: &Session, now: Time) -> &str {
+    if session.is_testing(now) { TESTING } else { session.action_at(now) }
+}
 const HEIGHT: f64 = 32.0;
 const MAX_TEXT: f64 = 142.0;
 const INK: Color = Color::hex("#3A0F2B");
@@ -74,13 +82,23 @@ pub fn draw(c: &mut Canvas, tip: Point, action: &str, asking: bool, time: f64) {
     c.line(outline, tip, right);
 
     let middle = area.center();
-    if let Some(text) = text {
-        c.text(&text, Point::new(middle.x - text.width() / 2.0, middle.y - text.height() / 2.0));
-        return;
+    // From the middle of the bubble to that of the dots, from one dot to the next, and their size
+    let (mut right, mut step, mut size) = (0.0, 10.0, 2.8);
+    if let Some(mut text) = text {
+        let left = middle.x - text.width() / 2.0;
+        let tests = action == TESTING;
+        if tests {
+            (right, step, size) = (30.0, 7.5, 2.1);
+            text = Text::mono(&TESTING[..7], 14.5, INK, Weight::Bold, MAX_TEXT);
+        }
+        c.text(&text, Point::new(left, middle.y - text.height() / 2.0));
+        if !tests {
+            return;
+        }
     }
     for i in 0..3 {
         let n = i as f64;
-        c.ellipse(INK, None, middle + Point::new((n - 1.0) * 10.0, (time * 5.0 - n * 0.9).sin() * 3.0), 2.8, 2.8);
+        c.ellipse(INK, None, middle + Point::new(right + (n - 1.0) * step, right * 0.1 + (time * 5.0 - n * 0.9).sin() * 3.0), size, size);
     }
 }
 

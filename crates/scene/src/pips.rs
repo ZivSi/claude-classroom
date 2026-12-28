@@ -1,7 +1,7 @@
 //! Pips: soft drop-shaped seedlings with a sprout on the head and a scarf, and a tiny one that helps on the table.
 //! Our own characters, on purpose not like any from a film.
 
-use crate::failure;
+use crate::{failure, laboratory};
 use crate::figure::{wondering, is_asleep, reading, Face, Look, Picks, INK, PALETTES, SEAT_HEIGHT};
 use crate::iso::{p3, Baked, Camera};
 use crate::paint::{self, WHITE};
@@ -41,7 +41,7 @@ pub(crate) fn draw_helper(c: &mut Canvas, small: &Drop, camera: Camera, status: 
         _ => 0.0,
     };
     // This one always turns to the viewer.
-    c.with_transform(Matrix::scale(0.85, 0.85) * Matrix::translate(at.x, at.y + hop), |c| small.draw(c, Camera::new(0.0), status, t));
+    c.with_transform(Matrix::scale(0.85, 0.85) * Matrix::translate(at.x, at.y + hop), |c| small.draw(c, Camera::new(0.0), status, t, false));
 }
 
 /// How much of a flat circle can be seen from above.
@@ -62,7 +62,8 @@ pub(crate) struct Drop {
     /// Height of its upper end.
     top: f64,
     look: usize,
-    shapes: Baked<Camera>,
+    /// From each side, and with the white coat or without it.
+    shapes: Baked<(Camera, bool)>,
     blades: [OnceCell<Geometry>; 2],
 }
 
@@ -93,16 +94,17 @@ impl Drop {
         self.foot + self.height() * 0.4
     }
 
-    pub fn draw(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, t: f64) {
+    /// `coat`: the white one of whoever tests.
+    pub fn draw(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, t: f64, coat: bool) {
         self.draw_sprout(c, status, t);
-        self.shapes.draw(c, camera, || self.bake(camera));
+        self.shapes.draw(c, (camera, coat), || self.bake(camera, coat));
         let front = front(camera);
         if front.cos() > 0.1 {
             self.draw_face(c, front, status, t);
         }
     }
 
-    fn bake(&self, camera: Camera) -> Picture {
+    fn bake(&self, camera: Camera, coat: bool) -> Picture {
         let front = front(camera);
         let (radius, height) = (self.radius, self.height());
         let shapes = Picture::new();
@@ -131,6 +133,9 @@ impl Drop {
             let edge: Vec<Point> = (0..=STEPS).map(|i| along(i, low + high)).chain((0..=STEPS).rev().map(|i| along(i, low))).collect();
             shapes.add_polygon(&edge, color);
         };
+        if coat {
+            band(-PI / 2.0, PI / 2.0, -height * 0.4, height * 0.41, laboratory::COAT);
+        }
         band(-PI / 2.0, PI / 2.0, 0.0, height * 0.1, cloth);
         for i in 0..12 {
             let at = front + i as f64 * PI / 6.0;
