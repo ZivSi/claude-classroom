@@ -51,7 +51,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - A session has the same character for ever, also after a restart: its look is a hash of the session id and of nothing else
   (`cast.rs`). Never let anything else decide it, such as the order, the computer or who else is there.
 - A click on someone who walks to the sofa holds them still until the person is no longer focused on them (`Walk::hold_still`). Those on their
-  way back to work only look up for a moment.
+  way back to work only look up for a moment. Whoever goes to the whiteboard, writes there or comes back stands still like those on the way to the sofa.
 - Whoever has finished waves for attention from the table, with pauses (`Figure::wave`), but not in the spotlight. "Needs you" stays the louder one.
 - A right click on a character gives it a name for good, also after a restart. That name is then also what hovering shows. Without one, it has the
   title of its chat in T3 Code, also when that changes, or else the name of its folder (`Session::name`).
