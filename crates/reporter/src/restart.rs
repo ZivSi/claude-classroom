@@ -51,9 +51,21 @@ fn print_of(value: &str) -> String {
     fingerprint::of(value, 8)
 }
 
+fn settings_in(config_dir: &str) -> serde_json::Value {
+    std::fs::read(Path::new(config_dir).join("settings.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+/// The settings in this config folder choose a server of its own together with the key for it. Without that key, which is not ours to read,
+/// Claude Code would send the person's Claude login to that server.
+pub fn has_own_key(config_dir: &str) -> bool {
+    let settings = settings_in(config_dir);
+    let env = &settings["env"];
+    env["ANTHROPIC_BASE_URL"].is_string() && (["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].iter().any(|key| !env[*key].is_null()) || !settings["apiKeyHelper"].is_null())
+}
+
 /// Which servers the settings in this config folder of Claude Code choose, and which model is the small one there. No passwords.
 pub fn own_servers(config_dir: &str) -> Vec<(&'static str, String)> {
-    let Some(settings) = std::fs::read(Path::new(config_dir).join("settings.json")).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok()) else { return Vec::new() };
+    let settings = settings_in(config_dir);
     SERVERS.iter().chain(&SILENCERS).chain(&["ANTHROPIC_DEFAULT_HAIKU_MODEL"]).filter_map(|name| Some((*name, settings["env"][*name].as_str()?.to_owned()))).collect()
 }
 

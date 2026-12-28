@@ -194,7 +194,7 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 - **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make the page smaller with the two arrows at the top right.
 - **An answer or boost was not sent:** open the chat and write there.
 - **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
-- **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings.
+- **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings. A Claude Code whose settings name a server of its own is not asked.
 - **More help:** `claude-reporter plugin status` says what is wrong. The program is in `.claude-classroom/bin` in your home folder, and `reporter.log` in `.claude-classroom` has the errors.
 
 ## Limits
