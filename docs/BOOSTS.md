@@ -3,7 +3,8 @@
 A boost is a short message that makes a Claude work better. The classroom shows the one that fits, and the person sends it with one click. Several can be
 picked, and then go out as one message with an empty line between them. Nothing is
 sent by itself, and choosing one costs no tokens: `crates/core/src/boost.rs` works it out from the steps that were reported.
-**Fan out agents** has its own colour.
+**Fan out agents** has its own colour and is always in view. So have **Wrap up** and **Only needed tests**, but these two are only there at all while
+they fit: at any other time they would be wrong.
 
 Only a Claude that works gets boosts. Whoever has finished gets none: its card says why it thinks that its work is right.
 
@@ -31,10 +32,37 @@ only say where an idea comes from, and the table says what matters from each sou
 | **Step by step** | Never first | [Long-running agents][long]: one part at a time |
 | **Ask me first** | It only reads and has changed nothing yet | [Ambig-SWE][ambig]: asking helps up to 74 % on unclear tasks, and models seldom ask by themselves |
 | **Fan out agents** | Never first, but always in view | [Prompting guide][prompt]: steps that don't depend on each other can run at the same time. [Context engineering][context]: each subagent has a memory of its own |
+| **Wrap up** | Its tests passed, and since then it only looks around | [Termination Lag][lag]: agents solve a task early but stop late. More below |
+| **Only needed tests** | It runs all tests after each change, and they are slow | [Best practices][bp] only say that Claude should know how to run a single test file. That this is quicker while it works is common sense |
 | **Look, don't guess** | Never first | [Prompting guide][prompt]: never speak about code that was not opened |
 | **Check my wishes** | Never first | [LLMs Get Lost in Multi-Turn Conversation][lost]: bringing all wishes together again at the end helps |
 | **Use what's here** | It can't reach a server or misses a package | [Best practices][bp]: Claude learns a tool well from its own `--help`. The rest is our own: without the internet, the docs and the sources on the disk are what is left |
 | **Think harder** | Never first | [Best practices][bp]. [Qwen3][qwen3]: more thinking for hard tasks, less for easy ones |
+
+## When the two about time come
+
+`crates/core/src/checks.rs` decides, from the steps and their real times. `crates/reporter/src/checks.rs` reads each command: whether it ran all tests or some,
+whether they passed, and whether it could have changed a file. In doubt, no card comes.
+
+**Wrap up**: at least 10 steps in at least 5 minutes that only looked, after tests that passed with its changes in.
+
+- Nobody here knows whether the work is right, only that tests passed. So the message first asks for a part or a check that is missing, and only then to finish.
+- A careful last look is git status, git diff, a build, a lint and the changed files again: 5 to 8 quick steps. So 10, and "It still reads a lot" begins at 8.
+  Both numbers have to be reached: ten quick steps cost nothing, and one long build is not a lot of looking.
+- It starts anew with each changed file, each step that could change one, each failure and each news of an agent. If all tests failed, a part of them that passes
+  is not enough. Nothing comes while its own list has more steps after the present one.
+- [Termination Lag][lag] (2026): in runs that solved the task, a median of 35 to 37 % (Qwen3-Coder) and 54 to 60 % (Laguna-XS.2) of the steps came after the
+  first correct patch, mostly checking and exploring, and in 1 to 8 % of cases they undid it. Only its abstract was read. The 10 and the 5 are our own, not from it.
+
+**Only needed tests**: two runs of all tests of a minute or more, each after a change, and then a file changes again.
+
+- The run before the first change does not count: it shows how things were. One run after the work is right, and with one fix it is two. The next change says
+  that a third one will come, so by then over three minutes go into waiting.
+- A run of only some tests starts the count anew: then it picks them by itself. So does a quick one that passes. Time in which the person was asked does not count.
+- There are studies about running only the tests that a change can break, but none could be opened, so nothing here rests on them.
+
+What cannot be seen: how "npm test | tail" went on another computer, because T3 Code does not give the output, and what a script such as "python x.py" changed.
+Then "Wrap up" does not come. "Only needed tests" does not need to know how they went.
 
 ## What we leave out on purpose
 
@@ -54,6 +82,7 @@ What was said once, early in a long chat, loses its weight. Saying it again in e
 [context]: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
 [long]: https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents
 [harness]: https://www.anthropic.com/engineering/harness-design-long-running-apps
+[lag]: https://arxiv.org/abs/2611.14960
 [lost]: https://huggingface.co/papers/2505.06120
 [selfcorrect]: https://huggingface.co/papers/2310.01798
 [critic]: https://huggingface.co/papers/2305.11738

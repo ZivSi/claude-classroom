@@ -1,6 +1,6 @@
 //! With advanced monitoring: which session needs the person most, and what they can do to get it on. Rules only, no model is asked.
 
-use crate::insight::Mood;
+use crate::insight::{Mood, ALL_TESTS, TESTS_PASSED};
 use crate::{Session, SessionStatus, Time, MINUTE};
 use serde::Serialize;
 use std::cell::Cell;
@@ -283,11 +283,13 @@ impl Session {
             (None, true) if self.has_little_room() => "Its memory is almost full.",
             (None, true) if self.trail.changed_files() >= 4 => "It changed many files.",
             (None, true) => "It is done.",
+            (None, false) if insight.as_ref().is_some_and(|i| i.head == TESTS_PASSED) => "Its tests passed a while ago.",
             (None, false) if self.has_little_room() => "Its memory is almost full.",
             (None, false) => match insight.as_ref().map_or("", |i| &i.head) {
                 "One step takes long" => "One step takes long.",
                 "Repeats the same step" => "It repeats one step.",
                 "Reading up first" => "It still reads a lot.",
+                ALL_TESTS => "It runs all tests each time.",
                 _ => "All good.",
             },
         }
@@ -324,6 +326,8 @@ impl Session {
             "Keeps changing one file" => "Tell it to stop and rethink.",
             "Repeats the same step" => "Ask it what it waits for.",
             "Reading up first" => "Tell it which files matter.",
+            TESTS_PASSED => "Ask it what is missing.",
+            ALL_TESTS => "Tell it which tests matter.",
             _ if insight.as_ref().is_some_and(|i| i.mood == Mood::Stuck) => match self.trail.worst_kind() {
                 "tests" => "Tell it what the right result is.",
                 "build" => "Tell it what worked last time.",

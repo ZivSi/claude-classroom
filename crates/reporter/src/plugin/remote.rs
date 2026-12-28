@@ -866,7 +866,11 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
                     hook["error"] = item["output"].as_str().unwrap_or_default().into();
                     add(true, Kind::Tool, hook);
                 } else if string(item, "status") == "completed" {
-                    add(true, Kind::Tool, of("PostToolUse"));
+                    let mut hook = of("PostToolUse");
+                    if kind == "command_execution" {
+                        hook["tool_response"] = result_of(thread, item, ended - started);
+                    }
+                    add(true, Kind::Tool, hook);
                 }
             }
         }
@@ -875,6 +879,12 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
     let mode = if thread["interactionMode"] == "plan" { "plan" } else { "default" };
     all.iter_mut().for_each(|e| e.hook["permission_mode"] = mode.into());
     all
+}
+
+/// T3 Code leaves out what a command wrote, and also calls one done that only went on in the background. That one ends at once, or is in its list.
+fn result_of(thread: &Value, item: &Value, took: i64) -> Value {
+    let goes_on = list(thread, "pendingBackgroundTasks").iter().any(|task| task["kind"] == "command");
+    if goes_on || took < SECOND || item["outputIndicatesFailure"] == true { json!({ "backgroundTaskId": "" }) } else { json!({}) }
 }
 
 /// What still waits for the person comes last, and the end of the turn before that: both hold until something new begins.
@@ -1089,6 +1099,47 @@ mod tests {
         let state = state(room);
         assert_eq!(1, state.tables.len() + state.sofa.len() + state.helpers.len());
         [state.tables, state.sofa, state.helpers].concat().remove(0)
+    }
+
+    #[test]
+    fn the_times_there_decide_what_helps_a_claude_there() {
+        let item = |n: usize, kind: &str, from: i64, until: i64, more: Value| {
+            let mut item = json!({ "id": format!("x{n}"), "type": kind, "status": "completed", "startedAt": ago(from), "completedAt": ago(until) });
+            more.as_object().unwrap().iter().for_each(|(name, value)| item[name] = value.clone());
+            item
+        };
+        let edit = |n, from| item(n, "file_change", from, from - 1, json!({ "fileName": "/srv/a.rs" }));
+        let test = |n, from, until, more: Value| {
+            let mut test = item(n, "command_execution", from, until, json!({ "input": "cargo test", "outputOmitted": true }));
+            more.as_object().unwrap().iter().for_each(|(name, value)| test[name] = value.clone());
+            test
+        };
+        let first = |items: Vec<Value>, pending: Value| {
+            let (there, temp) = (There::new(), TempDir::new());
+            let (room, mut reader) = connected(&there, &temp);
+            let mut shell = thread("mcp:t1", "running");
+            shell["pendingBackgroundTasks"] = pending;
+            let mut start = prompt();
+            start["startedAt"] = ago(3000).into();
+            {
+                let mut says = lock(&there.says);
+                says.shell = json!({ "projects": [], "threads": [shell] });
+                says.chats.insert("mcp:t1".into(), chat("mcp:t1", "running", [vec![start], items].concat()));
+            }
+            assert_eq!(Ok(true), look(&room, &mut reader));
+            only(&room).boosts(time::now()).first.map_or("", |b| b.id)
+        };
+        // Twice all tests for three minutes, and then it goes on.
+        let slow = || vec![edit(1, 900), test(2, 880, 700, json!({ "status": "failed" })), edit(3, 600), test(4, 580, 400, json!({})), edit(5, 300)];
+        assert_eq!("needed-tests", first(slow(), json!([])));
+        // They passed, and then it reads for eight minutes.
+        let read = json!({ "toolName": "Read", "input": { "file_path": "/srv/a.rs" } });
+        let look = |n: usize| item(n, "dynamic_tool", 600 - n as i64 * 40, 599 - n as i64 * 40, read.clone());
+        let long = |more: Value| [vec![edit(90, 700), test(91, 680, 600, more)], (0..13).map(look).collect()].concat();
+        assert_eq!("wrap-up", first(long(json!({})), json!([])));
+        assert_eq!("", first(long(json!({ "input": "cargo test | tail" })), json!([])), "T3 Code does not say how that went");
+        assert_eq!("", first(long(json!({ "completedAt": ago(680) })), json!([])), "it only began in the background");
+        assert_eq!("", first(long(json!({})), json!([{ "kind": "command", "taskId": "b" }])), "it was moved to the background");
     }
 
     #[test]

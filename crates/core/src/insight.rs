@@ -1,6 +1,7 @@
 //! Says in a few words how it goes for a session: "Can't find the git project. Tell it which folder to use." It is worked out from the
 //! steps that the hooks report. No model is asked, so it costs no tokens and nothing leaves the computer.
 
+use crate::checks::Checks;
 use crate::text::clean;
 use crate::trouble::{parts, LOOKS, MINOR};
 use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, DAY, HOUR, MINUTE};
@@ -28,6 +29,8 @@ pub struct Trail {
     /// The latest call, and how often it came in a row.
     call: String,
     in_a_row: u32,
+    #[serde(skip_serializing_if = "Checks::is_empty")]
+    checks: Checks,
     /// Reporter clock: the end of the turn. What happens later belongs to a new one.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     over_at: Option<Time>,
@@ -104,6 +107,13 @@ impl Open {
 /// After so many steps that went well, an old problem does not matter any more.
 const FORGOTTEN_AFTER: u32 = 6;
 const LONG: i64 = 3 * MINUTE;
+/// These two have a boost of their own.
+pub(crate) const TESTS_PASSED: &str = "Tests passed a while ago";
+pub(crate) const ALL_TESTS: &str = "Runs all tests after each change";
+
+fn is_change(word: &str) -> bool {
+    matches!(word, "edit" | "write" | "multiedit" | "notebookedit")
+}
 
 impl Trail {
     pub(crate) fn is_empty(&self) -> bool {
@@ -113,7 +123,11 @@ impl Trail {
     /// Follows a report of the session itself. Returns whether that was news.
     pub(crate) fn follow(&mut self, report: &SessionReport) -> bool {
         let is_own = report.agent.as_ref().is_none_or(String::is_empty);
-        if !is_own || report.beat || report.happened_at.is_some() {
+        if report.beat || report.happened_at.is_some() {
+            return false;
+        }
+        if !is_own {
+            self.checks.has_company();
             return false;
         }
         if report.task.is_some() {
@@ -125,6 +139,7 @@ impl Trail {
             return true;
         }
         if report.status != Some(SessionStatus::Working) {
+            self.checks.waits();
             return false;
         }
         if report.goes_on {
@@ -136,6 +151,8 @@ impl Trail {
         }
         if report.action_done {
             self.add(report);
+        } else {
+            self.checks.begins(report);
         }
         is_new || report.action_done
     }
@@ -148,6 +165,8 @@ impl Trail {
         self.in_a_row = if !call.is_empty() && call == self.call { self.in_a_row.saturating_add(1) } else { 1 };
         self.call = call;
 
+        let is_change = report.trouble.is_none() && action.split(' ').next().is_some_and(is_change);
+        self.checks.ends(report, is_change, self.changes > 0);
         let Some(trouble) = &report.trouble else {
             self.went_well(&action);
             return;
@@ -163,7 +182,7 @@ impl Trail {
 
     fn went_well(&mut self, action: &str) {
         let (word, rest) = action.split_once(' ').unwrap_or((action, ""));
-        if matches!(word, "edit" | "write" | "multiedit" | "notebookedit") {
+        if is_change(word) {
             self.changes = self.changes.saturating_add(1);
             let times = self.files.iter().position(|f| f.0 == rest).map_or(0, |at| self.files.remove(at).1);
             if !rest.is_empty() {
@@ -277,6 +296,11 @@ impl Session {
         if let Some((file, times)) = trail.files.iter().max_by_key(|f| f.1).filter(|f| f.1 >= 6 && is_lost) {
             return say(Mood::Stuck, "Keeps changing one file", format!("{}, {times} times.", clean(file, 24)));
         }
+        // With more steps on its list, it reads for the next one.
+        let (done, all) = self.plan.progress();
+        if let Some(looks) = trail.checks.looks_on().filter(|_| !has_agents && all <= done + 1) {
+            return say(Mood::Calm, TESTS_PASSED, format!("{} since, all without a change.", count(looks, "step")));
+        }
         if trail.in_a_row >= 4 {
             return say(Mood::Calm, "Repeats the same step", format!("{} times in a row.", trail.in_a_row));
         }
@@ -296,6 +320,9 @@ impl Session {
         }
         if self.fullness().is_some_and(|full| full >= 0.85) {
             return say(Mood::Calm, "Its memory is almost full", "It may forget early details.".into());
+        }
+        if let Some(took) = trail.checks.repeats_all() {
+            return say(Mood::Calm, ALL_TESTS, format!("{} each time.", about(took)));
         }
         if trail.looks >= 8 && trail.changes == 0 && trail.looks >= trail.steps / 4 * 3 {
             return say(Mood::Calm, "Reading up first", "Nothing changed yet.".into());

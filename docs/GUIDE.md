@@ -44,7 +44,7 @@ After you allow something in the chat, "Needs you" can stay until that tool is f
 - Click the sofa to see the list of all who rest there. **Clear the sofa** there sends all away. **Remove from sofa** on a card sends one away. Their chats stay.
 - If you settle or archive a chat in T3 Code itself, its character just leaves the room. When the chat goes on, the character is back.
 - Click somebody who is walking to the sofa, and they stop and wait until you close the card.
-- White game controllers lie around the sofa. Whoever walks into one kicks it away. Only for fun.
+- The game controllers around the sofa are only for fun.
 
 ## Mouse and keys
 
@@ -100,7 +100,7 @@ Under **More**: all tokens of that chat, in three parts. "Written" is what Claud
 
 ## Agents
 
-When a Claude starts agents (subagents), they sit with it as a team at one big screen, each with its own keyboard. Click one to see its card. An agent that is done is pulled into its Claude like by a magnet.
+When a Claude starts agents (subagents), they sit with it as a team at one big screen. Click one to see its card. An agent that is done is pulled into its Claude.
 
 ## Advanced monitoring
 
@@ -123,7 +123,7 @@ Claude itself says what it needs from you, such as a file or a decision. "Nothin
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Prove it works", "Stop and rethink" or "Fan out agents". The card shows the one that fits best, and more behind "more ways". Pick one or several, then press **Send to Claude**. Nothing is sent until you click. They come from Anthropic's guides and research papers. Only a Claude that works gets them. Turn **Suggestions** off to hide them.
+Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card shows the one that fits best, and more behind "more ways". Pick some, then press **Send to Claude**. Nothing is sent until you click. They come from Anthropic's guides and research papers. Only a Claude that works gets them. Turn **Suggestions** off to hide them.
 
 ### Motivation boost
 
@@ -154,8 +154,8 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 
 - **Laboratory** (new): while a Claude runs tests, its computer is replaced by test tubes. It wears a white coat and square glasses, and "testing..." stands above it. It lasts a little longer than the test.
 - **Notebook** (new): a Claude in plan mode writes with a pencil in a paper notebook, and scratches its head.
-- **Phone calls** (new): now and then a Claude calls another one who does not sit beside it. They talk, nod or shake the head, and go on. Only for fun: they do not really talk.
-- **Whiteboard** (new): now and then a Claude who works goes to the board at the side and writes what it does now, and after the arrow its next step. Only one at a time, and it stays there until the next one writes. The work goes on meanwhile.
+- **Phone calls** (new): now and then two Claudes call each other. Only for fun: they do not really talk.
+- **Whiteboard** (new): now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on meanwhile.
 - High five: a neighbour greets somebody who has just finished. Things tossed across the table are only for fun.
 - Mug: its conversation is less than 25 % full. The black can with the green claw: it has been there longest with a fuller conversation. One can per table.
 - Dust, then cobwebs: nothing happened there for more than a day.
@@ -182,7 +182,7 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 
 ## Install, update, remove
 
-- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code and click **Classroom** at the top of the list. The first time, click **Open the classroom**. The setup asks whether the classroom may fill the window. Yes is best for most people. Say No if you chose a theme of your own in T3 Code. Windows may warn about an unknown publisher, because the program is not signed.
+- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code and click **Classroom** at the top of the list. The first time, click **Open the classroom**. The setup asks whether the classroom may fill the window. Yes is best for most people. Say No if you chose a theme of your own in T3 Code. Windows may warn about an unknown publisher: the program is not signed.
 - **Mac and Linux:** run `claude-reporter plugin install`, then `claude-reporter plugin look on` for the full window.
 - **Update:** run the new setup, or the install command, again. Names, sofa and settings stay. An open page loads itself again.
 - **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code has to be open. Your chats stay.
