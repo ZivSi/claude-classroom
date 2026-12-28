@@ -6,7 +6,7 @@
 
 use crate::files::paths_equal;
 use crate::plugin::folders_of;
-use crate::restart::{end_all, find_claude, has_own_key, own_servers, quiet};
+use crate::restart::{end_all, find_claude, has_own_key, inherited_from, own_servers, quiet};
 use crate::{local_files, log};
 use classroom_core::text;
 use serde::Deserialize;
@@ -234,6 +234,10 @@ fn run(claude: &Path, config: &str, choices: &[Choice], state_dir: &Path, text: 
     }
     // Thinking and everything on the side would only cost.
     command.env("MAX_THINKING_TOKENS", "0").env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1").env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+    // Nothing of another account, whose hook has started the helper.
+    for name in folders_of(state_dir).iter().filter(|other| !paths_equal(other, config)).flat_map(|other| inherited_from(other)) {
+        command.env_remove(name);
+    }
     // Its settings are left out, but not where they send everything.
     command.envs(own_servers(config));
     if paths_equal(config, &local_files::default_config_dir()) {

@@ -63,6 +63,17 @@ pub fn has_own_key(config_dir: &str) -> bool {
     env["ANTHROPIC_BASE_URL"].is_string() && (["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].iter().any(|key| !env[*key].is_null()) || !settings["apiKeyHelper"].is_null())
 }
 
+/// What this process has from a session with this config folder, whose hook started it: Claude Code gives its hooks all that its settings set.
+/// Only the names. It is from there if it is the server that these settings choose.
+pub fn inherited_from(config_dir: &str) -> Vec<String> {
+    let is_proxy = |name: &str| name.to_ascii_lowercase().ends_with("proxy");
+    if !own_servers(config_dir).iter().any(|(name, value)| SERVERS.contains(name) && !is_proxy(name) && local_files::variable(name).as_ref() == Some(value)) {
+        return Vec::new();
+    }
+    // A proxy can be the one of the whole computer.
+    settings_in(config_dir)["env"].as_object().into_iter().flatten().map(|(name, _)| name.clone()).filter(|name| !is_proxy(name) && !name.is_empty() && !name.contains(['=', '\0'])).collect()
+}
+
 /// Which servers the settings in this config folder of Claude Code choose, and which model is the small one there. No passwords.
 pub fn own_servers(config_dir: &str) -> Vec<(&'static str, String)> {
     let settings = settings_in(config_dir);
