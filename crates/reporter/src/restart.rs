@@ -629,6 +629,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_sofa_and_a_side_question_start_nothing_in_the_thread_itself() {
+        let rig = rig(true);
+        remember(&rig.watched(), &Known { t3_thread: Some("t-1".into()), ..rig.t3("s1") }).unwrap();
+        remember(&rig.watched(), &Known { t3_thread: None, ..rig.t3("s2") }).unwrap();
+        let home = PathBuf::from(rig.temp.path("t3"));
+        let server = crate::plugin_t3::open_chat(&home, &["take", "take", "take"]);
+        let key = envelope::parse_key(&rig.key).unwrap();
+        let (tell, told) = mpsc::channel();
+        let count = Mutex::new(0);
+        let post: Post = Arc::new(move |_, _, body, _| {
+            let ready = envelope::open_ready(body, &key).unwrap();
+            let mut count = lock(&count);
+            *count += 1;
+            let (session, settle, aside) = match *count {
+                1 => ("s1", true, ""),
+                2 => ("s1", false, " Which port? "),
+                3 => ("s2", true, ""),
+                4 => ("s2", false, "Why?"),
+                _ => ("", false, ""),
+            };
+            let (to, id) = (ready.id.clone(), count.to_string());
+            let prompt = Prompt { to, id, session_id: session.into(), text: String::new(), settle, aside: aside.into() };
+            tell.send(ready.done).unwrap();
+            Ok(if *count > 4 { (204, Vec::new()) } else { (200, envelope::seal_prompt(&prompt, &key)) })
+        });
+        let restarts = Restarts::new(&rig.watched(), post, Arc::new(|_| ()));
+        restarts.tend();
+        let problems: Vec<_> = (0..5).filter_map(|_| told.recv_timeout(Duration::from_secs(10)).unwrap()).map(|done| done.problem).collect();
+        assert_eq!(["", "", "This session is not from T3 Code.", "This session is not from T3 Code."], *problems);
+        rig.allow(false);
+        let took = server.join().unwrap();
+        let words = |name: &str| took.iter().map(|c| c[name].as_str().unwrap_or("").to_owned()).collect::<Vec<_>>();
+        assert_eq!(["thread.settle", "thread.fork", "message.dispatch"], *words("type"));
+        assert_eq!(["", "t-1", ""], *words("sourceThreadId"));
+        assert_eq!(["t-1".to_owned(), String::new(), words("targetThreadId")[1].clone()], *words("threadId"), "its message is not for the thread");
+        assert!(words("text")[2].contains("By the way: Which port?\n"));
+    }
+
     /// Starts this script like Claude Code for a session, which was known with this process before.
     fn started(rig: &Rig, script: &str, session: &str, known_as: i32) -> (Child, PathBuf, Known) {
         let known = Known { session_id: session.into(), process_id: known_as, ..Known::default() };

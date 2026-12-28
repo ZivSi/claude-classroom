@@ -83,7 +83,7 @@ pub struct Room {
     ask: fn(&Path, &str, &str, &str) -> Result<(), String>,
     /// The person knows what the sofa means for a chat.
     knows_sofa: AtomicBool,
-    /// One at a time: each asks T3 Code for a key.
+    /// One at a time: they share a key of T3 Code.
     uncovering: Arc<Turns>,
     /// The thread that was opened last, and the page's tabs that stood beside it then.
     covers: Arc<Mutex<(String, Vec<String>)>>,
@@ -115,7 +115,7 @@ const OPEN_EVERY: Duration = Duration::from_secs(1);
 /// Lets a few pieces of work wait for each other. More than that are left out.
 #[derive(Default)]
 struct Turns {
-    now: Mutex<()>,
+    now: Mutex<plugin_t3::Tabs>,
     count: AtomicUsize,
 }
 
@@ -132,7 +132,7 @@ impl Turns {
 struct Turn(Arc<Turns>);
 
 impl Turn {
-    fn wait(&self) -> MutexGuard<'_, ()> {
+    fn wait(&self) -> MutexGuard<'_, plugin_t3::Tabs> {
         lock(&self.0.now)
     }
 }
@@ -255,7 +255,7 @@ impl Room {
     /// The person clicked a note, or "and 2 more" for None. Takes seconds.
     fn noticed(&self, key: Option<&str>) {
         let home = || plugin_t3::home_link(self.state_dir()).is_some_and(|link| (self.open)(&link) == Opened::App);
-        match key.map(|key| (key, self.open(key))) {
+        match key.map(|key| (key, self.open(key, Covers::Remember))) {
             Some((key, None)) => {
                 // Our page can stand in front of that chat. T3 Code needs a moment to show it.
                 std::thread::sleep(Duration::from_secs(2));
@@ -273,7 +273,7 @@ impl Room {
     pub fn act(&self, act: RoomAct) -> Option<&'static str> {
         let mut to_settle = None;
         match act {
-            RoomAct::Open { key } => return self.open(&key),
+            RoomAct::Open { key } => return self.open(&key, Covers::Now),
             RoomAct::Uncover { key } => {
                 self.uncover(&key, Covers::Now);
                 return None;
@@ -340,7 +340,8 @@ impl Room {
     }
 
     /// Only the link that we make for a session that we know. Nothing of the request gets into it.
-    fn open(&self, key: &str) -> Option<&'static str> {
+    /// `covers`: what to do about our page beside that chat.
+    fn open(&self, key: &str, covers: Covers) -> Option<&'static str> {
         let Some(session) = self.find(key) else { return Some(GONE) };
         let Some(link) = session.t3_link() else { return Some(NOT_FROM_T3) };
         // T3 Code would show an empty page, as if everything in it was lost.
@@ -349,19 +350,48 @@ impl Room {
             return Some(DELETED);
         }
         self.notes.close(key);
-        {
-            let mut opened = lock(&self.opened);
-            if let Some((last, _)) = opened.as_ref().filter(|(_, at)| at.elapsed() < OPEN_EVERY) {
-                return (*last != link).then_some(TOO_FAST);
-            }
-            *opened = Some((link.clone(), Instant::now()));
+        if let Err(words) = self.may_open(&link) {
+            return words;
         }
-        self.uncover(key, Covers::Remember); // Now, because opening it can take seconds.
+        let is_for_later = matches!(covers, Covers::Remember);
+        if is_for_later {
+            self.uncover(key, Covers::Remember); // Now, because opening it can take seconds.
+        }
         match (self.open)(&link) {
             // The page hides that chat, and it has to stay there.
             Opened::App if session.t3_thread.as_deref().is_some_and(|thread| plugin_t3::is_home(self.state_dir(), thread)) => Some(BEHIND),
-            Opened::App => None,
-            Opened::Nobody => Some(NOT_OPENED),
+            Opened::App => {
+                // The page asks for this as well, but only after all that it has asked for before, which can take seconds.
+                if !is_for_later {
+                    self.uncover(key, covers);
+                }
+                None
+            }
+            Opened::Nobody => {
+                *lock(&self.opened) = None; // The next click is no second half of this one.
+                Some(NOT_OPENED)
+            }
+        }
+    }
+
+    /// The error is what `open` answers. Another chat than the last one only has to wait for a moment: no click is lost.
+    fn may_open(&self, link: &str) -> Result<(), Option<&'static str>> {
+        let mut has_waited = false;
+        loop {
+            let mut opened = lock(&self.opened);
+            let Some((last, rest)) = opened.as_ref().and_then(|(last, at)| Some((last, OPEN_EVERY.checked_sub(at.elapsed())?))) else {
+                *opened = Some((link.to_owned(), Instant::now()));
+                return Ok(());
+            };
+            if last == link {
+                return Err(None);
+            }
+            if has_waited {
+                return Err(Some(TOO_FAST));
+            }
+            drop(opened);
+            std::thread::sleep(rest);
+            has_waited = true;
         }
     }
 
@@ -394,18 +424,18 @@ impl Room {
         let Some(turn) = self.uncovering.take() else { return };
         let remembered = self.covers.clone();
         let work = move || {
-            let _now = turn.wait();
-            let find = || Settings::load(&state_dir).map_or(Ok(Vec::new()), |settings| plugin_t3::covers(&settings.url(), &thread));
+            let mut t3 = turn.wait();
+            let mut find = || Settings::load(&state_dir).map_or(Ok(Vec::new()), |settings| t3.covers(&settings.url(), &thread));
             let result = match covers {
                 Covers::Remember => {
                     *lock(&remembered) = Default::default();
                     find().map(|tabs| *lock(&remembered) = (thread, tabs))
                 }
                 Covers::Remembered => match std::mem::take(&mut *lock(&remembered)) {
-                    (opened, tabs) if opened == thread => plugin_t3::uncover(&thread, &tabs),
+                    (opened, tabs) if opened == thread => t3.uncover(&thread, &tabs),
                     _ => Ok(()),
                 },
-                Covers::Now => find().and_then(|tabs| plugin_t3::uncover(&thread, &tabs)),
+                Covers::Now => find().and_then(|tabs| t3.uncover(&thread, &tabs)),
             };
             if let Err(problem) = result {
                 log(&state_dir, &format!("plugin: {problem}"));
@@ -719,11 +749,20 @@ mod tests {
         for key in ["other", "", "t3code://threads/env/x", "https://evil.example"] {
             assert_eq!(Some(GONE), open(key), "{key}");
         }
-        assert_eq!([Some(NOT_FROM_T3), None, None, Some(TOO_FAST)], ["plain", "t3", "t3", "t3b"].map(open));
+        assert_eq!([Some(NOT_FROM_T3), None, None], ["plain", "t3", "t3"].map(open));
         assert_eq!(vec!["t3code://threads/env/a%2F%2E%2E%2Fb"], *lock(&OPENED));
-        *lock(&room.opened) = None;
-        assert_eq!(None, open("t3"));
-        assert_eq!(2, lock(&OPENED).len());
+        // Another one soon after is not lost, it only has to wait. But of many at once, only one is opened.
+        let start = Instant::now();
+        let mut answers = std::thread::scope(|scope| [(); 3].map(|()| scope.spawn(|| open("t3b"))).map(|work| work.join().unwrap()));
+        answers.sort_unstable();
+        assert_eq!([None; 3], answers, "the same one");
+        assert!(start.elapsed() > OPEN_EVERY / 2);
+        assert_eq!(vec!["t3code://threads/env/a%2F%2E%2E%2Fb", "t3code://threads/env/b"], *lock(&OPENED));
+        room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("c".into()), ..report("t3c", SessionStatus::Working) });
+        let mut answers = std::thread::scope(|scope| ["t3", "t3c"].map(|key| scope.spawn(move || open(key))).map(|work| work.join().unwrap()));
+        answers.sort_unstable();
+        assert_eq!([None, Some(TOO_FAST)], answers);
+        assert_eq!(3, lock(&OPENED).len());
     }
 
     #[test]
@@ -786,6 +825,18 @@ mod tests {
         let say = |key: &str, text: &str| room.act(RoomAct::Ask { key: key.into(), text: text.into(), id: "1".into() });
         assert_eq!([Some(GONE), None, None], [say("b", "Why?"), say("a", "  "), say("a", " Which port? ")]);
         assert_eq!(vec![["t", "Which port?", "1"].map(str::to_owned)], *lock(&ASKED));
+    }
+
+    #[test]
+    fn a_click_after_a_failure_is_no_double_click() {
+        static TIMES: AtomicUsize = AtomicUsize::new(0);
+        let temp = TempDir::new();
+        let open = |_: &str| if TIMES.fetch_add(1, Ordering::Relaxed) == 0 { Opened::Nobody } else { Opened::App };
+        let room = Room { open, ..Room::load(Path::new(&temp.path("")), Weak::new()) };
+        room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("t".into()), ..report("a", SessionStatus::Working) });
+        let click = || room.act(RoomAct::Open { key: "a".into() });
+        assert_eq!([Some(NOT_OPENED), None, None], [click(), click(), click()]);
+        assert_eq!(2, TIMES.load(Ordering::Relaxed));
     }
 
     #[test]

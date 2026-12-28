@@ -263,6 +263,51 @@ mod tests {
     }
 
     #[test]
+    fn a_side_chat_of_ours_belongs_to_the_one_who_was_asked() {
+        let (_dir, home) = rig();
+        std::fs::write(database_in(&home), include_bytes!("../testdata/side.sqlite")).unwrap();
+        let parent = |id: &str| look_up(&home, id).unwrap().parent;
+        let parents = ["classroom-btw-classroom-0a1b", "thread:1", "thread:3"].map(parent);
+        assert_eq!([Some("thread:1".into()), None, None], parents, "one of the person works for itself");
+    }
+
+    #[test]
+    fn a_deleted_thread_is_only_gone_where_the_database_says_so() {
+        let (_dir, home) = rig();
+        assert!(!is_gone(&home, "thread:99"), "this T3 Code has no such list, so nobody knows");
+        std::fs::write(database_in(&home), include_bytes!("../testdata/pins.sqlite")).unwrap();
+        assert!(is_gone(&home, "thread:99") && !is_gone(&home, "thread:1"));
+        std::fs::write(database_in(&home), "nonsense").unwrap();
+        assert!(!is_gone(&home, "thread:99") && !is_gone(Path::new("/nowhere"), "thread:1"));
+    }
+
+    #[test]
+    fn who_was_settled_here_is_news_only_when_it_is_brought_back() {
+        let (dir, home) = rig();
+        let watched = PathBuf::from(dir.path("watched"));
+        std::fs::write(crate::reporter_config::ReporterConfig::path_in(&dir.path("")), "{}").unwrap();
+        let (session_id, thread) = ("s".into(), "thread:8".into());
+        let known = Followed { session_id, thread, installed_in: dir.path(""), t3_home: home.clone(), ..Followed::default() };
+        follow(&watched, known).unwrap();
+        let is_away = || Threads::new(&watched).all()[0].is_away;
+        settled(&watched, "s");
+        settled(&watched, "nobody");
+        assert!(!is_away(), "the database does not say so yet");
+        std::fs::write(home.join("userdata/statev2.sqlite-wal"), include_bytes!("../testdata/threads.sqlite-wal")).unwrap();
+        settled(&watched, "s");
+        assert!(is_away());
+        let threads = Threads::new(&watched);
+        threads.tend(|_, _| panic!("they know"));
+        std::fs::remove_file(home.join("userdata/statev2.sqlite-wal")).unwrap();
+        let mut back = 0;
+        threads.tend(|r, _| {
+            back += i32::from(r.hidden == Some(false));
+            true
+        });
+        assert_eq!(1, back);
+    }
+
+    #[test]
     fn knows_the_order_of_the_pinned_ones() {
         let (_dir, home) = rig();
         // This T3 Code has no such index.
