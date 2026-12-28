@@ -120,7 +120,7 @@ time in which the app, or T3 Code's classroom, was running.
 Switch on **Advanced monitoring**, and the card of a character also says how it goes, and lists its steps: done, going on, and still to come.
 A click on **?** says why a step is on the list, and how long it took. If Claude keeps no list of its own, you see what it did.
 
-It also takes you to the character that needs you most. **Next step** beside it takes you to the next one, and turns green when it is time for that: once the one in view has what it needs, or when nobody is in view and somebody still needs help. While it is gray, it is off. When it is green, you can also click the teacher.
+It also takes you to the character that needs you most. **Next step** beside it takes you to the next one, and turns green when it is time for that: once the one in view has what it needs, or when nobody is in view and somebody still needs help. While it is gray, it is off. When it is green, you can also click the teacher. While nobody needs you, a click on the teacher tells how much more got done in the last day because your Claudes worked side by side.
 
 **Suggestions** is a second switch, and only there while advanced monitoring is on. With it, the card offers short messages that help a Claude work better, taken from Anthropic's guides and from research papers. Nothing is sent until you click. **?** beside it explains it.
 

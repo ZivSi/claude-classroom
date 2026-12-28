@@ -30,6 +30,8 @@ pub enum Command {
     Close,
     /// The person has read what the teacher explains.
     EndLesson,
+    /// What the helper found for the motivation boost.
+    Cheer { name: String },
     Select { key: String },
     More,
     Open { key: String },
@@ -77,6 +79,7 @@ impl TryFrom<Said> for Command {
         Ok(match &*r#do {
             "close" => Command::Close,
             "endLesson" => Command::EndLesson,
+            "cheer" => Command::Cheer { name: name? },
             "select" => Command::Select { key: key? },
             "more" => Command::More,
             "open" => Command::Open { key: key? },
@@ -108,6 +111,9 @@ struct News {
     /// The card, or null when it was closed.
     #[serde(skip_serializing_if = "Option::is_none")]
     card: Option<Option<Card>>,
+    /// The person wants to know how much got done.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    cheer: bool,
     /// For the helper.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     acts: Vec<RoomAct>,
@@ -172,6 +178,8 @@ pub struct Page {
     /// Both switches as the helper told them last, and when the person pressed one here.
     told: (bool, bool),
     switched: Time,
+    /// The teacher offers to say how much got done.
+    offers: bool,
     /// The teacher has explained the sofa.
     knows_sofa: bool,
     /// A mouse button is down in the room.
@@ -184,7 +192,7 @@ impl Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, monitoring: false, suggests: true,
-            productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false, knows_sofa: false,
+            productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
 
@@ -352,12 +360,17 @@ impl Page {
             }
         }
         let invites = self.next_step(now) == NextStep::Go;
-        self.scene.teacher_leads = invites;
+        let shown = if let Shown::Session(key, _) = &self.shown { self.find(key) } else { None };
+        // In an empty room, there is something else to read.
+        let is_empty = self.look.tables.is_empty() && self.look.sofa.is_empty();
+        self.offers = !is_empty && self.productive.as_ref().is_some_and(|p| p.offers(shown.map(|s| &**s), &self.look.tables, now));
+        self.scene.teacher_leads = invites || self.offers;
         let Some(mode) = &self.productive else {
             self.scene.teacher = None;
             return;
         };
         let words = match &self.shown {
+            _ if self.offers => Some(Productive::OFFER.to_owned()),
             Shown::Session(key, _) => {
                 self.find(key).map(|s| if invites && !s.is_just_done(now) { Productive::GO_ON.to_owned() } else { mode.advice(s, now) })
             }
@@ -500,7 +513,7 @@ impl Page {
                     self.select(Shown::Nothing);
                 }
             }
-            SceneEvent::TeacherClicked => self.go_on(),
+            SceneEvent::TeacherClicked => self.follow_teacher(),
             SceneEvent::SofaClicked => self.select(if self.look.sofa.is_empty() { Shown::Nothing } else { Shown::Finished }),
             SceneEvent::OfferClicked(session) => self.open(&session),
             SceneEvent::RenameClicked(session, agent) => {
@@ -524,6 +537,11 @@ impl Page {
         }
     }
 
+    /// A click on the teacher.
+    fn follow_teacher(&mut self) {
+        if self.offers { self.news.cheer = true } else { self.go_on() }
+    }
+
     /// To the next one who needs the person.
     fn go_on(&mut self) {
         if self.next_step(now()) != NextStep::Go {
@@ -542,6 +560,10 @@ impl Page {
         match command {
             Command::Close => self.select(Shown::Nothing),
             Command::EndLesson => drop(self.scene.end_lesson()),
+            Command::Cheer { name } => {
+                self.scene.teach(&classroom_core::text::clean(&name, 200));
+                self.refresh();
+            }
             Command::Select { key } => self.select(Shown::Session(key, None)),
             Command::More => {
                 self.more = !self.more;
@@ -626,7 +648,7 @@ impl Page {
 
     pub fn take(&mut self) -> String {
         let news = std::mem::take(&mut self.news);
-        if news.header.is_none() && news.card.is_none() && news.acts.is_empty() {
+        if news.header.is_none() && news.card.is_none() && news.acts.is_empty() && !news.cheer {
             return String::new();
         }
         serde_json::to_string(&news).unwrap_or_default()
@@ -856,7 +878,13 @@ mod tests {
         assert!(page.shown == Shown::Nothing);
         page.lost();
         assert!(page.set_state(state(true, json!([one("c", SessionStatus::Idle)])).as_bytes()));
-        assert_eq!((Some("Nobody needs you."), ""), (page.scene.teacher.as_deref(), &*chosen(&page)));
+        assert_eq!((Some(Productive::OFFER), ""), (page.scene.teacher.as_deref(), &*chosen(&page)));
+        said(&mut page);
+        page.follow_teacher();
+        assert_eq!(json!({ "cheer": true }), said(&mut page));
+        page.command(br#"{"do":"cheer","name":"5X!"}"#);
+        assert_eq!(json!("5X!"), said(&mut page)["header"]["advice"]);
+        page.command(br#"{"do":"endLesson"}"#);
         page.switched = time::MIN;
         assert!(page.set_state(state(false, json!([])).as_bytes()));
         assert!(page.productive.is_none() && page.scene.teacher.is_none());

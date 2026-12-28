@@ -204,6 +204,10 @@ impl Shared {
                 send(stream, 200, "Content-Type: application/json\r\n", self.room.work(hours).as_bytes());
                 Ok(())
             }
+            (true, "/cheer") => {
+                send(stream, 200, "Content-Type: text/plain; charset=utf-8\r\n", self.room.cheer().as_bytes());
+                Ok(())
+            }
             (true, "/doc") => {
                 let number = from_query(&request.query, "n").parse().map_err(|_| 400_u16)?;
                 let doc = self.room.doc(&decoded(&from_query(&request.query, "key")), number).ok_or(404_u16)?;

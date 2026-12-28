@@ -149,6 +149,12 @@ impl MainWindow {
         self.refresh();
     }
 
+    /// The teacher tells how much got done in the last day.
+    pub(super) fn cheer(&mut self) {
+        self.scene.teach(&self.timeline.cheer(now()));
+        self.refresh();
+    }
+
     /// Whether it is time for the next step.
     pub(super) fn how_next(&self) -> NextStep {
         let Some(mode) = &self.productive else { return NextStep::Nobody };
@@ -224,9 +230,12 @@ impl MainWindow {
     /// What the teacher says while advanced monitoring is on.
     pub(super) fn teacher(&mut self, tables: &[Arc<Session>], session: Option<&Session>, now: Time) -> Option<String> {
         let invites = self.how_next() == NextStep::Go;
-        self.scene.teacher_leads = invites;
         let mode = self.productive.as_mut()?;
+        // In an empty room, there is something else to read.
+        self.offers = !(tables.is_empty() && self.resting.is_empty()) && mode.offers(session, tables, now);
+        self.scene.teacher_leads = invites || self.offers;
         match session {
+            _ if self.offers => Some(Productive::OFFER.to_owned()),
             Some(session) if invites && !session.is_just_done(now) => Some(Productive::GO_ON.to_owned()),
             Some(session) => Some(mode.advice(session, now)),
             None => Some(mode.nobody(tables, now).to_owned()),

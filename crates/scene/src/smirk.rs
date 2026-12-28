@@ -1,7 +1,7 @@
 //! Tiny bald people, drawn like a comic: white paper, ink lines and grey shadows. They all wear the same smirk, with one eyebrow up.
 //! Their clothes tell them apart.
 
-use crate::figure::{is_asleep, reading, Eyes, Face, Look, Picks, PALETTES, SEAT_HEIGHT};
+use crate::figure::{is_asleep, reading, wondering, Eyes, Face, Look, Picks, PALETTES, SEAT_HEIGHT};
 use crate::iso::{Baked, Camera};
 use crate::pips::front as turn_of;
 use crate::paint::{self, WHITE};
@@ -172,7 +172,11 @@ pub(crate) fn draw_head(c: &mut Canvas, head: &Baked<Camera>, now: &Eyes) {
             }
             // Half open, with a heavy lid. Wide open when it calls.
             let open = if status == SessionStatus::NeedsYou { 1.5 } else { 1.0 };
-            let look = if status == SessionStatus::Working { pt(reading(t) * 2.4, -0.8) } else { pt(0.6, 0.0) };
+            let look = match status {
+                SessionStatus::Working => pt(reading(t) * 2.4, -0.8),
+                SessionStatus::Finished => pt(wondering(t).x * 3.0, wondering(t).y * 1.1),
+                _ => pt(0.6, 0.0),
+            };
             c.ellipse(WHITE, Some(paint::round_pen(LINE, 0.9)), pt(0.0, 0.0), 6.6 * size, 3.6 * open);
             c.ellipse(LINE, None, look, 2.7, 2.7 * open.min(1.2));
             c.ellipse(WHITE, None, pt(-0.9, 1.0) + look, 0.8, 0.8);

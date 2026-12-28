@@ -490,6 +490,18 @@ pub(crate) fn reading(t: f64) -> f64 {
     if part < 0.85 { (part / 0.85 * 5.0).floor() * 0.5 - 1.0 } else { 1.0 - (part - 0.85) / 0.15 * 2.0 }
 }
 
+/// Where the eyes of somebody look who has finished and has nothing to do: to the ceiling and to the sides, never down. From -1 to 1, and up is 1.
+pub(crate) fn wondering(t: f64) -> Point {
+    const SPOTS: [(f64, f64); 7] = [(-0.7, 1.0), (0.4, 1.0), (1.0, 0.1), (0.8, 0.9), (0.0, 0.0), (-1.0, 0.1), (0.0, 1.0)];
+    let turn = t / 1.9;
+    let spot = |i: f64| SPOTS[i.rem_euclid(SPOTS.len() as f64) as usize];
+    let ((from_x, from_y), (to_x, to_y)) = (spot(turn.floor() - 1.0), spot(turn.floor()));
+    // A quick glance, then they stay there for a while.
+    let part = (turn.rem_euclid(1.0) / 0.2).min(1.0);
+    let part = part * part * (3.0 - 2.0 * part);
+    Point::new(from_x + (to_x - from_x) * part, from_y + (to_y - from_y) * part)
+}
+
 /// Draws eyes and mouths that show the status.
 pub(crate) struct Eyes {
     pub camera: Camera,
@@ -513,9 +525,8 @@ impl Eyes {
                 continue;
             }
             let blink = blink || side > 0.0 && status == SessionStatus::Working && typing::at(t).winks;
-            if asleep || blink || status == SessionStatus::Finished {
-                // A line for closed eyes, an arch for happy ones.
-                let rise = if status == SessionStatus::Finished && !blink { size * 0.57 } else if asleep { -size * 0.24 } else { 0.0 };
+            if asleep || blink {
+                let rise = if asleep { -size * 0.24 } else { 0.0 };
                 let half = size * 0.52;
                 let left = camera.project(eye + p3(-half, 0.0, 0.0));
                 let top = camera.project(eye + p3(0.0, 0.0, rise));
@@ -524,9 +535,12 @@ impl Eyes {
                 c.line(pen, top, right);
                 continue;
             }
-            // Working figures look down at their computer and from side to side.
-            let working = status == SessionStatus::Working;
-            let look = eye + if working { p3(reading(t) * size * 0.24, 0.0, -size * 0.28) } else { P3::default() };
+            let look = eye + match status {
+                // Down at their computer and from side to side
+                SessionStatus::Working => p3(reading(t) * size * 0.24, 0.0, -size * 0.28),
+                SessionStatus::Finished => p3(wondering(t).x * size * 0.6, 0.0, wondering(t).y * size * 0.65),
+                _ => P3::default(),
+            };
             let s = if status == SessionStatus::NeedsYou { size * 1.24 } else { size };
             match corner {
                 None => camera.draw_spot(c, color, look, s * 0.42, s * 0.46),
@@ -560,6 +574,16 @@ mod tests {
                 let (body, accent) = colors.split_once('/').unwrap_or_default();
                 assert_eq!((Color::hex(body), Color::hex(accent)), (figure.color(), figure.accent()), "{} {key}", theme.name());
             }
+        }
+    }
+
+    #[test]
+    fn whoever_has_finished_looks_around() {
+        let all: Vec<Point> = (0..1400).map(|i| wondering(i as f64 / 100.0)).collect();
+        assert!(all.iter().all(|p| p.x.abs() <= 1.0 && (0.0..=1.0).contains(&p.y)), "never down");
+        assert!(all.windows(2).all(|p| (p[1].x - p[0].x).abs() < 0.1 && (p[1].y - p[0].y).abs() < 0.1), "no jumps");
+        for (x, y) in [(-1.0, 0.1), (1.0, 0.1), (0.0, 1.0)] {
+            assert!(all.iter().any(|p| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01), "{x} {y}");
         }
     }
 

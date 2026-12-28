@@ -468,6 +468,11 @@ impl Room {
         serde_json::Value::Array(shares.iter().map(row).collect()).to_string()
     }
 
+    /// How much got done in the last day, for the teacher.
+    pub fn cheer(&self) -> String {
+        lock(&self.timeline).0.cheer(time::now())
+    }
+
     /// Writes the sessions to the disk if there is news. `all`: also if it is only that somebody is still there.
     pub fn save(&self, all: bool) -> io::Result<()> {
         // One at a time: they would share the temporary file.

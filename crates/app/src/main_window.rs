@@ -146,6 +146,8 @@ pub struct MainWindow {
     problem: String,
     refusal: Option<(String, Instant)>,
     timeline_hours: i64,
+    /// The teacher offers to say how much got done.
+    offers: bool,
     notifier: Option<Notifier>,
     /// Says who waits, in a window of its own that stays.
     notes: Notes,
@@ -266,7 +268,7 @@ impl MainWindow {
         let start = Instant::now();
         let mut this = MainWindow {
             store, desk, prompts, timeline, settings, demo, busy, news, waker, scene, surface: Surface::new(), cards: Cards::new(), size: Size::new(1280.0, 800.0), machine: net::machine_name(),
-            header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, notifier: Some(Notifier::new(window.handle())), notes,
+            header: HeaderText::default(), summary: String::new(), problem: String::new(), refusal: None, timeline_hours: 4, offers: false, notifier: Some(Notifier::new(window.handle())), notes,
             selected: None, shown: None, naming: None, asking: None, opening: None, helpers: Vec::new(), agent: None, doc: None, ghosts: false, more: false, opened: Default::default(), steps_at: None, productive: None,
             drafts: HashMap::new(), sent: HashMap::new(), caret: None, resting: Vec::new(), lists_finished: false, explains_reminder: false, listed: String::new(), connect_answers: false, connect_windows: true, connecting: false, connected: None,
             late: None, holds_room: false, held: HeldButton::default(), in_room: false, minimized: false, covered: false, aside: false, pointed: false, dirty: true, drawn: None, second_at: start,
@@ -683,6 +685,7 @@ impl MainWindow {
                     self.refresh();
                 }
             }
+            SceneEvent::TeacherClicked if self.offers => self.cheer(),
             SceneEvent::TeacherClicked => self.next_step(),
             SceneEvent::SofaClicked => {
                 self.leave();

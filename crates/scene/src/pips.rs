@@ -2,7 +2,7 @@
 //! Our own characters, on purpose not like any from a film.
 
 use crate::failure;
-use crate::figure::{is_asleep, reading, Face, Look, Picks, INK, PALETTES, SEAT_HEIGHT};
+use crate::figure::{wondering, is_asleep, reading, Face, Look, Picks, INK, PALETTES, SEAT_HEIGHT};
 use crate::iso::{p3, Baked, Camera};
 use crate::paint::{self, WHITE};
 use crate::typing;
@@ -204,7 +204,7 @@ impl Drop {
     fn draw_face(&self, c: &mut Canvas, front: f64, status: SessionStatus, t: f64) {
         let radius = self.radius;
         let asleep = is_asleep(status);
-        let closed = asleep || status == SessionStatus::Finished || t % 4.3 < 0.14;
+        let closed = asleep || t % 4.3 < 0.14;
         let line = paint::round_pen(INK, (radius * 0.08).max(1.5));
         let size = radius * if status == SessionStatus::NeedsYou { 0.3 } else { 0.26 };
         for side in [-1.0, 1.0] {
@@ -223,14 +223,18 @@ impl Drop {
                 continue;
             }
             if closed || side > 0.0 && status == SessionStatus::Working && typing::at(t).winks {
-                // An arch for happy eyes, a hanging line for sleepy ones
-                let rise = if asleep { size * 0.3 } else if status == SessionStatus::Finished { -size * 0.6 } else { 0.0 };
+                // A hanging line for sleepy eyes
+                let rise = if asleep { size * 0.3 } else { 0.0 };
                 curve(c, Brush::None, Some(line), eye + pt(-size * 0.8 * narrow, -rise * 0.4), eye + pt(0.0, rise * 1.6), eye + pt(size * 0.8 * narrow, -rise * 0.4));
                 continue;
             }
             c.ellipse(WHITE, None, eye, size * narrow, size * 1.15);
-            // Working ones look down at their screen and from side to side.
-            let look = if status == SessionStatus::Working { pt(-reading(t) * size * 0.3 * narrow, size * 0.35) } else { pt(0.0, 0.0) };
+            let look = match status {
+                // Down at their screen and from side to side
+                SessionStatus::Working => pt(-reading(t) * size * 0.3 * narrow, size * 0.35),
+                SessionStatus::Finished => pt(-wondering(t).x * size * 0.34 * narrow, -wondering(t).y * size * 0.38),
+                _ => pt(0.0, 0.0),
+            };
             c.ellipse(INK, None, eye + look, size * 0.62 * narrow, size * 0.7);
             c.ellipse(WHITE, None, eye + look + pt(-size * 0.2, -size * 0.25), size * 0.18, size * 0.18);
         }

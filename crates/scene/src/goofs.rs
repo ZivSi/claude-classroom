@@ -87,6 +87,10 @@ pub(crate) fn draw_face(c: &mut Canvas, face: &Eyes) {
             let look = match status {
                 SessionStatus::Working => pt(figure::reading(t) * size * 0.35, -size * 0.35),
                 SessionStatus::NeedsYou => pt(0.0, 0.0),
+                SessionStatus::Finished => {
+                    let to = figure::wondering(t + x * 0.03);
+                    pt(to.x * size * 0.42, to.y * size * 0.42)
+                }
                 _ => pt((t * 0.7 + x).sin() * size * 0.35, (t * 0.5 + x).cos() * size * 0.25),
             };
             c.ellipse(WHITE, None, pt(x, z), size, size);

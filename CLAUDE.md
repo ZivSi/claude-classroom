@@ -71,6 +71,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. Whoever has finished gets none.
 - "Claude wrote" is only for the middle of the work. Whoever has finished has "Why Claude thinks it works" instead, below the steps: the sentences of
   its last message about its checks, or else what its steps show (`proof.rs`). Nobody is asked for it.
+- While nobody needs the person and it has no other advice, the teacher offers "Click here for a motivation boost." A click makes it tell, large,
+  how much got done in the last day, as "5X" and "+400%": all work of the Claudes against the time in which any of them worked (`Timeline::cheer`).
+  Always measured, never made up.
 - Teacher is short: a few words on what is wrong, then what to do: "The tests fail. Send it "No shortcuts"." Without the first part the user
   asks why. What is clear by itself has none: "Allow or deny it.", "Nobody needs you." No long explanations and no alternatives.
 - The one who gives advice is called Teacher, with that name above its words, big round glasses and a pointer stick (`teacher.rs`).
@@ -93,6 +96,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   while that is green: otherwise it does nothing. It always stands at the top left, below the title,
   whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`teacher.rs`).
 - Everyone works on a tiny computer.
+- Whoever has finished lets the eyes wander to the ceiling and to the sides (`wondering` in `figure.rs`). No closed, happy eyes: the user does not like them.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
   change to the drawing, compare a `--demo` screenshot with `docs/images/classroom.png`.

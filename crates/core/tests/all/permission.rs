@@ -245,6 +245,26 @@ fn the_timeline_does_not_grow_without_limit() {
 }
 
 #[test]
+fn it_says_how_much_more_got_done() {
+    let mut timeline = Timeline::new();
+    let one = |id: &str, status| Arc::new(Session { session_id: id.into(), status, last_seen: NOON + 10 * MINUTE, ..Default::default() });
+    assert!(timeline.cheer(NOON).contains("have not worked"));
+    let all = [one("a", Working), one("b", Working), one("c", Working), one("waits", NeedsYou)];
+    for minute in 0..=10 {
+        timeline.note(&all[..1], NOON + minute * MINUTE);
+    }
+    let alone = timeline.cheer(NOON + 10 * MINUTE);
+    assert!(alone.contains("worked 10 min") && alone.contains("2X"), "{alone}");
+    for minute in 11..=20 {
+        timeline.note(&all, NOON + minute * MINUTE);
+    }
+    // One for 20 minutes, and two for 9: 38 in 20.
+    let many = timeline.cheer(NOON + 20 * MINUTE);
+    assert_eq!("You were 1.9X as productive in the last day! Your Claudes did 38 min of work in only 20 min. That is +90%.", many);
+    assert!(timeline.cheer(NOON + 25 * HOUR).contains("have not worked"), "that was the day before");
+}
+
+#[test]
 fn who_worked_longest_comes_first() {
     let mut timeline = Timeline::new();
     let one = |id: &str, status| Arc::new(Session { session_id: id.into(), status, last_seen: NOON, ..Default::default() });

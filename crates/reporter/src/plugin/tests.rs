@@ -89,8 +89,8 @@ fn only_the_secret_opens_the_page() {
     }
     assert!(!rig.raw(format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}\r\n", rig.key()).as_bytes()).contains("Set-Cookie"));
     let wrong = "0".repeat(64);
-    assert_eq!([200, 200, 400], ["/state", "/work?hours=4", "/work"].map(|path| rig.get(path, &rig.key())));
-    for (target, more) in [("/state", String::new()), ("/work?hours=4", String::new()), ("/", String::new()), ("/?k=", String::new()), ("/x", String::new()), ("/", format!("Referer: http://127.0.0.1:{port}/?k={secret}\r\n")), ("/events", format!("Cookie: classroom={wrong}\r\n"))] {
+    assert_eq!([200, 200, 400, 200], ["/state", "/work?hours=4", "/work", "/cheer"].map(|path| rig.get(path, &rig.key())));
+    for (target, more) in [("/state", String::new()), ("/work?hours=4", String::new()), ("/cheer", String::new()), ("/", String::new()), ("/?k=", String::new()), ("/x", String::new()), ("/", format!("Referer: http://127.0.0.1:{port}/?k={secret}\r\n")), ("/events", format!("Cookie: classroom={wrong}\r\n"))] {
         assert_eq!(401, rig.get(target, &more), "{target} {more}");
     }
     assert_eq!(401, rig.get(&format!("/?k={wrong}"), ""));

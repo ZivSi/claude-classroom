@@ -85,7 +85,7 @@ impl Default for Timeline {
 }
 
 impl Timeline {
-    pub const KEEP: i64 = 12 * HOUR;
+    pub const KEEP: i64 = 24 * HOUR;
 
     pub fn new() -> Self {
         Timeline { spans: Vec::new(), names: HashMap::new(), cleaned: time::MIN }
@@ -168,6 +168,30 @@ impl Timeline {
         all.retain(|s| s.worked.max(s.waited) >= SECOND);
         all.sort_by(|a, b| (b.worked, b.waited, &a.key).cmp(&(a.worked, a.waited, &b.key)));
         all
+    }
+
+    /// How much more got done in the last day because Claudes worked side by side: all their work, against the time in which any of them worked.
+    /// Only measured, never made up.
+    pub fn cheer(&self, now: Time) -> String {
+        let since = now - Self::KEEP;
+        let mut work: Vec<(Time, Time)> = self.spans.iter().filter(|s| s.kind == SpanKind::Working && s.to > since).map(|s| (s.from.max(since), s.to)).collect();
+        work.sort_unstable();
+        let (mut worked, mut passed, mut end) = (0, 0, since);
+        for (from, to) in work {
+            worked += to - from;
+            passed += (to - from.max(end)).max(0);
+            end = end.max(to);
+        }
+        if passed < MINUTE {
+            return "Your Claudes have not worked in the last day. Give one a task!".into();
+        }
+        // In tenths, so that both numbers say the same.
+        let tenths = (worked * 10 + passed / 2) / passed;
+        if tenths < 12 {
+            return format!("Your Claudes worked {} for you in the last day. Let two work at once, and you get 2X!", duration(worked));
+        }
+        let times = if tenths % 10 == 0 { (tenths / 10).to_string() } else { format!("{}.{}", tenths / 10, tenths % 10) };
+        format!("You were {times}X as productive in the last day! Your Claudes did {} of work in only {}. That is +{}%.", duration(worked), duration(passed), tenths * 10 - 100)
     }
 
     pub fn is_empty(&self) -> bool {

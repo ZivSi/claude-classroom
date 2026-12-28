@@ -111,6 +111,25 @@ fn a_session_that_finished_once_more_is_shown_again() {
 }
 
 #[test]
+fn a_motivation_boost_is_only_offered_while_nobody_needs_help() {
+    let t = test();
+    let mut mode = Productive::default();
+    let offers = |mode: &Productive, shown: Option<&str>| mode.offers(shown.map(|id| find(&t, id)).as_deref(), &t.store.look().tables, t.now());
+    assert!(offers(&mode, None), "nobody is there");
+    session(&t, "a", Working, None);
+    session(&t, "b", Working, None);
+    assert!(offers(&mode, None) && offers(&mode, Some("a")));
+    session(&t, "b", NeedsYou, None);
+    assert!(!offers(&mode, None) && !offers(&mode, Some("a")) && !offers(&mode, Some("b")));
+    leave(&t, &mut mode, "b");
+    assert!(!offers(&mode, None), "it still waits");
+    session(&t, "b", Finished, None);
+    assert!(!offers(&mode, None), "its work was not seen yet");
+    leave(&t, &mut mode, "b");
+    assert!(offers(&mode, None) && offers(&mode, Some("a")) && !offers(&mode, Some("b")), "for that one there is advice");
+}
+
+#[test]
 fn a_green_button_always_goes_somewhere() {
     let t = test();
     let mut mode = Productive::default();

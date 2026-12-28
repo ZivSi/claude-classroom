@@ -95,6 +95,17 @@ impl Productive {
     /// What the teacher says while the next step invites.
     pub const GO_ON: &str = "All good here. Click me.";
 
+    /// What the teacher says while it offers that.
+    pub const OFFER: &str = "Click here for a motivation boost.";
+
+    /// Whether it offers now to say how much got done: only while nobody needs the person, and there is no other advice.
+    pub fn offers(&self, shown: Option<&Session>, tables: &[Arc<Session>], now: Time) -> bool {
+        let key = shown.map_or("", |s| s.key());
+        shown.is_none_or(|s| self.need(s, now).is_none())
+            && !tables.iter().any(|s| self.need(s, now).is_some_and(|need| need < DONE))
+            && self.follower(tables, now, key).is_none()
+    }
+
     /// The person has chosen for themselves.
     pub fn stay(&mut self) {
         self.rests = true;

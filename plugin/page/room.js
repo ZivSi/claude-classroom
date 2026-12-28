@@ -196,11 +196,22 @@ function listen() {
   const news = JSON.parse(text(room.said(), length));
   if (news.header) showHeader(news.header);
   if ('card' in news) showCard(news.card);
+  if (news.cheer) cheer();
   const acts = news.acts || [], opening = acts.find(act => act.act === 'open');
   // The second half of a double-click.
   const isAgain = opening && going?.key === opening.key && performance.now() - going.at < 1000;
   for (const act of acts) if (act !== opening && !(isAgain && act.act === 'uncover')) send(act);
   if (opening && !isAgain) openInT3(opening);
+}
+
+/** The teacher tells how much got done in the last day. The helper has measured it. */
+async function cheer() {
+  let name = 'I cannot count that right now. Try again later.';
+  try {
+    const answer = await fetch('cheer', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (answer.ok) name = await answer.text();
+  } catch { /* It says so. */ }
+  command({ do: 'cheer', name });
 }
 
 // The mouse. The program knows what it is on.
