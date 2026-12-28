@@ -1067,16 +1067,20 @@ function computers(all) {
     input.placeholder = 'Pairing link or code';
     input.setAttribute('aria-label', input.placeholder);
     input.maxLength = 1000;
+    let isBusy = false;
     [input.autocomplete, input.spellcheck] = ['off', false];
     said.setAttribute('role', 'status');
     linking.onsubmit = async e => {
       e.preventDefault();
-      if (send.disabled || !input.value.trim()) return;
-      send.disabled = true;
+      if (isBusy || !input.value.trim()) return;
+      isBusy = true;
+      // Not `disabled`, which would take the keyboard away from it.
+      send.setAttribute('aria-disabled', true);
       said.className = '';
       said.textContent = 'Connecting...';
       const problem = await sendTo('', input.value, '', 'link');
-      send.disabled = false;
+      isBusy = false;
+      send.removeAttribute('aria-disabled');
       said.className = problem ? 'wrong' : '';
       said.textContent = problem;
       if (!problem) input.value = '';

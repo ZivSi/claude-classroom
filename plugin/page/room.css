@@ -302,6 +302,7 @@ label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; c
 .computers small, .link small { display: block; color: var(--muted) }
 .link { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; margin-top: 8px }
 .link small { grid-column: 1 / -1 }
+.link [aria-disabled=true] { opacity: .5; cursor: default }
 .link .wrong, .computers .wrong { color: #B3261E }
 .reminder .why { flex-basis: 100%; padding: 6px 0 0 27px; color: var(--muted) }
 label.switch input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
