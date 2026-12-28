@@ -42,8 +42,14 @@ pub fn title(waiting: usize, stopped: usize, finished: usize) -> String {
     }
 }
 
-/// Another one is from the person, and stays, also "Classroom · my own".
+/// T3 Code gives this title to each thread at the moment of its deletion.
+const DELETED_TITLE: &str = "Deleted thread";
+
+/// Another one is from the person, and stays, also "Classroom · my own". That of a deleted thread is nobody's: an older version gave it to the next one.
 fn is_our_title(title: &str) -> bool {
+    if title == DELETED_TITLE {
+        return true;
+    }
     let Some(news) = title.strip_prefix(TITLE) else { return false };
     let news = news.strip_prefix(" · ").and_then(|news| news.split_once(' '));
     let is_news = |(count, what): (&str, &str)| count.parse::<usize>().is_ok() && ["needs you", "need you", "stopped", "finished"].contains(&what);
@@ -604,8 +610,11 @@ impl Place {
         Ok(Shown::InList)
     }
 
-    /// Also of a thread that was just deleted: the next one gets the same name.
+    /// The next thread gets the same name if this one is deleted. By then it is too late to look: T3 Code takes the name away with it.
     fn keep_name(&self, room: &Room, thread: &Json) {
+        if Standing::of(thread).is_deleted {
+            return;
+        }
         let Some(title) = thread.text("title") else { return };
         let name = if is_our_title(&title) { "" } else { title.trim() };
         if name == room.name {
@@ -1388,7 +1397,7 @@ mod tests {
     fn our_name_makes_way_for_one_of_the_person() {
         let all = [(0, 0, 0), (0, 0, 3), (0, 2, 3), (1, 0, 3), (1, 2, 0)].map(|(waiting, stopped, finished)| title(waiting, stopped, finished));
         assert_eq!(["Classroom", "Classroom · 3 finished", "Classroom · 2 stopped", "Classroom · 1 needs you", "Classroom · 3 need you"], all.each_ref().map(String::as_str));
-        assert!(all.iter().all(|t| is_our_title(t)) && !["Classrooms", "My room", "", "Classroom 2", "Classroom · x", "Classroom · 2 finished tasks", "Classroom ·"].into_iter().any(is_our_title));
+        assert!(all.iter().all(|t| is_our_title(t)) && is_our_title(DELETED_TITLE) && !["Classrooms", "My room", "", "Classroom 2", "Classroom · x", "Classroom · 2 finished tasks", "Classroom ·"].into_iter().any(is_our_title));
         let thread = |more: &str| format!(r#"{{"projection":{{"thread":{{"title":"My room"{more}}}}}}}"#);
         assert_eq!(Some("My room".to_owned()), title_in(&thread("")));
         assert_eq!([None, None], [title_in(&thread(r#","deletedAt":"2026-01-01""#)), title_in("nonsense")]);
@@ -1822,7 +1831,7 @@ mod tests {
     #[cfg(unix)]
     fn delete(t3: &std::sync::Mutex<FakeT3>) {
         let mut t3 = t3.lock().unwrap();
-        (t3.thread["deletedAt"], t3.has_tab) = ("2026".into(), false);
+        (t3.thread["deletedAt"], t3.thread["title"], t3.has_tab) = ("2026".into(), DELETED_TITLE.into(), false);
     }
 
     #[cfg(unix)]
@@ -1854,6 +1863,16 @@ mod tests {
             look_again(&mut keeper, &place, &t3).0.unwrap();
             assert_eq!(next, t3.lock().unwrap().thread["title"]);
         }
+        // An older version took the title of a deleted thread for their own name. It becomes ours again.
+        let mut damaged = place.room().unwrap();
+        damaged.name = DELETED_TITLE.into();
+        place.remember(&damaged).unwrap();
+        t3.lock().unwrap().thread["title"] = DELETED_TITLE.into();
+        look_again(&mut keeper, &place, &t3).0.unwrap();
+        assert_eq!("", place.room().unwrap().name);
+        delete(&t3);
+        look_again(&mut keeper, &place, &t3).0.unwrap();
+        assert_eq!("Classroom", t3.lock().unwrap().thread["title"]);
         // Their own thread in our project stays, with its folder.
         let before = place.room().unwrap();
         t3.lock().unwrap().has_more = true;
