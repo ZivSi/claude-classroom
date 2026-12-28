@@ -932,7 +932,7 @@ function themesCard(c) {
   [box.type, box.checked] = ['checkbox', c.notes];
   box.dataset.name = 'notes';
   box.onchange = () => command({ do: 'notes', on: box.checked });
-  line.append(box, 'Show a note on the screen until I answer');
+  line.append(box, 'Keep a reminder on my screen while a Claude needs me');
   return [title('Settings'), choice, line];
 }
 

@@ -197,6 +197,20 @@ fn hover_text(session: &Session) -> String {
     if session.nickname.is_empty() { mission::in_two_words(session) } else { session.nickname.clone() }
 }
 
+/// What stands above the tables. A whole email address is in the way: "sam@gmail.com" is "sam", and "sam · gmail" if there is another sam.
+/// The only table needs no title.
+fn titles(names: &[&str]) -> Vec<String> {
+    if names.len() == 1 {
+        return vec![String::new()];
+    }
+    let parts = |name: &str| name.split_once('@').filter(|p| !p.0.is_empty()).map(|(who, at)| (who.to_owned(), at.to_owned()));
+    let short = |name: &str| parts(name).map_or_else(|| name.to_owned(), |p| p.0);
+    let longer = |name: &str| parts(name).map_or_else(|| name.to_owned(), |(who, at)| format!("{who} · {}", at.split('.').next().unwrap_or_default()));
+    let longest = |name: &str| parts(name).map_or_else(|| name.to_owned(), |(who, at)| format!("{who} · {at}"));
+    let is_alone = |of: &dyn Fn(&str) -> String, name: &str| names.iter().filter(|n| of(n) == of(name)).count() == 1;
+    names.iter().map(|n| if is_alone(&short, n) { short(n) } else if is_alone(&longer, n) { longer(n) } else { longest(n) }).collect()
+}
+
 impl SceneView {
     pub fn new() -> SceneView {
         SceneView {
@@ -417,13 +431,9 @@ impl SceneView {
             let Some((_, seated)) = accounts.iter().find(|a| a.0 == state.account_id) else { continue };
             self.tables.push(AccountTable::new(state, seated, &mut |s, agent| self.cast.figure(s, agent), &free));
         }
-        let shorts: Vec<String> = self.tables.iter().map(|t| t.name.split('@').next().unwrap_or_default().to_owned()).collect();
-        for (i, table) in self.tables.iter_mut().enumerate() {
-            table.title = match &shorts[i] {
-                _ if shorts.len() == 1 => String::new(),
-                short if short.is_empty() || shorts.iter().filter(|s| *s == short).count() > 1 => table.name.clone(),
-                short => short.clone(),
-            };
+        let titles = titles(&self.tables.iter().map(|t| &*t.name).collect::<Vec<_>>());
+        for (table, title) in self.tables.iter_mut().zip(titles) {
+            table.title = title;
         }
     }
 
@@ -1046,5 +1056,19 @@ impl SceneView {
     /// When the window is minimised, nobody needs images of anything.
     pub fn forget_pictures(&mut self) {
         Picture::forget_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::titles;
+
+    #[test]
+    fn no_table_shows_an_email_address() {
+        assert_eq!(vec![""], titles(&["sam@gmail.com"]));
+        assert_eq!(vec!["sam", "kim", "Work"], titles(&["sam@gmail.com", "kim@gmail.com", "Work"]));
+        assert_eq!(vec!["sam · gmail", "sam · shop", "kim"], titles(&["sam@gmail.com", "sam@shop.com", "kim@shop.com"]));
+        assert_eq!(vec!["sam · shop.com", "sam · shop.org"], titles(&["sam@shop.com", "sam@shop.org"]));
+        assert_eq!(vec!["", "@odd"], titles(&["", "@odd"]));
     }
 }

@@ -191,7 +191,7 @@ can hold secrets. A first word in quotes is data too, unless it is a path. The e
 `local_files.rs` reads `oauthAccount` from Claude Code's `.claude.json`. The table's identity is account id
 plus organization id, so one person in two organizations gets two tables. Without a signed-in account, sessions
 are grouped as "API key" per computer. A label changes the name on the table, not the grouping.
-Above the table stands only what is before the @ (`AccountTable::title`), the whole name if two tables would look the same, and nothing if there is only one.
+Above the table stands only what is before the @ (`AccountTable::title`), "sam · gmail" if two tables would look the same, and nothing if there is only one.
 
 ## Protocol
 
