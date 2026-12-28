@@ -1,13 +1,13 @@
 //! Tables and where they stand.
 
-use classroom_core::{time, Session, SubAgent};
-use classroom_gfx::{Point, Rect, Size};
+use classroom_core::{time, Session, SessionStatus, SubAgent};
+use classroom_gfx::{Point, Rect, Size, Surface};
 use classroom_scene::account_table::{AccountTable, Seat};
 use classroom_scene::figure::{Figure, FigureTheme};
 use classroom_scene::floor_plan::{self, Which};
 use classroom_scene::iso::{p3, Camera, P3};
 use classroom_scene::lounge::{self, Lounge};
-use classroom_scene::place::Place;
+use classroom_scene::place::{Place, Scene};
 use classroom_scene::table_shape::PITCH;
 use classroom_scene::table_state::TableState;
 use classroom_scene::{draw_order, path_finder};
@@ -294,4 +294,49 @@ fn a_table_has_one_can_and_it_stays_where_it_is() {
     assert_eq!(vec![0], owners(&state, &people));
     people.remove(0);
     assert_eq!(vec![1], owners(&seat(state, &people), &people));
+}
+
+fn with(state: TableState, status: &[SessionStatus]) -> AccountTable {
+    let one = |(i, status): (usize, &SessionStatus)| Arc::new(Session { status: *status, ..someone("a", i) });
+    let sessions: Vec<Arc<Session>> = status.iter().enumerate().map(one).collect();
+    let figure = &mut |s: &Session, a: &str| Rc::new(Figure::create(FigureTheme::Robots, &format!("{}{a}", s.key())));
+    let mut table = AccountTable::new(state, &sessions, figure, &HashSet::new());
+    table.settle();
+    table
+}
+
+fn draw_labels(table: &AccountTable, time: f64) {
+    let scene = Scene { camera: Camera::new(0.0), time, now: time::now(), visible: Rect::new(-3000.0, -3000.0, 6000.0, 6000.0), strip: None };
+    table.draw_labels(Surface::new().begin(10, 10, 1.0), &scene, None, None, None);
+}
+
+/// It was 50 further down in the next picture.
+#[test]
+fn a_label_glides_when_a_bubble_goes() {
+    let top = |t: &AccountTable| t.mission_tip(Camera::new(0.0), "a-0", time::now()).unwrap().y;
+    let working = with(TableState::new("a"), &[SessionStatus::Working]);
+    draw_labels(&working, 1.0);
+    let before = top(&working);
+    let idle = with(working.into_state(), &[SessionStatus::Idle]);
+    let mut last = before;
+    for i in 1..40 {
+        draw_labels(&idle, 1.0 + i as f64 * 0.033);
+        let y = top(&idle);
+        assert!((0.0..=16.0).contains(&(y - last)), "from {last} to {y}");
+        last = y;
+    }
+    assert!((last - before - 50.0).abs() < 0.01, "{before} {last}");
+}
+
+/// Where a table is bent, the label of a neighbour was over the hand.
+#[test]
+fn no_label_covers_a_raised_hand_at_a_bent_table() {
+    let table = with(TableState::new("a"), &[SessionStatus::NeedsYou; 9]);
+    draw_labels(&table, 1.0);
+    let (camera, now) = (Camera::new(0.0), time::now());
+    for seat in table.seats().iter().filter(|s| s.wing == 1) {
+        let hand = camera.project(seat.position) + Point::new(58.0, -125.0);
+        let hit = table.hit(camera, hand, now, true);
+        assert!(hit.is_none_or(|s| s.key() == seat.session.key()), "{} is under a label", seat.session.key());
+    }
 }

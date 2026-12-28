@@ -12,7 +12,7 @@ use crate::figure::FigureTheme;
 use crate::floor_plan::{self, Layout, Which};
 use crate::iso::{Camera, Sprite, P3};
 use crate::lounge::{self, Lounge};
-use crate::place::{Place, Scene};
+use crate::place::{self, Place, Scene};
 use crate::spotlight::{self, Spotlight};
 use crate::table_state::TableState;
 use crate::walk::Walk;
@@ -133,6 +133,8 @@ pub struct SceneView {
     offers: HashMap<String, Offer>,
     camera: Camera,
     frame: Option<Frame>,
+    /// The size of the window in the last picture, and the middle of its part for the room.
+    middle: (Size, Point),
     frame_time: i64,
     zoom: f64,
     zoom_goal: f64,
@@ -216,6 +218,7 @@ impl SceneView {
             offers: HashMap::new(),
             camera: Camera::new(0.0),
             frame: None,
+            middle: (Size::default(), Point::default()),
             frame_time: 0,
             zoom: 1.0,
             zoom_goal: 1.0,
@@ -489,15 +492,13 @@ impl SceneView {
             Sprite::set_coarse(scale < if turns { 1.2 } else { 0.5 });
         }
         Picture::begin(scale, still);
+        self.adviser.place(self.window_part());
         let fade = ((self.ticks() - self.arranged_at) as f64 / 350.0).clamp(0.0, 1.0);
         self.draw_room(c, window, &places, time, now);
         // It comes out of the wall as it is now: in the evening, the one of the day would be a flash.
         if fade < 1.0 {
             c.fill_rect(night::floor().with_alpha(((1.0 - fade) * 255.0).round() as u8), window);
         }
-        let part = self.window_part();
-        self.adviser.place(part);
-        self.adviser.draw_ground(c, part, self.size.w);
         self.draw_popup(c, &places, time, now);
         Picture::end();
         self.adviser.draw(c);
@@ -537,7 +538,7 @@ impl SceneView {
                 let (place, visible) = (self.place(*which)?, window.transform(matrix.invert()?));
                 let reach = place.bounds(camera);
                 let reach = Rect::new(reach.x - 90.0, reach.y - 90.0, reach.w + 180.0, reach.h + 200.0);
-                let strip = self.strip_end().and_then(|end| Some(matrix.invert()?.apply(Point::new(0.0, end)).y));
+                let strip = self.strip_end().and_then(|end| Some((matrix.invert()?.apply(Point::new(0.0, end)).y, self.adviser.presence())));
                 visible.intersects(reach).then_some((*which, place, *matrix, Scene { camera, time, now, visible, strip }))
             })
             .collect();
@@ -555,8 +556,13 @@ impl SceneView {
             }
         }
         spotlight::draw_light(c);
-        for (_, place, matrix, _) in &shown {
-            c.with_transform(*matrix, |c| place.draw_plate(c, camera, now));
+        let part = self.window_part();
+        self.adviser.draw_ground(c, part, self.size.w);
+        for (_, place, matrix, scene) in &shown {
+            // Where the room is moved behind the title of the window, half a name says nothing either. In the whole room it begins right below.
+            let top = matrix.apply(place.plate_area(camera).top_left()).y;
+            let opacity = place::below(top + 1.0, part.y) * scene.shows(place.plate_area(camera).y + 1.0);
+            c.with_opacity(opacity, |c| c.with_transform(*matrix, |c| place.draw_plate(c, camera, now)));
         }
         let (selected, hovered) = (self.selected_key.as_deref(), self.hovered.as_deref());
         for (_, place, matrix, scene) in &shown {
@@ -566,8 +572,12 @@ impl SceneView {
             for (at, i) in self.walkers(time) {
                 let walk = &self.walks[i];
                 if !walk.back {
-                    let key = Some(walk.session.key());
-                    c.with_transform(view, |c| lounge::draw_tag(c, self.walker_tag(at), &walk.session, now, key == selected, key == hovered));
+                    let (key, tag) = (Some(walk.session.key()), self.walker_tag(at));
+                    let top = view.apply(tag.top_left()).y;
+                    let hidden = self.strip_end().map_or(0.0, |end| self.adviser.presence() * (1.0 - place::below(top, end)));
+                    c.with_opacity(1.0 - hidden, |c| {
+                        c.with_transform(view, |c| lounge::draw_tag(c, tag, &walk.session, now, key == selected, key == hovered))
+                    });
                 }
             }
         }
@@ -657,16 +667,19 @@ impl SceneView {
     }
 
     fn draw_mission(&self, c: &mut Canvas, places: &[(Which, Matrix)], key: &str, time: f64, now: Time) {
+        let [_, top, right, _] = self.insets;
+        let room = Rect::from_size(self.size).deflate_sides(8.0, top, right.min(self.size.w / 2.0).max(8.0), 8.0);
+        let taken = self.adviser.areas();
         if let Some(walk) = self.walks.iter().find(|w| w.session.key() == key) {
             let (at, size, _) = walk.position(time);
             let tip = self.camera.project(at) + Point::new(0.0, -165.0 * size);
-            c.with_transform(self.view(), |c| bubble::draw_mission(c, tip, &hover_text(&walk.session)));
+            bubble::draw_mission(c, self.view(), tip, &hover_text(&walk.session), room, &taken);
             return;
         }
         for (which, matrix) in places {
             let tip = self.place(*which).and_then(|p| p.mission_tip(self.camera, key, now));
             if let (Some(tip), Some(session)) = (tip, self.find_session(key)) {
-                c.with_transform(*matrix, |c| bubble::draw_mission(c, tip, &hover_text(session)));
+                bubble::draw_mission(c, *matrix, tip, &hover_text(session), room, &taken);
                 return;
             }
         }
@@ -781,6 +794,7 @@ impl SceneView {
             self.frame = None;
             return;
         }
+        self.stay_put(space.center());
         if self.frame.is_some() && self.dragging && self.turning {
             return;
         }
@@ -816,6 +830,15 @@ impl SceneView {
             }
             _ => Some(goal),
         };
+    }
+
+    /// A card opens or closes, or the small Claude comes: the room is where it was, and glides aside from there instead of jumping.
+    fn stay_put(&mut self, middle: Point) {
+        let (size, before) = std::mem::replace(&mut self.middle, (self.size, middle));
+        let zoom = self.zoom;
+        let Some(frame) = self.frame.as_mut().filter(|_| size == self.size && before != middle) else { return };
+        frame.center += (middle - before) / (frame.scale * zoom);
+        self.set_anchor();
     }
 
     /// Comes close to whoever is selected, and shows the whole room again when nobody is.

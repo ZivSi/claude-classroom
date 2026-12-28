@@ -97,6 +97,11 @@ pub fn greeting(session: &Session) -> f64 {
     of(session).map_or(0.0, |l| l.1)
 }
 
+/// Whether somebody has some of the light.
+pub fn is_on(session: &Session) -> bool {
+    of(session).is_some()
+}
+
 /// While somebody has a hand elsewhere, they do not begin to wave.
 pub fn wait(session: &Session) {
     if of(session).is_some() {
