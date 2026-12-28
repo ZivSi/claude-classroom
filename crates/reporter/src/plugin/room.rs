@@ -358,6 +358,10 @@ impl Room {
         self.store.last_word(key)
     }
 
+    pub fn chats_of(&self, environment: &str) -> Vec<String> {
+        self.store.chats_of(environment)
+    }
+
     /// The T3 Code of another computer, if this session runs there.
     fn far(&self, session: &Session) -> Option<Result<T3Api, String>> {
         self.remote.api(session.t3_environment.as_deref()?)

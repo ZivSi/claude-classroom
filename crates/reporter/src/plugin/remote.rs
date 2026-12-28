@@ -524,6 +524,9 @@ impl Reader {
         let shell = ask(api, SHELL)?;
         let all = || list(&shell, "threads").iter().chain(list(&shell, "archivedThreads"));
         let busy = all().any(|t| is_busy(string(t, "status")));
+        if !shell["threads"].is_array() {
+            return Ok(false); // Not a list without chats: nobody has to leave.
+        }
         let sequence = json!([shell["eventLogId"], shell["snapshotSequence"]]);
         if shell["snapshotSequence"].is_null() || sequence != self.sequence {
             let mut is_complete = true;
@@ -535,10 +538,9 @@ impl Reader {
                 }
                 is_complete = false;
             }
-            // Deleted there, or settled long ago.
+            // Archived, deleted or settled long ago, perhaps while this program was off.
             let there: HashSet<&str> = all().map(|t| string(t, "id")).collect();
-            let gone: Vec<String> = self.chats.iter().filter(|(id, c)| c.is_shown && !c.is_away && !there.contains(id.as_str())).map(|(id, _)| id.clone()).collect();
-            for id in gone {
+            for id in room.chats_of(&self.environment).into_iter().filter(|id| !there.contains(id.as_str())) {
                 room.apply(&hidden(link, &id, true, true));
                 self.chats.remove(&id);
             }
@@ -1327,5 +1329,20 @@ mod tests {
         look(&room, &mut reader).unwrap();
         let one = only(&room);
         assert_eq!(("Fix the login page", "Fix the login page"), (&*one.task, &*one.goal));
+    }
+
+    #[test]
+    fn who_was_archived_while_nobody_looked_leaves() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "completed"), chat("t", "completed", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        only(&room);
+        room.save(true).unwrap();
+        // The helper is off, and the chat goes into the archive.
+        set(&there, vec![]);
+        let again = self::room(&temp);
+        look(&again, &mut Reader::new("env-far")).unwrap();
+        assert!(state(&again).tables.is_empty());
     }
 }
