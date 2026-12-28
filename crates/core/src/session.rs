@@ -177,7 +177,7 @@ impl Default for Session {
     }
 }
 
-/// An answer to a question of Claude's is seldom longer.
+/// An answer to a question or tip of Claude's is seldom longer.
 const ANSWER: usize = 80;
 
 impl Session {
@@ -419,7 +419,8 @@ impl Session {
     /// Merges a report that is news.
     pub(crate) fn update(&mut self, report: &SessionReport, at: Time, now: Time) {
         let was = self.status;
-        let was_asked = self.waits_for_reply() && !self.task.is_empty();
+        let has_wish = was == SessionStatus::Working && !self.tip.is_empty();
+        let was_asked = (has_wish || self.waits_for_reply()) && !self.task.is_empty();
         let questions = if self.ended_at.is_none() { &self.questions[..] } else { &[] };
         let (next, mut open) = Question::after(Some(was), questions, report, at);
         let status = next.unwrap_or(was);
