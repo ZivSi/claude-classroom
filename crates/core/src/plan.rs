@@ -469,6 +469,13 @@ const PURPOSES: [(&[&str], &str); 11] = [
         "To make what you asked for."),
 ];
 
+/// Whether a prompt begins like a new task: "Now please add a contact page", but not "Yes, add it" or "The blue one".
+pub(crate) fn is_order(prompt: &str) -> bool {
+    const BEFORE: [&str; 15] = ["now", "next", "then", "also", "and", "please", "ok", "okay", "great", "thanks", "good", "can", "could", "you", "let"];
+    let mut words = prompt.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(6).map(str::to_lowercase);
+    words.find(|w| !BEFORE.contains(&&**w)).is_some_and(|word| PURPOSES.iter().any(|p| p.0.contains(&&*word)))
+}
+
 /// What a step is for if Claude has not said it: all of its words if the screen only shows some, and what such steps are for.
 fn purpose(words: &str) -> String {
     let all: Vec<String> = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();

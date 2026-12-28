@@ -1,4 +1,5 @@
 use crate::plain_task::{plain_task, GO_ON};
+use crate::plan::is_order;
 use crate::text::{clean, len, short_number as short};
 use crate::{json, time, Plan, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
@@ -435,8 +436,8 @@ impl Session {
         }
         set(&mut self.cwd, &report.cwd, 400);
         let task = report.task.as_deref().map(|t| plain_task(t).into_owned()).filter(|t| t != GO_ON || self.task.is_empty());
-        // "Yes, the blue one" is an answer. A longer text can be a new task.
-        let task = task.filter(|t| !(was_asked && len(t) <= ANSWER));
+        // "Yes, the blue one" is an answer. A longer text or an order is a new task: many turns end with "Shall I push it?".
+        let task = task.filter(|t| !(was_asked && len(t) <= ANSWER && !is_order(t)));
         set(&mut self.task, &task, 300);
         if self.goal.is_empty() {
             set(&mut self.goal, &task, 300);
