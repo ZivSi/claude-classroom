@@ -39,6 +39,9 @@ const SELDOM: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Whoever thinks for a long time is still there.
 const STILL_THERE: i64 = 5 * MINUTE;
+/// So the messages begin that T3 Code writes itself: an answer to a question from before a restart, the end of a limit, news of an agent or a pull request.
+const GOES_ON: [&str; 6] =
+    ["async-answer:", "approval-feedback:", "limit-resume:", "message:restart-continuation:", "message:delegated-task-question:", "message:pr-watch:"];
 /// So long a chat that T3 Code cannot give is left alone.
 const LEAVE_ALONE: Duration = Duration::from_secs(60);
 
@@ -785,6 +788,11 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
         // What Claude asks counts only while it waits for the answer.
         let mut asks = |first: Value, answered: Value| if is_open { add(false, Kind::Asks, first) } else { add(true, Kind::Answered, answered) };
         match kind {
+            // T3 Code writes it so that Claude goes on with its task, which stays.
+            "user_message" if item["idleCompaction"].is_null() && GOES_ON.iter().any(|start| string(item, "messageId").starts_with(start)) => {
+                said.clear();
+                add(false, Kind::News, json!({ "hook_event_name": "UserPromptSubmit", "prompt": "<task-notification>" }));
+            }
             "user_message" if item["idleCompaction"].is_null() => {
                 said.clear();
                 add(false, Kind::Prompt, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words(item) }));
@@ -1284,6 +1292,14 @@ mod tests {
         set(&there, vec![(thread("t", "cancelled"), whole("cancelled"))]);
         look(&room, &mut reader).unwrap();
         assert_eq!(SessionStatus::NeedsYou, only(&room).status);
+
+        // T3 Code gives the answer as a message, but it is no new task.
+        let mut answered = question.clone();
+        (answered["status"], answered["completedAt"]) = ("completed".into(), ago(3).into());
+        let answer = json!({ "id": "i4", "type": "user_message", "messageId": "async-answer:r1", "status": "completed", "text": "Red or blue?\nBlue", "startedAt": ago(3), "completedAt": ago(3) });
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt(), answered, answer]))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!((SessionStatus::Working, "Make the search faster"), (only(&room).status, only(&room).task.as_str()));
     }
 
     /// Two agents in the background ask for the same command. The person answers one, and their Claude goes on with something else.
