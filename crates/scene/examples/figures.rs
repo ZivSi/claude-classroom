@@ -227,7 +227,8 @@ fn texts() -> Sheet {
         s.cell(200.0, 80.0, move |c| bubble::draw(c, Point::new(100.0, 60.0), action, asking, 0.8));
     }
     for mission in ["Fix login", "Dark mode", "Größe ändern"] {
-        s.cell(200.0, 80.0, move |c| bubble::draw_mission(c, Point::new(100.0, 60.0), mission));
+        let room = Rect::new(0.0, 0.0, 200.0, 80.0);
+        s.cell(200.0, 80.0, move |c| bubble::draw_mission(c, Matrix::IDENTITY, Point::new(100.0, 60.0), mission, room, &[]));
     }
     s
 }

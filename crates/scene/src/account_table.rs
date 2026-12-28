@@ -82,15 +82,15 @@ impl Seat {
         self.session.status == SessionStatus::NeedsYou
     }
 
-    fn label_center(&self, camera: Camera, now: Time) -> Point {
-        let bubble = if self.has_bubble(now) || self.has_sign(now) {
+    /// How much room its label leaves for what is above the head.
+    fn label_lift(&self, now: Time) -> f64 {
+        if self.has_bubble(now) || self.has_sign(now) {
             1.0
         } else if self.session.status_at(now) == SessionStatus::Gone {
             0.6 // Its halo
         } else {
             0.0
-        };
-        label_center(camera, self.position, self.turn.angle(), bubble)
+        }
     }
 
     /// The area in which a click means its figure.
@@ -474,17 +474,32 @@ impl AccountTable {
     /// Just above the head. From behind, a shared screen stands there, so the bubble goes above that.
     fn bubble_tip(&self, camera: Camera, seat: &Seat) -> Point {
         let behind = (-camera.turned(seat.turn.angle()).facing(AHEAD) / 0.6).clamp(0.0, 1.0);
-        camera.project(seat.position) + Point::new(-6.0, -167.0 - 52.0 * behind * self.crew(seat).map_or(0.0, |c| c.presence))
+        let screen = behind * self.crew(seat).map_or(0.0, |c| c.presence);
+        // A little aside, or its words would be over the eyes of whoever sits on the other side. Where the table is bent, nobody is there.
+        let aside = if seat.wing.is_multiple_of(2) { 20.0 * screen } else { 0.0 };
+        camera.project(seat.position) + Point::new(-6.0 + aside, -167.0 - 52.0 * screen)
+    }
+
+    /// Where a label is if no other one pushes it aside. It glides there when a bubble comes or goes.
+    fn label_center(&self, camera: Camera, seat: &Seat, now: Time) -> Point {
+        let lift = self.state.chair(seat.number).and_then(|c| c.label_lift.get()).unwrap_or_else(|| seat.label_lift(now));
+        label_center(camera, seat.position, seat.turn.angle(), lift)
     }
 
     /// Where the label of someone is on screen right now.
     fn shown_label(&self, camera: Camera, seat: &Seat, now: Time) -> Point {
-        seat.label_center(camera, now) + self.state.chair(seat.number).and_then(|c| c.label_shift.get()).unwrap_or_default()
+        self.label_center(camera, seat, now) + self.state.chair(seat.number).and_then(|c| c.label_shift.get()).unwrap_or_default()
     }
 
     /// Labels glide to where they do not cover each other. The way out can change its side while the room turns.
     fn move_labels(&self, scene: &Scene) {
         let step = 1.0 - (-(scene.time - self.state.labels_at.replace(scene.time)).clamp(0.0, 1.0) * 10.0).exp();
+        for seat in &self.seats {
+            let Some(lift) = self.state.chair(seat.number).map(|c| &c.label_lift) else { continue };
+            let goal = seat.label_lift(scene.now);
+            let way = goal - lift.get().unwrap_or(goal);
+            lift.set(Some(if way.abs() < 0.01 { goal } else { goal - way * (1.0 - step) }));
+        }
         let goals = self.label_goals(scene.camera, scene.now);
         for chair in self.state.chairs() {
             let goal = goals.iter().find(|g| g.0 == chair.number).map(|g| g.1);
@@ -504,17 +519,18 @@ impl AccountTable {
         let seats = || self.seats.iter().filter(|s| self.is_settled(s));
         let mut tags: Vec<Tag> = seats()
             .map(|s| {
-                let natural = s.label_center(camera, now);
+                let natural = self.label_center(camera, s, now);
                 Tag { number: s.number, natural, center: natural }
             })
             .collect();
         if self.shape.wings.len() > 1 || camera.angle() != 0.0 {
-            // Bubbles, and whoever needs the person
+            // Bubbles, and whoever waves, with the raised arm
             let bubbles = seats().filter(|s| s.has_bubble(now) || s.has_sign(now)).map(|s| (self.bubble_tip(camera, s) + Point::new(0.0, -27.0), Size::new(84.0, 40.0)));
-            let alerts = seats()
-                .filter(|s| s.session.status_at(now) == SessionStatus::NeedsYou)
-                .map(|s| (camera.project(s.position) + Point::new(0.0, -100.0), Size::new(80.0, 110.0)));
-            let fixed: Vec<(Point, Size)> = bubbles.chain(alerts).collect();
+            let waves = |s: &&Seat| {
+                matches!(s.session.status_at(now), SessionStatus::NeedsYou | SessionStatus::Finished) || spotlight::is_on(&s.session)
+            };
+            let arms = seats().filter(waves).map(|s| (camera.project(s.position) + Point::new(0.0, -100.0), Size::new(132.0, 110.0)));
+            let fixed: Vec<(Point, Size)> = bubbles.chain(arms).collect();
             let size = label::area(Point::default()).size();
             for _ in 0..24 {
                 let mut moved = false;
@@ -673,7 +689,8 @@ impl Place for AccountTable {
                 let (tip, action) = (self.bubble_tip(camera, seat), seat.session.action_at(now));
                 c.with_opacity(scene.shows(bubble::area(tip, action, seat.asks()).y), |c| bubble::draw(c, tip, action, seat.asks(), time));
             } else if seat.has_sign(now) {
-                failure::draw_sign(c, self.bubble_tip(camera, seat), time);
+                let tip = self.bubble_tip(camera, seat);
+                c.with_opacity(scene.shows(tip.y - 56.0), |c| failure::draw_sign(c, tip, time));
             }
         }
     }

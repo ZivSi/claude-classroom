@@ -844,6 +844,49 @@ fn the_ground_of_the_small_claude_ends_where_the_room_begins() {
     assert!(changes(&with, &without, [0, 96, 1280, 96 + 78]) > 1000);
 }
 
+/// Half a name of a table was to be seen there, and faintly whoever was behind it.
+#[test]
+fn nothing_shines_through_the_strip_of_the_small_claude() {
+    let people = demo();
+    let mut screen = Screen::new(&people, 1200, 800, 1.0);
+    screen.view.set_has_coach(true);
+    screen.view.set_insets(24.0, 96.0, 408.0, 24.0);
+    screen.view.coach = Some("Keep notes.".into());
+    for s in &people.tables {
+        screen.view.selected_key = Some(s.key().to_owned());
+        wait(&mut screen, 4000);
+        let width = screen.width as usize;
+        let floor = screen.pixels[0];
+        // To the right of its bubble. The room begins to show at the very end of the strip.
+        let words = screen.view.coach_areas()[1].right() as usize + 10;
+        let other = (0..96 + 60).flat_map(|y| (words..width).map(move |x| y * width + x)).filter(|i| screen.pixels[*i] != floor).count();
+        assert_eq!(0, other, "{}", s.key());
+    }
+}
+
+/// The room jumped by half the width of the card, and then glided back.
+#[test]
+fn the_room_does_not_jump_when_a_card_opens_or_closes() {
+    let (people, start) = (demo(), time::now());
+    for zoom in [0.0, 3.0] {
+        let mut screen = Screen::new(&people, 1280, 800, 1.0);
+        screen.start = start;
+        wait(&mut screen, 5000);
+        screen.view.wheel(FLOOR, zoom);
+        wait(&mut screen, 2000);
+        for right in [408.0, 24.0] {
+            screen.frame(0);
+            let before = screen.pixels.clone();
+            screen.view.set_insets(24.0, 96.0, right, 24.0);
+            screen.frame(0);
+            let moved = changes(&screen, &before, [0, 0, 1280, 800]);
+            assert!(moved < 3000, "{moved} pixels at zoom {zoom}, {right}");
+            wait(&mut screen, 3000);
+            assert!(zoom > 0.0 || changes(&screen, &before, [0, 0, 1280, 800]) > 20_000, "but then it makes room");
+        }
+    }
+}
+
 /// Whoever is selected, whatever it says, whatever is open and wherever the room is: it stands in the same place.
 #[test]
 fn the_small_claude_never_moves() {

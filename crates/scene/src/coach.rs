@@ -29,6 +29,8 @@ const NARROW: f64 = 560.0;
 const FOR_ROOM: f64 = 100.0;
 const LETTERS: f64 = 14.0;
 const LINE: f64 = 20.0;
+/// So wide is the longest usual advice in one line, with some space for lines that end early.
+const LONGEST: f64 = 840.0;
 
 #[derive(Default)]
 pub struct Coach {
@@ -88,9 +90,18 @@ impl Coach {
 
     /// How much of the top of `space` belongs to it, so that nobody sits there: the same for all words.
     pub fn strip(space: Rect) -> f64 {
-        let lines = if space.w < NARROW { LINES_IF_NARROW } else { LINES };
-        let height = lines as f64 * LINE + PAD.y * 2.0;
-        if space.w < WIDTH + GAP + 70.0 || space.h < height + FOR_ROOM { 0.0 } else { height }
+        let least = if space.w < NARROW { LINES_IF_NARROW } else { LINES } as f64;
+        let fit = ((space.h - FOR_ROOM - PAD.y * 2.0) / LINE).floor();
+        if space.w < WIDTH + GAP + 70.0 || fit < least {
+            return 0.0;
+        }
+        // Beside an open card in a small window, it is narrow and gets higher.
+        let lines = (LONGEST / Coach::text_width(space)).ceil().min(fit).max(least);
+        lines * LINE + PAD.y * 2.0
+    }
+
+    fn text_width(space: Rect) -> f64 {
+        MAX_WIDTH.min(space.w - WIDTH - GAP - PAD.x * 2.0)
     }
 
     /// `space`: the part of the window that nothing covers. It stands at its top left, which neither the card nor the room ever moves.
@@ -101,7 +112,7 @@ impl Coach {
             return;
         }
         let stand = Rect::new(space.x, space.y + HAT, WIDTH, HEIGHT);
-        let width = MAX_WIDTH.min(space.w - WIDTH - GAP - PAD.x * 2.0);
+        let width = Coach::text_width(space);
         let lines = ((strip - PAD.y * 2.0) / LINE) as usize;
         if self.text.as_ref().is_none_or(|t| (t.1, t.2) != (width, lines)) {
             self.text = Some((wrap(&self.words, width, lines), width, lines));
@@ -113,18 +124,25 @@ impl Coach {
         self.areas = [stand, if self.words.trim().is_empty() { Rect::default() } else { bubble }];
     }
 
-    /// The room fades out at the end of the strip, as it does below the title, so that nobody's name stands behind the words. Before `draw`.
+    /// How much of it is there, from 0 to 1.
+    pub fn presence(&self) -> f64 {
+        smooth(self.level)
+    }
+
+    /// The room fades out at the end of the strip, so softly that nobody looks cut off. Comes before all names: these are never in half.
     pub fn draw_ground(&self, c: &mut Canvas, space: Rect, width: f64) {
-        const FADE_OUT: f64 = 10.0;
+        /// Before the end of the strip, and after it.
+        const FADE_OUT: (f64, f64) = (16.0, 24.0);
         let bottom = space.y + Coach::strip(space);
         if self.areas[0].w <= 0.0 {
             return;
         }
         let color = night::floor();
-        c.with_opacity(smooth(self.level) * 0.96, |c| {
-            c.fill_rect(color, Rect::new(0.0, 0.0, width, bottom - FADE_OUT));
-            let down = Brush::linear(&[(0.0, color), (1.0, color.with_alpha(0))], Point::new(0.0, 0.0), Point::new(0.0, 1.0));
-            c.rect(down, None, Rect::new(0.0, bottom - FADE_OUT, width, FADE_OUT), 0.0, 0.0);
+        c.with_opacity(self.presence(), |c| {
+            c.fill_rect(color, Rect::new(0.0, 0.0, width, bottom - FADE_OUT.0));
+            let stops = [(0.0, color), (0.25, color.with_alpha(0xD6)), (0.75, color.with_alpha(0x29)), (1.0, color.with_alpha(0))];
+            let down = Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0));
+            c.rect(down, None, Rect::new(0.0, bottom - FADE_OUT.0, width, FADE_OUT.0 + FADE_OUT.1), 0.0, 0.0);
         });
     }
 
@@ -159,7 +177,7 @@ fn draw_box(c: &mut Canvas, area: Rect, tail: Point, color: Color) {
     c.polygon(color, None, &[tail + Point::new(0.0, -7.0), tail + Point::new(-9.0, 2.0), tail + Point::new(0.0, 7.0)]);
 }
 
-/// What does not fit into so many lines is cut off with an ellipsis.
+/// What does not fit into so many lines is cut off: after a whole sentence if most of it is there, otherwise with an ellipsis.
 fn wrap(words: &str, width: f64, lines: usize) -> Text {
     let of = |words: &str| Text::wrapped(words, LETTERS, Color::hex("#3A0F2B"), Weight::Medium, width);
     let mut words: String = words.chars().take(1000).map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -172,7 +190,34 @@ fn wrap(words: &str, width: f64, lines: usize) -> Text {
     let short = |end: usize| format!("{}\u{2026}", words.get(..end).unwrap_or_default().trim_end_matches([' ', ',', '.', ';', ':']));
     let fits = ends.partition_point(|end| of(&short(*end)).line_count() <= lines);
     let end = ends.get(fits.saturating_sub(1)).copied().unwrap_or(0);
+    let sentence = words.get(..end).and_then(|w| w.rfind(". ")).filter(|dot| dot * 2 > end);
+    if let Some(whole) = sentence.and_then(|dot| words.get(..=dot)) {
+        return of(whole);
+    }
     // Whole words, if there are any.
     let end = words.get(..end).and_then(|w| w.rfind(' ')).filter(|space| end - space < 24).unwrap_or(end);
     of(&short(end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_can_be_read_beside_an_open_card() {
+        let advice = "It wants to use \"NotebookEdit\". Allow it if that looks right. If not, deny it and say what to do instead.";
+        for (width, height) in [(1280.0, 800.0), (900.0, 600.0), (640.0, 520.0)] {
+            // As wide as in the app, with a card on the right.
+            let space = Rect::new(24.0, 96.0, width - 24.0 - 408.0, height - 120.0);
+            let lines = ((Coach::strip(space) - PAD.y * 2.0) / LINE) as usize;
+            let whole = Text::wrapped(advice, LETTERS, Color::WHITE, Weight::Medium, Coach::text_width(space));
+            assert!(whole.line_count() <= lines, "{width}: {} lines in {lines}", whole.line_count());
+            assert!(space.h - Coach::strip(space) >= FOR_ROOM);
+        }
+        // Where there is no room for all of it, it ends with a whole sentence.
+        let short = "It wants to use \"NotebookEdit\". Allow it if that looks right.";
+        let of = |words: &str| Text::wrapped(words, LETTERS, Color::WHITE, Weight::Medium, 120.0);
+        let lines = of(short).line_count();
+        assert_eq!((of(short).width(), lines), (wrap(advice, 120.0, lines).width(), wrap(advice, 120.0, lines).line_count()));
+    }
 }

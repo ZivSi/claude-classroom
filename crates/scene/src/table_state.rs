@@ -25,6 +25,8 @@ pub(crate) struct Chair {
     pub desk: Option<Desk>,
     /// How far its label is pushed aside right now.
     pub label_shift: Cell<Option<Point>>,
+    /// How far a bubble lifts it right now, from 0 to 1.
+    pub label_lift: Cell<Option<f64>>,
 }
 
 /// What stands before someone. Made once, because reports arrive all the time.
@@ -86,7 +88,8 @@ impl TableState {
                 continue;
             }
             let number = (0..).find(|n| self.chairs.iter().all(|c| c.number != *n)).unwrap_or(0);
-            self.chairs.push(Chair { key: s.key().to_owned(), number, status: Some(status), crew: None, desk: None, label_shift: Cell::new(None) });
+            let (label_shift, label_lift) = (Cell::new(None), Cell::new(None));
+            self.chairs.push(Chair { key: s.key().to_owned(), number, status: Some(status), crew: None, desk: None, label_shift, label_lift });
         }
         self.target_columns = self.chairs.iter().map(|c| c.number / 2 + 1).fold(MIN_COLUMNS, usize::max);
         if self.columns == 0.0 {
@@ -101,6 +104,7 @@ impl TableState {
         for chair in &mut self.chairs {
             (chair.status, chair.crew) = (None, None);
             chair.label_shift.set(None);
+            chair.label_lift.set(None);
         }
     }
 
