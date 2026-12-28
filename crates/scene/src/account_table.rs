@@ -66,6 +66,16 @@ impl Seat {
         }
     }
 
+    /// Runs tests, in the laboratory.
+    pub fn is_testing(&self, now: Time) -> bool {
+        self.session.is_testing(now)
+    }
+
+    /// What its bubble says.
+    fn words(&self, now: Time) -> &str {
+        if self.is_testing(now) { bubble::TESTING } else { self.session.action_at(now) }
+    }
+
     fn has_bubble(&self, now: Time) -> bool {
         match self.session.status_at(now) {
             SessionStatus::Working => true,
@@ -380,7 +390,8 @@ impl AccountTable {
             let mut place = p3(16.0 * aside, 68.0 + 22.0 * aside, TOP_Z);
             let typing = if self.is_here(seat) { seat.figure.typing(status, time) } else { None }.unwrap_or_default();
             place = typing_hold(own, place, typing.lift) + p3(0.0, 0.0, typing.jump);
-            c.with_opacity(1.0 - shared, |c| {
+            // It goes before the laboratory comes, which is drawn with the hands.
+            c.with_opacity((1.0 - shared) * (1.0 - 2.0 * seat.figure.lab.level()), |c| {
                 at(c, camera, seat.position + seat.turn(place.x, place.y, place.z), |c| {
                     if typing.lift > 0.12 { desk.computer.draw_held(c, own) } else { desk.computer.draw(c, own, status, time) }
                 })
@@ -431,6 +442,9 @@ impl AccountTable {
                     if let Some(seat) = seat.filter(|s| self.is_here(s)) {
                         let status = seat.session.status_at(now);
                         seat.figure.greet(&seat.session);
+                        // Not in the middle of something that it does with another one.
+                        let is_free = moment.is_none_or(|m| m.first.number != number && m.second.number != number);
+                        seat.figure.dress(is_free && seat.is_testing(now), own, time, number);
                         if status == SessionStatus::Gone {
                             spotlight::mark(c, &seat.session, -12.0);
                             ghost::draw(c, own, &seat.figure, time);
@@ -542,7 +556,7 @@ impl AccountTable {
         if self.shape.wings.len() > 1 || camera.angle() != 0.0 {
             // Bubbles, faces, and whoever waves, with the raised arm
             let bubbles = seats().filter(|s| s.has_bubble(now) || s.has_sign(now)).map(|s| {
-                let wide = if s.has_sign(now) { 84.0 } else { bubble::area(Point::default(), s.session.action_at(now), s.asks()).w.max(84.0) };
+                let wide = if s.has_sign(now) { 84.0 } else { bubble::area(Point::default(), s.words(now), s.asks()).w.max(84.0) };
                 (self.bubble_tip(camera, s) + Point::new(0.0, -27.0), Size::new(wide, 40.0))
             });
             let is_seen = |s: &&Seat| camera.turned(s.turn.angle()).facing(AHEAD) > -0.2;
@@ -712,7 +726,7 @@ impl Place for AccountTable {
         for seat in &seats {
             // Whoever visits a neighbour left the chair that the bubble belongs to.
             if seat.has_bubble(now) && visit.is_none_or(|v| v.first.number != seat.number) {
-                let (tip, action) = (self.bubble_tip(camera, seat), seat.session.action_at(now));
+                let (tip, action) = (self.bubble_tip(camera, seat), seat.words(now));
                 c.with_opacity(scene.shows(bubble::area(tip, action, seat.asks()).y), |c| bubble::draw(c, tip, action, seat.asks(), time));
             } else if seat.has_sign(now) {
                 let tip = self.bubble_tip(camera, seat);
@@ -773,7 +787,7 @@ impl Place for AccountTable {
             out.push(label::area(self.shown_label(camera, seat, now)));
             let tip = self.bubble_tip(camera, seat);
             if seat.has_bubble(now) {
-                let area = bubble::area(tip, seat.session.action_at(now), seat.asks());
+                let area = bubble::area(tip, seat.words(now), seat.asks());
                 out.push(Rect::new(area.x, area.y, area.w, tip.y - area.y));
             } else if seat.has_sign(now) {
                 out.push(Rect::new(tip.x - 30.0, tip.y - 56.0, 60.0, 56.0));
@@ -801,7 +815,7 @@ impl Place for AccountTable {
         // The nearest first, because it is drawn on top.
         let seat = if labels {
             let sign = |s: &Seat| s.has_sign(now) && Rect::new(-30.0, -56.0, 60.0, 56.0).translate(self.bubble_tip(camera, s)).contains(point);
-            let bubble = |s: &Seat| sign(s) || s.has_bubble(now) && bubble::area(self.bubble_tip(camera, s), s.session.action_at(now), s.asks()).contains(point);
+            let bubble = |s: &Seat| sign(s) || s.has_bubble(now) && bubble::area(self.bubble_tip(camera, s), s.words(now), s.asks()).contains(point);
             self.nearest(camera, bubble).or_else(|| self.nearest(camera, |s| self.label_area(camera, s, now).contains(point)))
         } else {
             let moment = self.state.together.borrow().current;

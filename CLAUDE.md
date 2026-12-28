@@ -103,7 +103,10 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   misses it. "Send to sofa" goes to the next one as well, if there is one. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
   while that is green: otherwise it does nothing. It always stands at the top left, below the title,
   whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`teacher.rs`).
-- Everyone works on a tiny computer.
+- Everyone works on a tiny computer, except whoever runs tests: a small laboratory stands there instead (`laboratory.rs`), with a white coat and square
+  glasses, and the bubble says "testing..." with moving dots. They let drops of colour fall, take notes, measure and swirl. Calm, no explosions.
+  It lasts at least 20 seconds, and ends at once when somebody needs the person, has finished or is gone (`core/src/testing.rs`).
+  A team keeps its shared screen: there, only the session itself gets the coat and the glasses. Whoever tests has full hands: no high fives, no tossing.
 - Whoever has finished lets the eyes wander to the ceiling and to the sides (`wondering` in `figure.rs`). No closed, happy eyes: the user does not like them.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any

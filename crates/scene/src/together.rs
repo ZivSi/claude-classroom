@@ -166,8 +166,8 @@ impl Together {
     fn find<'a>(&mut self, seats: impl Iterator<Item = &'a Seat> + Clone, time: f64, now: Time) -> Option<Moment> {
         let next = *self.next.get_or_insert_with(|| time + pick(0.5, 4.0) + random() * pick(2.0, 10.0));
         let seat_of = |key: &str| seats.clone().find(|s| s.session.key() == key);
-        // Whoever has subagents is busy with them.
-        let is_free = |s: &Seat| !s.has_crew && matches!(s.session.status_at(now), SessionStatus::Working | SessionStatus::Finished);
+        // Whoever has subagents is busy with them, and whoever tests has the hands full.
+        let is_free = |s: &Seat| !s.has_crew && !s.is_testing(now) && matches!(s.session.status_at(now), SessionStatus::Working | SessionStatus::Finished);
 
         // Nobody starts anything with somebody who has turned around to wave: they would turn back in one jump.
         let waves = |s: &Seat| spotlight::greeting(&s.session) > 0.0;

@@ -1,6 +1,7 @@
 //! Everyone who sits at a table.
 
 use crate::failure;
+use crate::laboratory::{self, Lab};
 use crate::typing::{self, Typing};
 use crate::iso::{p3, Baked, Camera, Sprite, P3};
 use crate::pips::Drop;
@@ -134,6 +135,8 @@ pub struct Figure {
     pub greets: Cell<f64>,
     /// How much of the spotlight it has. The person looks at it, so it does not have to wave because it has finished.
     pub lit: Cell<f64>,
+    /// Whether it runs tests, in a white coat and with glasses.
+    pub(crate) lab: Lab,
 }
 
 impl Figure {
@@ -147,12 +150,12 @@ impl Figure {
             *pick = (choices % count) as usize;
             choices /= count;
         }
-        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), lit: Cell::new(0.0) }
+        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), lit: Cell::new(0.0), lab: Lab::default() }
     }
 
     /// The one that gives advice (`teacher.rs`). It has a look of its own, so that its images are not those of somebody in the room.
     pub(crate) fn teacher() -> Figure {
-        Figure { phase: 0.0, look: Rc::new(Look { face: Face::Teacher, ..critters::build([0, 1, 2, 0, 0]) }), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), lit: Cell::new(0.0) }
+        Figure { phase: 0.0, look: Rc::new(Look { face: Face::Teacher, ..critters::build([0, 1, 2, 0, 0]) }), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), lit: Cell::new(0.0), lab: Lab::default() }
     }
 
     fn look(theme: FigureTheme, picks: Picks) -> Rc<Look> {
@@ -203,8 +206,8 @@ impl Figure {
     pub(crate) fn typing(&self, status: SessionStatus, time: f64) -> Option<Typing> {
         let now = (status == SessionStatus::Working).then(|| typing::at(time + self.phase))?;
         let now = if self.has_mouse.get() || self.reach.get().is_some() { now.calm() } else { now };
-        // The computer goes down before the hand comes up.
-        Some(match 1.0 - self.greeting().0 {
+        // The computer goes down before the hand comes up. In the laboratory there are no keys.
+        Some(match (1.0 - self.greeting().0) * (1.0 - self.lab.level()) {
             1.0 => now,
             rest => Typing { lift: now.lift * rest, fists: now.fists * rest, jump: now.jump * rest, bend: now.bend * rest, winks: false, ..now },
         })
@@ -214,6 +217,16 @@ impl Figure {
     pub fn greet(&self, session: &Session) {
         self.greets.set(spotlight::greeting(session));
         self.lit.set(spotlight::level(session));
+    }
+
+    /// Before each picture: a white coat for whoever tests. `number`: the seat.
+    pub fn dress(&self, tests: bool, camera: Camera, time: f64, number: usize) {
+        self.lab.follow(tests, camera, time, number, self.greeting().0);
+    }
+
+    /// Has the coat on, and its hands full.
+    pub fn is_testing(&self) -> bool {
+        self.lab.level() > 0.0
     }
 
     /// How far it has turned to the camera, and how far its arm is up to wave.
@@ -240,6 +253,7 @@ impl Figure {
 
     /// On the sofa or a beanbag. It only wakes up to wave.
     pub fn draw_resting(&self, c: &mut Canvas, camera: Camera, time: f64) {
+        self.lab.leave();
         let up = self.greeting().1;
         let camera = self.turned(camera).unwrap_or(camera);
         if up > 0.0 {
@@ -289,6 +303,9 @@ impl Figure {
         }
         let t = time + self.phase;
         let (elbow, mut hand) = (p3(side * 31.0, 37.0, 82.0), p3(side * 16.0, 53.0, 88.0));
+        if self.is_testing() && !self.has_mouse.get() {
+            hand = hand + self.lab.hand(side, hand);
+        }
         if self.has_mouse.get() && side == 1.0 {
             // Pushes the mouse around.
             let busy = if status == SessionStatus::Working { 1.0 } else { 0.0 };
@@ -348,20 +365,24 @@ impl Figure {
         // Whoever types bends over the keys, the head more than the body.
         let lean = typing.map_or_else(|| Point::new(0.0, bob(status, time + self.phase)), |now| camera.project(p3(0.0, 6.0, -3.0) * now.bend));
         let body = if typing.is_some() { lean * 0.4 } else { Point::default() };
-        c.with_transform(Matrix::translate(body.x, body.y), |c| self.look.torso.draw(c, camera));
+        let wear = |c: &mut Canvas, step: u8| laboratory::wear(c, &self.look, camera, self.lab.level(), step);
+        c.with_transform(Matrix::translate(body.x, body.y), |c| {
+            self.look.torso.draw(c, camera);
+            wear(c, 0);
+        });
         c.with_transform(Matrix::translate(lean.x, lean.y), |c| {
             if let Face::Pip(both) = &self.look.face {
-                both[0].draw(c, camera, face, time + self.phase);
-                return;
-            }
-            if let Face::Smirk(head) = &self.look.face {
+                both[0].draw(c, camera, face, time + self.phase, self.lab.level() > 0.5);
+            } else if let Face::Smirk(head) = &self.look.face {
                 smirk::draw_head(c, head, &Eyes { camera, status: face, t: time + self.phase });
-                return;
+            } else {
+                self.look.head.draw(c, camera);
+                wear(c, 1);
+                if camera.facing(p3(0.0, 1.0, 0.0)) > 0.05 {
+                    self.draw_face(c, camera, face, time);
+                }
             }
-            self.look.head.draw(c, camera);
-            if camera.facing(p3(0.0, 1.0, 0.0)) > 0.05 {
-                self.draw_face(c, camera, face, time);
-            }
+            wear(c, 2);
         });
     }
 
@@ -379,13 +400,21 @@ impl Figure {
 
     /// What lies on the table, drawn after it.
     pub fn draw_hands(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
-        let hidden = self.turned(camera).is_some() || camera.facing(AHEAD) < -0.5; // By the body
+        let hidden = self.turned(camera).is_some() || camera.facing(AHEAD) < -0.5 && !self.is_testing(); // By the body
+        // The laboratory. A team has its shared screen there, and only the coat and the glasses show that somebody tests.
+        let lab = |c: &mut Canvas, before: bool| {
+            if before == (camera.facing(AHEAD) <= 0.0) && !self.has_mouse.get() {
+                laboratory::draw(c, camera, &self.lab);
+            }
+        };
+        lab(c, true);
         for side in [-1.0, 1.0] {
             let arm = self.arm(camera, side, status, time);
             if !arm.behind && (!hidden || self.reach.get().is_some()) {
                 self.draw_arm(c, camera, &arm, !arm.is_far(camera, side) || self.reach.get().is_some(), true);
             }
         }
+        lab(c, false);
         if let Face::Pip(both) = &self.look.face {
             // In a team there is company enough, and the table is full.
             if !self.has_mouse.get() {
@@ -395,7 +424,7 @@ impl Figure {
     }
 
     fn draw_arm(&self, c: &mut Canvas, camera: Camera, arm: &Arm, upper: bool, lower: bool) {
-        let pen = paint::round_pen(self.look.sleeve, 7.5);
+        let pen = paint::round_pen(paint::shade(self.look.sleeve, self.lab.level() * 0.94), 7.5);
         let [shoulder, elbow, hand] = [arm.shoulder, arm.elbow, arm.hand].map(|p| camera.project(p));
         if upper {
             c.line(pen, shoulder, elbow);
@@ -409,6 +438,7 @@ impl Figure {
     /// Upright on two legs, for those on their way to the sofa. The origin is on the floor.
     /// `legs`: 0 as on a chair, 1 with straight legs. `looks`: with wide open eyes, because somebody has clicked it.
     pub fn draw_walking(&self, c: &mut Canvas, camera: Camera, distance: f64, swing: f64, time: f64, legs: f64, looks: bool) {
+        self.lab.leave();
         let up = if looks { self.greeting().1 } else { 0.0 };
         let wave = (up, spotlight::sway(time) * up);
         let face = if looks { SessionStatus::NeedsYou } else { SessionStatus::Finished };

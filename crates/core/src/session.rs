@@ -40,6 +40,9 @@ pub struct Session {
     #[serde(with = "time::iso")]
     pub action_since: Time,
     pub action_done: bool,
+    /// Hub clock: so long it counts as running tests. See `is_testing`.
+    #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
+    pub testing_until: Option<Time>,
     #[serde(deserialize_with = "json::or_default")]
     pub model: String,
     #[serde(with = "time::iso")]
@@ -157,6 +160,7 @@ impl Default for Session {
             action: String::new(),
             action_since: time::MIN,
             action_done: false,
+            testing_until: None,
             model: String::new(),
             started_at: time::MIN,
             tokens: None,
@@ -576,6 +580,7 @@ impl Session {
             self.action = action;
             self.action_done = report.action_done;
         }
+        self.note_test(report.task.is_some(), report.action.is_some(), now);
         open.drain(..open.len().saturating_sub(20));
         for error in open.iter_mut().filter_map(|q| q.error.as_mut()) {
             *error = clean(error, 300);

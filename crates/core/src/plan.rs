@@ -219,6 +219,11 @@ impl Plan {
         (listed().filter(|s| s.state == State::Done).count(), listed().count())
     }
 
+    /// The words of the step that Claude itself says it is at.
+    pub(crate) fn present(&self) -> Option<&str> {
+        self.todo.iter().find(|s| s.state == State::Now).map(|s| &*s.words)
+    }
+
     /// Whether it tested or built after its latest change. None: it changed nothing.
     pub(crate) fn is_tested(&self) -> Option<bool> {
         let changed = self.work.iter().rposition(|s| s.id == "change")?;
