@@ -4,7 +4,7 @@
 
 use crate::account_table::Seat;
 use crate::iso::{p3, Camera, Sprite, P3};
-use crate::paint;
+use crate::{paint, spotlight};
 use crate::walk::smooth;
 use classroom_core::{SessionStatus, Time};
 use classroom_gfx::{Canvas, Color, Matrix, Point};
@@ -169,6 +169,9 @@ impl Together {
         // Whoever has subagents is busy with them.
         let is_free = |s: &Seat| !s.has_crew && matches!(s.session.status_at(now), SessionStatus::Working | SessionStatus::Finished);
 
+        // Nobody starts anything with somebody who has turned around to wave: they would turn back in one jump.
+        let waves = |s: &Seat| spotlight::greeting(&s.session) > 0.0;
+
         // Congratulations have to come soon, or nobody knows what they are for. And whoever has something new to do is not
         // celebrated any more.
         self.finished.retain_mut(|(key, at)| {
@@ -181,9 +184,10 @@ impl Together {
                 if time - at.unwrap_or(time) < PAUSE {
                     continue;
                 }
-                let Some(winner) = seat_of(key).filter(|s| is_free(s)) else { continue };
+                let Some(winner) = seat_of(key).filter(|s| is_free(s) && !waves(s)) else { continue };
                 // Only from the same side: nobody climbs over the table.
-                let friends = seats.clone().filter(|s| s.number != winner.number && s.turn == winner.turn && is_free(s) && is_near(s, winner));
+                let is_beside = |s: &&Seat| s.number != winner.number && s.turn == winner.turn && is_near(s, winner);
+                let friends = seats.clone().filter(is_beside).filter(|s| is_free(s) && !waves(s));
                 let Some(friend) = friends.clone().nth(random_below(friends.count())) else { continue };
                 let first = friend.session.key().to_owned();
                 let second = self.finished.remove(i).0;
@@ -194,8 +198,8 @@ impl Together {
         if self.event.is_none() && time >= next {
             self.next = Some(time + pick(1.0, 6.0));
             let others = seats.clone();
-            let pairs = seats.clone().filter(|a| is_free(a)).flat_map(move |a| {
-                others.clone().filter(move |b| a.number != b.number && is_free(b) && is_near(a, b)).map(move |b| (a, b))
+            let pairs = seats.clone().filter(|a| is_free(a) && !waves(a)).flat_map(move |a| {
+                others.clone().filter(move |b| a.number != b.number && is_free(b) && !waves(b) && is_near(a, b)).map(move |b| (a, b))
             });
             let (from, to) = pairs.clone().nth(random_below(pairs.count()))?;
             self.event = Some(Event {

@@ -723,6 +723,27 @@ fn whoever_deserves_attention_is_in_a_spotlight_and_the_small_claude_says_why() 
     assert!(click(&mut screen, claude).is_some());
 }
 
+/// It was dark for a moment where somebody had been who left while the light was on them.
+#[test]
+fn the_light_goes_out_softly_when_somebody_leaves() {
+    let mut people = people(6, 0);
+    let mut screen = open(&people);
+    choose(&mut screen, Some("crowd-0"));
+    screen.view.coach = Some("Answer its question.".into());
+    wait(&mut screen, 3000);
+    // Beside them, where only the floor is.
+    let bright = |screen: &Screen| {
+        let row = |y: usize| (520..760).map(move |x| (x, y));
+        (330..540).step_by(3).flat_map(row).filter(|(x, y)| screen.pixels[y * 1280 + x] & 0xFF > 0xC8).count()
+    };
+    let before = bright(&screen);
+    people.tables.retain(|s| s.key() != "crowd-0");
+    screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
+    (screen.view.selected_key, screen.view.coach) = (None, None);
+    screen.frame(20);
+    assert!(bright(&screen) * 10 > before * 7, "{before} pixels, and then {}", bright(&screen));
+}
+
 #[test]
 fn the_small_claude_stays_in_its_part_of_the_window() {
     let nobody = People { tables: Vec::new(), sofa: Vec::new(), kept: Vec::new() };

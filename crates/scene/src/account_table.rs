@@ -262,7 +262,9 @@ impl AccountTable {
     fn moment(&self, scene: &Scene) -> Option<Moment> {
         let mut together = self.state.together.borrow_mut();
         if self.moment_at.replace(scene.time) != scene.time {
-            together.at(self.seats.iter().filter(|s| self.is_here(s)), scene.time, scene.now);
+            let moment = together.at(self.seats.iter().filter(|s| self.is_here(s)), scene.time, scene.now);
+            let busy = |s: &&Seat| moment.is_some_and(|m| [m.first.number, m.second.number].contains(&s.number));
+            self.seats.iter().filter(busy).for_each(|s| spotlight::wait(&s.session));
         }
         together.current
     }

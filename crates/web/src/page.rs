@@ -74,6 +74,8 @@ struct Header {
     empty: bool,
     monitoring: bool,
     next: NextStep,
+    /// What the small Claude says, for screen readers.
+    advice: String,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -330,7 +332,7 @@ impl Page {
         let next = self.next_step(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), dim: night::is_dim(), empty,
-            monitoring: self.monitoring, next,
+            monitoring: self.monitoring, next, advice: self.scene.coach.clone().unwrap_or_default(),
         };
         if header != self.header {
             self.header.clone_from(&header);
@@ -868,12 +870,19 @@ mod tests {
         let (now, mut tables, mut sofa) = (iso(now()), Vec::new(), Vec::new());
         let kinds = [SessionStatus::Working, SessionStatus::NeedsYou, SessionStatus::NeedsYou, SessionStatus::Finished, SessionStatus::Idle];
         for id in ["a", "b", "c", "d"] {
-            let kind = at % 7;
-            at /= 7;
-            let Some(status) = kinds.get(kind as usize).or((kind == 5).then_some(&SessionStatus::Finished)) else { continue };
+            let kind = at % 9;
+            at /= 9;
+            let more = [&SessionStatus::Finished, &SessionStatus::Working, &SessionStatus::NeedsYou];
+            let Some(status) = kinds.get(kind as usize).or_else(|| more.get(kind as usize - 5).copied()) else { continue };
             let one = json!({ "sessionId": id, "status": serde_json::to_value(status).unwrap(), "firstSeen": now, "lastSeen": now, "completedAt": now,
                 "t3Environment": "e", "t3Thread": id, "agents": if at.is_multiple_of(2) { json!([{ "id": "x", "at": now }]) } else { json!([]) },
-                "questions": if kind == 2 { json!([{ "at": now, "error": "Overloaded" }]) } else { json!([]) },
+                "tip": if kind == 6 { "Give me a card" } else { "" },
+                // An error, or a question of its agent, which is on the card of its own if it is a session
+                "questions": match kind {
+                    2 => json!([{ "at": now, "error": "Overloaded" }]),
+                    7 => json!([{ "at": now, "agent": if at.is_multiple_of(2) { "x" } else { "a" }, "action": "rm" }]),
+                    _ => json!([]),
+                },
                 "docs": [{ "path": "/a.md", "at": now }] });
             if kind == 5 { sofa.push(one) } else { tables.push(one) }
         }
@@ -882,7 +891,7 @@ mod tests {
 
     #[test]
     fn a_monkey_finds_no_card_that_does_not_fit() {
-        for seed in 1..5u32 {
+        for seed in 1..9u32 {
             let mut dice = seed.wrapping_mul(0x9E37_79B9);
             let mut roll = |sides: u32| {
                 dice ^= dice << 13;
@@ -890,7 +899,7 @@ mod tests {
                 dice ^= dice << 5;
                 dice % sides
             };
-            let mut page = page(&anybody(roll(2401)));
+            let mut page = page(&anybody(roll(6561)));
             // What the helper has, and the card and the switches as the script knows them.
             let (mut state, mut helper, mut card, mut header) = (anybody(1), false, Value::Null, Value::Null);
             for step in 0..1500 {
@@ -899,7 +908,7 @@ mod tests {
                 let key = ["a", "b", "c", "d", "nobody"][roll(5) as usize];
                 let at = Point::new(roll(700) as f64, roll(900) as f64);
                 let is_on = roll(2) == 0;
-                let what = roll(24);
+                let what = roll(25);
                 let mut tell = |command: Value| page.command(command.to_string().as_bytes());
                 match what {
                     0 => tell(json!({ "do": "close" })),
@@ -921,9 +930,10 @@ mod tests {
                     20 => page.released(at, is_on),
                     21 => page.lost(),
                     22 => page.switched = time::MIN,
+                    23 => tell(json!({ "do": "answered", "key": key, "tip": "Give me a card" })),
                     _ => {
                         if roll(3) == 0 {
-                            state = anybody(roll(2401));
+                            state = anybody(roll(6561));
                         }
                         state["monitoring"] = json!(helper);
                         assert!(page.set_state(state.to_string().as_bytes()));
@@ -954,6 +964,17 @@ mod tests {
                     let needy = page.look.tables.iter().any(|s| s.status_at(now()) == SessionStatus::NeedsYou || s.failure().is_some());
                     assert!(!needy || header["next"] == "go", "{said}");
                     assert!(page.scene.coach.is_some(), "{said}");
+                }
+                // Whoever is in view needs nothing and somebody else has a question: time to go on.
+                if let (true, Shown::Session(key, _)) = (page.productive.is_some(), &page.shown) {
+                    let is_fine = page.find(key).is_some_and(|s| match s.status_at(now()) {
+                        SessionStatus::Idle => true,
+                        SessionStatus::Working => s.tip.is_empty(),
+                        _ => false,
+                    });
+                    let is_other = |s: &Arc<Session>| s.key() != key && s.questions.iter().all(|q| q.agent != *key);
+                    let asks = |s: &Arc<Session>| is_other(s) && s.status_at(now()) == SessionStatus::NeedsYou;
+                    assert!(!is_fine || !page.look.tables.iter().any(asks) || header["next"] == "go", "{said}");
                 }
                 assert_eq!(serde_json::to_value(&page.card).unwrap(), card, "{said}");
                 assert_eq!(json!(page.monitoring), header["monitoring"], "{said}");

@@ -627,6 +627,7 @@ impl SceneView {
             parts.extend((0..floors.len() - first).map(|i| (owner, i)));
         }
         for (at, i) in &walkers {
+            let at = self.beside_chair(self.walks[*i].session.key(), *at);
             floors.push(Rect::new(at.x - 6.0, at.y - 6.0, 12.0, 12.0));
             parts.push((shown.len(), *i));
         }

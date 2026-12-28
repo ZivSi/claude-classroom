@@ -287,6 +287,8 @@ function showHeader(news) {
   $('next').title = header.next === 'go' ? 'To the next Claude who needs you' : 'It turns green when it is time to go on';
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
+  // Its words are in the picture, where a screen reader does not see them.
+  canvas.setAttribute('aria-label', 'The room. ' + (header.advice || ''));
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
   $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || problem;
@@ -856,12 +858,14 @@ function hideSecret() {
 
 /** The helper says something at least every 15 seconds. Some virus scanners hold that back, or lose it. */
 const TOO_LONG = 40000;
-let source = null, waited = false, silence = 0, version = '', quiet = 0, asking = 0;
+let source = null, waited = false, silence = 0, version = '', isOld = false, quiet = 0, asking = 0;
 /** Somebody is there. */
 function hear() {
   clearTimeout(asking);
   asking = 0;
   listenOn();
+  // Not while somebody writes, but as soon as they are done.
+  if (isOld && !card?.naming && !isWriting()) location.reload();
 }
 function listenOn() {
   clearTimeout(quiet);
@@ -910,9 +914,9 @@ function connect() {
   });
   // After an update, the helper has another page than this one.
   source.addEventListener('page', e => {
-    hear();
     version ||= e.data;
-    if (version !== e.data && !card?.naming && !isWriting()) location.reload();
+    isOld = version !== e.data;
+    hear();
   });
   source.onmessage = e => {
     hear();

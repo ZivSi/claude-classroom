@@ -175,8 +175,6 @@ const FADING: f64 = 0.6;
 const HOP_TIME: f64 = 0.65;
 /// Between two who move over.
 const HOP_GAP: f64 = 0.35;
-/// Where the blanket begins: below the chin of everybody.
-const BLANKET: f64 = -64.0;
 /// All of them have left their places after that time, or newcomers would have to wait.
 const LONGEST_WAVE: f64 = 6.0;
 /// How long it takes to make room for the second corner, and then for it to appear.
@@ -572,15 +570,15 @@ impl Lounge {
             guest.figure.greets.set(spotlight::greeting(&guest.session));
             guest.figure.draw_resting(c, Camera::new(0.0), time);
             c.with_opacity(((since - 0.5) * 1.6).clamp(0.0, 1.0), |c| {
-                let color = guest.figure.accent();
-                c.rect(paint::shade(color, 0.1), None, Rect::new(-37.0, BLANKET, 74.0, -BLANKET), 20.0, 20.0); // Blanket
+                let (color, high) = (guest.figure.accent(), guest.figure.chin());
+                c.rect(paint::shade(color, 0.1), None, Rect::new(-37.0, -high, 74.0, high), 20.0, 20.0); // Blanket
                 for x in 0..2 {
-                    c.fill_rect(paint::shade(color, 0.32), Rect::new(-37.0, BLANKET + 21.0 + x as f64 * 19.0, 74.0, 8.0));
+                    c.fill_rect(paint::shade(color, 0.32), Rect::new(-37.0, high * (x as f64 * 19.0 - 43.0) / 64.0, 74.0, high / 8.0));
                 }
-                c.rect(paint::shade(color, 0.6), None, Rect::new(-40.0, BLANKET - 2.0, 80.0, 12.0), 6.0, 6.0);
+                c.rect(paint::shade(color, 0.6), None, Rect::new(-40.0, -high - 2.0, 80.0, 12.0), 6.0, 6.0);
                 let dust = dust_on(&guest.session, now);
                 if dust > 0.0 {
-                    c.with_transform(Matrix::translate(0.0, BLANKET / 2.0 + 3.0), |c| dust::draw(c, dust, 34.0, 26.0));
+                    c.with_transform(Matrix::translate(0.0, 3.0 - high / 2.0), |c| dust::draw(c, dust, 34.0, high * 0.4));
                     c.with_transform(Matrix::translate(-42.0, -160.0), |c| dust::draw_web(c, dust, 62.0));
                 }
             });
