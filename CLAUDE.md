@@ -76,7 +76,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   its last message about its checks, or else what its steps show (`proof.rs`). Nobody is asked for it.
 - While nobody needs the person and it has no other advice, the teacher offers "Click here for a motivation boost." A click makes it tell, large,
   how much got done in the last day, as "5X" and "+400%": all work of the Claudes against the time in which any of them worked (`Timeline::cheer`).
-  Always measured, never made up.
+  Always measured, never made up, and never a number that is no gain, such as 1X or below.
 - Teacher is short: a few words on what is wrong, then what to do: "The tests fail. Send it "No shortcuts"." Without the first part the user
   asks why. What is clear by itself has none: "Allow or deny it.", "Nobody needs you." No long explanations and no alternatives.
 - The one who gives advice is called Teacher, with that name above its words, big round glasses and a pointer stick (`teacher.rs`).

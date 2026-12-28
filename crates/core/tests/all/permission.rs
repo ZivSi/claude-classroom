@@ -248,7 +248,7 @@ fn the_timeline_does_not_grow_without_limit() {
 fn it_says_how_much_more_got_done() {
     let mut timeline = Timeline::new();
     let one = |id: &str, status| Arc::new(Session { session_id: id.into(), status, last_seen: NOON + 10 * MINUTE, ..Default::default() });
-    assert!(timeline.cheer(NOON).contains("have not worked"));
+    assert!(timeline.cheer(NOON).contains("fresh start"));
     let all = [one("a", Working), one("b", Working), one("c", Working), one("waits", NeedsYou)];
     for minute in 0..=10 {
         timeline.note(&all[..1], NOON + minute * MINUTE);
@@ -261,7 +261,16 @@ fn it_says_how_much_more_got_done() {
     // One for 20 minutes, and two for 9: 38 in 20.
     let many = timeline.cheer(NOON + 20 * MINUTE);
     assert_eq!("You were 1.9X as productive in the last day! Your Claudes did 38 min of work in only 20 min. That is +90%.", many);
-    assert!(timeline.cheer(NOON + 25 * HOUR).contains("have not worked"), "that was the day before");
+    assert!(timeline.cheer(NOON + 25 * HOUR).contains("fresh start"), "that was the day before");
+    // However the day went, there is a gain or no number at all.
+    for together in 0..=30 {
+        let mut timeline = Timeline::new();
+        for second in 0..=60 {
+            timeline.note(if second <= together { &all[..2] } else { &all[..1] }, NOON + second * 10 * SECOND);
+        }
+        let said = timeline.cheer(NOON + 10 * MINUTE);
+        assert!(!said.contains("+0%") && !said.contains("-") && !said.contains("1X") && !said.contains("1.0X") && !said.contains("1.1X"), "{said}");
+    }
 }
 
 #[test]
