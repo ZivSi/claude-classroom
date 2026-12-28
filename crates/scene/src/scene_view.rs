@@ -4,6 +4,8 @@
 mod life;
 mod mouse;
 mod walking;
+#[cfg(test)]
+mod days;
 
 use crate::account_table::AccountTable;
 use crate::cast::Cast;

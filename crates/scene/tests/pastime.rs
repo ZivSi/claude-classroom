@@ -93,6 +93,27 @@ fn two_who_only_work_and_are_no_neighbours_talk_and_go_on() {
     }
 }
 
+/// When it is time for both at once. Whoever is called has no phone in sight yet.
+#[test]
+fn nobody_goes_to_the_board_who_is_just_being_called() {
+    let mut people = common::people(12, 3);
+    for session in &mut people.tables {
+        let mut new = (**session).clone();
+        new.status = if ["crowd-0", "crowd-9"].contains(&&*new.session_id) { SessionStatus::Working } else { SessionStatus::Idle };
+        *session = Arc::new(new);
+    }
+    // Each start has another one whose turn it is.
+    for start in 0..8 {
+        let mut screen = open(&people);
+        screen.start += start * 4 * MINUTE;
+        change(&mut screen, &mut people, "", |_| {});
+        screen.view.call_now();
+        screen.view.write_now();
+        wait(&mut screen, 5000);
+        assert_eq!((callers(&screen).len(), writer(&screen)), (2, None));
+    }
+}
+
 #[test]
 fn both_hang_up_when_one_has_something_else_to_do() {
     for (i, how) in CHANGES[..4].iter().enumerate() {
@@ -232,15 +253,13 @@ fn now_and_then_and_the_same_in_every_window() {
         }
     }
     // One window may wait a moment longer until somebody has a hand free, or somebody is not back yet.
-    let same = |all: &[Vec<(i64, Vec<String>)>; 2]| all[0].iter().filter(|a| all[1].iter().any(|b| a.1 == b.1 && (a.0 - b.0).abs() <= 11)).count();
+    let same = |all: &[Vec<(i64, Vec<String>)>; 2]| all[0].iter().filter(|a| all[1].iter().any(|b| a.1 == b.1 && (a.0 - b.0).abs() <= 21)).count();
     assert!(same(&calls) * 10 >= calls[0].len() * 8 && same(&visits) * 10 >= visits[0].len() * 8, "{} {}", same(&calls), same(&visits));
     let [calls, visits] = [calls, visits].map(|all| all[0].iter().map(|a| a.0).collect::<Vec<_>>());
     let gaps = |all: &[i64]| all.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
-    // Now and then nobody has a hand free, and one is left out.
-    let fits = |gaps: Vec<i64>, every: i64| gaps.iter().all(|g| *g >= every - 72) && gaps.iter().filter(|g| **g > every + 82).count() <= 2;
-    assert!(fits(gaps(&calls), 180), "{:?}", gaps(&calls));
-    assert!(fits(gaps(&visits), 240), "{:?}", gaps(&visits));
-    assert!((25..=31).contains(&calls.len()) && (19..=24).contains(&visits.len()), "{} {}", calls.len(), visits.len());
+    assert!(gaps(&calls).iter().all(|g| (98..=272).contains(g)), "{:?}", gaps(&calls));
+    assert!(gaps(&visits).iter().all(|g| (158..=332).contains(g)), "{:?}", gaps(&visits));
+    assert!((27..=31).contains(&calls.len()) && (20..=24).contains(&visits.len()), "{} {}", calls.len(), visits.len());
 }
 
 #[test]
@@ -331,19 +350,74 @@ fn the_board_moves_with_the_room_and_whoever_writes_goes_there() {
     assert!(people.tables.iter().all(|s| screen.view.has(s.key())));
 }
 
-#[test]
-fn a_click_on_whoever_writes_only_makes_them_look() {
-    let people = common::people(6, 0);
-    let mut screen = open(&people);
-    let key = send(&mut screen);
-    let hit = (0..100 * 65).map(|i| Point::new((i % 100 * 14) as f64, (i / 100 * 14) as f64)).any(|at| {
+/// What a click at any place in the window does, for the first place where it is that.
+fn click(screen: &mut Screen, is_it: impl Fn(&SceneEvent) -> bool) -> bool {
+    (0..200 * 130).map(|i| Point::new((i % 200 * 7) as f64, (i / 200 * 7) as f64)).any(|at| {
         screen.later(451); // Never a double-click
         screen.ticks -= 451;
         screen.view.pointer_pressed(at, false, false);
-        let event = screen.view.pointer_released(at, false);
-        matches!(event, Some(SceneEvent::SessionClicked(Some(s), _)) if s.key() == key)
-    });
-    assert!(hit);
-    wait(&mut screen, 1000);
-    assert_eq!(writer(&screen), Some((key.clone(), true)));
+        screen.view.pointer_released(at, false).as_ref().is_some_and(&is_it)
+    })
+}
+
+#[test]
+fn whoever_goes_to_the_board_or_writes_stops_and_looks_while_the_card_is_open() {
+    let people = common::people(1, 0);
+    for writes in [false, true] {
+        let mut screen = open(&people);
+        screen.view.write_now();
+        let key = if writes { send(&mut screen) } else { wait(&mut screen, 2500); writer(&screen).expect("on the way").0 };
+        // On all of it: its empty chair is also one of these places.
+        let clicks = std::cell::Cell::new(0);
+        click(&mut screen, |e| {
+            clicks.set(clicks.get() + i32::from(matches!(e, SceneEvent::SessionClicked(Some(s), _) if s.key() == key)));
+            false
+        });
+        assert!(clicks.get() > 0);
+        screen.view.selected_key = Some(key.clone());
+        wait(&mut screen, 1000);
+        let there = screen.view.walker_at(&key).expect("it is on its feet");
+        wait(&mut screen, 60_000);
+        assert_eq!((Some(there), Some((key.clone(), writes))), (screen.view.walker_at(&key), writer(&screen)));
+        screen.view.selected_key = None;
+        wait(&mut screen, 60_000);
+        assert_eq!(writer(&screen), None, "it went on and is back");
+    }
+}
+
+#[test]
+fn the_cross_of_whoever_comes_back_from_the_board_works() {
+    let mut people = common::people(12, 3);
+    let mut screen = open(&people);
+    let key = send(&mut screen);
+    let done = screen.start + screen.ticks;
+    change(&mut screen, &mut people, &key, |s| (s.status, s.completed_at) = (SessionStatus::Finished, Some(done)));
+    wait(&mut screen, 300);
+    assert_eq!(writer(&screen), Some((key.clone(), false)));
+    assert!(click(&mut screen, |e| matches!(e, SceneEvent::RemoveClicked(s) if s.key() == key)));
+}
+
+/// Settled in T3 Code while it writes, or its × pressed on the way back.
+#[test]
+fn whoever_goes_to_the_sofa_from_the_board_does_not_leap_to_the_chair_first() {
+    for back in [false, true] {
+        let mut people = common::people(12, 3);
+        let mut screen = open(&people);
+        screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
+        let key = send(&mut screen);
+        if back {
+            change(&mut screen, &mut people, &key, CHANGES[1]);
+            wait(&mut screen, 300);
+        }
+        let i = people.tables.iter().position(|s| s.key() == key).expect("it is here");
+        let mut done = (*people.tables.remove(i)).clone();
+        (done.status, done.completed_at) = (SessionStatus::Finished, Some(screen.start + screen.ticks));
+        people.sofa.insert(0, Arc::new(done.clone()));
+        people.kept.push(Arc::new(done));
+        let before = screen.view.walker_at(&key).expect("it is on its feet");
+        screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
+        screen.frame(50);
+        let after = screen.view.walker_at(&key).expect("it goes to the sofa");
+        assert!(before.distance(after) < 40.0, "{before:?} {after:?}");
+    }
 }

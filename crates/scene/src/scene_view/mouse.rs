@@ -4,7 +4,7 @@ use super::{Click, SceneCursor, SceneEvent, SceneView};
 use crate::floor_plan::Which;
 use crate::iso::Camera;
 use crate::place::Place;
-use crate::walk::{half_turn, Walk};
+use crate::walk::{half_turn, Errand, Walk};
 use classroom_core::Session;
 use classroom_gfx::{Point, Rect};
 use std::sync::Arc;
@@ -29,7 +29,9 @@ impl SceneView {
 
     fn hit_close(&self, point: Point) -> Option<Arc<Session>> {
         let now = self.now();
-        self.find_in(point, |place, p| place.hit_close(self.camera, p, now))
+        // The label of whoever comes back from the whiteboard is with them.
+        let walker = self.hit_walker(point).map(|i| &self.walks[i]).filter(|w| self.is_on_close(w, point));
+        walker.map(|w| w.session.clone()).or_else(|| self.find_in(point, |place, p| place.hit_close(self.camera, p, now)))
     }
 
     /// The teacher is in front of everything, and a click on it does nothing.
@@ -200,7 +202,7 @@ impl SceneView {
         if let (Some(i), None) = (self.hit_walker(at), &ghost) {
             self.look_at_walker(at);
             // Whoever hurries back to work only looks up. Its place at the table opens the session.
-            if self.walks[i].back {
+            if self.walks[i].back && self.walks[i].errand == Errand::None {
                 self.click = Some(Click { time: ticks, at, on_floor: false });
                 return None;
             }
@@ -223,10 +225,12 @@ impl SceneView {
         })
     }
 
-    /// Whoever walks to the sofa stops and looks up for as long as its card is open. Someone with work to do only stops for a moment.
+    /// Whoever walks to the sofa or has to do with the whiteboard stops and looks up for as long as its card is open. Someone on the way back
+    /// from the sofa only stops for a moment.
     fn look_at_walker(&mut self, at: Point) {
         let (Some(i), time) = (self.hit_walker(at), self.seconds()) else { return };
-        if self.walks[i].back { self.walks[i].look_up(time) } else { self.walks[i].hold_still(time) }
+        let only_looks = self.walks[i].back && self.walks[i].errand == Errand::None;
+        if only_looks { self.walks[i].look_up(time) } else { self.walks[i].hold_still(time) }
         self.is_stale = true;
     }
 
