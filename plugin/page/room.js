@@ -1037,7 +1037,10 @@ function lose() {
 
 function measure([entry]) {
   const exact = entry.devicePixelContentBoxSize?.[0], scale = devicePixelRatio || 1;
-  box = exact ? [exact.inlineSize, exact.blockSize] : [Math.round(innerWidth * scale), Math.round(innerHeight * scale)];
+  const about = [Math.round(innerWidth * scale), Math.round(innerHeight * scale)];
+  // The browser that T3 Code runs on a server only plays a sharp screen, and tells the size without its scale.
+  const isReal = exact && Math.abs(exact.inlineSize - about[0]) < 3 && Math.abs(exact.blockSize - about[1]) < 3;
+  box = isReal ? [exact.inlineSize, exact.blockSize] : about;
   fit();
 }
 new ResizeObserver(measure).observe(canvas);
