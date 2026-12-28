@@ -182,7 +182,7 @@ impl Page {
 
     pub fn set_covered(&mut self, right: f64, bottom: f64, top: f64) {
         let edge = |covered: f64| if covered > 24.0 { covered } else { 24.0 };
-        self.scene.set_insets(24.0, top.max(TOP).min(1000.0), edge(right), edge(bottom));
+        self.scene.set_insets(24.0, if top > TOP { top.min(1000.0) } else { TOP }, edge(right), edge(bottom));
     }
 
     pub fn draw(&mut self) -> f64 {
