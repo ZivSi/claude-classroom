@@ -87,6 +87,23 @@ impl Camera {
         to_screen(self.rotate(p))
     }
 
+    /// How the picture of something changes when it bends forward (along Y) around this point. No flat change of a picture does that
+    /// exactly, so this is the one that is nearest for the three directions of space.
+    pub(crate) fn bent(self, around: P3, angle: f64) -> Matrix {
+        let (sin, cos) = angle.sin_cos();
+        let to = |p: P3| self.project(p);
+        let x = to(p3(1.0, 0.0, 0.0));
+        let pairs = [(x, x), (to(p3(0.0, 1.0, 0.0)), to(p3(0.0, cos, -sin))), (to(p3(0.0, 0.0, 1.0)), to(p3(0.0, sin, cos)))];
+        let sum = |f: &dyn Fn(Point, Point) -> f64| pairs.iter().map(|(a, b)| f(*a, *b)).sum::<f64>();
+        let (xx, xy, yy) = (sum(&|a, _| a.x * a.x), sum(&|a, _| a.x * a.y), sum(&|a, _| a.y * a.y));
+        let whole = xx * yy - xy * xy;
+        let row = |x: f64, y: f64| ((x * yy - y * xy) / whole, (y * xx - x * xy) / whole);
+        let (m11, m21) = row(sum(&|a, b| b.x * a.x), sum(&|a, b| b.x * a.y));
+        let (m12, m22) = row(sum(&|a, b| b.y * a.x), sum(&|a, b| b.y * a.y));
+        let at = to(around);
+        Matrix::new(m11, m12, m21, m22, at.x - at.x * m11 - at.y * m21, at.y - at.x * m12 - at.y * m22)
+    }
+
     /// Larger is nearer to the viewer.
     pub fn depth(self, p: P3) -> f64 {
         // Direction to the viewer: the one direction that to_screen flattens to nothing.

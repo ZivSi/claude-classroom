@@ -19,6 +19,15 @@ const ANSWERS: f64 = 2.6;
 /// Nobody is called who sits nearer than that.
 const NEAR: f64 = 200.0;
 
+/// What whoever listens answers with the head.
+#[derive(Clone, Copy, PartialEq)]
+enum Answer {
+    Yes,
+    No,
+    /// One slow, small nod: go on, I am listening.
+    Hm,
+}
+
 /// What one of the two does right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pose {
@@ -27,7 +36,7 @@ pub struct Pose {
     /// It rings on the table.
     pub rings: bool,
     pub talks: bool,
-    /// How far the head is down for a yes, from 0 to 1.
+    /// How far the head is bent down for a yes, from 0 to 1.
     pub nod: f64,
     /// How far it is turned for a no, from -1 to 1.
     pub shake: f64,
@@ -109,14 +118,41 @@ impl Call {
             pose.talks = part < 0.85;
             return Some(pose);
         }
-        // The answer begins while the other one still talks. Of two in a row, one is a yes and one is a no.
-        let k = ((part - 0.15) / 0.8).clamp(0.0, 1.0);
-        if (self.seed >> 4) as usize % 2 == (turn as usize / 2) % 2 {
-            pose.nod = (k * PI * 3.0).sin().abs();
-        } else {
-            pose.shake = (k * TAU * 2.0).sin();
+        // The answer begins while the other one still talks. No two are alike: when it begins, how often, how fast and how far.
+        let (answer, dice) = self.answer(turn as usize);
+        let dice = |shift: u32| (dice >> shift) as f64 % 101.0 / 100.0;
+        let seconds = talk / turn.max(1e-9) * part;
+        let (times, one, far) = match answer {
+            Answer::Yes => (2.0 + dice(8).round(), 0.36 + 0.08 * dice(16), 0.8 + 0.2 * dice(24)),
+            Answer::No => (2.0, 0.44 + 0.14 * dice(16), 0.75 + 0.25 * dice(24)),
+            Answer::Hm => (1.0, 0.75 + 0.2 * dice(16), 0.45 + 0.15 * dice(24)),
+        };
+        // It is over before their own turn.
+        let length = (self.ends - self.start - ANSWERS - LIFT) / turns;
+        let begins = (length - times * one - 0.02).max(0.0).min(0.1 + 0.35 * dice(32));
+        let k = ((seconds - begins) / one.min((length - begins) / times)).clamp(0.0, times);
+        // Every nod is smaller than the one before. The head comes to rest softly.
+        match answer {
+            Answer::No => pose.shake = (k * TAU).sin() * (k / times * PI).sin() * far,
+            _ => pose.nod = (1.0 - (k * TAU).cos()) * 0.5 * far * (1.0 - 0.25 * k.floor().min(times - 1.0)),
         }
         Some(pose)
+    }
+
+    /// The answer in this turn, and a number for how it looks. The first two are a yes and a no.
+    /// After that it is open, but nobody gives the answer that the other one has just given.
+    fn answer(&self, turn: usize) -> (Answer, u64) {
+        let dice = |turn: usize| lot(self.seed ^ turn as u64, "answer");
+        let mut answer = if dice(0) >> 40 & 1 == 0 { Answer::Yes } else { Answer::No };
+        for i in 1..=turn {
+            let others = match answer {
+                Answer::Yes => [Answer::No, Answer::Hm],
+                Answer::No => [Answer::Yes, Answer::Hm],
+                Answer::Hm => [Answer::Yes, Answer::No],
+            };
+            answer = others[if i == 1 { 0 } else { (dice(i) >> 40 & 1) as usize }];
+        }
+        (answer, dice(turn))
     }
 }
 
@@ -185,12 +221,27 @@ mod tests {
             let call = Call { both: [who(), who()], seed: seed << 4, start: 5.0, ends: 5.0 + ANSWERS + LIFT + 6.0 + seed as f64 % 7.0 };
             let all: Vec<[Pose; 2]> = (0..2000).map(|i| [0, 1].map(|who| call.pose(who, 5.0 + i as f64 / 100.0).unwrap_or_default())).collect();
             for who in 0..2 {
-                assert!(all.iter().any(|p| p[who].talks) && all.iter().any(|p| p[who].nod > 0.9 || p[who].shake > 0.9));
+                assert!(all.iter().any(|p| p[who].talks) && all.iter().any(|p| p[who].nod > 0.4 || p[who].shake > 0.6));
                 assert!(all.windows(2).all(|p| (p[0][who].up - p[1][who].up).abs() < 0.04 && (p[0][who].shake - p[1][who].shake).abs() < 0.2));
             }
             assert!(all.iter().all(|p| !(p[0].talks && p[1].talks) && !(p[0].rings)));
             assert!(all.iter().any(|p| p[1].rings && p[1].up == 0.0) && all[1999] == [Pose::default(); 2]);
-            assert!(all.iter().flatten().any(|p| p.nod > 0.9) && all.iter().flatten().any(|p| p.shake > 0.9), "a yes and a no");
+            assert!(all.iter().flatten().any(|p| p.nod > 0.7) && all.iter().flatten().any(|p| p.shake > 0.6), "a yes and a no");
+            // A nod has no edge at its top or its bottom.
+            assert!(all.windows(3).all(|p| (0..2).all(|w| (p[0][w].nod - 2.0 * p[1][w].nod + p[2][w].nod).abs() < 0.03)), "{seed}");
         }
+    }
+
+    #[test]
+    fn nobody_copies_the_answer_of_the_other_one() {
+        let mut kinds = [0; 3];
+        for seed in 0..300u64 {
+            let who = || (String::new(), Rc::new(Figure::create(FigureTheme::Robots, "a")));
+            let call = Call { both: [who(), who()], seed: lot(seed, "call"), start: 0.0, ends: 12.0 };
+            let all: Vec<(Answer, u64)> = (0..8).map(|turn| call.answer(turn)).collect();
+            assert!(all.windows(2).all(|a| a[0].0 != a[1].0 && a[0].1 != a[1].1));
+            all.iter().for_each(|a| kinds[a.0 as usize] += 1);
+        }
+        assert!(kinds.iter().all(|n| *n > 400), "{kinds:?}");
     }
 }

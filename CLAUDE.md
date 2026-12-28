@@ -134,6 +134,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   chatting removed, and any words with it. Bubbles only show real actions.
 - A phone call (`phone.rs`): every 2 to 4 minutes, one in the whole room, between two who only work and do not sit beside each other. They
   talk in turns, nod or shake the head, and hang up at once when one of them has something else to do. No words, only small arcs of sound.
+  A yes bends the head at the neck (`Camera::bent`), and never slides it down. Nobody gives the answer that the other one has just given: the
+  user saw it as copying.
 - The whiteboard (`whiteboard.rs`): every 3 to 5 minutes one of those who work walks there, writes for 10 to 20 seconds and walks back. Only
   one at a time. It must be readable at the normal zoom, and only true things stand there: its present step and the next one. It takes
   room that is free, or almost, and stays until the next one wipes it.

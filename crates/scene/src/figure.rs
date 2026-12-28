@@ -391,15 +391,15 @@ impl Figure {
         let lean = typing.map_or_else(|| Point::new(0.0, bob(status, time + self.phase)), |now| camera.project(p3(0.0, 6.0, -3.0) * now.bend));
         let body = if typing.is_some() { lean * 0.4 } else { Point::default() };
         let wear = |c: &mut Canvas, camera: Camera, glasses: bool| laboratory::wear(c, &self.look, camera, self.lab.level(), glasses);
-        // A yes goes down and forward, and a no from side to side, in fixed steps so that its picture is not made anew every time.
+        // A yes bends the head at the neck. A no goes from side to side, in fixed steps so that its picture is not made anew every time.
         let pose = self.phone.get().unwrap_or_default();
-        let lean = lean + camera.project(p3(0.0, 10.0, -11.0) * pose.nod);
+        let nod = if pose.nod > 0.0 { camera.bent(p3(0.0, 0.0, self.chin()), pose.nod * 0.3) } else { Matrix::IDENTITY };
         c.with_transform(Matrix::translate(body.x, body.y), |c| {
             self.look.torso.draw(c, camera);
             wear(c, camera, false);
         });
         let camera = if pose.shake == 0.0 { camera } else { camera.turned((pose.shake * 3.0).round_ties_even() * 0.16) };
-        c.with_transform(Matrix::translate(lean.x, lean.y), |c| {
+        c.with_transform(nod * Matrix::translate(lean.x, lean.y), |c| {
             if let Face::Pip(both) = &self.look.face {
                 both[0].draw(c, camera, face, time + self.phase, self.lab.level() > 0.5);
             } else if let Face::Smirk(head) = &self.look.face {
