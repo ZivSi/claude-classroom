@@ -144,6 +144,15 @@ impl SceneView {
         self.tables.iter().enumerate().find_map(|(i, t)| Some((Which::Table(i), t.way_out(key)?)))
     }
 
+    /// For the order of drawing: whoever gets up or sits down is in front of the back of their chair until they have passed it.
+    pub(super) fn beside_chair(&self, key: &str, at: P3) -> P3 {
+        const BACK: f64 = 24.0;
+        let Some((table, (chair, behind))) = self.way_out(key) else { return at };
+        let (way, from) = ((behind - chair).unit(), at - self.in_room(table, chair));
+        let (gone, whole) = (from.dot(way), from.dot(from));
+        if (-1.0..BACK * 2.0).contains(&gone) && whole - gone * gone < 25.0 { at - way * BACK } else { at }
+    }
+
     /// Where in the room someone gets up who sits at a table.
     pub(super) fn exit<'a>(&self, key: &'a str) -> Option<(&'a str, P3, P3)> {
         let sits = self.tables.iter().flat_map(|t| t.seats()).any(|s| s.session.key() == key);
