@@ -210,7 +210,7 @@ impl Threads {
                 }
                 // An app that does not know this field yet ignores the report, because of `if_working`.
                 let news = SessionReport {
-                    sent_at: time::now(), machine: crate::process::machine_name(), session_id: known.session_id.clone(), hidden: Some(thread.is_away).filter(|_| !is_same), archived: thread.is_archived,
+                    sent_at: time::now(), machine: crate::process::machine_name(), session_id: known.session_id.clone(), hidden: (!is_same).then_some(thread.is_away), archived: thread.is_archived,
                     t3_title: title.clone().filter(|_| title != known.title), if_working: true, ..Default::default()
                 };
                 if send(&news, &known.installed_in) {

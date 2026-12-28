@@ -201,7 +201,7 @@ impl PromptDesk {
         match progress {
             _ if !prompt.aside.is_empty() => None,
             Progress::Failed(_) if prompt.settle => Some(Progress::Failed(NOT_SETTLED.into())),
-            progress => Some(progress).filter(|_| !prompt.settle),
+            progress => (!prompt.settle).then_some(progress),
         }
     }
 

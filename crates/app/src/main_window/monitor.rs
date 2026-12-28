@@ -234,8 +234,6 @@ impl MainWindow {
     }
 }
 
-/// Around the way of a session.
-
 /// The way of a session from top to bottom, in a box of its own.
 pub(super) fn show_steps(session: &Session, opened: &Opened, now: Time) -> Node {
     let steps = session.steps(now);
