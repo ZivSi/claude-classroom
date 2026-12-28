@@ -375,8 +375,8 @@ struct Chat {
     /// It has a character.
     is_shown: bool,
     is_away: bool,
-    /// Not of Claude, but of another AI.
-    is_other: bool,
+    /// The other AI that has the chat instead of Claude. The person can give it back.
+    other: Value,
     title: String,
     /// When T3 Code could not give it.
     failed: Option<Instant>,
@@ -593,7 +593,7 @@ impl Reader {
         let touched = moment(thread, "latestRunCompletedAt").or(moment(thread, "latestRunRequestedAt"));
         // What was finished long before the computer was connected does not come to the table.
         let is_old = !is_busy(status) && touched.is_none_or(|at| time::now() - at - clock > DAY);
-        if chat.is_other || !chat.is_shown && (is_away || is_old) {
+        if !chat.other.is_null() && chat.other == thread["providerInstanceId"] || !chat.is_shown && (is_away || is_old) {
             return Ok(());
         }
         let title = text::clean(string(thread, "title"), 200);
@@ -615,8 +615,16 @@ impl Reader {
         (chat.mark, chat.failed) = (mark, None);
         let projection = &whole["projection"];
         if let Some(driver) = driver(thread, projection).filter(|d| *d != "claudeAgent") {
-            chat.is_other = !driver.is_empty();
+            if !driver.is_empty() {
+                chat.other = thread["providerInstanceId"].clone();
+                if chat.is_shown {
+                    room.apply(&hidden(link, id, true, false));
+                }
+            }
             return Ok(());
+        }
+        if !std::mem::take(&mut chat.other).is_null() && chat.is_shown && !is_away {
+            room.apply(&hidden(link, id, false, false));
         }
         let mut events = events(thread, projection);
         events.iter_mut().for_each(|e| e.at = (e.at + clock).min(time::now()));
@@ -1370,5 +1378,26 @@ mod tests {
         look(&room, &mut reader).unwrap();
         let one = only(&room);
         assert_eq!((SessionStatus::NeedsYou, "Make the search faster", "Faster search"), (one.status, &*one.task, &*one.t3_title));
+    }
+
+    /// T3 Code can give a chat to another AI, and back.
+    #[test]
+    fn a_chat_can_go_to_another_ai_and_back() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let step = |driver: &str, status: &str, count: i64| {
+            let (mut shell, mut whole) = (thread("t", status), chat("t", status, vec![prompt()]));
+            (shell["providerInstanceId"], shell["itemCount"], whole["providerThreads"][0]["driver"]) = (driver.into(), count.into(), driver.into());
+            (shell, whole)
+        };
+        set(&there, vec![step("claudeAgent", "running", 1)]);
+        look(&room, &mut reader).unwrap();
+        only(&room);
+        set(&there, vec![step("codex", "running", 2)]);
+        look(&room, &mut reader).unwrap();
+        assert!(state(&room).tables.is_empty(), "this one is not of Claude");
+        set(&there, vec![step("claudeAgent", "running", 3)]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::Working, only(&room).status);
     }
 }
