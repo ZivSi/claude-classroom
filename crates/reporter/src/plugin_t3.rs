@@ -501,7 +501,8 @@ impl Place {
             api.command(room, "thread.pin", first_place(&others).map(order).into_iter().collect())?;
         }
         if let (true, false, Some(place)) = (now.is_pinned, now.is_first(&others), first_place(&others)) {
-            api.command(room, "thread.pin.reorder", vec![order(place)])?;
+            // Refused if this T3 Code has no such order. The name and the tab matter more, and `guard` sees whether it worked.
+            let _ = api.command(room, "thread.pin.reorder", vec![order(place)]);
         }
         Ok(())
     }
@@ -1505,6 +1506,11 @@ mod tests {
         change("pinOrderKey", "\"n\"");
         t3.lock().unwrap().others = vec!["h".into(), "t".into()];
         std::fs::write(home.join("userdata/statev2.sqlite"), include_bytes!("../testdata/pins.sqlite")).unwrap();
+        // A T3 Code that does not know this still gets the name and the tab.
+        t3.lock().unwrap().refuses = true;
+        guard(&mut keeper).unwrap();
+        assert_eq!(("pin.reorder".into(), None), (done(), keeper.leave_until));
+        t3.lock().unwrap().refuses = false;
         guard(&mut keeper).unwrap();
         assert_eq!("pin.reorder", done());
         assert_eq!("e", t3.lock().unwrap().thread["pinOrderKey"]);

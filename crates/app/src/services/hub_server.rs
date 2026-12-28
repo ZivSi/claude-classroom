@@ -462,6 +462,8 @@ impl Connection<'_> {
         let (answer, open) = self.while_connected(|hung_up| shared.desk.receive(ask, hung_up))?;
         match answer {
             Some(answer) => self.answer(200, Some(&envelope::seal_answer(&answer, &shared.key)), false, false)?,
+            // The app closes, and nobody has answered: whoever hears nothing asks again when it is back.
+            None if shared.stopping.load(Ordering::SeqCst) => return Err(End::Close),
             None => self.answer(if open { 204 } else { 410 }, None, false, false)?,
         }
         Ok(())

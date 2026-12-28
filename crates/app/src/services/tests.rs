@@ -482,7 +482,9 @@ fn waiting_ends_when_the_reporter_hangs_up_or_the_server_stops() {
     let (port, desk) = (hub.server.port(), Arc::downgrade(&hub.desk));
     drop(hub);
     assert!(TcpListener::bind(("127.0.0.1", port)).is_ok(), "the port is free again");
-    let _ = stays.read_to_end(&mut Vec::new());
+    let mut said = Vec::new();
+    let _ = stays.read_to_end(&mut said);
+    assert_eq!("", String::from_utf8_lossy(&said), "it asks again when the app is back");
     while desk.strong_count() > 0 {
         assert!(start.elapsed() < Duration::from_secs(4), "a thread still waits");
         std::thread::sleep(Duration::from_millis(20));

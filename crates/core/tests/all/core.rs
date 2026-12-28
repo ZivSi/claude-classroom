@@ -728,7 +728,15 @@ fn going_on_after_a_restart_is_no_new_task() {
 #[test]
 fn a_short_answer_is_no_new_task() {
     let long = "Forget the page. Please write a small program that sorts all my photos by year, and put it on the desktop.";
-    for (reply, prompt, task) in [(true, "Blue", "Paint the page"), (true, long, long), (false, "Blue", "Blue")] {
+    let order = "Now please add a contact page";
+    let all = [
+        (true, "Blue", "Paint the page"),
+        (true, "Yes, add it", "Paint the page"),
+        (true, order, order),
+        (true, long, long),
+        (false, "Blue", "Blue"),
+    ];
+    for (reply, prompt, task) in all {
         let t = test();
         let say = |report: SessionReport| {
             t.clock.add(SECOND);
