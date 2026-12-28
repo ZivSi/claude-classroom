@@ -711,6 +711,46 @@ fn in_t3(t: &Test, id: &str, status: SessionStatus, parent: Option<&str>) -> Ses
 }
 
 #[test]
+fn going_on_after_a_restart_is_no_new_task() {
+    let t = test();
+    let long = "Continue where you left off. Your last turn was cut short, so a command may still be running.";
+    for (prompt, task) in [("Fix the login", "Fix the login"), (long, "Fix the login"), ("Continue where you left off.", "Fix the login"), ("Now the menu", "Now the menu")] {
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { task: some(prompt), ..t.by(Some(Working), "") });
+        assert_eq!(task, t.only().task);
+    }
+    // Whoever hears of it only now has nothing better.
+    let t = test();
+    t.store.apply(&SessionReport { task: some(long), ..t.by(Some(Working), "") });
+    assert_eq!("Continue where you left off", t.only().task);
+}
+
+#[test]
+fn t3_code_keeps_a_question_when_it_starts_again() {
+    for (call, thread, wanted) in [("AskUserQuestion", true, NeedsYou), ("AskUserQuestion", false, Gone), ("Bash", true, Gone)] {
+        let t = test();
+        let say = |report: SessionReport| {
+            t.clock.add(SECOND);
+            let base = in_t3(&t, "a", report.status.unwrap_or(Working), None);
+            t.store.apply(&SessionReport { status: report.status, t3_thread: base.t3_thread.filter(|_| thread), session_id: base.session_id, sent_at: base.sent_at, ..report });
+        };
+        say(t.by(Some(Working), ""));
+        say(SessionReport { call: some(call), activity: some("Asked you a question"), action: some("question"), ..t.by(Some(NeedsYou), "") });
+        assert_eq!(NeedsYou, t.status());
+        say(SessionReport { ended: true, ..t.by(None, "") });
+        assert_eq!(wanted, t.status(), "{call} {thread}");
+        if wanted == NeedsYou {
+            // Also after a restart of the helper. The answer comes as a prompt.
+            let again = SessionStore::new(t.clock.clone());
+            again.load(&t.store.save());
+            assert_eq!((1, "Asked you a question"), (again.look().tables.len(), again.look().tables[0].activity.as_str()));
+            say(SessionReport { task: some("Blue"), ..t.by(Some(Working), "") });
+            assert_eq!(Working, t.status());
+        }
+    }
+}
+
+#[test]
 fn agents_of_t3_code_sit_with_the_session_that_started_them() {
     let t = test();
     let told = Arc::new(Mutex::new(Vec::new()));

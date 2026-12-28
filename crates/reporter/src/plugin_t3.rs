@@ -216,8 +216,9 @@ const NAMES_AT_ONCE: u32 = 4;
 const LOOK_AT_NAME: Duration = Duration::from_secs(600);
 
 /// So often our thread is put back into its place at once. After that something may work against us, so the pauses grow, from 20 seconds to
-/// 40 minutes. It is at once again after 10 minutes in which nobody has touched it.
-const AT_ONCE: u32 = 8;
+/// 40 minutes. It is at once again after 10 minutes in which nobody has touched it. A person who pins or sorts a dozen chats is not against us:
+/// each of these can land above our thread.
+const AT_ONCE: u32 = 30;
 const PEACE: Duration = Duration::from_secs(600);
 /// The date of a file can miss a change.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);

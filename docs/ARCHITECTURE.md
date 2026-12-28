@@ -47,7 +47,7 @@ exit or ignores `async`. The first install saves `settings.json.before-classroom
 | --- | --- |
 | SessionStart | Idle (unchanged after compaction) |
 | UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure | Working. A tool that failed because of an interruption changes nothing. The prompt that says that something in the background is done (`goesOn`) is no new task |
-| PreToolUse for AskUserQuestion or ExitPlanMode | Needs you |
+| PreToolUse for AskUserQuestion or ExitPlanMode | Needs you. T3 Code keeps a question with choices when it closes, so such a session goes on waiting, as with `reply` |
 | PermissionRequest, Notification that asks for input | Needs you |
 | Stop whose `last_assistant_message` ends with a question (`asks.rs`) | Needs you, with `reply`: the next prompt answers it. If the session closes by itself, it goes on waiting; if the person closes it (`prompt_input_exit`), it counts as finished |
 | StopFailure of an agent | Like SubagentStop: Claude hears of it and goes on |
