@@ -41,7 +41,12 @@ pub fn read_account(config_dir: &str, machine: &str) -> Option<(String, String)>
         path = home().join(".claude.json");
     }
     for _ in 0..3 {
-        let text = std::fs::read(&path).unwrap_or_default();
+        let text = std::fs::read(&path);
+        // Nobody has signed in here, so there is nothing to wait for.
+        if matches!(&text, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            return None;
+        }
+        let text = text.unwrap_or_default();
         if let Ok(root) = Json::parse_only(text_of(&text).trim_start_matches('\u{feff}'), "oauthAccount") {
             if !root.is_object() {
                 return None;
