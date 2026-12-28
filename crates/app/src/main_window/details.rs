@@ -292,7 +292,7 @@ impl MainWindow {
             return;
         }
 
-        let (status, color) = label::describe(if rests { SessionStatus::Finished } else { session.status_at(now) });
+        let (status, color) = if rests { label::SETTLED } else { label::describe(session.status_at(now)) };
         // In red if it needs the person.
         let look = if session.status_at(now) == SessionStatus::NeedsYou { RED } else { ORANGE };
         let mut below = Vec::new();
@@ -650,7 +650,7 @@ impl MainWindow {
         }
         let same = !self.listed.is_empty();
         self.listed = listed;
-        let mut panel = vec![title_row("Finished", Act::Select(None))];
+        let mut panel = vec![title_row("Settled", Act::Select(None))];
         for s in &self.resting {
             let mut lines = vec![text(s.name(), 14.0, INK, Weight::SemiBold)];
             if !s.task.is_empty() {

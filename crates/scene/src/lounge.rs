@@ -694,7 +694,7 @@ impl Place for Lounge {
         if camera.angle() != 0.0 {
             c.rect(night::floor().with_alpha(0xD8), None, at.inflate_xy(8.0, 4.0), 14.0, 14.0);
         }
-        c.text(&Text::new("Finished", 25.0, night::title(), Weight::Bold, 260.0), at.top_left());
+        c.text(&Text::new("Settled", 25.0, night::title(), Weight::Bold, 260.0), at.top_left());
         let text = match self.total {
             0 => "nobody yet".into(),
             n => format!("{n} task{}  ·  click to see all", if n == 1 { "" } else { "s" }),

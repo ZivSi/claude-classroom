@@ -894,7 +894,7 @@ function finishedCard(c) {
     b.append(make('b', '', t.name), make('span', '', t.task), make('small', '', t.when));
     tasks.append(b);
   }
-  return [title('Finished'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
+  return [title('Settled'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
 }
 
 function themesCard(c) {

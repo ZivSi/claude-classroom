@@ -215,7 +215,7 @@ fn way(s: &Session, now: Time) -> Way {
 pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, suggests): (bool, bool), now: Time) -> Card {
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
-    let (words, color) = label::describe(if rests { SessionStatus::Finished } else { status });
+    let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
     let activity = if failed || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),

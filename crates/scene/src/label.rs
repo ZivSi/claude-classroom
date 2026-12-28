@@ -53,6 +53,9 @@ fn shown(center: Point, session: &Session, status: SessionStatus) -> Rect {
     Rect::new(center.x - WIDTH / 2.0, center.y - high / 2.0, WIDTH, high)
 }
 
+/// Whoever rests on the sofa: its chat is settled.
+pub const SETTLED: (&str, Color) = ("Settled", Color::hex("#15803D"));
+
 pub fn describe(status: SessionStatus) -> (&'static str, Color) {
     match status {
         SessionStatus::Working => ("Working", Color::hex("#2457D6")),
