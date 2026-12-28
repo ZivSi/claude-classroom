@@ -971,8 +971,10 @@ $('asking').onsubmit = async e => {
   e.preventDefault();
   const words = $('question'), q = words.value.replace(UNSEEN, '').trim();
   if (!q || thinks) return;
-  const before = talk.filter(one => one.a).slice(-3), one = { q };
-  talk = [...before, one];
+  const last = talk.filter(one => one.a).slice(-3), one = { q };
+  // The helper needs no more of them, and refuses what is too long.
+  const before = last.map(({ q, a }) => ({ q, a: a.slice(0, 4000) }));
+  talk = [...last, one];
   words.value = '';
   thinks = true;
   showTalk();
