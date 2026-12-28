@@ -41,6 +41,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 const DOUBT: &str = "?";
 /// So long the name goes before such an address. The local network answers in far less.
 const HEAD_START: Duration = Duration::from_millis(600);
+/// So long the address that worked last goes before the name. It nearly always works, and then no question goes to the whole network at each hook.
+const NAME_WAITS: Duration = Duration::from_millis(150);
 /// The app's answers are far smaller.
 const MAX_ANSWER: usize = 64 * 1024;
 const OPEN_STACK: usize = 64 * 1024;
@@ -76,20 +78,26 @@ impl HubLink {
 
     fn connect(&self, deadline: Instant) -> Result<TcpStream, Problem> {
         let deadline = deadline.min(Instant::now() + CONNECT_TIMEOUT);
+        let failed = |why: &str| Problem::Failed(format!("{why} ({}:{})", self.host, self.port));
+        // Without a name there is nothing to choose from, as for the helper on this computer.
+        if let Some(address) = parse_address(&self.host) {
+            let stream = connect_to(with_port(address, self.port), deadline).map_err(|e| if e.kind() == ErrorKind::TimedOut { Problem::Timeout } else { failed(&explain(&e)) })?;
+            let _ = stream.set_nodelay(true);
+            return Ok(stream);
+        }
         let (send, receive) = channel();
         let mut waiting = 0;
-        let mut known = None;
-        if let Some(address) = parse_address(&self.host) {
-            waiting += open(with_port(address, self.port), 0, Duration::ZERO, deadline, &send);
-        } else {
-            let (look_up, name, port, answer) = (self.look_up.clone(), self.host.clone(), self.port, send.clone());
-            let task = move || drop(answer.send(News::Found(look_up(&name, port))));
-            waiting += usize::from(thread::Builder::new().stack_size(OPEN_STACK).spawn(task).is_ok());
-            known = self.known();
-            if let Some((address, is_doubtful)) = known {
-                let wait = if is_doubtful { HEAD_START } else { Duration::ZERO };
-                waiting += open(with_port(address, self.port), usize::MAX - 1, wait, deadline, &send);
-            }
+        let known = self.known();
+        let (look_up, name, port, answer) = (self.look_up.clone(), self.host.clone(), self.port, send.clone());
+        let name_waits = if matches!(known, Some((_, false))) { NAME_WAITS } else { Duration::ZERO };
+        let task = move || {
+            thread::sleep(name_waits);
+            drop(answer.send(News::Found(look_up(&name, port))));
+        };
+        waiting += usize::from(thread::Builder::new().stack_size(OPEN_STACK).spawn(task).is_ok());
+        if let Some((address, is_doubtful)) = known {
+            let wait = if is_doubtful { HEAD_START } else { Duration::ZERO };
+            waiting += open(with_port(address, self.port), usize::MAX - 1, wait, deadline, &send);
         }
         // What went wrong with the name itself matters most.
         let mut problem = (usize::MAX, String::from("no thread could be started"));
@@ -124,7 +132,7 @@ impl HubLink {
                 // The others end by themselves: nobody takes what they find.
                 Ok(News::Opened(_, Ok(stream))) => {
                     if let Ok(address) = stream.peer_addr() {
-                        if parse_address(&self.host).is_none() && known != Some((without_port(address), false)) {
+                        if known != Some((without_port(address), false)) {
                             self.remember(address);
                         }
                     }
@@ -133,7 +141,7 @@ impl HubLink {
                 }
             }
         }
-        Err(if timed_out { Problem::Timeout } else { Problem::Failed(format!("{} ({}:{})", problem.1, self.host, self.port)) })
+        Err(if timed_out { Problem::Timeout } else { failed(&problem.1) })
     }
 
     fn remember(&self, address: SocketAddr) {
@@ -185,6 +193,13 @@ fn address_text(address: SocketAddr) -> String {
     }
 }
 
+fn connect_to(address: SocketAddr, deadline: Instant) -> io::Result<TcpStream> {
+    if !near::is_near(address.ip()) {
+        return Err(io::Error::other(near::TOO_FAR));
+    }
+    TcpStream::connect_timeout(&address, deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)))
+}
+
 /// Returns how many attempts were started. Each reports back exactly once.
 fn open(address: SocketAddr, order: usize, wait: Duration, deadline: Instant, send: &Sender<News>) -> usize {
     if !near::is_near(address.ip()) {
@@ -194,8 +209,7 @@ fn open(address: SocketAddr, order: usize, wait: Duration, deadline: Instant, se
     let send = send.clone();
     let task = move || {
         thread::sleep(wait);
-        let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
-        drop(send.send(News::Opened(order, TcpStream::connect_timeout(&address, left))));
+        drop(send.send(News::Opened(order, connect_to(address, deadline))));
     };
     usize::from(thread::Builder::new().stack_size(OPEN_STACK).spawn(task).is_ok())
 }
