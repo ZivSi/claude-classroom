@@ -159,6 +159,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     if let Err(e) = room.note_time(true).and(room.save(true)) {
         log_once(format!("plugin: the sessions could not be saved: {e}"));
     }
+    room.guide.finish(Duration::from_secs(5));
     drop((alone, only));
     // The new version, new settings, or after the plugin was removed the plain watcher, which ends by itself if there is no app.
     if !goes_on && file.exists() {

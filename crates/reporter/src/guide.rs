@@ -133,6 +133,14 @@ impl Drop for Turn<'_> {
 }
 
 impl Desk {
+    /// Before the helper ends: the Claude that it has started, or the chat on another computer, would stay behind without it.
+    pub fn finish(&self, patience: Duration) {
+        let end = Instant::now() + patience;
+        while self.is_busy.load(Ordering::Acquire) && Instant::now() < end {
+            sleep(Duration::from_millis(20));
+        }
+    }
+
     /// The answer as Markdown, or what the person should know.
     pub fn answer(&self, state_dir: &Path, question: &Question, elsewhere: Elsewhere, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
         let text = question.text().ok_or("Write a question of up to 2,000 letters.")?;
