@@ -635,6 +635,12 @@ impl Room {
                 (s.status, s.completed_at) = (SessionStatus::Finished, Some(now));
                 s.questions = Vec::new();
             }
+            // T3 Code keeps a question with choices when it closes or starts again, and then sends the answer as a new prompt.
+            let is_kept = |q: &Question| q.agent.is_empty() && q.call == "AskUserQuestion";
+            if s.t3_thread.is_some() && s.status == SessionStatus::NeedsYou && s.questions.iter().any(is_kept) {
+                s.questions.retain(is_kept);
+                s.questions.iter_mut().for_each(|q| q.reply = true);
+            }
             s.ended_at = Some(now);
             s.last_sent_at = at;
             s.leave_work();
