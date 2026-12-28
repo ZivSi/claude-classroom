@@ -115,7 +115,7 @@ impl Coach {
 
     /// The room fades out at the end of the strip, as it does below the title, so that nobody's name stands behind the words. Before `draw`.
     pub fn draw_ground(&self, c: &mut Canvas, space: Rect, width: f64) {
-        const FADE_OUT: f64 = 26.0;
+        const FADE_OUT: f64 = 10.0;
         let bottom = space.y + Coach::strip(space);
         if self.areas[0].w <= 0.0 {
             return;
