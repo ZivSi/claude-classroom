@@ -872,6 +872,8 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
         }
     }
     all.extend(end_of_turn(thread, projection, &said, agents));
+    let mode = if thread["interactionMode"] == "plan" { "plan" } else { "default" };
+    all.iter_mut().for_each(|e| e.hook["permission_mode"] = mode.into());
     all
 }
 
@@ -1432,6 +1434,16 @@ mod tests {
     }
 
     /// A command in the background is done, so T3 Code wakes Claude up. The person wrote nothing.
+    #[test]
+    fn plan_mode_comes_with_all_that_happens() {
+        let mode = |thread: Value| {
+            let projection = json!({ "visibleTurnItems": [{ "item": { "id": "u", "type": "user_message", "messageId": "m", "text": "Look", "startedAt": "2026-12-01T10:00:00Z" } }] });
+            events(&thread, &projection).iter().map(|e| e.hook["permission_mode"].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(vec!["plan"], mode(json!({ "id": "t", "interactionMode": "plan" })));
+        assert_eq!(vec!["default"], mode(json!({ "id": "t" })), "a short list leaves out the usual one");
+    }
+
     #[test]
     fn a_wake_up_is_work() {
         let (there, temp) = (There::new(), TempDir::new());

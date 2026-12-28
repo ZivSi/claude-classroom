@@ -18,6 +18,7 @@ pub mod near;
 mod permission;
 mod plain_task;
 mod plan;
+mod planning;
 mod productive;
 mod proof;
 #[cfg(not(target_family = "wasm"))]

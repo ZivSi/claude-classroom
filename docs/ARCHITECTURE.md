@@ -307,11 +307,14 @@ Everything is code, with no image files.
   differ. Rack and flask stay, and go further away while it writes. The rest is only there during its act. It is drawn with the hands
   (`Figure::draw_hands`), so a body seen from behind covers it. Everything is in lists of small numbers, because the page has to stay small.
   `Figure::is_testing` and `Seat::is_testing` tell the others.
+- `notebook.rs`: the notebook and the pencil of whoever makes a plan, in rounds of 9.5 seconds by time and seat: three lines, then the pencil goes up to the
+  head. After two rounds the page is full and a new one comes. `Figure::kit` says how far the computer has made way for this or the laboratory. Claude Code
+  tells plan mode as `permission_mode` with its hooks, and T3 Code as `interactionMode` of a chat on another computer: `SessionReport::plan_mode`.
 - `ghost.rs`: someone whose session is gone.
 - `together.rs`: a high five when `table_state.rs` sees that a session has just finished (with agents: when they are done too),
   and now and then tossing something. No words.
 - `pastime.rs`: when somebody makes a call or goes to the whiteboard, and who may: everything follows from a hash of the time and the
-  keys of the sessions, so every window shows nearly the same. `has_other_work` is true for whoever tests: a call ends, and from the board
+  keys of the sessions, so every window shows nearly the same. `has_other_work` is true for whoever tests or plans: a call ends, and from the board
   they walk back before the coat goes on.
   `scene_view/life.rs` starts both. `SceneView::call_now` and `write_now` make one happen for tests and pictures, `set_pastimes` turns both off.
 - `phone.rs`: a call, as a `Pose` for each of the two in every picture. `figure.rs` draws it.

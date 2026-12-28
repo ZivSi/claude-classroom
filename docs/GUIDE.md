@@ -152,7 +152,8 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 
 ## What is only for fun, and what has a meaning
 
-- **Laboratory** (new): while a Claude runs tests, its computer is replaced by test tubes. It wears a white coat and square glasses, and "testing..." stands above it. It is still working. It lasts a little longer than the test itself, at most 45 seconds.
+- **Laboratory** (new): while a Claude runs tests, its computer is replaced by test tubes. It wears a white coat and square glasses, and "testing..." stands above it. It lasts a little longer than the test.
+- **Notebook** (new): a Claude in plan mode writes with a pencil in a paper notebook, and scratches its head.
 - **Phone calls** (new): now and then a Claude calls another one who does not sit beside it. They talk, nod or shake the head, and go on. Only for fun: they do not really talk.
 - **Whiteboard** (new): now and then a Claude who works goes to the board at the side and writes what it does now, and after the arrow its next step. Only one at a time, and it stays there until the next one writes. The work goes on meanwhile.
 - High five: a neighbour greets somebody who has just finished. Things tossed across the table are only for fun.

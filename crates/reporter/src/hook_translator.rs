@@ -47,6 +47,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         cwd: if is_agent { None } else { owned(hook, "cwd") },
         // In a subagent's hook, this is the subagent's model.
         model: if is_agent { None } else { owned(hook, "model") },
+        plan_mode: if is_agent { None } else { hook.text("permission_mode").map(|mode| mode == "plan") },
         agent: Some(agent.unwrap_or_default()),
         agent_name: if is_agent { owned(hook, "agent_type") } else { None },
         call: called.as_deref().map(|tool| call_id(tool, hook.get("tool_input"))),
@@ -399,6 +400,15 @@ mod tests {
 
     fn t(json: &str) -> SessionReport {
         translate_text(json, true).unwrap()
+    }
+
+    #[test]
+    fn tells_plan_mode_only_of_the_session_itself() {
+        let mode = |more: &str| t(&format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"Read"{more}}}"#)).plan_mode;
+        assert_eq!(Some(true), mode(r#","permission_mode":"plan""#));
+        assert_eq!(Some(false), mode(r#","permission_mode":"acceptEdits""#));
+        assert_eq!(None, mode(""));
+        assert_eq!(None, mode(r#","permission_mode":"plan","agent_id":"x""#));
     }
 
     #[test]

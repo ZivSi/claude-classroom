@@ -402,7 +402,7 @@ impl AccountTable {
             let typing = if self.is_here(seat) { seat.figure.typing(status, time) } else { None }.unwrap_or_default();
             place = typing_hold(own, place, typing.lift) + p3(0.0, 0.0, typing.jump);
             // It goes before the laboratory comes, which is drawn with the hands.
-            c.with_opacity((1.0 - shared) * (1.0 - 2.0 * seat.figure.lab.level()), |c| {
+            c.with_opacity((1.0 - shared) * (1.0 - 2.0 * seat.figure.kit()), |c| {
                 at(c, camera, seat.position + seat.turn(place.x, place.y, place.z), |c| {
                     if typing.lift > 0.12 { desk.computer.draw_held(c, own) } else { desk.computer.draw(c, own, status, time) }
                 })
@@ -456,6 +456,7 @@ impl AccountTable {
                         // Not in the middle of something that it does with another one.
                         let is_free = seat.figure.phone.get().is_none() && moment.is_none_or(|m| m.first.number != number && m.second.number != number);
                         seat.figure.dress(is_free && seat.is_testing(now), own, time, number);
+                        seat.figure.plan(is_free && seat.session.is_planning(now), own, time, number);
                         if status == SessionStatus::Gone {
                             spotlight::mark(c, &seat.session, -12.0);
                             ghost::draw(c, own, &seat.figure, time);

@@ -96,8 +96,8 @@ impl SceneView {
         for (i, table) in self.tables.iter().enumerate() {
             let (corner, busy) = (self.in_room(Which::Table(i), P3::default()), table.busy());
             for seat in table.seats().iter().filter(|s| table.is_here(s) && is_in_plain_work(s, now)) {
-                // The coat has to be off again.
-                let is_free = !seat.figure.is_testing() && !busy.contains(&Some(seat.number)) && seat.figure.phone.get().is_none() && !seat.figure.slams(time);
+                // The coat has to be off again, and the notebook gone.
+                let is_free = seat.figure.kit() <= 0.0 && !busy.contains(&Some(seat.number)) && seat.figure.phone.get().is_none() && !seat.figure.slams(time);
                 all.push((corner + seat.position, seat, is_free));
             }
         }
