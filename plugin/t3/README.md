@@ -29,7 +29,7 @@ update. Then it is left alone, and the action still works.
 ## Older versions of T3 Code
 
 Decided by what is there (protocol, files, tables), and only for the look by the version. Tried with the real servers of 0.0.45, 0.1.0, 0.1.3, 0.1.9, 0.1.12, 0.1.14, 0.1.17 and 0.1.18, and in Wine with the
-real Windows apps of 0.0.30, 0.0.39 and 0.0.45. Before 0.0.45, a command can be missing, so there a refusal is no failure (`unless_unknown`): 0.0.30 cannot pin,
+real Windows apps of 0.0.30, 0.0.39, 0.0.45, 0.1.0, 0.1.12 and 0.1.18. There, the app itself runs from 0.1.12 on with `--no-sandbox --disable-gpu --headless`, and of older ones the server alone. Before 0.0.45, a command can be missing, so there a refusal is no failure (`unless_unknown`): 0.0.30 cannot pin,
 and 0.0.39 cannot keep a thread from being settled by itself.
 
 | | 0.0.45 (protocol 1) | 0.1.0 to 0.1.9 | from 0.1.12 |
@@ -42,7 +42,8 @@ and 0.0.39 cannot keep a thread from being settled by itself.
 | `t3code://threads/...` opens a chat | no, it only brings T3 Code to the front | yes | yes |
 
 If the entry cannot be there, `place()` is an error with the reason, also in `failures.txt`, and says what to click instead. That T3 Code is only closed is
-no error. `Keeper` tells each reason once, with the version of T3 Code, and goes on trying, at least every 160 seconds. Without any T3 Code, it adds the entry once there is one.
+no error. The Windows setup shows the reason in a box (`--why-file`), and `plugin status` says at any time whether the entry is in the list, or why not
+(`whereabouts`). `Keeper` tells each reason once, with the version of T3 Code, and goes on trying, at least every 160 seconds. Without any T3 Code, it adds the entry once there is one.
 A reason that lasts longer than 90 seconds (`Keeper::missing`) is also a note on the screen, and in the page that somebody opens in a browser.
 
 What the helper cannot repair:

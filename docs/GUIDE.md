@@ -191,7 +191,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## When something does not work
 
 - **Somebody does not appear:** send that session a prompt or start it again. Look at the line below the title: it says what is wrong. Sessions in WSL, in the claude.ai cloud and of other AIs on this computer are not shown.
-- **"Not connected":** wait, it comes back by itself. If not, start T3 Code or a Claude Code session, or restart the computer.
+- **"Not connected":** wait, it comes back by itself. If not, start T3 Code or Claude Code, or restart the computer.
 - **No Classroom in T3 Code's list:** open T3 Code, wait a minute. Let its list show all projects, and switch **Local environment** on in its Settings. Else see `failures.txt` below.
 - **Older T3 Code:** works too. Before 0.1.12, open the right panel of Classroom once and maximize it. In 0.0.45, "Open in T3 Code" only brings T3 Code to the front.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are off, remove "disableAllHooks" from its settings.
@@ -199,7 +199,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - **An answer or boost was not sent:** the page says why. Try again, or write in the chat.
 - **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
 - **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings. A Claude Code whose settings name a server of its own is not asked.
-- **More help:** click "Copy failure log" in Settings and give it to a Claude. It is `failures.txt` in `.claude-classroom/bin` in your home folder, beside the program.
+- **More help:** run the setup again, it says why. Or "Copy failure log" in Settings, for a Claude: it is `failures.txt` in `.claude-classroom/bin` in your home folder.
 
 ## Limits
 

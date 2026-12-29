@@ -120,10 +120,12 @@ pub fn place(url: &str) -> Result<String, String> {
         // `Keeper` does the rest as soon as T3 Code is there.
         let place = Place { t3_home: local_files::t3_home(), state_dir: state_dir() };
         place.want()?;
-        return Err("T3 Code was not found on this computer. Install it and open it once, then \"Classroom\" appears there by itself.".into());
+        return Err(NO_T3.into());
     };
     place.place(url).map_err(|why| place.with_version(&why))
 }
+
+const NO_T3: &str = "T3 Code was not found on this computer. Install it and open it once, then \"Classroom\" appears there by itself.";
 
 /// What the person can do as long as the entry cannot be in the list.
 const MEANWHILE: &str = "It is tried again and again by itself. Until then, click \"Classroom\" in the details of any thread in T3 Code, or open the page above in a browser.";
@@ -136,6 +138,11 @@ const ONLY_WSL: &str = "T3 Code runs only in WSL here, where the classroom canno
 const UNREACHABLE: &str = "T3 Code runs, but the classroom gets no answer from it. Perhaps a virus scanner or a firewall blocks that.";
 
 pub const NOT_OPEN: &str = "T3 Code is not open.";
+
+/// Whether the entry is in the list, and if not, why. For the person, and changes nothing. `helper_runs`: only then it comes by itself.
+pub fn whereabouts(helper_runs: bool) -> String {
+    here().map_or_else(|_| NO_T3.into(), |place| place.whereabouts(helper_runs))
+}
 
 /// Takes everything away that `place` made. The answer is for the person.
 pub fn unplace() -> Result<String, String> {
@@ -743,6 +750,33 @@ impl Place {
             return Some(ONLY_WSL.into());
         }
         t3_api::is_alive(&self.t3_home).then(|| UNREACHABLE.into())
+    }
+
+    fn whereabouts(&self, helper_runs: bool) -> String {
+        // The database says it also while T3 Code is closed.
+        let room = self.room();
+        let thread = room.as_ref().and_then(|room| t3_threads::look_closely(&self.t3_home, &room.id)).and_then(|(thread, _)| Json::parse(&thread).ok().map(|t| Standing::of(&t)));
+        let is_away = match thread {
+            Some(now) if !now.is_deleted && !now.is_archived && !now.is_resting => return "\"Classroom\" is in the list of T3 Code.".into(),
+            Some(now) => !now.is_deleted,
+            None => false,
+        };
+        let what = if is_away { "\"Classroom\" was put away in T3 Code" } else { "\"Classroom\" is not in T3 Code yet" };
+        if room.is_none() {
+            return format!("{what}. Run the setup again.");
+        }
+        let is_open = about(&self.t3_home).is_some();
+        // To ask for a key shows whether T3 Code refuses us.
+        let why = self.why_silent().or_else(|| T3Api::connect(&self.t3_home).err().filter(|_| is_open));
+        match why {
+            Some(why) => self.with_version(&format!("{what}. {why}")),
+            None if !helper_runs => format!("{what}, and the classroom does not run, so nobody puts it there. Run the setup again while T3 Code is open."),
+            None if !is_open => format!("{what}, because T3 Code is closed. Open it, and it appears there within a minute."),
+            None => {
+                let log = crate::failures::path(&self.state_dir);
+                self.with_version(&format!("{what}. T3 Code is open, so it should appear within a minute. If not, the end of {} says why.", log.display()))
+            }
+        }
     }
 
     /// For whoever has to find out what is wrong.
@@ -1618,6 +1652,26 @@ mod tests {
             std::fs::write(place.t3_home.join("userdata/settings.json"), text).unwrap();
         }
         (temp, place)
+    }
+
+    #[test]
+    fn the_person_is_told_whether_the_entry_is_there_and_what_to_do() {
+        let (_temp, place) = rig(None);
+        let says = |runs: bool, words: &str| assert!(place.whereabouts(runs).contains(words), "{words}: {}", place.whereabouts(runs));
+        says(true, "not in T3 Code yet. Run the setup again.");
+        place.want().unwrap();
+        says(true, "because T3 Code is closed. Open it");
+        says(false, "does not run, so nobody puts it there. Run the setup again");
+        // The same length, so it stays a database.
+        let mut database = include_bytes!("../testdata/old.sqlite").to_vec();
+        while let Some(at) = database.windows(7).position(|w| w == b"thread:") {
+            database[at + 6] = b'-';
+        }
+        std::fs::write(place.t3_home.join("userdata/state.sqlite"), database).unwrap();
+        for (id, words) in [("thread-1", "is in the list of T3 Code."), ("thread-5", "is not in T3 Code yet, because")] {
+            place.remember(&Room { id: id.into(), is_made: true, ..Room::default() }).unwrap();
+            says(true, words);
+        }
     }
 
     fn settings(place: &Place) -> String {

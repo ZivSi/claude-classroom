@@ -1,6 +1,6 @@
 //! The web server, as browsers, hooks and attackers see it.
 
-use super::page;
+use super::{for_the_setup, page};
 use super::room::Room;
 use super::server::Server;
 use super::settings::Settings;
@@ -318,4 +318,13 @@ fn a_question_about_the_program_is_answered_and_nobody_answers_for_a_closed_page
         assert!(start.elapsed() < Duration::from_secs(10), "a closed page needs no answer");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn the_setup_shows_the_reason_in_one_line() {
+    let shown = |problem: &str| String::from_utf16(&for_the_setup(problem).chunks(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()).unwrap();
+    let problem = "T3 Code refused.\nIt is tried again. Until then, click \"Classroom\", or open the page above in a browser. (T3 Code 0.1.0)";
+    assert_eq!("T3 Code refused. It is tried again. (T3 Code 0.1.0)", shown(problem));
+    assert_eq!("J\u{f6}rg", shown("J\u{f6}rg"));
+    assert_eq!(900, shown(&"a".repeat(5000)).len());
 }

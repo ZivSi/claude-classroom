@@ -54,8 +54,20 @@ Section
   ${If} ${Errors}
     Abort "The files could not be written to $INSTDIR."
   ${EndIf}
-  nsExec::ExecToLog '"$INSTDIR\${REPORTER}" plugin install'
+  InitPluginsDir
+  nsExec::ExecToLog '"$INSTDIR\${REPORTER}" plugin install --why-file "$PLUGINSDIR\why.txt"'
   Pop $0
+  ; The list in this window cuts long lines off.
+  StrCpy $R7 ""
+  ClearErrors
+  FileOpen $1 "$PLUGINSDIR\why.txt" r
+  ${IfNot} ${Errors}
+    FileReadUTF16LE $1 $R7
+    FileClose $1
+  ${EndIf}
+  ${If} $R7 == ""
+    StrCpy $R7 "The list in this window says why."
+  ${EndIf}
   StrCpy $R9 $0
   ${If} $0 == "error"
     DetailPrint "Windows did not start $INSTDIR\${REPORTER}. Perhaps a virus scanner blocks it."
@@ -65,7 +77,9 @@ Section
     MessageBox MB_OK|MB_ICONINFORMATION "Everything is installed, but the classroom has not started yet. If its page stays empty, restart the computer." /SD IDOK
   ${ElseIf} $0 = 3
     SetDetailsView show
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be added to T3 Code yet. The list in this window says why.$\r$\n$\r$\nOpen T3 Code and leave it open. The classroom keeps trying, and appears there by itself as soon as it can." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom is installed, but not in T3 Code yet.$\r$\n$\r$\n$R7" /SD IDOK
+  ${ElseIf} $0 = 5
+    MessageBox MB_OK|MB_ICONINFORMATION "The classroom is installed, but Windows does not start it with the computer. Then it is missing or empty in T3 Code until Claude Code runs.$\r$\n$\r$\nOpen the Task Manager, click Startup apps (Windows 10: Startup) and enable claude-classroom-start." /SD IDOK
   ${ElseIf} $0 != 0
     ; It has put back what it changed. What was installed before is still there, and its uninstaller needs the program.
     ${If} $R8 = 0
@@ -75,7 +89,7 @@ Section
       RMDir "$INSTDIR"
     ${EndIf}
     SetDetailsView show
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be set up. The list in this window says why." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be set up.$\r$\n$\r$\n$R7" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
