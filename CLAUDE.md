@@ -207,7 +207,13 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Events of `SessionStore`, `AskDesk` and `PromptDesk` arrive on server threads. They only wake the window.
 - In a scene, whatever is added or drawn first is behind.
 
+## Older T3 Code and serious mode
+
+- Older versions of T3 Code have to keep working, on this computer and on connected ones. Decide by what is there (protocol number, file, table), not by the
+  version. `plugin/t3/README.md` says what was tried. A reason why the entry is not in T3 Code is never hidden: setup, `failures.txt`.
+- `SceneView::serious`: no sofa, high fives or waving, and a normal walk. No text may say "sofa" then.
+
 ## Not verified yet
 
-Written and built on Linux, and tried in Wine. These have never run on a real Windows 11: the note on the screen, notifications, the firewall rule of the
+Written and built on Linux, and tried in Wine. These have never run on a real Windows 10 or 11 by us: the note on the screen, notifications, the firewall rule of the
 installer, the click that opens T3 Code, and new prompts through T3 Code's `t3.cmd`. Remove this section once the user confirms them.
