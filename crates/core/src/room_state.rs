@@ -53,6 +53,16 @@ pub struct Computer {
     pub fine: bool,
 }
 
+/// The answer to one question: which of its choices, or own words.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    #[serde(default)]
+    pub picked: Vec<usize>,
+    #[serde(default)]
+    pub own: String,
+}
+
 /// What the person did on the page. `key` is that of the session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "act")]
@@ -80,6 +90,8 @@ pub enum RoomAct {
     Say { key: String, text: String, #[serde(default)] id: String },
     /// A question by the way, in a side chat, while it goes on with its work.
     Ask { key: String, text: String, #[serde(default)] id: String },
+    /// The answer to what it waits for in T3 Code. `request`: the one that the card has shown. `allow`: only this once.
+    Respond { key: String, request: String, #[serde(default)] allow: Option<bool>, #[serde(default)] answers: Vec<Reply> },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
     /// Closes this page where it stands beside that thread in T3 Code: a maximized page hides the chat.

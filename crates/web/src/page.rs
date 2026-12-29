@@ -1026,6 +1026,29 @@ mod tests {
     }
 
     #[test]
+    fn what_waits_in_t3_code_can_be_answered_on_the_card() {
+        let one = |question: Value, thread: &str| json!({ "tables": [{ "sessionId": "a", "status": "NeedsYou", "lastSeen": iso(now()),
+            "t3Environment": "e", "t3Thread": thread, "questions": [question] }] });
+        let card = |question: Value, thread: &str| {
+            let mut page = Page::new();
+            assert!(page.set_state(one(question, thread).to_string().as_bytes()));
+            page.command(br#"{"do":"select","key":"a"}"#);
+            let card = |page: &Page| serde_json::to_value(&page.card).unwrap();
+            let before = card(&page);
+            page.command(br#"{"do":"answered","key":"a","tip":""}"#);
+            (before["asks"] != "", before["reply"].clone(), card(&page)["reply"].clone())
+        };
+        let none = Value::Null;
+        assert_eq!((true, none.clone(), none.clone()), card(json!({ "call": "c", "at": iso(5000) }), "t"));
+        assert_eq!((true, none.clone(), none.clone()), card(json!({ "call": "AskUserQuestion", "reply": true }), "t"),
+            "T3 Code keeps it when it closes");
+        assert_eq!((false, none.clone(), none.clone()), card(json!({ "call": "ExitPlanMode" }), "t"), "a plan is read there");
+        assert_eq!((false, none.clone(), none.clone()), card(json!({ "call": "", "error": "overloaded" }), "t"));
+        assert_eq!((false, none.clone(), none), card(json!({ "call": "c" }), ""), "it runs in a terminal");
+        assert_eq!((false, json!(false), json!(true)), card(json!({ "call": "", "reply": true }), "t"), "a turn that ended with a question");
+    }
+
+    #[test]
     fn a_boost_is_sent_once_and_then_it_is_time_for_the_next_step() {
         // It failed again and again, and has asked for nothing.
         let one = |id: &str, thread: Option<&str>| {

@@ -48,28 +48,38 @@ impl Ask {
     /// also what the terminal does not show.
     pub fn describe(input: &str) -> Option<String> {
         let mut result = String::new();
-        if input.trim_start().starts_with('{') {
-            let Fields(mut fields) = serde_json::from_str(input).ok()?;
-            // The command itself comes first.
-            fields.sort_by_key(|(name, _)| name != "command");
-            for (name, value) in fields {
-                if !result.is_empty() {
-                    result.push_str("\n\n");
-                }
-                if name != "command" {
-                    result.push_str(&name);
-                    result.push_str(": ");
-                }
-                if value.get().starts_with('"') {
-                    result.push_str(&serde_json::from_str::<String>(value.get()).ok()?);
-                } else {
-                    result.push_str(value.get());
-                }
+        for (name, value) in Self::fields(input)? {
+            if !result.is_empty() {
+                result.push_str("\n\n");
             }
-        } else {
-            result.push_str(serde_json::from_str::<&RawValue>(input).ok()?.get());
+            if name != "command" && !name.is_empty() {
+                result.push_str(&name);
+                result.push_str(": ");
+            }
+            result.push_str(&value);
         }
         (text::len(&result) <= Self::MAX_TEXT).then_some(result)
+    }
+
+    /// The same as names and texts, for a card. Hidden characters are seen. None as above.
+    pub fn parts(input: &str) -> Option<Vec<(String, String)>> {
+        let fields = Self::fields(input).filter(|all| !all.is_empty())?;
+        let length: usize = fields.iter().map(|(name, value)| text::len(name) + text::len(value)).sum();
+        (length <= Self::MAX_TEXT).then(|| fields.iter().map(|(name, value)| (Self::visible(name), Self::visible(value))).collect())
+    }
+
+    /// The command itself comes first. Without a name: the input has no fields.
+    fn fields(input: &str) -> Option<Vec<(String, String)>> {
+        if !input.trim_start().starts_with('{') {
+            return Some(vec![(String::new(), serde_json::from_str::<&RawValue>(input).ok()?.get().to_owned())]);
+        }
+        let Fields(mut fields) = serde_json::from_str(input).ok()?;
+        fields.sort_by_key(|(name, _)| name != "command");
+        let words = |value: &RawValue| match value.get() {
+            text if text.starts_with('"') => serde_json::from_str(text).ok(),
+            other => Some(other.to_owned()),
+        };
+        fields.into_iter().map(|(name, value)| Some((name, words(value)?))).collect()
     }
 
     /// Shows characters that could hide or reorder something, instead of obeying them.

@@ -295,15 +295,37 @@ impl SessionStore {
             let s = Arc::make_mut(session);
             s.questions.retain(|q| !q.is_about(agent, call));
             if s.questions.is_empty() {
-                s.status = SessionStatus::Working;
-                s.activity = "Thinking".into();
-                s.action_done = true;
-                s.action_since = self.clock.now();
+                s.go_on(self.clock.now());
             } else {
                 s.show_question();
             }
             if s.status != before {
                 change = Some(StatusChange { session: session.clone(), before: Some(before) });
+            }
+        }
+        self.tell(change);
+    }
+
+    /// The person answered it in T3 Code, on the card or there. `others`: something else still waits, and the oldest question was the answered one.
+    /// Otherwise nothing is left that came until `at`.
+    pub fn answered_there(&self, key: &str, others: bool, at: Time) {
+        let mut change = None;
+        {
+            let mut room = self.room();
+            let Some(session) = room.sessions.get_mut(key).filter(|s| s.status == SessionStatus::NeedsYou && s.ended_at.is_none()) else { return };
+            let is_open = |q: &Question| q.error.is_none() && (!q.reply || q.call == "AskUserQuestion");
+            let oldest = session.questions.iter().filter(|q| is_open(q)).map(|q| q.at).min();
+            let is_over = |q: &Question| is_open(q) && if others { Some(q.at) == oldest } else { q.at <= at };
+            if !session.questions.iter().any(is_over) {
+                return;
+            }
+            let s = Arc::make_mut(session);
+            s.questions.retain(|q| !is_over(q));
+            if s.questions.is_empty() {
+                s.go_on(self.clock.now());
+                change = Some(StatusChange { session: session.clone(), before: Some(SessionStatus::NeedsYou) });
+            } else {
+                s.show_question();
             }
         }
         self.tell(change);

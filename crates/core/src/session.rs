@@ -458,6 +458,14 @@ impl Session {
         now
     }
 
+    /// Nothing waits for the person any more.
+    pub(crate) fn go_on(&mut self, now: Time) {
+        self.status = SessionStatus::Working;
+        self.activity = "Thinking".into();
+        self.action_done = true;
+        self.action_since = now;
+    }
+
     /// Shows the latest open question.
     pub(crate) fn show_question(&mut self) {
         if let Some(asking) = self.questions.last() {

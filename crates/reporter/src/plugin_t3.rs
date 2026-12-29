@@ -183,6 +183,17 @@ pub fn ask_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), 
     dispatch(api, &side, words, &mark, |id| message(&side, &prompt, id)).map(drop)
 }
 
+/// Answers what Claude waits for. `answer`: "decision" or "answers", and what it is. The same answer counts only once, however often it is sent.
+pub fn respond(api: &T3Api, thread: &str, request: &str, (name, answer): &(&'static str, Json<'static>)) -> Result<(), String> {
+    dispatch(api, thread, &answer.compact(), request, |id| {
+        let members = [("type", "runtime-request.respond"), ("threadId", thread), ("requestId", request), ("commandId", &format!("{id}-answer"))];
+        let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
+        members.push(((*name).into(), answer.clone()));
+        Json::Object(members)
+    })
+    .map(drop)
+}
+
 fn mark_or_new(mark: &str) -> String {
     if mark.is_empty() { new_id() } else { mark.to_owned() }
 }
@@ -273,11 +284,11 @@ impl Tabs {
 
 /// A key of T3 Code, and since when. Getting one starts a program of T3 Code, which takes a second or more, so it is used again.
 #[derive(Default)]
-struct Key(Option<(T3Api, Instant)>);
+pub struct Key(Option<(T3Api, Instant)>);
 
 impl Key {
     /// None if T3 Code does not answer.
-    fn with<T>(&mut self, t3_home: &Path, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<Option<T>, String> {
+    pub fn with<T>(&mut self, t3_home: &Path, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<Option<T>, String> {
         // It can also have run out while the computer slept, or T3 Code has started again. Then it is done again with a new one.
         if let Some(Ok(done)) = self.0.as_ref().filter(|(_, since)| since.elapsed() < KEEP_KEY).map(|(api, _)| work(api)) {
             return Ok(Some(done));

@@ -23,6 +23,9 @@ T3 Code has no plugin system (checked in its source, December 2026). So the plug
   that by itself. Another heartbeat alone is no change.
 - `GET /doc?key=<session key>&n=<number>`: the text of the n-th entry (from 0) of that session's `docs`, as `text/plain; charset=utf-8`, with the
   limits of `crates/core/src/local_doc.rs`. 404 if there is none. No path ever comes from the page.
+- `GET /asks?key=<session key>`: the oldest permission or question that waits in that chat of T3 Code, as JSON (`Request::for_page`). 204: nothing
+  waits. 503 with a sentence: T3 Code does not answer. The answer is the act `respond` with the `id` from here: `allow`, or `answers` with the
+  numbers of the options (`picked`) or own words (`own`) for each question.
 - `POST /do`: one `RoomAct` as JSON. Answers 204, or 200 with a sentence that the page shows to the person. `{"act":"open","key":"<session key>"}` shows the session's thread in T3 Code: the helper lets
   the system open the link of `Session::t3_link`, for sessions that it knows, and at most once per second.
   `{"act":"uncover","key":"<session key>"}` closes the page's tabs beside that thread, so that they do not hide its chat. With `"late":true` only those that stood there at the last `open`. `{"act":"clearSofa"}` removes all who rest on the sofa, also those

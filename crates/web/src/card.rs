@@ -1,7 +1,8 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Aside, Boost, Mood, PlanStep, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY, HOUR, MINUTE};
+use classroom_core::{in_view, Aside, Boost, Mood, PlanStep, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
+    HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -70,6 +71,10 @@ pub struct Details {
     rows: Vec<(String, String)>,
     /// What only matters now and then: names with what they are.
     facts: Vec<(String, String)>,
+    /// It waits in T3 Code for an answer that can be given here. The script asks the helper what it is, and again when this text changes.
+    asks: String,
+    /// It ended its turn with a question, and the person can write to it here. Whether that is done.
+    reply: Option<bool>,
     /// What it was asked by the way.
     aside: Option<Aside>,
     /// All tokens until now, with the facts.
@@ -95,6 +100,7 @@ impl Card {
                 Some(Sent::Answer) => {
                     card.insight.iter_mut().for_each(|how| how.answered = true);
                     card.boosts = None;
+                    card.reply.iter_mut().for_each(|sent| *sent = true);
                 }
                 Some(Sent::Boost) => card.boosts.iter_mut().for_each(|help| help.sent = true),
                 None => {}
@@ -200,6 +206,18 @@ fn how(s: &Session, now: Time) -> Option<How> {
     })
 }
 
+/// Which questions wait in T3 Code. A plan is no such question: the person reads and approves it there.
+fn asks(s: &Session) -> String {
+    let can_answer = |q: &&Question| match &*q.call {
+        _ if q.error.is_some() => false,
+        "ExitPlanMode" => false,
+        "AskUserQuestion" => true,
+        // Without a call it is a dialog, or the question of another session that works as its agent.
+        call => !q.reply && (q.agent.is_empty() || !call.is_empty()),
+    };
+    s.questions.iter().filter(can_answer).map(|q| format!("{} {} {}\n", q.at, q.agent, q.call)).collect()
+}
+
 fn way(s: &Session, now: Time) -> Way {
     // The time of its present step goes on only while it works.
     let runs = s.status_at(now) == SessionStatus::Working;
@@ -226,6 +244,10 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     };
     if monitoring {
         (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| suggests));
+    }
+    if status == SessionStatus::NeedsYou && card.has_link {
+        card.asks = asks(s);
+        card.reply = (card.asks.is_empty() && s.waits_for_reply()).then_some(false);
     }
     if !s.waits_for_reply() && !s.is_done() {
         card.said.clone_from(&s.said);

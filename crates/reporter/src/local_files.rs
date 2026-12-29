@@ -175,6 +175,9 @@ pub struct Transcript {
     file: File,
 }
 
+/// So much of the end of a transcript is looked at, at most.
+const FAR: u64 = 96 * 1024;
+
 impl Transcript {
     pub fn open(path: &str) -> Option<Transcript> {
         let file = File::open(path).ok()?;
@@ -266,7 +269,6 @@ impl Transcript {
     /// Only the end is read, because this happens at every step. `tool_use` is the id of a call, or empty.
     pub fn last_words(&self, tool_use: &str) -> LastWords {
         const NEAR: u64 = 12 * 1024;
-        const FAR: u64 = 96 * 1024;
         let size = self.size();
         let mut has_call = false;
         for length in [NEAR, FAR] {
@@ -276,6 +278,10 @@ impl Transcript {
             }
         }
         LastWords { said: None, has_call }
+    }
+
+    fn far_end(&self) -> Option<Vec<u8>> {
+        self.end(self.size(), FAR)
     }
 
     fn end(&self, size: u64, length: u64) -> Option<Vec<u8>> {
@@ -315,6 +321,32 @@ pub struct LastWords {
     pub said: Option<String>,
     /// The call that was asked for is there. What Claude says in front of a call stands before it.
     pub has_call: bool,
+}
+
+/// The tool and its input (JSON) of a call that waits. `folders`: its config folders.
+pub fn tool_input(folders: &[PathBuf], session: &str, call: &str) -> Option<(String, String)> {
+    let is_id = |id: &str| !id.is_empty() && id.len() <= 200 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+    if !is_id(session) || !is_id(call) {
+        return None;
+    }
+    let find = |path: &Path| input_in(&Transcript::open(path.to_str()?)?.far_end()?, call);
+    let projects = folders.iter().filter_map(|folder| std::fs::read_dir(folder.join("projects")).ok()).flatten().flatten().take(5000);
+    projects.map(|project| project.path()).find_map(|project| {
+        let own = project.join(format!("{session}.jsonl"));
+        // Its agents have files of their own.
+        let agents = || std::fs::read_dir(project.join(session).join("subagents")).ok()?.flatten().take(500).find_map(|agent| find(&agent.path()));
+        if own.is_file() { find(&own).or_else(agents) } else { None }
+    })
+}
+
+fn input_in(end: &[u8], call: &str) -> Option<(String, String)> {
+    end.rsplit(|b| *b == b'\n').filter(|line| has(line, "\"tool_use\"") && has(line, call)).find_map(|line| {
+        let text = text_of(line);
+        let root = Json::parse(&text).ok()?;
+        let parts = root.get("message")?.list("content")?;
+        let part = parts.iter().find(|p| p.text("type").as_deref() == Some("tool_use") && p.text("id").as_deref() == Some(call))?;
+        Some((part.text("name")?.into_owned(), part.get("input")?.compact()))
+    })
 }
 
 /// None: nothing here tells. Some(None): the turn begins here, and Claude has said nothing in it.
@@ -538,6 +570,27 @@ mod tests {
         };
         std::fs::write(&path, [line("a", 50_000, false), line("b", 149_900, false), line("c", 700, true)].join("\n")).unwrap();
         assert_eq!(Some(150_000), read_transcript(&path).unwrap().context);
+    }
+
+    #[test]
+    fn finds_what_a_waiting_call_wants_to_do() {
+        let temp = TempDir::new();
+        let folder = PathBuf::from(temp.path(""));
+        let agents = folder.join("projects/-code-shop/s-1/subagents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let line = |id: &str, input: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"x"}},{{"type":"tool_use","id":"{id}","name":"Write","input":{input}}}]}}}}"#);
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1"}]}}"#;
+        let long = format!(r#"{{"content":"{}"}}"#, "x".repeat(200_000));
+        let lines = [&*line("toolu_9", &long), &line("toolu_1", r#"{"file_path":"/a","content":"1\n2"}"#), result, &line("toolu_2", "{}")[..60]];
+        std::fs::write(folder.join("projects/-code-shop/s-1.jsonl"), lines.join("\n")).unwrap();
+        std::fs::write(agents.join("agent-x.jsonl"), line("toolu_3", r#"{"command":"ls"}"#)).unwrap();
+        let find = |session: &str, call: &str| tool_input(&["/missing".into(), folder.clone()], session, call);
+        assert_eq!(Some(("Write".into(), r#"{"file_path":"/a","content":"1\n2"}"#.into())), find("s-1", "toolu_1"));
+        assert_eq!(Some(("Write".into(), r#"{"command":"ls"}"#.into())), find("s-1", "toolu_3"), "one of its agents");
+        for (session, call) in [("s-1", "toolu_9"), ("s-1", "toolu_2"), ("s-1", "toolu_"), ("s-1", ""), ("s-2", "toolu_1"), ("../s-1", "toolu_1"),
+            ("", "toolu_1")] {
+            assert_eq!(None, find(session, call), "{session} {call}");
+        }
     }
 
     #[test]

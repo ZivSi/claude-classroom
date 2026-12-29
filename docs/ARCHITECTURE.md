@@ -65,6 +65,7 @@ the sofa, and missing heartbeats make a session Gone, unless it has finished and
 Several agents and tools work at the same time, so a session keeps a list of open questions (`question.rs`, by `agent` and
 `call`). What one agent does never hides that another waits. The app and the watcher use the same rules.
 Hooks do not say when a permission is given, so "Needs you" stays until that tool has finished.
+An answer on the card of the classroom in T3 Code ends it at once (`SessionStore::answered_there`).
 
 ## Agents
 
@@ -373,6 +374,8 @@ what the settings file holds.
 - `Canvas` only records what is drawn. `Surface::finish` gives each tile of the screen a number for all that touches it, compares it
   with the last picture, and paints only the tiles that changed, with up to 4 threads. In such a tile, only the rectangle around the
   operations that are not in both pictures is painted. A still picture costs almost nothing.
+- What lies in such a tile below everything new is kept as pixels (`Below`), and the next picture goes on from there: a hand that moves in front of a
+  table does not need the table painted anew. At most 128 tiles have that, and it goes after 100 pictures without use.
 - Shapes, brushes and pens follow the rules of Avalonia: gradients are relative to the bounds, and `a * b` applies `a` first.
 - The typeface is Inter (SIL Open Font License), Regular and Bold in one file, with the weights between them worked out. To make
   `fonts/inter.bin` anew, use `fonts/make.py`. Monospaced text and characters that Inter does not have, such as Hebrew, Chinese and
@@ -465,6 +468,23 @@ ever opened, with everything in the ids percent-encoded.
 
 Before a prompt that nobody typed (scheduled tasks, other agents, `t3 thread start`), T3 Code puts a line `[T3 Code: …]`, and it wakes a
 parent with long texts about its agents. `plain_task.rs` (`core`) turns all of them into a few words. The app does it as well, for older reporters.
+
+### Answering on the card
+
+`plugin/asked.rs`. While a card shows somebody who needs the person, the page asks for `GET /asks`, and the helper reads the open requests of that
+chat from T3 Code. The answer goes back as `RoomAct::Respond` and becomes `runtime-request.respond`, with the same key and scope as all other
+commands.
+
+- Only the oldest request is shown. The helper remembers what it has shown, and takes an answer for just that id. Before the second click after a
+  restart of the helper, the card is read again.
+- Only `accept` (this once) and `decline`. T3 Code also has decisions for the whole session: they are never sent.
+- **The whole of it.** T3 Code's own words for a request are short. For a chat of this computer, the full input of the tool comes from Claude Code's
+  transcript (`local_files::tool_input`), up to 2 seconds later. For another computer it comes from T3 Code (`orchestration.getTurnItem`), which knows commands and most
+  other tools, but not the new text of a file or the address of a web page until the tool has run. What is not whole gets no buttons, and the helper
+  refuses an answer to it, too.
+- The id of the command comes from the request and the answer. T3 Code does each id once, so a click after a silence cannot count twice. If T3 Code
+  refuses, the chat is read again: a request that is gone was answered elsewhere.
+- A plan has no such command in T3 Code: its window starts a new turn in another mode. So plans are only opened there.
 
 ### Claudes on other computers
 
