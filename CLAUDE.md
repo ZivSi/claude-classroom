@@ -74,7 +74,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?".
-- The violet "?" directly before "Whole room" is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
+- The violet "?" is the last button on the right, after "Whole room". It is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
   answers on a card (`guide.rs`). Only a click on "Ask" starts it. It has no tools, none of the person's settings or hooks, and is no character in the room.
 - `docs/GUIDE.md` is brought up to date in the same commit as each change that a user can notice, from the code as it is: simple words, real names
   of buttons, at most 16,000 characters, because it goes along with each question. If nobody can notice the change, the commit message has the line
@@ -100,8 +100,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   Only "Allow" and "Deny" for this one time, never "always". No shortcut and no focus on them. Only for the request that the card shows. Plans stay
   in T3 Code.
 - "By the way" on the card asks a Claude from T3 Code something on the side. A forked side chat answers, on that card, and its work goes on (`Aside`).
-- On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button,
-  and the "?" stands beside it.
+- On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" and then the "?" are always
+  the last buttons. While the box below shows what Claude wants, the line with its status says only "Needs you".
 - The parts of the card are told apart by soft fill colours, never by lines or borders: how it goes, what Claude wrote and its plan, then the
   task, the files, "More" and the buttons. The task is important and stands out in amber. Tokens so far are one bar with three parts. The app
   and the page look the same. The user loves its colours.

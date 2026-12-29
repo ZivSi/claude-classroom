@@ -70,8 +70,8 @@ The arrow keys work once you have clicked into the room, and not while you type.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
 - **Next step**: only there while advanced monitoring is on.
-- The violet **?**: ask questions about this program. A new Claude reads this guide and answers.
 - **Whole room**: shows the whole room again. It is gray when you see it already.
+- The violet **?**: ask questions about this program. A new Claude reads this guide and answers.
 
 ## The card of a Claude
 

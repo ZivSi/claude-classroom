@@ -465,7 +465,7 @@ function sessionCard(c) {
   status.style.color = c.color;
   head.append(status);
   if (c.leader) head.append(make('p', '', 'Agent of ' + c.leader));
-  if (c.asks) all.push(asksBox(key, c.asks));
+  if (c.asks) all.push(asksBox(key, c.asks, c.wants));
   else if (c.reply !== null) {
     const box = make('div', 'asks');
     box.append(make('h4', '', 'Your answer'), c.reply ? make('small', '', SENT) : replyBox(key, c.insight?.tip || ''));
@@ -661,12 +661,13 @@ function replyBox(key, tip, aside) {
 const SENT = 'Sent to Claude';
 const waits = new Map(); // By the key of the session
 const TRY_AGAIN = [500, 1000, 2000, 4000, 8000]; // T3 Code can know of it a moment later than Claude Code
-function asksBox(key, mark) {
+function asksBox(key, mark, wants) {
   let mine = waits.get(key);
   if (!mine) {
     for (const [other, { isBusy }] of waits) if (!isBusy && waits.size > 20) waits.delete(other);
     waits.set(key, mine = { box: make('div', 'asks'), id: '', mark: '', number: 0, tries: 0, shownAt: 0, isBusy: false, problem: '', inputs: [] });
   }
+  mine.wants = wants;
   // It was answered or asked meanwhile, or the card was closed and is open again.
   if (mine.mark !== mark || !cardBox.contains(mine.box)) {
     Object.assign(mine, { mark, tries: 0 });
@@ -695,7 +696,7 @@ async function loadAsks(key, mine) {
   if (mine.id && mine.problem) say(mine.problem);
   Object.assign(mine, { id: news?.id || '', inputs: [], problem: '' });
   mine.shownAt = performance.now();
-  mine.box.replaceChildren(...(news ? askParts(key, mine, news) : words ? [make('small', '', words)] : []));
+  mine.box.replaceChildren(...(news ? askParts(key, mine, news) : [make('p', '', mine.wants), make('small', '', words)]));
   fitTexts();
   cover();
 }
@@ -876,13 +877,9 @@ function boostBox(key, boosts) {
     return b;
   };
   if (picked.length || mine.all) {
-    const [name, why, from] = !picked.length ? ['Nothing is picked', 'Pick what Claude should do.', '']
-      : picked.length > 1 ? [`${picked.length} together`, 'Claude gets all of them in one message.', ''] : [picked[0].name, picked[0].why, picked[0].from];
-    // How it went stands where it comes from, so that no button moves.
-    const about = make('div', 'about'), said = make('small', mine.wrong ? 'wrong' : '', mine.said || from);
-    if (mine.said) said.setAttribute('role', 'status');
-    about.append(make('p', '', why), said);
-    box.append(make('b', '', name), about);
+    const [name, why] = !picked.length ? ['Nothing is picked', 'Pick what Claude should do.']
+      : picked.length > 1 ? [`${picked.length} together`, 'Claude gets all of them in one message.'] : [picked[0].name, picked[0].why];
+    box.append(make('b', '', name), make('p', 'about', why));
   }
   if (picked.length) {
     const some = picked.length > 1 ? picked.length + ' ' : '';
@@ -920,6 +917,12 @@ function boostBox(key, boosts) {
     list.append(pick);
   }
   box.append(line, list);
+  // Below the buttons, so that none of them moves.
+  if (mine.said) {
+    const said = make('small', mine.wrong ? 'wrong' : '', mine.said);
+    said.setAttribute('role', 'status');
+    box.append(said);
+  }
   return box;
 }
 
@@ -1134,7 +1137,7 @@ function finishedCard(c) {
 }
 
 /**
- * The "?" beside "Whole room": questions about the program itself. The helper has a new Claude answer them from docs/GUIDE.md, and nothing goes
+ * The "?" at the end of the buttons: questions about the program itself. The helper has a new Claude answer them from docs/GUIDE.md, and nothing goes
  * out without a click. This card is no part of the program's, so no news can take away what somebody writes there.
  */
 const guide = $('guide');

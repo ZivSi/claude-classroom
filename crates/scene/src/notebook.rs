@@ -22,6 +22,8 @@ const LINES: usize = 3;
 const HALF: f64 = 14.0;
 const APART: f64 = 4.6;
 const FIRST: f64 = 10.0;
+/// This part of the time of a line it writes, and then the hand goes back.
+const WRITTEN: f64 = 0.74;
 
 const YELLOW: Color = Color::hex("#FFC21F");
 const PINK: Color = Color::hex("#FF7FA5");
@@ -92,17 +94,16 @@ impl Now {
         (self.part / (WRITES - 0.2)).clamp(0.0, 1.0) * LINES as f64
     }
 
-    /// Where the pencil writes. At the end of a line it goes back quickly.
+    /// Where the pencil writes. The hand glides along the line and back to the next one. It never bounces: that looked nervous.
     fn tip(&self) -> P3 {
         let first = (self.round % 2 * LINES) as f64;
         let done = self.written().min(LINES as f64 - 0.001);
         let (line, along) = (done.floor(), done.fract());
-        let back = smooth(((along - 0.85) / 0.15).clamp(0.0, 1.0));
+        let back = smooth(((along - WRITTEN) / (1.0 - WRITTEN)).clamp(0.0, 1.0));
         let is_last = line as usize == LINES - 1;
-        let x = (along / 0.85).min(1.0) - if is_last { 0.0 } else { back };
+        let x = (along / WRITTEN).min(1.0) - if is_last { 0.0 } else { back };
         let y = first + line + if is_last { 0.0 } else { back };
-        let busy = if self.part < WRITES - 0.2 { 1.0 } else { 0.0 };
-        self.bench + p3(x * 2.0 * HALF - HALF, FIRST - y * APART + (self.time * 19.0).sin() * 1.1 * busy, 4.0 + back * (1.0 - back) * 8.0 * f64::from(!is_last))
+        self.bench + p3(x * 2.0 * HALF - HALF, FIRST - y * APART, 4.0)
     }
 }
 
@@ -137,7 +138,7 @@ pub(crate) fn draw(c: &mut Canvas, camera: Camera, book: &Notebook) {
         let stays = if full > 0 { ((ROUND - now.part) / 0.4).min(1.0) } else { 1.0 };
         c.with_opacity(stays, |c| {
             for i in 0..2 * LINES {
-                let long = if i < full { 1.0 } else { ((written - (i - full) as f64) / 0.85).clamp(0.0, 1.0) };
+                let long = if i < full { 1.0 } else { ((written - (i - full) as f64) / WRITTEN).clamp(0.0, 1.0) };
                 // Words of different length, the same ones on the same line.
                 let end = [1.0, 0.84, 0.95, 0.72, 1.0, 0.8][i] * long;
                 if long > 0.0 {

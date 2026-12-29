@@ -14,7 +14,8 @@ pub struct Boost {
     pub why: &'static str,
     /// What Claude is told.
     pub text: &'static str,
-    /// Who found out that it helps.
+    /// Who found out that it helps. Only the explanation of the suggestions says it, never the card of a Claude.
+    #[serde(skip)]
     pub from: &'static str,
     /// The fill of its button in both programs, if it has one of its own. Such a one is always in view, also while the others are folded.
     pub color: &'static str,
@@ -151,7 +152,8 @@ const ALL: [&Boost; 15] = [&WRAP_UP, &NEEDED_TESTS, &TEST, &REVIEW, &RETHINK, &C
 pub const ABOUT_SUGGESTIONS: [&str; 3] = [
     "Short messages that help a Claude work better. For example:",
     "The card of a Claude offers the one that fits best, and more behind a button. Pick as many as you like. Nothing is sent until you click.",
-    "They come from Anthropic's guides and from research papers, also those on GLM, Qwen and DeepSeek. Each one says where it is from.",
+    "They come from Anthropic's guides to Claude Code, prompting and long tasks, and from papers: CRITIC, Self-Debugging, Reflexion, \
+        DeepSeekMath-V2, Qwen3-Coder-Next, LLMs Get Lost in Multi-Turn Conversation, Ambig-SWE and Termination Lag.",
 ];
 pub const SHOWN: [&Boost; 2] = [&TEST, &RETHINK];
 

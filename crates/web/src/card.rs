@@ -73,6 +73,8 @@ pub struct Details {
     facts: Vec<(String, String)>,
     /// It waits in T3 Code for an answer that can be given here. The script asks the helper what it is, and again when this text changes.
     asks: String,
+    /// The same in a few words, for as long as T3 Code does not tell more.
+    wants: String,
     /// It ended its turn with a question, and the person can write to it here. Whether that is done.
     reply: Option<bool>,
     /// What it was asked by the way.
@@ -247,6 +249,10 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     }
     if status == SessionStatus::NeedsYou && card.has_link {
         card.asks = asks(s);
+        if !card.asks.is_empty() {
+            // The box below shows all of it.
+            (card.status, card.wants) = (words.to_owned(), s.activity.clone());
+        }
         card.reply = (card.asks.is_empty() && s.waits_for_reply()).then_some(false);
     }
     if !s.waits_for_reply() && !s.is_done() {

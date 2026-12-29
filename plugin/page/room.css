@@ -201,14 +201,12 @@ input, textarea { width: 100%; font: 14px/20px Inter, "Segoe UI", system-ui, san
 .ways [style] { --more: 6% }
 .ways button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent) }
 /* As high for each of them, so that the buttons below stay where they are. */
-.about { display: grid; gap: 5px; align-content: start; min-height: 73px }
+.boost .about { min-height: 40px }
 .boost .wrong { color: #B3261E }
 .ways { display: flex; flex-wrap: wrap; gap: 0 7px }
 /* What Claude waits for. */
 .asks { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 14px; border-radius: 10px; background: #FFE6D3 }
-.asks:empty, .asks small:empty { display: none }
-/* The box below shows the whole command. */
-.head:has(+ .asks .whole) .status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0 }
+.asks:empty, .asks :is(p, small):empty { display: none }
 #card .asks h4 { font-size: 15px; line-height: 20px; color: #8F3A00 }
 .asks p { font-size: 13.5px; line-height: 19px; white-space: pre-wrap }
 #card .asks .question { font-size: 15px; line-height: 21px; font-weight: 600 }
