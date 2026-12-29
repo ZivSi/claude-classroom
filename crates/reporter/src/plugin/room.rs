@@ -32,6 +32,10 @@ const GATHER: Duration = Duration::from_millis(40);
 /// Also when all of it is urgent. No screen shows more pictures than this in a second.
 const AT_LEAST: Duration = Duration::from_millis(5);
 
+/// What stands in for a session in the note that says that our thread is not in T3 Code.
+const MISSING: &str = "classroom-missing";
+const NOT_IN_LIST: &str = "It is not in the list of T3 Code.";
+
 /// Wakes those who wait for news.
 #[derive(Default)]
 struct Bell {
@@ -140,6 +144,8 @@ pub struct Room {
     day: Mutex<Day>,
     /// What the page says about a problem, and whether it stays there.
     trouble: Mutex<(String, bool)>,
+    /// Why our thread is not in T3 Code. Empty: it is, or T3 Code is only closed.
+    missing: Mutex<String>,
     /// Something happened that is not in the file yet. `is_urgent`: more than the next step of somebody who works.
     unsaved: AtomicBool,
     is_urgent: Arc<AtomicBool>,
@@ -299,7 +305,7 @@ impl Room {
         Room {
             me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
-            trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
+            trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
             asked: Asked::default(), knows_sofa,
@@ -340,9 +346,18 @@ impl Room {
     pub fn show_notes(&self) {
         if Notes::WORK {
             let theme = FigureTheme::parse(&lock(&self.theme)).unwrap_or_default();
-            let tables = if self.wants_notes.load(Ordering::Relaxed) { self.store.look().tables } else { Vec::new() };
+            let mut tables = if self.wants_notes.load(Ordering::Relaxed) { self.store.look().tables } else { Vec::new() };
+            tables.extend(self.note_of_missing().filter(|_| self.wants_notes.load(Ordering::Relaxed)));
             self.notes.show(&tables, theme, time::now());
         }
+    }
+
+    /// Whoever looks for our thread in T3 Code does not see the page, which says why. So this comes on the screen, like somebody who waits.
+    fn note_of_missing(&self) -> Option<Arc<Session>> {
+        let why = lock(&self.missing).clone();
+        let session = || Session { session_id: MISSING.into(), t3_title: "Classroom".into(), status: SessionStatus::NeedsYou, activity: NOT_IN_LIST.into(), task: why.clone(),
+            last_seen: time::now(), ..Session::default() };
+        (!why.is_empty()).then(|| Arc::new(session()))
     }
 
     /// T3 Code has just started: shows the classroom, unless the person wants something else.
@@ -359,6 +374,9 @@ impl Room {
 
     /// The person clicked a note, or "and 2 more" for None: shows the classroom, and in it who waits. Never the chat. Takes seconds.
     fn noticed(&self, key: Option<&str>) {
+        if key == Some(MISSING) {
+            return; // T3 Code would show an empty page.
+        }
         if let Some(key) = key {
             // Before, so that a page that wakes up for this goes there at once.
             *lock(&self.look_at) = Some(LookAt { key: key.to_owned(), at: time::now() });
@@ -810,12 +828,24 @@ impl Room {
 
     pub fn trouble(&self) -> (String, bool) {
         let trouble = lock(&self.trouble).clone();
+        let missing = lock(&self.missing).clone();
+        if trouble.0.is_empty() && !missing.is_empty() {
+            return (format!("{NOT_IN_LIST} {missing}"), true);
+        }
         if !trouble.0.is_empty() || !self.store.look().tables.is_empty() {
             return trouble;
         }
         // The reason why nobody is here.
         let away = self.remote.list().into_iter().find(|c| !c.fine);
         away.map_or(trouble, |c| (format!("{}: {}", c.name, c.state), true))
+    }
+
+    /// `why`: from `Keeper::missing`.
+    pub fn set_missing(&self, why: Option<&str>) {
+        let why = why.unwrap_or_default();
+        if std::mem::replace(&mut *lock(&self.missing), why.to_owned()) != why {
+            self.ring(|state| state.news += 1);
+        }
     }
 
     pub fn set_trouble(&self, trouble: (String, bool)) {
@@ -966,6 +996,19 @@ mod tests {
 
     fn state(room: &Room) -> RoomState {
         serde_json::from_str(&room.latest().1).unwrap()
+    }
+
+    #[test]
+    fn a_missing_thread_waits_for_the_person_like_a_claude() {
+        let temp = TempDir::new();
+        let room = Room { open: |_| panic!("T3 Code would show an empty page"), ..Room::load(Path::new(&temp.path("")), Weak::new()) };
+        assert!(room.note_of_missing().is_none());
+        room.set_missing(Some("It refused."));
+        let note = classroom_note::Note::of(&room.note_of_missing().unwrap(), time::now()).unwrap();
+        assert_eq!(("Classroom needs you", NOT_IN_LIST, "It refused."), (&*note.title(), note.asks(), &*note.task));
+        room.noticed(Some(&note.key));
+        room.set_missing(None);
+        assert!(room.note_of_missing().is_none());
     }
 
     #[test]

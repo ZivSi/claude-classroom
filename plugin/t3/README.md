@@ -42,7 +42,15 @@ and 0.0.39 cannot keep a thread from being settled by itself.
 | `t3code://threads/...` opens a chat | no, it only brings T3 Code to the front | yes | yes |
 
 If the entry cannot be there, `place()` is an error with the reason, also in `failures.txt`, and says what to click instead. That T3 Code is only closed is
-no error. `Keeper` tells each reason once, with the version of T3 Code, and goes on trying. Without any T3 Code, it adds the entry once there is one.
+no error. `Keeper` tells each reason once, with the version of T3 Code, and goes on trying, at least every 160 seconds. Without any T3 Code, it adds the entry once there is one.
+A reason that lasts longer than 90 seconds (`Keeper::missing`) is also a note on the screen, and in the page that somebody opens in a browser.
+
+What the helper cannot repair:
+
+- **"Local environment" is off** (`localEnvironmentEnabled` in `desktop-settings.json`, since 0.0.45 at the latest): T3 Code then only shows other computers and runs no
+  server here, so there is no place for our thread. This is told. A window that shows other computers *and* this one lists the threads of all of them.
+- **The list shows only one project:** T3 Code filters our thread out, also a pinned one, and nobody outside can see that. Since 0.1.3, opening it with a link, as the helper does at a start, shows it.
+- Whether Claude is installed or switched on in T3 Code does not matter for our thread (tried with 0.0.45, 0.1.12 and 0.1.18).
 
 ## For the helper
 

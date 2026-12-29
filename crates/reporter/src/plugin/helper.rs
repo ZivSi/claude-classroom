@@ -204,6 +204,7 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> Option<JoinHa
         while !room.is_stopping() {
             let (result, runs) = keeper.tend(&url, || room.viewers(), || room.title());
             log_once(result);
+            room.set_missing(keeper.missing());
             if keeper.has_started() {
                 room.begin_at_home();
             }

@@ -63,6 +63,12 @@ pub fn is_installed(state_dir: &Path) -> bool {
     Settings::load(state_dir).is_some()
 }
 
+#[cfg(test)]
+pub fn install_for_test(state_dir: &Path) {
+    std::fs::create_dir_all(folder(state_dir)).unwrap();
+    Settings::new(DEFAULT_PORT).save(state_dir).unwrap();
+}
+
 fn is_running(state_dir: &Path) -> bool {
     folder(state_dir).is_dir() && matches!(lock_file(&lock_of(state_dir)), Ok(None))
 }
@@ -224,7 +230,7 @@ fn look(program: &Program, args: &[String]) -> Res<i32> {
 
 const NOT_INSTALLED: &str = "The plugin is not installed here. Run: claude-reporter plugin install";
 
-/// Two installations at once would undo each other.
+/// Two installations at once would undo each other. The helper can be waiting for a slow T3 Code meanwhile (`KEY_PATIENCE`).
 fn take_turn(state_dir: &Path) -> Res<std::fs::File> {
     std::fs::create_dir_all(state_dir).map_err(|e| format!("{}: {e}", state_dir.display()))?;
     let path = state_dir.join("install.lock");
@@ -232,7 +238,7 @@ fn take_turn(state_dir: &Path) -> Res<std::fs::File> {
     loop {
         match lock_file(&path) {
             Ok(Some(turn)) => return Ok(turn),
-            Ok(None) if start.elapsed() < Duration::from_secs(40) => sleep(Duration::from_millis(200)),
+            Ok(None) if start.elapsed() < Duration::from_secs(150) => sleep(Duration::from_millis(200)),
             Ok(None) => return Err("another installation is still running.".into()),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         }
@@ -305,7 +311,9 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     let _ = std::fs::remove_file(unfinished(state_dir));
     let set = if autostart { autostart::set(state_dir) } else { autostart::remove(state_dir) };
     if let Err(e) = set {
-        eprint_line(&format!("The plugin could not be set to start with the computer: {e}"));
+        let problem = format!("The plugin could not be set to start with the computer: {e}");
+        eprint_line(&problem);
+        log(state_dir, &problem);
     }
 
     let runs = wait_for_helper(program);

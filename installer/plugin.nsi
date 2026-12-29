@@ -79,7 +79,7 @@ Section
     SetErrorLevel 1
     Abort
   ${EndIf}
-  StrCpy $Steps "1. Open T3 Code.$\r$\n2. Click Classroom at the top of the list.$\r$\n3. Click Open the classroom. Next time, it is already open."
+  StrCpy $Steps "1. Open T3 Code.$\r$\n2. Click Classroom at the top of the list. Not there? Let the list show all projects.$\r$\n3. Click Open the classroom. Next time, it is already open."
   ${If} $R9 != 3
     nsExec::ExecToLog '"$INSTDIR\${REPORTER}" plugin look'
     Pop $0
@@ -91,7 +91,7 @@ Section
       keep:
     ${EndIf}
     ${If} $0 != 0
-      StrCpy $Steps "1. Open T3 Code.$\r$\n2. Click Classroom at the top of the list.$\r$\n3. Click the panel button at the top right, then Maximize beside it. T3 Code remembers that."
+      StrCpy $Steps "1. Open T3 Code.$\r$\n2. Click Classroom at the top of the list. Not there? Let the list show all projects.$\r$\n3. Click the panel button at the top right, then Maximize beside it. T3 Code remembers that."
     ${EndIf}
   ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"

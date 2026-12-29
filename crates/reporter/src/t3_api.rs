@@ -27,6 +27,8 @@ pub const NO_ANSWER: &str = "T3 Code did not answer";
 pub const NOT_REACHED: &str = "T3 Code cannot be reached";
 /// How long an answer may take, and how large it may be.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// A virus scanner can look through the whole program first, which has 160 MB. Whoever is ended too early never gets a key.
+const KEY_PATIENCE: Duration = Duration::from_secs(90);
 /// The same for a list or a chat of another computer: so long without a single byte, and so long in all, because the line can be weak.
 const SILENCE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5000 });
 const WHOLE: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 30_000 });
@@ -83,6 +85,14 @@ pub fn app(home: &Path) -> Option<ProcessId> {
     let text = std::fs::read_to_string(runtime_file(home)).ok()?;
     let about = Json::parse(&text).ok()?;
     process::parent_of(i32::try_from(about.integer("pid")?).ok()?)
+}
+
+/// Whether the server that said that it runs is still there. Its number can belong to something else by now, so its program has to be T3 Code's.
+pub fn is_alive(home: &Path) -> bool {
+    let text = std::fs::read_to_string(runtime_file(home)).unwrap_or_default();
+    let server = Json::parse(&text).ok().and_then(|about| i32::try_from(about.integer("pid")?).ok());
+    let program = server.and_then(process::image_of);
+    program.and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase())).is_some_and(|name| name.starts_with("t3"))
 }
 
 impl T3Api {
@@ -468,7 +478,7 @@ fn token_from(mut command: Command, is_old: bool) -> Result<String, String> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("t3 could not be started: {e}"))?;
     let start = Instant::now();
     // The key is short, so it fits into the pipe before anybody reads it.
-    while start.elapsed() < Duration::from_secs(30) {
+    while start.elapsed() < KEY_PATIENCE {
         match child.try_wait() {
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Ok(Some(_)) => {

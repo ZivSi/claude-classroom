@@ -251,6 +251,11 @@ fn a_page_that_comes_back_hears_that_a_problem_is_over() {
     // As from a helper that has just started: it does not know what the one before it said.
     rig.room.set_trouble((String::new(), false));
     assert_eq!("data: ", first()[1]);
+    // Whoever opens the page in a browser reads why it is not in T3 Code.
+    rig.room.set_missing(Some("It refused."));
+    assert_eq!("data: It is not in the list of T3 Code. It refused.", first()[1]);
+    rig.room.set_missing(None);
+    assert_eq!("data: ", first()[1]);
 }
 
 #[test]
