@@ -158,14 +158,14 @@ impl Teacher {
         let hop = (self.age / HOP).clamp(0.0, 1.0);
         c.with_opacity(smooth(self.level), |c| {
             let lift = (hop * PI).sin();
-            c.ellipse(Color::hex("#38A0205F"), None, foot - Point::new(0.0, 3.0), 19.0 - lift * 4.0, 4.0);
+            c.ellipse(Color::hex("#381F4F8F"), None, foot - Point::new(0.0, 3.0), 19.0 - lift * 4.0, 4.0);
             c.with_transform(Matrix::scale(SIZE, SIZE) * Matrix::translate(foot.x + 1.0, foot.y - 4.0 - lift * 7.0), |c| {
                 figure.draw_teaching(c, Camera::new(0.0), self.time)
             });
             let Some((text, ..)) = self.text.as_ref().filter(|_| area.w > 0.0) else { return };
             // It points at the figure.
             let tail = Point::new(area.x, between(foot.y - 32.0, area.y + 14.0, (area.bottom() - 14.0).max(area.y + 14.0)));
-            draw_box(c, area.translate(Point::new(0.0, 3.0)), tail + Point::new(0.0, 3.0), Color::hex("#2AA0205F"));
+            draw_box(c, area.translate(Point::new(0.0, 3.0)), tail + Point::new(0.0, 3.0), Color::hex("#2A1F4F8F"));
             draw_box(c, area, tail, Color::WHITE);
             c.text(&name(), area.top_left() + PAD - Point::new(0.0, 1.0));
             c.with_opacity((self.age / NEW_WORDS).clamp(0.0, 1.0), |c| c.text(text, area.top_left() + PAD + Point::new(0.0, NAME)));
@@ -174,7 +174,7 @@ impl Teacher {
 }
 
 fn name() -> Text {
-    Text::new("Teacher", 12.0, Color::hex("#C2255C"), Weight::Bold, 200.0)
+    Text::new("Teacher", 12.0, Color::hex("#0B66B8"), Weight::Bold, 200.0)
 }
 
 /// The tail points at the figure, to the left.
@@ -185,7 +185,7 @@ fn draw_box(c: &mut Canvas, area: Rect, tail: Point, color: Color) {
 
 /// What does not fit into so many lines is cut off: after a whole sentence if most of it is there, otherwise with an ellipsis.
 fn wrap(words: &str, width: f64, lines: usize) -> Text {
-    let of = |words: &str| Text::wrapped(words, LETTERS, Color::hex("#3A0F2B"), Weight::Medium, width);
+    let of = |words: &str| Text::wrapped(words, LETTERS, Color::hex("#10243F"), Weight::Medium, width);
     let mut words: String = words.chars().take(1000).map(|c| if c.is_control() { ' ' } else { c }).collect();
     words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     let whole = of(&words);

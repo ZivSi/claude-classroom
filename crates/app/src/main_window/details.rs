@@ -931,10 +931,11 @@ mod tests {
         }
     }
 
+    // How the page shows more of them is its own: a quiet link, and no button.
     #[test]
     fn the_page_says_the_same_about_several_boosts() {
         let page = include_str!("../../../../plugin/page/room.js");
-        for words in [TOGETHER, NOTHING[0], NOTHING[1], "Boost this Claude", "Fewer ways", "1 more way", " more ways", " together"] {
+        for words in [TOGETHER, NOTHING[0], NOTHING[1], "Boost this Claude", " together"] {
             assert!(page.contains(words), "{words}");
         }
         // `${some}` is "", or the number with a space.

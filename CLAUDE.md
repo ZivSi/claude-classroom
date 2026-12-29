@@ -32,7 +32,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Sessions run on other computers, so status arrives over the network.
 - Robots are spread out, with speech bubbles that show their current action (find, cd).
 - A big bubble with a beating animation surrounds a robot when action is needed.
-- Themes in Settings: robots, smirks, goofs, ninjas, Pips, Claude figures. The user had tiny humans and tiny figures removed.
+- Cubes are the default theme, and Orbs and Slabs are of the same kind (`figure/faceless.rs`): no face, arms, hands, legs or feet, anywhere. They float,
+  and one glowing line shows how they are. What others hold floats beside them. Whoever once chose a theme keeps it.
+- Other themes in Settings: robots, smirks, goofs, ninjas, Pips, Claude figures. The user had tiny humans and tiny figures removed.
 - Smirks (`smirk.rs`) are many tiny people with the face from a comic drawing that the user sent: bald, white, one eyebrow up, half-closed
   eyes, a smirk. Keep that expression in every status, and the head round from all sides.
 - Goofs (`goofs.rs`) are the user's wish for film-like little helpers, as characters of our own. Pips are our own characters too

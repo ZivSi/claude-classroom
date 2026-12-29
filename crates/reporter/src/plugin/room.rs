@@ -978,6 +978,9 @@ mod tests {
         room.apply(&report("b", SessionStatus::Working));
         room.act(RoomAct::Rename { key: "b".into(), name: "Rosie\n".into() });
         room.act(RoomAct::Rename { key: "x".repeat(81), name: "No".into() });
+        assert_eq!(("", FigureTheme::Cubes), (&*state(&room).theme, FigureTheme::parse(&state(&room).theme).unwrap_or_default()), "nobody chose one yet");
+        room.act(RoomAct::Theme { name: "Robots".into() });
+        assert_eq!("Robots", state(&Room::load(&dir, Weak::new())).theme, "the old default, but chosen");
         room.act(RoomAct::Theme { name: "Pips".into() });
         room.act(RoomAct::Dismiss { key: "a".into() });
         drop(room);

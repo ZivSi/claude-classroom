@@ -2,6 +2,8 @@
 //! computer in the same network, for which the person has made a pairing code (`plugin/remote.rs`).
 //! This way in is not a promise of T3 Code. So everything here may fail at any time, and nobody may depend on it.
 
+mod old;
+
 use crate::gunzip::gunzip;
 use crate::json::Json;
 use crate::process::{self, ProcessId};
@@ -11,11 +13,13 @@ use serde_json::Value;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The version of T3 Code's protocol that this was written for. With any other one we keep out.
+/// The version of T3 Code's protocol that this was written for: from 0.1.0 on.
 const PROTOCOL: &str = "2";
+/// The one up to 0.0.45 (`t3_api/old.rs`). With any other one we keep out.
+const OLD_PROTOCOL: &str = "1";
 const SCOPES: [&str; 3] = ["orchestration:read", "orchestration:operate", "preview:operate"];
 /// How a problem begins when T3 Code has the call, but nobody knows whether it did it.
 pub const NO_ANSWER: &str = "T3 Code did not answer";
@@ -39,6 +43,8 @@ pub struct T3Api {
     patience: (Duration, Duration),
     /// The person has said that this address is in their own network, although it does not look like that.
     is_confirmed: bool,
+    /// It speaks the old protocol.
+    is_old: bool,
 }
 
 /// What came back.
@@ -58,6 +64,8 @@ pub struct About {
     pub label: String,
     /// So far that computer's clock is behind ours.
     pub clock: i64,
+    /// It speaks the old protocol.
+    pub is_old: bool,
 }
 
 /// Where a running server says that it runs.
@@ -78,11 +86,10 @@ pub fn app(home: &Path) -> Option<ProcessId> {
 }
 
 impl T3Api {
-    /// None if T3 Code's desktop app does not run, or speaks another protocol. A server without the app is left alone: its browser
-    /// tabs run in a second, hidden Chromium.
+    /// None if T3 Code's desktop app does not run. A server without the app is left alone: its browser tabs run in a second, hidden Chromium.
     pub fn connect(home: &Path) -> Result<Option<T3Api>, String> {
         let Some(port) = port_in(&std::fs::read_to_string(runtime_file(home)).unwrap_or_default()) else { return Ok(None) };
-        let mut api = T3Api { address: (Ipv4Addr::LOCALHOST, port).into(), token: String::new(), patience: (PATIENCE, WHOLE), is_confirmed: false };
+        let mut api = T3Api { patience: (PATIENCE, WHOLE), ..T3Api::at((Ipv4Addr::LOCALHOST, port).into(), "") };
         // The file outlives a crash, and then the port can belong to anybody. So first see who is there, without the token.
         let ours = std::fs::read_to_string(home.join("userdata").join("environment-id")).unwrap_or_default();
         let Ok((200, about)) = api.http("GET", "/.well-known/t3/environment", "") else { return Ok(None) };
@@ -90,22 +97,25 @@ impl T3Api {
         if ours.trim().is_empty() || about.text("environmentId").as_deref() != Some(ours.trim()) {
             return Ok(None);
         }
-        if about.integer("orchestrationProtocolVersion").map(|v| v.to_string()).as_deref() != Some(PROTOCOL) {
-            return Err(OTHER_VERSION.into());
-        }
+        api.is_old = is_old(&about).ok_or(OTHER_VERSION)?;
         let Ok((200, session)) = api.http("GET", "/api/auth/session", "") else { return Ok(None) };
         let session = Json::parse(&session).unwrap_or(Json::Null);
         let ways = session.get("auth").and_then(|a| a.list("bootstrapMethods")).unwrap_or_default();
         if !ways.contains(&Json::string("desktop-bootstrap")) {
             return Ok(None);
         }
-        api.token = new_token(home)?;
+        api.token = new_token(home, api.is_old)?;
         Ok(Some(api))
     }
 
     /// The T3 Code of another computer. Empty token: for `about` and `exchange`.
     pub fn at(address: SocketAddr, token: &str) -> T3Api {
-        T3Api { address, token: token.into(), patience: (SILENCE, WHOLE), is_confirmed: false }
+        T3Api { address, token: token.into(), patience: (SILENCE, WHOLE), is_confirmed: false, is_old: false }
+    }
+
+    /// `is_old`: what `about` has said.
+    pub fn speaking(self, is_old: bool) -> T3Api {
+        T3Api { is_old, ..self }
     }
 
     /// `is_confirmed`: only what the person has answered for exactly this computer.
@@ -120,11 +130,9 @@ impl T3Api {
         let Answer { status, text, clock, .. } = nobody.send("GET", "/.well-known/t3/environment", JSON, "", "")?;
         let about = Json::parse(&text).unwrap_or(Json::Null);
         let environment = about.text("environmentId").filter(|id| status == 200 && !id.is_empty()).ok_or("This is not T3 Code.")?;
-        if about.integer("orchestrationProtocolVersion").map(|v| v.to_string()).as_deref() != Some(PROTOCOL) {
-            return Err(OTHER_VERSION.into());
-        }
+        let is_old = is_old(&about).ok_or(OTHER_VERSION)?;
         let label = classroom_core::text::clean(&about.text("label").unwrap_or_default(), 60);
-        Ok(About { environment: environment.into_owned(), label, clock: clock.unwrap_or(0) })
+        Ok(About { environment: environment.into_owned(), label, clock: clock.unwrap_or(0), is_old })
     }
 
     /// Turns a pairing code into a key that can only read chats and write into them, and says for how many seconds it holds.
@@ -148,7 +156,20 @@ impl T3Api {
 
     /// `mark`: the one of the answer that we have. 304 without a text says that it still holds.
     pub fn get(&self, path: &str, mark: &str) -> Result<Answer, String> {
-        self.send("GET", path, JSON, mark, "")
+        if self.is_old { old::get(self, path) } else { self.send("GET", path, JSON, mark, "") }
+    }
+
+    /// As it comes.
+    fn raw(&self, method: &str, path: &str, body: &str) -> Result<Answer, String> {
+        self.send(method, path, JSON, "", body)
+    }
+
+    pub fn is_old(&self) -> bool {
+        self.is_old
+    }
+
+    fn protocol(&self) -> &'static str {
+        if self.is_old { OLD_PROTOCOL } else { PROTOCOL }
     }
 
     fn send(&self, method: &str, path: &str, kind: &str, mark: &str, body: &str) -> Result<Answer, String> {
@@ -156,9 +177,10 @@ impl T3Api {
         // With HTTP 1.0 the answer simply ends where the connection does.
         let mut stream = self.open(&format!(
             "{method} {path} HTTP/1.0\r\nHost: {}\r\n{}{known}\
-             x-t3-orchestration-protocol: {PROTOCOL}\r\nAccept-Encoding: gzip\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
+             x-t3-orchestration-protocol: {}\r\nAccept-Encoding: gzip\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
             self.address,
             self.authorization(),
+            self.protocol(),
             body.len()
         ), self.patience)?;
         let head = read_head(&mut stream)?;
@@ -181,6 +203,16 @@ impl T3Api {
 
     /// Calls a method of T3 Code's WebSocket and returns its answer as JSON.
     pub fn call(&self, method: &str, payload: Json) -> Result<String, String> {
+        if self.is_old {
+            let new = serde_json::from_str(&payload.compact()).unwrap_or(Value::Null);
+            let command = if method == "orchestration.dispatchCommand" { old::command(self, &new)?.to_string() } else { return Err(OTHER_VERSION.into()) };
+            return self.ask(method, Json::parse(&command)?);
+        }
+        self.ask(method, payload)
+    }
+
+    /// The same in the words of this very T3 Code: nothing is turned into those of an old one.
+    pub fn ask(&self, method: &str, payload: Json) -> Result<String, String> {
         let mut stream = self.socket((PATIENCE, PATIENCE))?;
         let no_answer = |e: io::Error| format!("{NO_ANSWER}: {method}: {e}");
         stream.get_mut().patience = PATIENCE;
@@ -197,6 +229,10 @@ impl T3Api {
 
     /// Calls a method that goes on telling what happens.
     pub fn follow(&self, method: &str, payload: Json) -> Result<News, String> {
+        // An old one is asked again and again instead.
+        if self.is_old {
+            return Err(OTHER_VERSION.into());
+        }
         let mut stream = self.socket(self.patience)?;
         stream.get_mut().stream.write_all(&request(method, payload)).map_err(explain)?;
         Ok(News { stream, message: Vec::new(), heard: Instant::now(), asked: None })
@@ -206,8 +242,9 @@ impl T3Api {
     fn socket(&self, patience: (Duration, Duration)) -> Result<BufReader<Line>, String> {
         // The key only shows that the other side speaks WebSocket. Nothing between us keeps answers, so a fixed one will do.
         let mut stream = self.open(&format!(
-            "GET /ws?orchestrationProtocol={PROTOCOL} HTTP/1.1\r\nHost: {}\r\n{}Upgrade: websocket\r\nConnection: Upgrade\r\n\
+            "GET /ws?orchestrationProtocol={} HTTP/1.1\r\nHost: {}\r\n{}Upgrade: websocket\r\nConnection: Upgrade\r\n\
              Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: Y2xhdWRlLWNsYXNzcm9vbQ==\r\n\r\n",
+            self.protocol(),
             self.address,
             self.authorization()
         ), patience)?;
@@ -400,17 +437,34 @@ fn explain(e: io::Error) -> String {
     format!("{NOT_REACHED}: {e}")
 }
 
+/// Whether it speaks the old protocol. None: it is one that we do not know.
+fn is_old(about: &Json) -> Option<bool> {
+    // The first ones did not say it.
+    let version = about.get("orchestrationProtocolVersion").map_or_else(|| OLD_PROTOCOL.into(), Json::compact);
+    [OLD_PROTOCOL, PROTOCOL].contains(&&*version).then(|| version == OLD_PROTOCOL)
+}
+
 fn port_in(runtime: &str) -> Option<u16> {
     let runtime = Json::parse(runtime).ok()?;
     runtime.integer("port").and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0)
 }
 
 /// T3 Code's own command hands out a key for a few minutes. It is never saved.
-fn new_token(home: &Path) -> Result<String, String> {
-    let program = restart::find("t3", &[home.join("bin")]).ok_or("T3 Code's command \"t3\" was not found. Update T3 Code and open it once.")?;
-    let mut command = restart::quiet(&program);
+fn new_token(home: &Path, is_old: bool) -> Result<String, String> {
+    let mut problem = "T3 Code's command \"t3\" was not found. Update T3 Code and open it once.".to_owned();
+    for command in restart::t3_commands(home) {
+        match token_from(command, is_old) {
+            Ok(token) => return Ok(token),
+            Err(why) => problem = why,
+        }
+    }
+    Err(problem)
+}
+
+fn token_from(mut command: Command, is_old: bool) -> Result<String, String> {
     command.args(["auth", "session", "issue", "--ttl", "5m", "--label", "Claude Classroom", "--token-only"]);
-    command.args(SCOPES.iter().flat_map(|scope| ["--scope", scope])).env("T3CODE_HOME", home).current_dir(home);
+    // An old one cannot limit what a key is good for.
+    command.args(SCOPES.iter().filter(|_| !is_old).flat_map(|scope| ["--scope", scope]));
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("t3 could not be started: {e}"))?;
     let start = Instant::now();
     // The key is short, so it fits into the pipe before anybody reads it.

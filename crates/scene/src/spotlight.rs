@@ -1,6 +1,6 @@
 //! A spotlight on whoever is in view while the monitoring is on: the rest of the room is a bit darker, and they wave to the camera.
 
-use crate::night;
+use crate::{night, serious};
 use crate::walk::smooth;
 use classroom_core::Session;
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, Point, Rect};
@@ -56,7 +56,10 @@ impl Spotlight {
         for light in &mut self.lights {
             light.level = (light.level + step(Some(light.key.as_str()) == chosen)).clamp(0.0, 1.0);
             // Nobody turns around to wave in the middle of a toss. The wave comes after it.
-            if !is_busy || greets(light.age) > 0.0 {
+            if serious::level() >= 1.0 {
+                // Whoever has not waved yet does so when serious mode is over.
+                light.age = 0.0;
+            } else if !is_busy || greets(light.age) > 0.0 {
                 let next = FIRST + (((light.age - FIRST) / EVERY).floor().max(0.0) + 1.0) * EVERY;
                 // It stops just before the next wave, which comes at once when they need the person after all.
                 light.age = if needs_person { light.age + seconds } else { (light.age + seconds).min(next - 1e-6) };
@@ -67,7 +70,7 @@ impl Spotlight {
         night::set_dim(smooth(self.dim));
         LEVELS.with_borrow_mut(|all| {
             all.clear();
-            all.extend(self.lights.iter().map(|l| (l.key.clone(), smooth(l.level), greets(l.age) * l.level)));
+            all.extend(self.lights.iter().map(|l| (l.key.clone(), smooth(l.level), greets(l.age) * l.level * (1.0 - serious::level()))));
         });
         LIT.with_borrow_mut(Vec::clear);
         if chosen.is_some() {
@@ -177,7 +180,7 @@ fn darken(c: &mut Canvas, window: Rect, middle: Point, reach: f64, [light, soft,
 /// A light in the window itself, and everything else dark. Whoever is behind it is only faintly there, so that they do not get mixed up
 /// with the one in the light. `level`: from 0 to 1.
 pub fn draw_alone(c: &mut Canvas, window: Rect, middle: Point, size: f64, level: f64) {
-    let dark = |part: f64| Color::hex("#1E0A18").with_alpha((level * part * 175.0) as u8);
+    let dark = |part: f64| Color::hex("#0A1424").with_alpha((level * part * 175.0) as u8);
     darken(c, window, middle, REACH * size, [night::floor().with_alpha((level * 215.0) as u8), dark(0.5), dark(1.0)]);
     c.with_transform(Matrix::scale(size, size) * Matrix::translate(middle.x, middle.y), |c| c.with_opacity(level, draw_beam));
 }

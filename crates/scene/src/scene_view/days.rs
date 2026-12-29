@@ -6,10 +6,10 @@ use crate::walk::Errand;
 use classroom_core::{SubAgent, HOUR};
 use classroom_gfx::Surface;
 
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 
 impl Dice {
-    fn below(&mut self, count: usize) -> usize {
+    pub(super) fn below(&mut self, count: usize) -> usize {
         self.0 += 1;
         (mix(self.0) >> 7) as usize % count.max(1)
     }

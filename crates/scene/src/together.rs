@@ -1,11 +1,11 @@
 //! Life at the table: now and then someone tosses something across. When a session has finished its work, a neighbour hops
-//! over for a high five, and only then.
+//! over for a high five, and only then. Never in serious mode.
 //! Only for fun. It has no words: bubbles only ever show what a session really does.
 
 use crate::account_table::Seat;
 use crate::iso::{p3, Camera, Sprite, P3};
 use crate::table_shape::PITCH;
-use crate::{paint, spotlight};
+use crate::{paint, serious, spotlight};
 use crate::walk::smooth;
 use classroom_core::{SessionStatus, Time};
 use classroom_gfx::{Canvas, Color, Matrix, Point};
@@ -37,6 +37,9 @@ fn pick(lively: f64, normal: f64) -> f64 {
 
 /// In seconds, between the end of the work and the high five.
 const PAUSE: f64 = 1.5;
+
+/// How long it takes, in seconds.
+const HIGH_FIVE: f64 = 5.0;
 
 /// What goes on right now.
 struct Event {
@@ -151,6 +154,11 @@ impl Moment {
 }
 
 impl Together {
+    #[cfg(test)]
+    pub(crate) fn is_high_five(&self) -> bool {
+        self.event.as_ref().is_some_and(|e| e.kind == Kind::HighFive)
+    }
+
     /// Someone completed their work.
     pub fn celebrate(&mut self, key: &str) {
         self.finished.retain(|f| f.0 != key);
@@ -182,6 +190,15 @@ impl Together {
         self.finished.retain_mut(|(key, at)| {
             time - *at.get_or_insert(time) <= 15.0 && seat_of(key).is_none_or(|s| s.session.status_at(now) == SessionStatus::Finished)
         });
+        if serious::level() > 0.0 {
+            self.finished.clear();
+            // Whoever has gone over for a high five goes back at once, from where they are.
+            if let Some(event) = self.event.as_mut().filter(|e| e.kind == Kind::HighFive) {
+                let progress = (time - event.start) / HIGH_FIVE;
+                let back = if progress < 0.17 { 1.0 - progress } else { progress.max(0.83) };
+                event.start = time - back * HIGH_FIVE;
+            }
+        }
         if self.event.is_none() {
             for i in 0..self.finished.len() {
                 let (key, at) = &self.finished[i];
@@ -216,7 +233,7 @@ impl Together {
             });
         }
         let event = self.event.as_ref()?;
-        let progress = (time - event.start) / if event.kind == Kind::Toss { 2.4 } else { 5.0 };
+        let progress = (time - event.start) / if event.kind == Kind::Toss { 2.4 } else { HIGH_FIVE };
         // Whoever leaves or needs the person has better things to do.
         let there = |key: &str| seat_of(key).filter(|s| is_free(s));
         if let (true, Some(first), Some(second)) = (progress < 1.0, there(&event.first), there(&event.second)) {
@@ -286,9 +303,9 @@ fn book() -> Sprite {
 
 fn mug() -> Sprite {
     let mut s = Sprite::new();
-    s.bar(p3(8.0, 0.0, 6.0), p3(15.0, 0.0, 10.0), 4.0, Color::hex("#D94F70"));
-    s.bar(p3(15.0, 0.0, 10.0), p3(8.0, 0.0, 16.0), 4.0, Color::hex("#D94F70"));
-    s.box_(-9.0, 8.0, 0.0, 18.0, 16.0, 21.0, 5.0, Color::hex("#F06A8A"));
+    s.bar(p3(8.0, 0.0, 6.0), p3(15.0, 0.0, 10.0), 4.0, Color::hex("#2B87B4"));
+    s.bar(p3(15.0, 0.0, 10.0), p3(8.0, 0.0, 16.0), 4.0, Color::hex("#2B87B4"));
+    s.box_(-9.0, 8.0, 0.0, 18.0, 16.0, 21.0, 5.0, Color::hex("#4FB2DE"));
     s
 }
 

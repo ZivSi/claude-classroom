@@ -1,5 +1,6 @@
-//! Measures how long a picture of the room takes, for the scene and for the painting: `cargo run --release --example room_speed -- [threads] [people] [theme]`. Also a room in which everybody
-//! rests or has finished, and nobody works.
+//! Measures how long a picture of the room takes, for the scene and for the painting:
+//! `cargo run --release --example room_speed -- [threads] [people] [theme=Robots] [serious]`. Also a room in which everybody rests or has finished,
+//! and nobody works.
 
 mod common;
 
@@ -48,18 +49,20 @@ fn measure(name: &str, screen: &mut Screen, ms: i64, mut before: impl FnMut(&mut
 fn main() {
     let threads = std::env::args().nth(1).and_then(|a| a.parse().ok());
     let only: Option<usize> = std::env::args().nth(2).and_then(|a| a.parse().ok());
-    let theme = std::env::args().nth(3).and_then(|t| FigureTheme::parse(&t)).unwrap_or_default();
+    let theme = std::env::args().find_map(|a| FigureTheme::parse(a.strip_prefix("theme=")?)).unwrap_or_default();
     println!("{}: milliseconds for scene + painting (slowest picture), and how much of the window changed, and allocations", theme.name());
     for (width, height, scale) in [(1280, 800, 1.0), (1920, 1080, 1.0), (3840, 2160, 2.0)] {
         for count in [8, 30, 60] {
             if only.is_some_and(|n| n != count) {
                 continue;
             }
+            let is_serious = std::env::args().any(|a| a == "serious");
             print!("{width:4} x {height:4}, {count:2} people");
             let people = common::crowd(count);
             let mut screen = Screen::new(&people, width, height, scale);
             screen.view.set_characters(theme);
             screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
+            screen.view.serious = is_serious;
             if let Some(threads) = threads {
                 screen.surface.set_threads(threads);
             }
@@ -122,6 +125,7 @@ fn main() {
             for (name, status) in [("idle", SessionStatus::Idle), ("finished", SessionStatus::Finished)] {
                 let calm: Vec<_> = people.tables.iter().map(|s| Arc::new(Session { status, agents: Vec::new(), ..(**s).clone() })).collect();
                 let mut screen = Screen::new(&people, width, height, scale);
+                screen.view.serious = is_serious;
                 screen.view.set_characters(theme);
                 screen.view.set_sessions(&calm, &people.sofa, &people.kept);
                 for _ in 0..80 {

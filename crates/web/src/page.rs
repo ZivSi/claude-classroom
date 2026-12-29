@@ -761,7 +761,7 @@ fn offer(session: &Session) -> Offer {
 }
 
 pub fn preview(theme: usize, width: u32, height: u32, scale: f64) -> Vec<u32> {
-    picture(width, height, scale, Color::hex("#FFE9EE"), |c| {
+    picture(width, height, scale, Color::hex("#E3F1FD"), |c| {
         if let Some(theme) = FigureTheme::ALL.get(theme) {
             FigurePreview::new(*theme).draw(c);
         }
@@ -978,6 +978,13 @@ mod tests {
         });
         assert_eq!(Some(json!([{ "act": "dismiss", "key": "a" }])), acts.map(Value::Array));
         assert_eq!(Some(SERIOUS_LESSON), page.scene.lesson());
+    }
+
+    #[test]
+    fn whoever_once_chose_a_theme_keeps_it() {
+        for (chosen, theme) in [("", FigureTheme::Cubes), ("Robots", FigureTheme::Robots), ("Pips", FigureTheme::Pips), ("Slabs", FigureTheme::Slabs)] {
+            assert_eq!(theme, page(&json!({ "theme": chosen })).scene.characters());
+        }
     }
 
     #[test]

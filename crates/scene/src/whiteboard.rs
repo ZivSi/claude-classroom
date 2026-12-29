@@ -313,7 +313,7 @@ fn shadow() -> Sprite {
     let mut s = Sprite::new();
     for i in 0..4 {
         let grow = 26.0 - f64::from(i) * 9.0;
-        s.mark(Outline::flat(-grow, -14.0 - grow, 0.0, WIDTH + 2.0 * grow, 34.0 + 2.0 * grow, 30.0), p3(0.0, 0.0, 1.0), Color::hex("#17E8408F"));
+        s.mark(Outline::flat(-grow, -14.0 - grow, 0.0, WIDTH + 2.0 * grow, 34.0 + 2.0 * grow, 30.0), p3(0.0, 0.0, 1.0), Color::hex("#174A92E0"));
     }
     s
 }
@@ -410,6 +410,7 @@ pub(crate) fn draw_floating_pen(c: &mut Canvas, camera: Camera, goal: P3) {
 
 /// Where the board itself stands, a number in `floor_plan::Layout`.
 pub(crate) type Side = u8;
+pub(crate) const NOWHERE: Side = 3;
 
 /// Its top left corner on screen in the unturned room, if it is at that side. `tables` and `sofa`: what these cover there. None: it cannot be there.
 pub(crate) fn beside(side: Side, tables: Rect, sofa: Option<(Rect, bool)>, size: classroom_gfx::Size) -> Option<Point> {
@@ -423,6 +424,9 @@ pub(crate) fn beside(side: Side, tables: Rect, sofa: Option<(Rect, bool)>, size:
         // Below the sofa or above it, beside the tables
         (0, Some((sofa, false))) => Some(Point::new(sofa.x + (sofa.w - size.w) / 2.0, sofa.bottom() + GAP)),
         (1, Some((sofa, false))) => Some(Point::new(sofa.x + (sofa.w - size.w) / 2.0, sofa.y - GAP - size.h)),
+        // In serious mode there is no sofa: to the right of the tables, or above them.
+        (0, None) => Some(Point::new(tables.right() + GAP, tables.center().y - size.h / 2.0)),
+        (1, None) => Some(Point::new(tables.right() - size.w, tables.y - GAP - size.h)),
         (2, _) => Some(Point::new(sofa.map_or(tables.x, |s| s.0.x.min(tables.x)) - GAP - size.w, tables.center().y - size.h / 2.0)),
         _ => None,
     }

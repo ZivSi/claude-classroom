@@ -10,7 +10,7 @@ use crate::pips::Drop;
 use crate::walk::half_turn;
 use crate::notebook::{self, Notebook};
 use crate::phone::{self, Pose};
-use crate::{critters, goofs, ninja, paint, pips, robot, smirk, spotlight, stride};
+use crate::{critters, goofs, ninja, paint, pips, robot, smirk, serious, spotlight, stride};
 use classroom_core::{Session, SessionStatus};
 use classroom_gfx::{Canvas, Color, Matrix, Pen, Point, Rect};
 use std::cell::{Cell, RefCell};
@@ -397,7 +397,8 @@ impl Figure {
                 (up, sway, top.z) = (now.lift, -4.0, 114.0);
             }
         } else if is_raised && status == SessionStatus::NeedsYou {
-            (up, sway) = (1.0, (t * 6.0).sin() * 5.0);
+            up = 1.0 - serious::level();
+            sway = (t * 6.0).sin() * 5.0 * up;
         } else if is_raised {
             up = self.wave(status, time);
             sway = (t * 9.0).sin() * 8.0 * up;
@@ -430,14 +431,14 @@ impl Figure {
     }
 
     /// How far the arm of someone who has finished is up: 0 to 1. A short wave now and then, until it leaves for the sofa.
-    /// Nobody waves who is part of a team or has a hand elsewhere.
+    /// Nobody waves who is part of a team or has a hand elsewhere, and in serious mode nobody at all.
     pub(crate) fn wave(&self, status: SessionStatus, time: f64) -> f64 {
         if status != SessionStatus::Finished || self.has_mouse.get() || self.reach.get().is_some() {
             return 0.0;
         }
         let now = (time + self.phase).rem_euclid(WAVE_EVERY);
         let up = (now / 0.35).min((WAVE_FOR - now) / 0.35).clamp(0.0, 1.0);
-        up * up * (3.0 - 2.0 * up) * (1.0 - self.lit.get())
+        up * up * (3.0 - 2.0 * up) * (1.0 - self.lit.get()) * (1.0 - serious::level())
     }
 
     /// `face`: the status that its face shows.
@@ -548,7 +549,7 @@ impl Figure {
         let wave = (up, spotlight::sway(time) * up);
         let face = if looks { SessionStatus::NeedsYou } else { SessionStatus::Finished };
         let colors = stride::Colors { leg: self.look.sleeve, sole: self.sole(), sleeve: self.look.sleeve, hand: self.look.hand };
-        stride::draw(c, camera, stride::at(distance, swing), legs, colors, wave, self.reach.get(), &|c| self.draw_with_face(c, camera, SessionStatus::Finished, face, time));
+        stride::draw(c, camera, stride::walking(distance, swing, serious::level()), legs, colors, wave, self.reach.get(), &|c| self.draw_with_face(c, camera, SessionStatus::Finished, face, time));
     }
 }
 
@@ -773,6 +774,8 @@ mod tests {
         for theme in FigureTheme::ALL {
             assert_eq!(Some(theme), FigureTheme::parse(theme.name()));
         }
+        assert_eq!((FigureTheme::Cubes, FigureTheme::Cubes), (FigureTheme::default(), FigureTheme::ALL[0]), "for whoever never chose one");
+        assert_eq!(None, FigureTheme::parse(""));
         assert_eq!(Some(FigureTheme::Smirks), FigureTheme::parse("Humans"), "chosen in an older version");
         assert_eq!(None, FigureTheme::parse("Dragons"));
     }

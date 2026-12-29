@@ -64,9 +64,9 @@ impl Lesson {
         let grown = level * (1.0 + 0.35 * (1.0 - level));
         let center = |words: &str, size: f64, color: &str, weight| Text::wrapped(words, size, Color::hex(color), weight, (space.w - 2.0 * PAD.x - 24.0).clamp(80.0, 380.0));
         let texts = [
-            center("Teacher", 14.0, "#C2255C", Weight::Bold),
-            center(&self.words, 18.0, "#3A0F2B", Weight::SemiBold),
-            center("Click to go on", 13.0, "#7A3F60", Weight::Regular),
+            center("Teacher", 14.0, "#0B66B8", Weight::Bold),
+            center(&self.words, 18.0, "#10243F", Weight::SemiBold),
+            center("Click to go on", 13.0, "#3F5B7C", Weight::Regular),
         ];
         let gaps = [4.0, 10.0, 0.0];
         let wide = texts.iter().map(Text::width).fold(0.0, f64::max) + PAD.x * 2.0;
@@ -101,7 +101,7 @@ impl Lesson {
     fn draw_figure(&self, c: &mut Canvas, window: Rect, foot: Point, size: f64, (level, grown): (f64, f64)) {
         spotlight::draw_alone(c, window, foot - Point::new(0.0, 62.0 * size), size * 0.95, level);
         c.with_opacity(level, |c| {
-            c.ellipse(Color::hex("#55A0205F"), None, foot - Point::new(0.0, 2.0), 38.0 * size, 8.0 * size);
+            c.ellipse(Color::hex("#551F4F8F"), None, foot - Point::new(0.0, 2.0), 38.0 * size, 8.0 * size);
             let grown = size * grown;
             c.with_transform(Matrix::scale(grown, grown) * Matrix::translate(foot.x, foot.y - 4.0), |c| self.figure.draw_teaching(c, Camera::new(0.0), self.time));
         });

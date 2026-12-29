@@ -417,6 +417,15 @@ pub fn t3_place() -> Option<(String, String)> {
     t3_place_in(&t3_home(), &variable("T3CODE_THREAD_ID")?)
 }
 
+/// The same for this session of Claude Code. An older T3 Code does not tell Claude the thread, but its database knows it.
+pub fn t3_place_for(session: &str) -> Option<(String, String)> {
+    t3_place().or_else(|| {
+        let is_from_program = variable("T3CODE_THREAD_ID").is_none() && variable("CLAUDE_CODE_ENTRYPOINT").is_some_and(|e| e.starts_with("sdk"));
+        let home = t3_home();
+        t3_place_in(&home, &is_from_program.then(|| crate::t3_threads::of_session(&home, session)).flatten()?)
+    })
+}
+
 /// The same for another thread.
 pub fn t3_place_of(thread: &str) -> Option<(String, String)> {
     t3_place_in(&t3_home(), thread)

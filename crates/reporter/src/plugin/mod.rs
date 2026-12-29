@@ -319,7 +319,10 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     let placed = plugin_t3::place(&settings.url());
     match &placed {
         Ok(next) => print_line(next),
-        Err(problem) => eprint_line(&format!("The page is not in T3 Code yet: {problem} Then run this again.")),
+        Err(problem) => {
+            eprint_line(&format!("The page is not in T3 Code yet: {problem}"));
+            log(state_dir, &format!("plugin: the installation could not put the page into T3 Code: {problem}"));
+        }
     }
     if autostart && autostart::is_blocked() {
         print_line(NO_START);

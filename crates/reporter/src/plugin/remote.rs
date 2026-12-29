@@ -281,7 +281,7 @@ impl Remote {
         let mut find = |addresses: Vec<SocketAddr>| {
             for (address, about) in who_is_at(addresses, link.is_confirmed) {
                 match about {
-                    Ok(about) if about.environment == link.environment => return Some((address, about.clock)),
+                    Ok(about) if about.environment == link.environment => return Some((address, about)),
                     Err(e) if e == t3_api::OTHER_VERSION => problem = e,
                     _ => {}
                 }
@@ -301,11 +301,11 @@ impl Remote {
                     found = find(all_ports());
                 }
             }
-            if let Some((address, _)) = found {
+            if let Some((address, _)) = &found {
                 self.change(&link.environment, |l| l.address = address.to_string());
             }
         }
-        found.map(|(address, clock)| (T3Api::at(address, &link.key).confirmed(link.is_confirmed), clock)).ok_or(problem)
+        found.map(|(address, about)| (T3Api::at(address, &link.key).confirmed(link.is_confirmed).speaking(about.is_old), about.clock)).ok_or(problem)
     }
 
     fn change(&self, environment: &str, work: impl FnOnce(&mut Link)) {
@@ -403,7 +403,7 @@ impl Remote {
             if Some(&*lock(&self.links)).is_some_and(|links| links.all.len() >= MOST && is_new(links)) {
                 return Err(TOO_MANY);
             }
-            let api = T3Api::at(address, "").confirmed(is_confirmed);
+            let api = T3Api::at(address, "").confirmed(is_confirmed).speaking(about.is_old);
             let Ok(Some((key, seconds))) = api.exchange(&pairing.code) else {
                 *problem = USED_UP;
                 continue;
@@ -716,7 +716,8 @@ impl Reader {
     }
 
     fn list(&mut self, api: &T3Api, clock: i64) -> Result<Value, String> {
-        let (shell, now) = read(api.get(SHELL, "")?)?;
+        let (mut shell, now) = read(api.get(SHELL, "")?)?;
+        fill_in(&mut shell);
         self.clock = now.unwrap_or(clock);
         Ok(shell)
     }
@@ -962,12 +963,24 @@ fn from_there(sequence: i64, shell: &Value) -> Json<'_> {
     Json::Object(payload)
 }
 
+/// T3 Code leaves out what has its usual value, and so also the chats and projects while there are none.
+fn fill_in(shell: &mut Value) {
+    if shell["compactShell"] == true {
+        for name in ["threads", "projects"] {
+            if shell[name].is_null() {
+                shell[name] = json!([]);
+            }
+        }
+    }
+}
+
 /// Does to the list what T3 Code says has changed. False: this is not enough, and the list has to be read again.
 fn take_in(shell: &mut Value, change: &Value) -> bool {
     if change["kind"] == "snapshot" {
         // With this mark, it has only more about the projects, and we know where they are.
         if change["resolvedRepositoryIdentityRoots"].is_null() {
             shell.clone_from(&change["snapshot"]);
+            fill_in(shell);
         }
         return shell["threads"].is_array();
     }
@@ -1117,7 +1130,8 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
             "approval_request" => {
                 let prompt = item["prompt"].as_str().or(item["reason"].as_str()).unwrap_or_default();
                 let (tool, input) = match string(item, "requestKind") {
-                    "command" => ("Bash", json!({ "command": prompt })),
+                    // T3 Code before 0.1.9 writes the tool before it.
+                    "command" => ("Bash", json!({ "command": prompt.strip_prefix("Bash: ").unwrap_or(prompt) })),
                     "file-change" => ("Edit", json!({ "description": prompt })),
                     "file-read" => ("Read", json!({ "description": prompt })),
                     _ => (item["appName"].as_str().unwrap_or("Tool"), json!({ "description": prompt })),
@@ -1312,6 +1326,8 @@ mod tests {
         is_mute: bool,
         /// It takes the next command, but the line breaks before it can say so.
         breaks: bool,
+        /// It is from before 0.1.0.
+        is_old: bool,
     }
 
     #[derive(Clone, Copy, PartialEq)]
@@ -1338,7 +1354,7 @@ mod tests {
         says.asked.push(format!("{path} {has_key} {body}"));
         let (status, answer) = match path.split('?').next().unwrap() {
             "/.well-known/t3/environment" => (200,
-                json!({ "environmentId": says.environment, "label": "linux-box", "orchestrationProtocolVersion": 2 })),
+                json!({ "environmentId": says.environment, "label": "linux-box", "orchestrationProtocolVersion": if says.is_old { 1 } else { 2 } })),
             "/oauth/token" if body.contains("subject_token=GOODCODE") => (200, json!({ "access_token": KEY, "expires_in": 2_592_000 })),
             "/oauth/token" => (400, json!({})),
             _ if !has_key || says.is_revoked => (401, json!({})),
@@ -1348,7 +1364,7 @@ mod tests {
             }
             "/api/orchestration/shell" => (200, says.shell.clone()),
             chat => says.chats.iter().find(|(id, _)| chat.contains(&escaped(id))).map_or((404, json!({})),
-                |(_, c)| (200, json!({ "projection": c }))),
+                |(_, c)| (200, if says.is_old { json!({ "thread": c }) } else { json!({ "projection": c }) })),
         };
         let (ill, date) = (says.ill.filter(|(part, _)| path.contains(part)).map(|(_, ill)| ill), written(time::now() - says.behind));
         drop(says);
@@ -1632,6 +1648,82 @@ mod tests {
         lock(&there.says).shell = json!({ "threads": [], "projects": [] });
         look(&room, &mut reader).unwrap();
         assert!(state(&room).tables.is_empty() && state(&room).sofa.is_empty());
+    }
+
+    /// The answers are those of a real 0.0.45, without what nobody reads.
+    #[test]
+    fn a_chat_of_an_old_t3_code_is_a_character_too() {
+        let (there, temp) = (There::new(), TempDir::new());
+        lock(&there.says).is_old = true;
+        lock(&there.says).tells = true;
+        let (room, mut reader) = connected(&there, &temp);
+        let step = |kind: &str, seconds: i64, payload: Value| json!({ "id": format!("e-{kind}-{seconds}"), "kind": kind, "payload": payload, "turnId": "u1", "createdAt": ago(seconds) });
+        let set = |state: &str, session: &str, waits: bool, activities: Vec<Value>, said: &str| {
+            let mut says = lock(&there.says);
+            let sequence = says.shell["snapshotSequence"].as_i64().unwrap_or(0) + 1;
+            let turn = json!({ "turnId": "u1", "state": state, "requestedAt": ago(60), "completedAt": if state == "running" { Value::Null } else { ago(1).into() } });
+            let mut thread = json!({ "id": "t 1", "projectId": "p", "title": "Faster search", "modelSelection": { "model": "some-model" }, "runtimeMode": "full-access",
+                "interactionMode": "plan", "latestTurn": turn, "updatedAt": ago(1), "settledOverride": null, "session": { "status": session, "providerName": "claudeAgent" } });
+            let mut row = thread.clone();
+            (row["hasPendingApprovals"], row["updatedAt"]) = (waits.into(), format!("{sequence}").into());
+            says.shell = json!({ "snapshotSequence": sequence, "projects": [{ "id": "p", "workspaceRoot": "/srv/shop" }], "threads": [row] });
+            let message = |id: &str, role: &str, text: &str, seconds: i64| json!({ "id": id, "role": role, "text": text, "streaming": false, "createdAt": ago(seconds), "updatedAt": ago(seconds) });
+            thread["messages"] = json!([message("m1", "user", "Make the search faster", 50), message("m0", "reasoning", "Hm", 49), message("m2", "assistant", said, 2)]);
+            thread["activities"] = activities.into();
+            says.chats.insert("t 1".into(), thread);
+        };
+        let bash = |kind: &str, seconds: i64, status: &str, detail: &str| step(kind, seconds, json!({ "itemType": "command_execution", "toolCallId": "toolu_1", "status": status, "detail": detail, "data": { "toolName": "Bash" } }));
+        let start = || bash("tool.started", 20, "inProgress", "Bash: {}");
+        set("running", "running", false, vec![start(), bash("tool.updated", 19, "inProgress", "Bash: npm test")], "Let me see.");
+        assert_eq!(Ok(true), look(&room, &mut reader));
+        let one = only(&room);
+        assert_eq!((SessionStatus::Working, "npm test", "Make the search faster", "/srv/shop"), (one.status, &*one.action, &*one.task, &*one.folder));
+
+        let asks = || step("approval.requested", 10, json!({ "requestId": "r1", "requestKind": "command", "detail": "Bash: npm test" }));
+        set("running", "running", true, vec![start(), asks()], "Let me see.");
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::NeedsYou, only(&room).status);
+        let api = || room.remote().api("env-far").unwrap().unwrap();
+        let (asked, way) = (super::super::asked::Asked::default(), super::super::asked::Way::There(api()));
+        let card: Value = serde_json::from_str(&asked.show("k", "t 1", &way).unwrap().unwrap()).unwrap();
+        assert_eq!((json!("r1"), json!(true), json!([["command", "npm test"]])), (card["id"].clone(), card["isWhole"].clone(), card["parts"].clone()));
+        assert!(asked.answer("k", "t 1", &way, "r1", (Some(true), &[]), &|_| {}).is_ok());
+
+        // What comes after its end says nothing new.
+        let done = || vec![start(), asks(), step("approval.resolved", 9, json!({ "requestId": "r1" })), bash("tool.completed", 5, "completed", "Bash: npm test"), bash("tool.updated", 4, "inProgress", "Bash: npm test")];
+        set("completed", "ready", false, done(), "All 12 tests pass.");
+        assert_eq!(Ok(false), look(&room, &mut reader));
+        assert_eq!((SessionStatus::Finished, "All 12 tests pass."), (only(&room).status, &*only(&room).said));
+
+        // It hears what the person has set for this chat, and nothing that it does not know.
+        assert_eq!((Ok(()), Ok(())), (plugin_t3::say_to(&api(), "t 1", "Go on", "7"), plugin_t3::settle_to(&api(), "t 1")));
+        assert!(plugin_t3::ask_to(&api(), "t 1", "Which port?", "8").is_err_and(|e| e.contains("no side chats")));
+        assert_eq!(Err(t3_api::OTHER_VERSION.into()), api().call("preview.list", Json::Object(Vec::new())));
+        let took: Vec<Value> = lock(&there.says).asked.iter().filter_map(|a| serde_json::from_str(a.strip_prefix("ws ")?).ok()).map(|mut c: Value| c["payload"].take()).collect();
+        let [answer, said, settled] = &took[..] else { panic!("{took:?}") };
+        assert_eq!(("thread.approval.respond", "r1", "accept"), (string(answer, "type"), string(answer, "requestId"), string(answer, "decision")));
+        assert_eq!(("thread.turn.start", "full-access", "plan", "Go on"), (string(said, "type"), string(said, "runtimeMode"), string(said, "interactionMode"), string(&said["message"], "text")));
+        assert_eq!(("thread.settle", "t 1"), (string(settled, "type"), string(settled, "threadId")));
+        assert!([answer, said].iter().all(|c| time::parse(string(c, "createdAt")).is_some()));
+
+        // It has no news, so it is asked again and again.
+        let link = room.remote().find("env-far").unwrap();
+        let mut way = Way { api: api(), clock: 0, news: None, shell: Value::Null };
+        assert_eq!(Ok(false), reader.go_on(&room, &link, &mut way));
+        assert!(way.news.is_none() && reader.no_news_until.is_some());
+        lock(&there.says).shell = json!({ "snapshotSequence": 99, "projects": [], "threads": [] });
+        look(&room, &mut reader).unwrap();
+        assert!(state(&room).tables.is_empty());
+    }
+
+    #[test]
+    fn an_empty_list_is_a_list_too() {
+        let mut shell = json!({ "snapshotSequence": 3, "compactShell": true });
+        fill_in(&mut shell);
+        assert_eq!((json!([]), json!([])), (shell["threads"].clone(), shell["projects"].clone()));
+        let mut strange = json!({ "error": "x" });
+        fill_in(&mut strange);
+        assert!(strange["threads"].is_null(), "nobody has to leave because of that");
     }
 
     #[test]
@@ -2367,5 +2459,102 @@ mod tests {
             assert_eq!(1, only(&room).crew_at(time::now()).len(), "{status} {minutes}");
             assert_eq!(SessionStatus::Working, only(&room).status_at(time::now()), "{status} {minutes}");
         }
+    }
+
+    /// With a real server of T3 Code, of any version. REAL_LINK is a pairing link, and its chat "t1" belongs to a made-up Claude that no model is behind:
+    /// it asks for a permission after "PERMIT", asks a question after "QUESTION", uses tools after "TOOLS" and breaks after "FAIL".
+    #[test]
+    #[ignore = "needs a server of T3 Code"]
+    fn real() {
+        use super::super::asked::{Asked, Way as To};
+        use classroom_core::room_state::Reply;
+        let temp = TempDir::new();
+        let room = room(&temp);
+        assert_eq!(Ok(()), room.remote().link(&std::env::var("REAL_LINK").unwrap()));
+        let environment = room.remote().list()[0].id.clone();
+        let link = room.remote().find(&environment).unwrap();
+        let mut reader = Reader::new(&environment);
+        let (api, clock) = room.remote().reach(&link).unwrap();
+        let mut way = Way { api, clock, news: None, shell: Value::Null };
+        let api = || room.remote().api(&environment).unwrap().unwrap();
+        let mut until = |what: &str, is_so: &dyn Fn(&RoomState) -> bool| {
+            let start = Instant::now();
+            loop {
+                reader.go_on(&room, &link, &mut way).unwrap();
+                let now = state(&room);
+                if is_so(&now) {
+                    let all = [now.tables, now.sofa].concat();
+                    let one = all.iter().find(|s| s.t3_thread.as_deref() == Some("t1"));
+                    println!("{what}: {:?}, news: {}", one.map(|s| (s.status, &s.task, &s.action, &s.said, &s.activity)), way.news.is_some());
+                    return;
+                }
+                assert!(start.elapsed() < Duration::from_secs(15), "{what}: {:?}", now.tables);
+                match way.news.as_mut().map(|(news, _)| news.wait(A_BIT, QUIET[0])) {
+                    Some(Ok(values)) => if !values.iter().all(|value| take_in(&mut way.shell, value)) { way.shell = Value::Null },
+                    Some(Err(why)) => panic!("{why:?}"),
+                    None => std::thread::sleep(A_BIT),
+                }
+            }
+        };
+        let is = |status: SessionStatus, task: &'static str| move |now: &RoomState| now.tables.iter().any(|s| s.status == status && s.task == task);
+        let say = |words: &str| plugin_t3::say_to(&api(), "t1", words, "").unwrap();
+        plugin_t3::say_to(&api(), "t1", "Hello there", "7").unwrap();
+        plugin_t3::say_to(&api(), "t1", "Hello there", "7").unwrap();
+        until("finished", &is(SessionStatus::Finished, "Hello there"));
+        let asked = Asked::default();
+        let show = || serde_json::from_str::<Value>(&asked.show("k", "t1", &To::There(api())).unwrap().unwrap()).unwrap();
+        let answer = |id: &Value, how: (Option<bool>, &[Reply])| {
+            let done = asked.answer("k", "t1", &To::There(api()), id.as_str().unwrap(), how, &|words| println!("log: {words}"));
+            println!("answered: {:?}", done.map(|done| done.words));
+        };
+        for allow in [true, false] {
+            say("PERMIT it");
+            until("permission", &is(SessionStatus::NeedsYou, "PERMIT it"));
+            println!("settled while it waits: {:?}", plugin_t3::settle_to(&api(), "t1"));
+            let card = show();
+            println!("card: {card}");
+            answer(&card["id"], (Some(allow), &[]));
+            until("after the answer", &is(SessionStatus::Finished, "PERMIT it"));
+        }
+        say("QUESTION");
+        until("question", &is(SessionStatus::NeedsYou, "QUESTION"));
+        let card = show();
+        println!("card: {card}");
+        answer(&card["id"], (None, &[Reply { picked: vec![1], own: String::new() }]));
+        until("after the answer", &is(SessionStatus::Finished, "QUESTION"));
+        say("TOOLS");
+        until("tools", &is(SessionStatus::Finished, "TOOLS"));
+        println!("{:?}", state(&room).tables.iter().map(|s| (&s.plan, &s.trail)).collect::<Vec<_>>());
+        say("FAIL");
+        until("failed", &|now| now.tables.iter().any(|s| s.task == "FAIL" && !matches!(s.status, SessionStatus::Working | SessionStatus::Finished)));
+        say("Hello again");
+        until("goes on", &is(SessionStatus::Finished, "Hello again"));
+        println!("by the way: {:?}", plugin_t3::ask_to(&api(), "t1", "Which port?", "9"));
+        room.remote().set_state(&environment, State::Connected);
+        println!("question about the program: {:?}", room.remote().answer("What is this?", &crate::guide::HELP, &|| true).map(|a| a.map_err(|_| "failed")));
+        println!("settled: {:?}", plugin_t3::settle_to(&api(), "t1"));
+        until("on the sofa", &|now| !now.tables.iter().any(|s| s.t3_thread.as_deref() == Some("t1")));
+    }
+
+    /// The same with the T3 Code of this computer, started as its desktop app does. T3CODE_HOME is its home.
+    #[test]
+    #[ignore = "needs a T3 Code"]
+    fn real_here() {
+        use super::super::asked::{Asked, Way as To};
+        let home = local_files::t3_home();
+        println!("for the room itself: {:?}", T3Api::connect(&home).map(|api| api.is_some()));
+        assert_eq!((Ok(()), Ok(())), (plugin_t3::say("t1", "PERMIT it", "7"), plugin_t3::say("t1", "PERMIT it", "7")));
+        let (asked, to) = (Asked::default(), To::Here { session: "s".into(), folders: Vec::new() });
+        let card = std::cell::RefCell::new(None);
+        soon("the question", || {
+            card.replace(asked.show("k", "t1", &to).unwrap());
+            card.borrow().is_some()
+        });
+        let card = card.into_inner();
+        println!("card: {card:?}");
+        let id = serde_json::from_str::<Value>(&card.unwrap()).unwrap()["id"].as_str().unwrap().to_owned();
+        println!("answered: {:?}", asked.answer("k", "t1", &to, &id, (Some(true), &[]), &|words| println!("log: {words}")).map(|done| done.words));
+        soon("the end", || plugin_t3::settle(&home, "t1").is_ok());
+        println!("by the way: {:?}", plugin_t3::ask(&home, "t1", "Which port?", "9"));
     }
 }

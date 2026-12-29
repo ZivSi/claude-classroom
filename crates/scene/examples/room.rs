@@ -2,7 +2,7 @@
 //! `cargo run --example room -- out.png [width height scale] [people=30] [rest=14] [night=1] [turn=0.6] [zoom=2,640,400] [hover=640,400] [time=3000]
 //! [walk] [theme=Claude] [insets=24,96,24,24] [select=demo-3] [teacher="What to do"]` and
 //! [one]: all of them at one table. [call] [write]: somebody phones or goes to the whiteboard at the beginning of that time.
-//! `walk`: someone goes to the sofa, and after 60% of the time someone else comes back.
+//! [serious]: serious mode. `walk`: someone goes to the sofa, and after 60% of the time someone else comes back.
 
 mod common;
 
@@ -30,6 +30,7 @@ fn main() -> std::io::Result<()> {
     night::set_level(option("night").and_then(|n| n.first().copied()).unwrap_or(0.0));
     let mut screen = Screen::new(&people, number(0, 1280.0) as u32, number(1, 800.0) as u32, number(2, 1.0));
     let middle = Point::new(640.0, 400.0);
+    screen.view.serious = args.iter().any(|a| a == "serious");
     // Until teams have spread out
     for _ in 0..60 {
         screen.frame(50);

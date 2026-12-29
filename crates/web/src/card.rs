@@ -29,7 +29,7 @@ pub enum Card {
 #[derive(Clone, PartialEq, Serialize)]
 pub struct Themes {
     pub chosen: &'static str,
-    pub all: [&'static str; 6],
+    pub all: [&'static str; 9],
     /// The switch for the note on the screen, on a computer that has notes.
     pub notes: Option<bool>,
     /// The switch for T3 Code to begin in the classroom.

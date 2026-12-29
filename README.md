@@ -183,7 +183,7 @@ hurries back to work only looks up for three seconds.
 
 ## Themes
 
-Click **Settings** to choose who sits at the tables: robots, smirks (tiny people who all
+Click **Settings** to choose who sits at the tables: calm floating cubes, orbs or slabs, robots, smirks (tiny people who all
 raise one eyebrow), goofs (silly little helpers), ninjas, Pips or Claude figures. The change is immediate, and a session keeps its character for ever, also after a restart. The switches for
 notifications are there too.
 

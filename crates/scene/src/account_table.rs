@@ -23,8 +23,8 @@ const LINE_HEIGHT: f64 = 30.0;
 const TITLE_HEIGHT: f64 = 32.0;
 const DRINKS_X: f64 = -58.0;
 const WOOD: Color = Color::hex("#F0BC80");
-const METAL: Color = Color::hex("#B9798F");
-const FOOT: Color = Color::hex("#43202F");
+const METAL: Color = Color::hex("#7F97B3");
+const FOOT: Color = Color::hex("#22324A");
 const AHEAD: P3 = p3(0.0, 1.0, 0.0);
 
 pub struct Seat {
@@ -136,6 +136,8 @@ pub struct AccountTable {
     pub name: String,
     /// What stands above it: nothing for the only table, and otherwise a short name, so that no email address is in the way.
     pub title: String,
+    /// In serious mode there is none, and nothing says who rests there.
+    pub has_sofa: bool,
     state: TableState,
     total: usize,
     shape: TableShape,
@@ -179,7 +181,7 @@ impl AccountTable {
         }
         state.give_can(here().map(|s| &**s));
         let shape = TableShape::new(&state.account_id, state.columns, |seat| state.room_of(seat, false));
-        let mut table = AccountTable { title: name.clone(), name, state, total: sessions.len(), shape, final_shape: OnceCell::new(), seats, moment_at: Cell::new(f64::NAN) };
+        let mut table = AccountTable { title: name.clone(), name, has_sofa: true, state, total: sessions.len(), shape, final_shape: OnceCell::new(), seats, moment_at: Cell::new(f64::NAN) };
         table.arrange();
         table
     }
@@ -310,7 +312,7 @@ impl AccountTable {
         for i in 0..7 {
             let grow = 34.0 - i as f64 * 9.0;
             let outline: Vec<P3> = self.shape.around(grow - 30.0, 70.0 + grow, 50.0 + grow, 45.0 + grow, 60.0).iter().map(|p| p3(p.x, p.y, 0.0)).collect();
-            shadow.mark(outline, p3(0.0, 0.0, 1.0), Color::hex("#17E8408F"));
+            shadow.mark(outline, p3(0.0, 0.0, 1.0), Color::hex("#174A92E0"));
         }
         self.state.furniture = Some(Furniture { lengths: wings.iter().map(|w| w.length).collect(), shadow, parts: wings.iter().map(build_part).collect() });
     }
@@ -763,9 +765,10 @@ impl Place for AccountTable {
         let natural = Text::new(&self.title, 25.0, night::title(), Weight::Bold, f64::INFINITY).width();
         let size = (25.0 * (bounds.w - 4.0) / natural.max(1.0)).clamp(15.0, 25.0);
         let waiting = self.seats.iter().filter(|s| s.session.status_at(now) == SessionStatus::NeedsYou).count();
-        let mut summary = format!("{} session{}", self.total, if self.total == 1 { "" } else { "s" });
-        if self.total > self.seats.len() {
-            summary += &format!("  ·  {} on the sofa", self.total - self.seats.len());
+        let total = if self.has_sofa { self.total } else { self.seats.len() };
+        let mut summary = format!("{total} session{}", if total == 1 { "" } else { "s" });
+        if total > self.seats.len() {
+            summary += &format!("  ·  {} on the sofa", total - self.seats.len());
         }
         if waiting > 0 {
             summary += &format!("  ·  {waiting} need{} you", if waiting == 1 { "s" } else { "" });
@@ -926,7 +929,7 @@ fn build_part(w: &Wing) -> Sprite {
         let outline = Outline::round(&corners, |i| if Some(i) == joint || (!first && (i == 1 || i == 2)) { 0.0 } else { radius });
         top.solid(outline.iter().map(|p| w.at(p.x, p.y, z)).collect::<Vec<_>>(), p3(0.0, 0.0, -thickness), color);
     };
-    slab(6.0, TOP_Z - 5.0, 14.0, 12.0, Color::hex("#E79BB4"));
+    slab(6.0, TOP_Z - 5.0, 14.0, 12.0, Color::hex("#8FBBE4"));
     slab(0.0, TOP_Z, 6.0, 18.0, WOOD);
     let pen = paint::pen(Color::hex("#30B8743A"), 1.2);
     for i in 1..9 {

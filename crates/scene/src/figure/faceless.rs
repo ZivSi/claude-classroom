@@ -24,9 +24,9 @@ pub(crate) enum Kind {
 pub(crate) const CHOICES: [u32; 3] = [7, 4, 3];
 /// None is like the red, orange or green that say how somebody is.
 const LINES: [Color; 7] = [
-    Color::hex("#3D6BFF"), Color::hex("#38B6FF"), Color::hex("#2FE0DC"), Color::hex("#8A5CFF"), Color::hex("#D070FF"), Color::hex("#EDF3FF"), Color::hex("#F2DC9A"),
+    Color::hex("#3560FF"), Color::hex("#38B6FF"), Color::hex("#2FE0DC"), Color::hex("#8A5CFF"), Color::hex("#D070FF"), Color::hex("#EDF3FF"), Color::hex("#F2DC9A"),
 ];
-const TINTS: [Color; 4] = [Color::hex("#D5D8E0"), Color::hex("#E2DDD6"), Color::hex("#C3CEDC"), Color::hex("#D2C9DD")];
+const TINTS: [Color; 4] = [Color::hex("#D5D8E0"), Color::hex("#DFDCD8"), Color::hex("#C3CEDC"), Color::hex("#D2C9DD")];
 const GLOSS: Color = Color::hex("#0C0E14");
 const OFF: Color = Color::hex("#8A90A0");
 
@@ -176,7 +176,7 @@ impl Block {
             self.body.draw(c, camera);
             RING.with(|ring| {
                 for (width, strength) in [(9.0, 0.12), (3.4, 0.5)] {
-                    c.geometry(Brush::None, Some(paint::round_pen(see_through(light.color, strength * light.strength), width * light.width)), ring);
+                    c.geometry(Brush::None, Some(paint::round_pen(see_through(light.color, strength * light.strength), width * (0.5 + 0.5 * light.width))), ring);
                 }
             });
             // The brightest part of it is in front.
@@ -275,7 +275,7 @@ impl Figure {
     fn hover(&self, status: SessionStatus, time: f64) -> f64 {
         let t = time + self.phase;
         // Each at its own pace
-        let calm = (t * (0.95 + self.phase * 3.7 % 0.4)).sin();
+        let calm = (t * (0.65 + self.phase * 3.7 % 0.3)).sin();
         match status {
             SessionStatus::NeedsYou => 5.0 + (t * 2.2).sin() * 2.5,
             SessionStatus::Failed => -11.0,
@@ -362,4 +362,180 @@ impl Figure {
 /// From the table up beside the body.
 fn floating_phone(camera: Camera, up: f64) -> Point {
     camera.project(raise(p3(raised_side(camera) * 42.0, 60.0, 84.0), beside(camera, 62.0) + p3(0.0, 0.0, 108.0), up))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::figure::FigureTheme;
+    use crate::iso::P3;
+    use crate::lounge::Lounge;
+    use crate::phone::Pose;
+    use crate::place::{Place, Scene};
+    use crate::walk::Walk;
+    use crate::{ghost, serious};
+    use classroom_core::Session;
+    use classroom_gfx::{Rect, Surface};
+    use std::sync::Arc;
+
+    const THEMES: [FigureTheme; 3] = [FigureTheme::Cubes, FigureTheme::Orbs, FigureTheme::Slabs];
+    const SIGNAL: Color = Color::hex("#FF00FF");
+
+    /// Somebody whose sleeves, hands and feet are in a colour that nothing else has.
+    fn painted(theme: FigureTheme) -> Figure {
+        let build = |kind| build(kind, [0; 5]);
+        let look = match theme {
+            FigureTheme::Cubes => build(Kind::Cube),
+            FigureTheme::Orbs => build(Kind::Orb),
+            FigureTheme::Slabs => build(Kind::Slab),
+            _ => crate::robot::build([0; 5]),
+        };
+        let look = Rc::new(Look { sleeve: SIGNAL, hand: SIGNAL, ..look });
+        Figure { look, ..Figure::create(theme, "a") }
+    }
+
+    /// How many pixels a limb has in this picture.
+    fn limbs(draw: &dyn Fn(&mut Canvas)) -> usize {
+        const SIZE: u32 = 420;
+        let (mut surface, mut pixels) = (Surface::new(), vec![0; (SIZE * SIZE) as usize]);
+        let c = surface.begin(SIZE, SIZE, 1.0);
+        c.fill_rect(Color::WHITE, Rect::new(0.0, 0.0, f64::from(SIZE), f64::from(SIZE)));
+        c.with_transform(Matrix::translate(210.0, 280.0), draw);
+        surface.finish(&mut pixels, false);
+        // Feet are a darker shade of it.
+        let is_limb = |p: &&u32| {
+            let [_, r, g, b] = p.to_be_bytes().map(i32::from);
+            r - g > 110 && b - g > 110 && (r - b).abs() < 60
+        };
+        pixels.iter().filter(is_limb).count()
+    }
+
+    /// All that somebody does, from four sides.
+    fn poses(theme: FigureTheme) -> Vec<(String, usize)> {
+        use SessionStatus::*;
+        let mut all = Vec::new();
+        for turn in [0.0, 1.4, 3.1, 4.6] {
+            let camera = Camera::new(turn);
+            let mut add = |what: &str, draw: &dyn Fn(&mut Canvas)| all.push((format!("{} {what} {turn}", theme.name()), limbs(draw)));
+            let at_table = |f: &Figure, status: SessionStatus, time: f64, c: &mut Canvas| {
+                f.draw_at_table(c, camera, status, time);
+                f.draw_hands(c, camera, status, time);
+            };
+            for status in [Working, NeedsYou, Finished, Idle, Quiet, Failed] {
+                let f = painted(theme);
+                add(&format!("{status:?}"), &|c| at_table(&f, status, 1.0 - f.phase, c));
+            }
+            let f = painted(theme);
+            for since in [0.6, 1.1, 5.0] {
+                add(&format!("hits the computer {since}"), &|c| at_table(&f, Working, since - f.phase, c));
+            }
+            f.reach.set(Some(p3(60.0, 60.0, 95.0)));
+            add("tosses", &|c| at_table(&f, Working, 3.0, c));
+            f.reach.set(None);
+            f.greets.set(1.0);
+            add("greets", &|c| at_table(&f, Finished, 3.0, c));
+            f.greets.set(0.0);
+            f.has_mouse.set(true);
+            add("in a team", &|c| at_table(&f, Working, 3.0, c));
+            f.has_mouse.set(false);
+            for up in [0.0, 0.4, 1.0] {
+                f.phone.set(Some(Pose { up, rings: up == 0.0, talks: up == 1.0, ..Pose::default() }));
+                add(&format!("phones {up}"), &|c| at_table(&f, Working, 3.0, c));
+            }
+            f.phone.set(None);
+            for i in 0..20 {
+                f.dress(true, camera, f64::from(i) * 1.9, 0);
+                add(&format!("tests {i}"), &|c| at_table(&f, Working, f64::from(i) * 1.9, c));
+            }
+            let f = painted(theme);
+            for i in 0..10 {
+                f.plan(true, camera, f64::from(i), 0);
+                add(&format!("plans {i}"), &|c| at_table(&f, Working, f64::from(i), c));
+            }
+            let f = painted(theme);
+            add("gone", &|c| ghost::draw(c, camera, &f, 1.0));
+            add("rests", &|c| {
+                f.greets.set(1.0);
+                f.draw_resting(c, camera, 1.0);
+                f.greets.set(0.0);
+            });
+            for level in [0.0, 1.0] {
+                serious::set_level(level);
+                for goal in [None, Some(p3(14.0, 62.0, 112.0))] {
+                    f.reach.set(goal);
+                    add(&format!("walks, serious {level}, writes {}", goal.is_some()), &|c| f.draw_walking(c, camera, 17.0, 1.0, 1.0, 1.0, false));
+                }
+                f.reach.set(None);
+                // Up from the chair, over the floor and onto the sofa
+                let walk = Walk::new(Arc::default(), Rc::new(painted(theme)), vec![P3::default(), p3(30.0, 0.0, 0.0)], 0, false, 0.0, 1.0);
+                for time in [0.4, 1.0, 1.3, 1.6, 1.9] {
+                    add(&format!("on the way, serious {level}, {time}"), &|c| walk.draw(c, camera, time, P3::default()));
+                }
+                let walk = Walk::out(Arc::default(), Rc::new(painted(theme)), vec![P3::default(), p3(60.0, 0.0, 0.0)], 0.0, 1.0);
+                add(&format!("leaves, serious {level}"), &|c| walk.draw(c, camera, 1.0, P3::default()));
+            }
+            serious::set_level(0.0);
+        }
+        all
+    }
+
+    #[test]
+    fn nobody_without_a_face_has_a_limb() {
+        for theme in THEMES {
+            for (pose, limb) in poses(theme) {
+                assert_eq!(0, limb, "{pose}");
+            }
+        }
+        // The robots show that this finds them.
+        let robots = poses(FigureTheme::Robots);
+        let with = robots.iter().filter(|p| p.1 > 20).count();
+        assert!(with * 4 > robots.len() * 3, "{with} of {}: {robots:?}", robots.len());
+    }
+
+    #[test]
+    fn nobody_without_a_face_has_a_limb_on_the_sofa() {
+        let on_sofa = |theme: FigureTheme| {
+            let guests: Vec<_> = (0..9).map(|i| Arc::new(Session { session_id: i.to_string(), ..Session::default() })).collect();
+            let mut lounge = Lounge::new();
+            lounge.invite(&guests, 0.0, true, &[], &mut |_, _| Rc::new(painted(theme)));
+            let mut parts = Vec::new();
+            lounge.parts(&mut parts);
+            let scene = Scene { camera: Camera::new(0.0), time: 50.0, now: classroom_core::time::now(), visible: Rect::new(-1e6, -1e6, 2e6, 2e6), strip: None };
+            limbs(&|c| c.with_transform(Matrix::scale(0.5, 0.5) * Matrix::translate(-100.0, -60.0), |c| (0..parts.len()).for_each(|i| lounge.draw_part(i, c, &scene))))
+        };
+        for theme in THEMES {
+            assert_eq!(0, on_sofa(theme), "{}", theme.name());
+        }
+        assert!(on_sofa(FigureTheme::Robots) > 0);
+    }
+
+    #[test]
+    fn they_can_be_told_apart() {
+        for theme in THEMES {
+            let all: Vec<Figure> = (0..3000).map(|i| Figure::create(theme, &format!("session-{i}"))).collect();
+            let mut looks: Vec<_> = all.iter().map(|f| Rc::as_ptr(&f.look)).collect();
+            looks.sort();
+            looks.dedup();
+            assert_eq!(84, looks.len(), "{}", theme.name());
+            // The bodies are shared, or their pictures would need more memory than those of others.
+            assert!(BODIES.with(|b| b.borrow().iter().filter(|b| b.strong_count() > 0).count()) <= 12);
+        }
+        let far = |a: Color, b: Color| (i32::from(a.r) - i32::from(b.r)).abs() + (i32::from(a.g) - i32::from(b.g)).abs() + (i32::from(a.b) - i32::from(b.b)).abs();
+        for (i, a) in LINES.iter().enumerate() {
+            assert!(LINES[..i].iter().all(|b| far(*a, *b) > 80), "{i}");
+        }
+    }
+
+    #[test]
+    fn floats_calmly() {
+        for i in 0..50 {
+            let f = Figure::create(FigureTheme::Cubes, &i.to_string());
+            for status in [SessionStatus::Working, SessionStatus::Finished, SessionStatus::Idle] {
+                let all: Vec<f64> = (0..2000).map(|i| f.hover(status, f64::from(i) / 100.0)).collect();
+                assert!(all.windows(2).all(|p| (p[0] - p[1]).abs() < 0.03));
+                let (low, high) = all.iter().fold((f64::MAX, f64::MIN), |a, b| (a.0.min(*b), a.1.max(*b)));
+                assert!((1.0..5.0).contains(&(high - low)), "{status:?} {low} {high}");
+            }
+        }
+    }
 }
