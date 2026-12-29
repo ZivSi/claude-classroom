@@ -1,7 +1,8 @@
 //! Ways to make a Claude work better: a message that is ready to be sent, and when it helps. Each comes from Anthropic's own guides or from a
 //! paper, and docs/BOOSTS.md says from which. None of them needs the internet: Claude can work where there is none. Which one fits is worked out from the reported steps, so it costs nothing until one is sent.
 
-use crate::insight::{Mood, ALL_TESTS, TESTS_PASSED};
+use crate::insight::{Mood, ALL_TESTS, FAILS_OFTEN, FIXES_BLINDLY, FIXES_FAIL, GUESSES, HANGS, HAS_NO_IDEA, LONG_PART, LONG_STEP, NOT_CLEAR, NO_RESULT, ONE_FILE,
+    REPEATS, TESTS_PASSED};
 use crate::{text, Session, SessionStatus, Time};
 use serde::Serialize;
 
@@ -144,8 +145,17 @@ const NEEDED_TESTS: Boost = Boost {
     color: "#E3D5F8",
 };
 
-const ALL: [&Boost; 15] = [&WRAP_UP, &NEEDED_TESTS, &TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &STEPS, &ASK, &NOTES, &FAN_OUT, &LOOK, &LIST, &OFFLINE,
-    &THINK];
+const WAIT: Boost = Boost {
+    id: "wait", name: "Don't wait",
+    why: "Slow commands can run in the background while Claude goes on.",
+    text: "Don't wait for slow commands. Run what takes over two minutes in the background, with a time limit. Go on with other parts meanwhile, \
+        and look at the result when it is there.",
+    from: "Anthropic: Claude Code docs on background commands",
+    ..PLAIN
+};
+
+const ALL: [&Boost; 16] = [&WRAP_UP, &NEEDED_TESTS, &TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &STEPS, &ASK, &NOTES, &FAN_OUT, &LOOK, &LIST, &OFFLINE,
+    &THINK, &WAIT];
 
 /// What the "?" beside the switch "Suggestions" says. The page in T3 Code has the same words (`plugin/page/index.html`). The first are above
 /// the cards of `SHOWN`, and the others below them.
@@ -184,6 +194,8 @@ const FULL: f64 = 0.85;
 pub struct Boosts {
     /// The one that fits best, if there is a reason for one.
     pub first: Option<&'static Boost>,
+    /// How many fit right now, with that one: the first of `all`. The page lights them up.
+    pub fits: usize,
     /// All others that make sense.
     pub more: Vec<&'static Boost>,
 }
@@ -225,43 +237,65 @@ impl Session {
         }
         let has_changed = self.plan.is_tested().is_some();
         let is_long = self.fullness().unwrap_or_default() >= 0.6;
-        let first = self.best_boost(now);
+        let fitting = self.fitting_boosts(now);
+        let first = fitting.first().copied();
         // These two belong to one moment, and would be wrong at any other.
         let insight = self.insight(now);
         let is_now = |head: &str| insight.as_ref().is_some_and(|i| i.head == head);
-        let all: [(&'static Boost, bool); 15] = [(&FAN_OUT, true), (&WRAP_UP, is_now(TESTS_PASSED)), (&NEEDED_TESTS, is_now(ALL_TESTS)),
+        let all: [(&'static Boost, bool); 16] = [(&FAN_OUT, true), (&WRAP_UP, is_now(TESTS_PASSED)), (&NEEDED_TESTS, is_now(ALL_TESTS)),
             (&RETHINK, true), (&STEPS, true), (&ASK, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true),
-            (&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&NOTES, true), (&FRESH, is_long), (&THINK, true)];
-        let more = all.iter().filter(|(boost, fits)| *fits && first != Some(*boost)).map(|(boost, _)| *boost).collect();
-        Boosts { first, more }
+            (&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&NOTES, true), (&FRESH, is_long), (&THINK, true), (&WAIT, true)];
+        let others = all.iter().filter(|(boost, fits)| *fits && !fitting.contains(boost)).map(|(boost, _)| *boost);
+        let more = fitting.iter().skip(1).copied().chain(others).collect();
+        Boosts { first, fits: fitting.len(), more }
     }
 
-    /// Only with a reason that can be seen in its steps. Asking for a check again without one makes answers worse, as papers show.
     pub(crate) fn best_boost(&self, now: Time) -> Option<&'static Boost> {
+        self.fitting_boosts(now).first().copied()
+    }
+
+    /// Those that help right now, the best first. Only with a reason that can be seen in its steps or its words: asking for a check again without
+    /// one makes answers worse, as papers show.
+    fn fitting_boosts(&self, now: Time) -> Vec<&'static Boost> {
         // What Claude itself asks for helps more than anything from here.
-        if self.wish().is_some() {
-            return None;
+        if self.wish().is_some() || self.status_at(now) != SessionStatus::Working {
+            return Vec::new();
         }
         let insight = self.insight(now);
         let head = insight.as_ref().map_or("", |i| &i.head);
         let is_stuck = insight.as_ref().is_some_and(|i| i.mood == Mood::Stuck);
-        let full = self.fullness().unwrap_or_default();
-        match self.status_at(now) {
+        let is_full = self.fullness().unwrap_or_default() >= FULL;
+        let all: &[&'static Boost] = match head {
             // It reads nothing before that step is over.
-            SessionStatus::Working if head == "One step takes very long" => None,
-            SessionStatus::Working if is_stuck && matches!(self.trail.worst_kind(), "network" | "package") => Some(&OFFLINE),
-            // Only the person can help with a missing password.
-            SessionStatus::Working if is_stuck => self.trail.can_think_about_it().then_some(match self.trail.worst_kind() {
-                "tests" => &CAUSE,
-                _ => &RETHINK,
-            }),
+            HANGS => &[],
+            FIXES_BLINDLY => &[&LOOK, &RETHINK, &CAUSE],
+            FIXES_FAIL => &[&RETHINK, &CAUSE, &LOOK],
+            FAILS_OFTEN => &[&RETHINK, &LOOK],
+            ONE_FILE => &[&RETHINK, &STEPS],
+            NOT_CLEAR => &[&ASK, &LOOK],
+            HAS_NO_IDEA => &[&RETHINK, &THINK],
+            GUESSES => &[&LOOK, &ASK],
+            _ if is_stuck => match self.trail.worst_kind() {
+                "network" | "package" => &[&OFFLINE],
+                "tests" => &[&CAUSE, &RETHINK],
+                "edit" | "file" => &[&LOOK],
+                "time" => &[&WAIT],
+                // Only the person can help with a missing password.
+                _ if self.trail.can_think_about_it() => &[&RETHINK, &LOOK],
+                _ => &[],
+            },
             // Whoever is nearly done needs no notes, even with a full memory.
-            SessionStatus::Working if head == TESTS_PASSED => Some(&WRAP_UP),
-            SessionStatus::Working if full >= FULL => Some(&NOTES),
-            SessionStatus::Working if head == ALL_TESTS => Some(&NEEDED_TESTS),
-            SessionStatus::Working if head == "Reading up first" => Some(&ASK),
-            _ => None,
-        }
+            TESTS_PASSED => &[&WRAP_UP],
+            _ if is_full => &[&NOTES, &FRESH],
+            REPEATS => &[&RETHINK],
+            LONG_STEP => &[&WAIT],
+            LONG_PART => &[&STEPS, &RETHINK, &FAN_OUT],
+            NO_RESULT => &[&RETHINK, &STEPS],
+            ALL_TESTS => &[&NEEDED_TESTS],
+            "Reading up first" => &[&ASK],
+            _ => &[],
+        };
+        all.to_vec()
     }
 
     /// Whether words can be sent to it while it works. Only T3 Code takes them then.

@@ -131,6 +131,8 @@ pub enum Sent {
 pub struct Help {
     /// The id of the one that fits best, or empty.
     first: &'static str,
+    /// How many fit right now: the first ones of all.
+    fits: usize,
     all: Vec<&'static Boost>,
     /// Stands between several that go out as one message.
     between: &'static str,
@@ -142,7 +144,7 @@ pub struct Help {
 fn help(s: &Session, now: Time) -> Option<Help> {
     let boosts = s.boosts(now);
     let all: Vec<_> = boosts.all().collect();
-    (!all.is_empty()).then(|| Help { first: boosts.first.map_or("", |b| b.id), all, between: Boost::BETWEEN, can_send: s.takes_words(now), sent: false })
+    (!all.is_empty()).then(|| Help { first: boosts.first.map_or("", |b| b.id), fits: boosts.fits, all, between: Boost::BETWEEN, can_send: s.takes_words(now), sent: false })
 }
 
 /// How it goes: a sign for the mood, a few words, one short line, and whether each of the latest steps went well.

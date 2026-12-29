@@ -23,21 +23,36 @@ only say where an idea comes from, and the table says what matters from each sou
 
 | Boost | Shown first when | From |
 | --- | --- | --- |
+| **Don't wait** | One command takes long, or commands end because their time is up | [Claude Code docs][background]: Claude can run a command in the background and go on. The two minutes are our own |
 | **Prove it works** | Never first | [Best practices][bp]: give Claude something it can run that says pass or fail. [CRITIC][critic]: feedback from tools helps, and most of it comes in 2 to 3 rounds. [Self-Debugging][debug]: running tests and explaining the code gives up to 12 % more |
 | **Fresh eyes** | Never first | [Harness design][harness]: agents praise their own work, a separate reviewer does not. [DeepSeekMath-V2][ds]: finding faults before handing in |
-| **Stop and rethink** | The same thing goes wrong again and again | [Reflexion][reflexion]: writing down why it failed before the next try, 91 % instead of 80 % on HumanEval |
+| **Stop and rethink** | The same thing goes wrong again and again, its fixes don't work, or it writes that nothing helps | [Reflexion][reflexion]: writing down why it failed before the next try, 91 % instead of 80 % on HumanEval |
 | **No shortcuts** | Tests fail again and again | [Prompting guide][prompt]: tests check a solution, they don't define it. [Qwen3-Coder-Next][qwen]: agents use shortcuts when they can |
 | **Sum up, restart** | Never first, and only while its memory is 60 % full | [LLMs Get Lost in Multi-Turn Conversation][lost]: 39 % worse in long chats on average. [Best practices][bp]: after two failed corrections, start anew with a better prompt |
 | **Keep notes** | It works and its memory is 85 % full | [Long-running agents][long]: a file with the progress |
-| **Step by step** | Never first | [Long-running agents][long]: one part at a time |
-| **Ask me first** | It only reads and has changed nothing yet | [Ambig-SWE][ambig]: asking helps up to 74 % on unclear tasks, and models seldom ask by themselves |
+| **Step by step** | One part of its list takes far longer than the others | [Long-running agents][long]: one part at a time |
+| **Ask me first** | It writes that it is not sure what you want, or it only reads and has changed nothing yet | [Ambig-SWE][ambig]: asking helps up to 74 % on unclear tasks, and models seldom ask by themselves |
 | **Fan out agents** | Never first, but always in view | [Prompting guide][prompt]: steps that don't depend on each other can run at the same time. [Context engineering][context]: each subagent has a memory of its own |
 | **Wrap up** | Its tests passed, and since then it only looks around | [Termination Lag][lag]: agents solve a task early but stop late. More below |
 | **Only needed tests** | It runs all tests after each change, and they are slow | [Best practices][bp] only say that Claude should know how to run a single test file. That this is quicker while it works is common sense |
-| **Look, don't guess** | Never first | [Prompting guide][prompt]: never speak about code that was not opened |
+| **Look, don't guess** | It writes that it assumes or guesses, it fixes without reading anything first, or it can't find or change a file | [Prompting guide][prompt]: never speak about code that was not opened |
 | **Check my wishes** | Never first | [LLMs Get Lost in Multi-Turn Conversation][lost]: bringing all wishes together again at the end helps |
 | **Use what's here** | It can't reach a server or misses a package | [Best practices][bp]: Claude learns a tool well from its own `--help`. The rest is our own: without the internet, the docs and the sources on the disk are what is left |
 | **Think harder** | Never first | [Best practices][bp]. [Qwen3][qwen3]: more thinking for hard tasks, less for easy ones |
+
+## How it sees what is wrong
+
+`crates/core/src/insight.rs` decides, and `fitting_boosts` in `boost.rs` picks up to three boosts for each case, the best first. The page lights them up.
+
+- **It guesses**, **Not sure what you want**, **Its tries don't help**: from its own words while it works, such as "I assume" or "still failing" (`doubt.rs`).
+  One "probably" means nothing. It is over when it writes "found it", after four more messages without a doubt, or after 12 steps.
+- **Its fixes don't work**: the tests or the build failed again after three changes. **Fixes without looking**: twice in a row it read nothing before that.
+- **This part takes long**: ten minutes, and three times as long as its other parts usually took. With nothing to compare: 20 minutes. The time in which it
+  waits for the person does not count.
+- **No result for a while**: 15 steps in 20 minutes without a changed file, tests that pass, a commit or a finished part.
+- **One step takes long**: three minutes. After ten it may hang, and then no boost comes, because Claude reads nothing before that command is over.
+
+All these numbers are our own and not from a paper.
 
 ## When the two about time come
 
@@ -77,6 +92,7 @@ Many of these numbers were measured with older or other models, so they show the
 What was said once, early in a long chat, loses its weight. Saying it again in each turn wins back 15 to 20 % of what long chats lose
 ([LLMs Get Lost in Multi-Turn Conversation][lost]). So the hook gives its two short lines with each prompt, not only with the first one.
 
+[background]: https://code.claude.com/docs/en/interactive-mode
 [bp]: https://code.claude.com/docs/en/best-practices
 [prompt]: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
 [context]: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents

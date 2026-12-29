@@ -38,7 +38,7 @@ fn nobody_who_does_well_gets_one_first() {
 
 #[test]
 fn what_failed_decides() {
-    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", ""), ("gitRepo", ""), ("network", "offline"), ("package", "offline"), ("file", ""), ("edit", "rethink")] {
+    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", ""), ("gitRepo", ""), ("network", "offline"), ("package", "offline"), ("file", "look"), ("edit", "look"), ("time", "wait"), ("program", "")] {
         let t = start();
         for _ in 0..4 {
             step(&t, "npm run x", Some(kind));
@@ -154,7 +154,7 @@ fn agents_can_always_be_fanned_out() {
     let t = start();
     let fan_out = |t: &Test| {
         let boosts = t.only().boosts(t.now());
-        let first = boosts.more.first().unwrap();
+        let first = boosts.all().nth(boosts.fits).unwrap();
         assert_eq!(("fan-out", "Fan out agents"), (first.id, first.name), "the first of the others");
         assert_eq!(1, boosts.all().filter(|b| !b.color.is_empty()).count(), "only that one has a colour of its own");
     };
@@ -193,7 +193,7 @@ fn did(t: &Test, action: &str, seconds: i64, more: SessionReport) {
 }
 
 fn looked(t: &Test, times: usize, seconds: i64) {
-    (0..times).for_each(|_| did(t, "read a.rs", seconds, SessionReport { looks: true, ..Default::default() }));
+    (0..times).for_each(|i| did(t, &format!("read {i}.rs"), seconds, SessionReport { looks: true, ..Default::default() }));
 }
 
 fn edited(t: &Test) {

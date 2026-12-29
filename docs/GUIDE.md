@@ -65,7 +65,7 @@ The arrow keys work once you have clicked into the room, and not while you type.
 - **Settings** (the gear): the look of the characters, and more. See below.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
-- **Next step**: only there while advanced monitoring is on. Its red number: so many wait for you.
+- **Next step**: only there while advanced monitoring is on. Its number: so many wait for you.
 - **Whole room**: shows the whole room again.
 - The violet **?**: ask questions about this program. A new Claude reads this guide and answers.
 - **How can I improve?** (behind the violet ?): the Teacher comes to the front and says what could go better in how you lead your Claudes: what it saw in your last day, what to try, and sometimes a better prompt. **Next tip** goes on. No tip comes twice. The first are measured, the others come from a Claude.
@@ -78,7 +78,7 @@ Click a character to see its card. From top to bottom:
 - Its name, status and what it does now.
 - **Task**: a short name in Claude's own words, or your prompt. **More** shows both.
 - What it needs from you. Answer right there.
-- With advanced monitoring: how it goes, tip, boosts.
+- With advanced monitoring: how it goes, tip, boosts (lit: fit now).
 - **Claude wrote**: its latest words while it works.
 - With advanced monitoring: its steps.
 - **Why Claude thinks he is done**: only when it has finished. What it did, what is left, its checks.

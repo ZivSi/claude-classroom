@@ -4,6 +4,7 @@
 pub mod envelope;
 mod boost;
 mod checks;
+mod doubt;
 mod hidden;
 mod insight;
 mod json;
@@ -40,6 +41,7 @@ mod trouble;
 
 pub use boost::{boost_ways, Boost, Boosts, ABOUT_SUGGESTIONS, SHOWN};
 pub use checks::TestRun;
+pub use doubt::{doubt, Doubt};
 pub use insight::{insight_words, Insight, Mood, Trail};
 pub use permission::{Answer, Ask, AskDesk};
 pub use plain_task::{is_automatic, plain_task};

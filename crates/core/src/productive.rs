@@ -1,6 +1,7 @@
 //! With advanced monitoring: which session needs the person most, and what they can do to get it on. Rules only, no model is asked.
 
-use crate::insight::{Mood, ALL_TESTS, TESTS_PASSED};
+use crate::insight::{Mood, ALL_TESTS, FAILS_OFTEN, FIXES_BLINDLY, FIXES_FAIL, GUESSES, HANGS, HAS_NO_IDEA, LONG_PART, LONG_STEP, NOT_CLEAR, NO_RESULT, ONE_FILE,
+    REPEATS, TESTS_PASSED};
 use crate::{Session, SessionStatus, Time, MINUTE};
 use serde::Serialize;
 use std::cell::Cell;
@@ -291,8 +292,8 @@ impl Session {
             (None, false) if insight.as_ref().is_some_and(|i| i.head == TESTS_PASSED) => "Its tests passed a while ago.",
             (None, false) if self.has_little_room() => "Its memory is almost full.",
             (None, false) => match insight.as_ref().map_or("", |i| &i.head) {
-                "One step takes long" => "One step takes long.",
-                "Repeats the same step" => "It repeats one step.",
+                head @ (LONG_STEP | LONG_PART | NO_RESULT | GUESSES) => return format!("{head}."),
+                REPEATS => "It repeats one step.",
                 "Reading up first" => "It still reads a lot.",
                 ALL_TESTS => "It runs all tests each time.",
                 _ => "All good.",
@@ -326,10 +327,14 @@ impl Session {
         let insight = self.insight(now);
         match insight.as_ref().map_or("", |i| &i.head) {
             _ if self.has_little_room() && insight.as_ref().is_none_or(|i| i.mood != Mood::Stuck) => "Repeat what matters most.",
-            "One step takes very long" | "One step takes long" => "See if it hangs.",
-            "Several steps went wrong" => "Ask it what goes wrong.",
-            "Keeps changing one file" => "Tell it to stop and rethink.",
-            "Repeats the same step" => "Ask it what it waits for.",
+            HANGS | LONG_STEP => "See if it hangs.",
+            FAILS_OFTEN => "Ask it what goes wrong.",
+            ONE_FILE | FIXES_FAIL | HAS_NO_IDEA => "Tell it to stop and rethink.",
+            REPEATS => "Ask it what it waits for.",
+            FIXES_BLINDLY => "Tell it to read the code first.",
+            NOT_CLEAR => "Tell it what you mean.",
+            GUESSES => "Ask it how it knows that.",
+            LONG_PART | NO_RESULT => "Ask it what takes so long.",
             "Reading up first" => "Tell it which files matter.",
             TESTS_PASSED => "Ask it what is missing.",
             ALL_TESTS => "Tell it which tests matter.",

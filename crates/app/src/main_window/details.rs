@@ -923,7 +923,7 @@ mod tests {
         let height = |words: &str, size| text(words, size, INK, Weight::Regular).measure(classroom_gfx::Size::new(288.0, 900.0), 1.0).h;
         let both = |why: &str, from: &str| height(why, 13.0) + 6.0 + height(from, 12.0);
         let session = Session { status: SessionStatus::Working, last_seen: 5, last_sent_at: 5, context: Some(190_000), context_size: Some(200_000), ..Default::default() };
-        let Boosts { first, more } = session.boosts(5);
+        let Boosts { first, more, .. } = session.boosts(5);
         assert!(more.len() > 4);
         for boost in first.into_iter().chain(more) {
             assert!(both(boost.why, boost.from) <= BOOST_WORDS, "{}", boost.id);

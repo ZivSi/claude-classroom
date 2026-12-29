@@ -931,7 +931,7 @@ function boostBox(key, boosts) {
     return b;
   };
   // No action, so it looks like none, and it stands beside the title: there it never moves.
-  const fold = button('unfold', isFolded ? 'Show more' : 'Show less', () => { isFolded = !isFolded; set({}); });
+  const fold = button('unfold', isFolded ? (boosts.fits ? `${boosts.fits} fit${boosts.fits > 1 ? '' : 's'} now` : 'Show more') : 'Show less', () => { isFolded = !isFolded; set({}); });
   fold.dataset.name = 'ways';
   fold.setAttribute('aria-expanded', !isFolded);
   top.append(fold);
@@ -959,15 +959,17 @@ function boostBox(key, boosts) {
     send.setAttribute('aria-disabled', mine.busy);
     line.append(send);
   }
-  const list = make('div', 'ways');
-  for (const b of boosts.all) {
+  // Those that fit light up, and stand before the others. A change of the choice moves none of them.
+  const lit = make('div', 'ways lit'), list = make('div', 'ways');
+  for (const [i, b] of boosts.all.entries()) {
     // With the news of this moment, and not of when it was drawn.
     const pick = button('', b.name, () => { if (!mine.busy) set({ picked: turned(mine.boosts, mine.picked, b.id), said: '', wrong: false }); });
     pick.title = b.why;
     pick.setAttribute('aria-pressed', picked.includes(b));
-    list.append(pick);
+    (i < boosts.fits ? lit : list).append(pick);
   }
   if (line.firstChild) box.append(line);
+  if (boosts.fits && !isFolded) box.append(make('p', 'fits', boosts.fits > 1 ? 'These fit now' : 'This fits now'), lit, make('p', 'fits others', 'More'));
   if (!isFolded) box.append(list);
   // Below the buttons, so that none of them moves.
   if (mine.said) {

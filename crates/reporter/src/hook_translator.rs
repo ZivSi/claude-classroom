@@ -154,7 +154,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 let words = last.unwrap_or_default();
                 (report.tip, report.todo, report.task_name) = (words.tip, words.todo, words.name);
                 if !report.reply {
-                    (report.said, report.proof) = (in_short(&words.said), classroom_core::proof(&words.said));
+                    (report.said, report.doubt, report.proof) = (in_short(&words.said), classroom_core::doubt(&words.said), classroom_core::proof(&words.said));
                 }
             }
         }
@@ -217,6 +217,9 @@ fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Optio
         Trouble::of_failed_step(action, &hook.text("error").unwrap_or_default())
     } else {
         let result = hook.get("tool_response").filter(|r| r.is_object())?;
+        if result.is_true("outputIndicatesFailure") {
+            return Trouble::of_marked_step(action);
+        }
         // Long output of a command that went well can be about anything.
         ["stderr", "stdout"].iter().find_map(|part| result.text(part).filter(|t| t.len() < 400).and_then(|t| Trouble::of_good_step(action, &t)))
     }?;

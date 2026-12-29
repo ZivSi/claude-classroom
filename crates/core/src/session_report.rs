@@ -1,4 +1,4 @@
-use crate::{json, time, Question, ReadDoc, SubAgent, TestRun, Time, Todo, Trouble, MINUTE, SECOND};
+use crate::{json, Doubt, time, Question, ReadDoc, SubAgent, TestRun, Time, Todo, Trouble, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 
 /// What a session is doing. Quiet and Gone are only ever computed by the hub, never sent.
@@ -111,6 +111,9 @@ pub struct SessionReport {
     /// What Claude has just written to the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+    /// With `said`: whether that shows that Claude guesses, or does not know something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubt: Option<Doubt>,
     /// Why Claude thinks that its work is right, from its last message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<String>,

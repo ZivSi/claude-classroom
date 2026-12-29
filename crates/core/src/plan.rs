@@ -2,7 +2,7 @@
 //! keeps itself. Without one they are the kinds of work it did, and what usually comes next is marked as a guess. No model is asked.
 
 use crate::text::{self, clean};
-use crate::{json, mission, time, Session, SessionReport, SessionStatus, Time};
+use crate::{json, mission, time, Session, SessionReport, SessionStatus, Time, MINUTE};
 use serde::{Deserialize, Serialize};
 
 const MOST: usize = 100;
@@ -148,6 +148,23 @@ pub struct Plan {
     /// Reporter clock: the end of the turn. What happens later belongs to a new one.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     over_at: Option<Time>,
+    /// Since when it waits for the person in the middle of a step.
+    #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
+    asked_at: Option<Time>,
+}
+
+/// A part of its list that takes so long is worth a word. If others are done, it also has to take so many times as long as they did.
+const LONG_PART: i64 = 10 * MINUTE;
+const TIMES_LONGER: i64 = 3;
+/// With nothing to compare it with.
+const LONG_ALONE: i64 = 20 * MINUTE;
+
+/// The present part of its list, if it takes far too long.
+pub(crate) struct SlowPart<'a> {
+    pub words: &'a str,
+    pub took: i64,
+    /// How long the others usually took.
+    pub usual: Option<i64>,
 }
 
 /// So many steps are shown at once.
@@ -224,6 +241,16 @@ impl Plan {
         self.todo.iter().find(|s| s.state == State::Now).map(|s| &*s.words)
     }
 
+    pub(crate) fn slow_part(&self, now: Time) -> Option<SlowPart<'_>> {
+        let present = self.todo.iter().find(|s| s.state == State::Now && !s.words.is_empty())?;
+        let took = now - present.from?;
+        let mut others: Vec<i64> = self.todo.iter().filter(|s| s.state == State::Done).filter_map(|s| Some(s.until? - s.from?)).filter(|ms| *ms > 0).collect();
+        others.sort_unstable();
+        let usual = others.get(others.len() / 2).copied().filter(|_| others.len() >= 2);
+        let limit = usual.map_or(LONG_ALONE, |usual| LONG_PART.max(usual.saturating_mul(TIMES_LONGER)));
+        (took >= limit).then_some(SlowPart { words: &present.words, took, usual })
+    }
+
     /// Whether it tested or built after its latest change. None: it changed nothing.
     pub(crate) fn is_tested(&self) -> Option<bool> {
         let changed = self.work.iter().rposition(|s| s.id == "change")?;
@@ -243,6 +270,17 @@ impl Plan {
         if report.task.is_some() {
             self.next_task(report.sent_at);
             return true;
+        }
+        // The time in which it waits for an answer is not part of a step.
+        match report.status {
+            Some(SessionStatus::NeedsYou) => self.asked_at = self.asked_at.or(Some(at)),
+            Some(_) => {
+                let waited = self.asked_at.take().map_or(0, |asked| (at - asked).max(0));
+                for step in self.todo.iter_mut().filter(|s| s.state == State::Now) {
+                    step.from = step.from.map(|from| from + waited);
+                }
+            }
+            None => {}
         }
         let is_over = matches!(report.status, Some(SessionStatus::Finished | SessionStatus::Idle)) && !report.if_working;
         if is_over || report.ended || report.reply || report.error.is_some() {
@@ -315,7 +353,7 @@ impl Plan {
         self.todo.retain(|s| stays || !told && s.state != State::Done);
         self.told = stays;
         self.work.clear();
-        self.over_at = None;
+        (self.over_at, self.asked_at) = (None, None);
     }
 
     /// The turn ended at `sent_at` by the clock of the reporter. More can follow, such as a goodbye, but the first counts.

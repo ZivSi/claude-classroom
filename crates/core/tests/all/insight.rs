@@ -186,5 +186,116 @@ fn what_a_step_shows_depends_on_the_step() {
     assert_eq!(None, Trouble::of_good_step("cat", NO_REPO));
     assert!(Trouble::of_good_step("git log · head", NO_REPO).is_some());
     assert_eq!(None, Trouble::of_failed_step("cd · grep", "Exit code 1"));
-    assert_eq!(Some(Trouble::default()), Trouble::of_failed_step("cargo test", "Exit code 101"));
+    let kind = |action: &str| Trouble::of_failed_step(action, "Exit code 1").map(|t| t.kind);
+    for (action, expected) in [("cargo test", "tests"), ("cd · npm run build", "build"), ("edit a.rs", "edit"), ("git push", "push"), ("node x.js", "")] {
+        assert_eq!(Some(expected), kind(action).as_deref(), "{action}");
+        assert_eq!(Some(expected), Trouble::of_marked_step(action).map(|t| t.kind).as_deref(), "{action}");
+    }
+    assert!(["cat", "cd · grep", "ls", "diff"].iter().all(|action| Trouble::of_marked_step(action).is_none()), "what it shows can be about anything");
+}
+
+fn says(t: &Test, said: &str) {
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { said: some(said), doubt: doubt(said), if_working: true, status: None, ..t.report(None, 0) });
+}
+
+#[test]
+fn whoever_guesses_or_does_not_understand_says_so_itself() {
+    let boosts = |t: &Test| { let b = t.only().boosts(t.now()); b.all().take(b.fits).map(|b| b.id).collect::<Vec<_>>() };
+    let t = test();
+    prompt(&t);
+    step(&t, "read a.rs", None);
+    says(&t, "This is probably the cache.");
+    assert_eq!("Going well / 1 step so far", words(&t), "one small word is nothing");
+    says(&t, "I'll assume that the port is 8080.");
+    assert_eq!((Mood::Stuck, "It guesses / It wrote \"i'll assume\"."), (mood(&t), &*words(&t)));
+    assert_eq!(vec!["look", "ask"], boosts(&t));
+    assert_eq!("It guesses. Send it \"Look, don't guess\".", t.only().advice(t.now()));
+    let other = t.another();
+    other.load(&t.store.save());
+    assert_eq!(t.only().insight(t.now()), other.snapshot()[0].insight(t.now()));
+    says(&t, "Found it: the port stands in config.toml.");
+    assert_eq!("Going well / 1 step so far", words(&t), "now it knows");
+    says(&t, "It is not clear which page you mean.");
+    assert_eq!(((Mood::Stuck, "Not sure what you want / It wrote \"not clear which\"."), vec!["ask", "look"]), ((mood(&t), &*words(&t)), boosts(&t)));
+    (0..12).for_each(|i| step(&t, &format!("edit {i}.rs"), None));
+    assert_eq!("Going well / 12 files changed", words(&t), "it got on without an answer");
+    says(&t, "The page is still broken.");
+    says(&t, "The page is still broken.");
+    assert_eq!(Mood::Good, mood(&t), "the same message can come twice");
+    says(&t, "That didn't help either.");
+    assert_eq!(("Its tries don't help / It wrote \"didn't help\".".to_owned(), vec!["rethink", "think"]), (words(&t), boosts(&t)));
+    prompt(&t);
+    assert_eq!("", words(&t), "a new task starts afresh");
+}
+
+#[test]
+fn fixes_that_do_not_work() {
+    let fix = |look: bool, result: Option<&str>| {
+        let t = test();
+        prompt(&t);
+        for _ in 0..3 {
+            if look {
+                step(&t, "read a.rs", None);
+            }
+            step(&t, "edit a.rs", None);
+            step(&t, "cargo test", result);
+        }
+        (words(&t), t.only().boosts(t.now()).first.map(|b| b.id))
+    };
+    assert_eq!(("Its fixes don't work / Still wrong after 3 changes.".to_owned(), Some("rethink")), fix(true, RED));
+    assert_eq!(("Fixes without looking / It read nothing before the last tries.".to_owned(), Some("look")), fix(false, RED));
+    assert_eq!(("Going well / 1 file changed".to_owned(), None), fix(true, None));
+    // A test that is written first has to fail, and what passed is over.
+    let t = test();
+    prompt(&t);
+    for _ in 0..5 {
+        step(&t, "edit a.rs", None);
+        step(&t, "cargo test", RED);
+        step(&t, "edit a.rs", None);
+        step(&t, "cargo test", None);
+    }
+    assert_eq!(Mood::Good, mood(&t));
+}
+
+#[test]
+fn a_part_that_takes_far_longer_than_the_others() {
+    let list = |t: &Test, now: usize| {
+        let state = |i: usize| Some(if i < now { StepState::Done } else if i == now { StepState::Now } else { StepState::Next });
+        let steps = ["Read it", "Plan it", "Fix login", "Test it"].iter().enumerate().map(|(i, w)| TodoStep { words: (*w).into(), state: state(i), ..Default::default() }).collect();
+        t.store.apply(&SessionReport { todo: Some(Todo { all: true, steps, ..Default::default() }), action: some("todowrite"), action_done: true, ..t.report(Some(Working), 0) });
+    };
+    let t = test();
+    prompt(&t);
+    for now in 0..3 {
+        list(&t, now);
+        t.clock.add(2 * MINUTE);
+    }
+    let wait = |minutes: i64| (0..minutes).for_each(|i| { t.clock.add(MINUTE - SECOND); step(&t, &format!("edit {i}.rs"), None); });
+    wait(7);
+    assert_eq!(Mood::Good, mood(&t));
+    // The person thinks about a question. That is not its time.
+    t.apply(Some(NeedsYou), 0);
+    t.clock.add(9 * MINUTE);
+    step(&t, "edit x.rs", None);
+    assert_eq!(Mood::Good, mood(&t));
+    wait(2);
+    assert_eq!((Mood::Calm, "This part takes long / Fix login, 11 min already. The others: 2 min."), (mood(&t), &*words(&t)));
+    assert_eq!(Some("steps"), t.only().boosts(t.now()).first.map(|b| b.id));
+    list(&t, 3);
+    assert_eq!(Mood::Good, mood(&t));
+}
+
+#[test]
+fn many_steps_without_a_result() {
+    let t = test();
+    prompt(&t);
+    step(&t, "edit a.rs", None);
+    let run = |times: i64| (0..times).for_each(|i| { t.clock.add(80 * SECOND); step(&t, &format!("node {i}"), None); });
+    run(14);
+    assert_eq!("Going well / 1 file changed", words(&t));
+    run(3);
+    assert_eq!("No result for a while / 17 steps in 22 min.", words(&t));
+    step(&t, "git commit", None);
+    assert_eq!("Going well / 1 file changed", words(&t));
 }

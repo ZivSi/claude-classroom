@@ -83,6 +83,22 @@ fn program(part: &str) -> &str {
     part.split(' ').next().unwrap_or_default()
 }
 
+/// What a step was for says what went wrong in it, if its output does not.
+fn kind_of(action: &str) -> &'static str {
+    let has = |words: &[&str]| parts(action).any(|part| part.split([' ', ':']).any(|word| words.contains(&word)));
+    if has(&["edit", "write", "multiedit", "notebookedit"]) {
+        "edit"
+    } else if crate::is_test(action) {
+        "tests"
+    } else if has(&["build", "check", "tsc", "make", "clippy", "compile"]) {
+        "build"
+    } else if parts(action).any(|part| part.starts_with("git push")) {
+        "push"
+    } else {
+        ""
+    }
+}
+
 /// So much of the start and of the end of an output is looked at.
 const LOOKED_AT: usize = 4000;
 
@@ -100,7 +116,17 @@ impl Trouble {
     /// The same, for a step whose name is known: "cargo test" that fails without a word is trouble, "grep" is not.
     pub fn of_failed_step(action: &str, said: &str) -> Option<Trouble> {
         let is_silent = !said.trim().is_empty() && !parts(action).any(|part| SEARCHES.contains(&program(part)));
-        Self::of_failure(said).or_else(|| is_silent.then(Trouble::default))
+        let mut trouble = Self::of_failure(said).or_else(|| is_silent.then(Trouble::default))?;
+        if trouble.kind.is_empty() {
+            trouble.kind = kind_of(action).into();
+        }
+        Some(trouble)
+    }
+
+    /// Of a step that failed, as T3 Code of another computer tells it: without its output. What only shows something can show an error of somebody else.
+    pub fn of_marked_step(action: &str) -> Option<Trouble> {
+        let tells = |part: &str| ![&LOOKS[..], &MINOR[..], &SEARCHES[..]].iter().any(|names| names.contains(&program(part)));
+        parts(action).any(tells).then(|| Trouble { kind: kind_of(action).into(), ..Default::default() })
     }
 
     /// What a step shows that went well. The answers of a web page, or the lines of a file, are not about the step.
@@ -144,7 +170,7 @@ impl Trouble {
     pub(crate) fn patience(&self) -> u32 {
         match &*self.kind {
             _ if self.needs_person() => 1,
-            "gitRepo" => 2,
+            "gitRepo" | "time" => 2,
             "tests" | "build" => 4,
             _ => 3,
         }

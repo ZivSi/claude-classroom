@@ -153,7 +153,10 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
 - `checks.rs`: what a step says about tests (`tests`: whether all of them ran, and whether they passed) and whether it surely changed no file (`looks`).
   The reporter works both out from the command, which stays there. In `core`, `Checks` in the `Trail` follows them for two of the boosts: when the tests
   passed with all changes in, and how long the runs of all tests took. T3 Code of another computer gives real times but no output, so there
-  "npm test | tail" counts as unknown (`result_of` in `remote.rs`).
+  "npm test | tail" counts as unknown (`result_of` in `remote.rs`). A failed command has only its exit code or a mark there (`outputIndicatesFailure`), so its
+  name says what went wrong (`kind_of` in `trouble.rs`).
+- `doubt.rs`: from what Claude writes while it works, the reporter takes only whether it guesses, does not know what is wanted, or has no idea any more, with
+  the few words that show it (`doubt`). For another computer, `words_of_turn` in `remote.rs` reads these messages. `docs/BOOSTS.md` has all rules.
 - `plan.rs`: `Session::steps` are the steps of the to-do list that Claude keeps itself (`todo`: `TodoWrite`, `TaskCreate`, `TaskUpdate`), in at
   most three words, with the reason and the time. Without a list they are the kinds of work it did, and what usually comes next is a `Guess`.
   Claude Code switches its to-do list off in sessions that a program starts, as T3 Code does, and for models after Claude 4.7 (`has_list`, seen
@@ -388,7 +391,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,100,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,125,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.

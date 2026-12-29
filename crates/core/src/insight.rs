@@ -2,6 +2,7 @@
 //! steps that the hooks report. No model is asked, so it costs no tokens and nothing leaves the computer.
 
 use crate::checks::Checks;
+use crate::doubt::{Doubt, GUESS, LOST, MAYBE, SURE, UNCLEAR};
 use crate::text::clean;
 use crate::trouble::{parts, LOOKS, MINOR};
 use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, DAY, HOUR, MINUTE};
@@ -31,6 +32,20 @@ pub struct Trail {
     in_a_row: u32,
     #[serde(skip_serializing_if = "Checks::is_empty")]
     checks: Checks,
+    #[serde(skip_serializing_if = "Tries::is_empty")]
+    tries: Tries,
+    /// What its latest messages showed, the newest last. An empty kind is one without a doubt.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    doubts: Vec<Doubt>,
+    /// The start of its latest message. The same one can be told many times.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    heard: String,
+    /// Steps since the latest doubt.
+    since_doubt: u32,
+    /// Reporter clock: when something was last changed, passed or saved, and the steps since then.
+    #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
+    result_at: Option<Time>,
+    since_result: u32,
     /// Reporter clock: the end of the turn. What happens later belongs to a new one.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     over_at: Option<Time>,
@@ -44,6 +59,32 @@ struct Open {
     times: u32,
     /// Steps that went well since then.
     since: u32,
+}
+
+/// How often it changed something and the tests or the build still failed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Tries {
+    failed: u32,
+    /// The latest of them in a row before which it read nothing.
+    blind: u32,
+    has_changed: bool,
+    has_looked: bool,
+}
+
+impl Tries {
+    fn is_empty(&self) -> bool {
+        *self == Tries::default()
+    }
+
+    /// `is_test`: a compiler names the line itself, so nothing has to be read after it.
+    fn fail(&mut self, is_test: bool) {
+        if self.has_changed {
+            self.failed = self.failed.saturating_add(1);
+            self.blind = if self.has_looked || !is_test { 0 } else { self.blind.saturating_add(1) };
+        }
+        (self.has_changed, self.has_looked) = (false, false);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +148,29 @@ impl Open {
 /// After so many steps that went well, an old problem does not matter any more.
 const FORGOTTEN_AFTER: u32 = 6;
 const LONG: i64 = 3 * MINUTE;
+/// Claude Code itself stops a command after ten minutes, so one that takes longer may hang.
+const VERY_LONG: i64 = 10 * MINUTE;
+/// So often a fix can fail before somebody should think again.
+const TRIES: u32 = 3;
+/// So many of its latest messages count, and a doubt only for so many steps.
+const HEARD: usize = 4;
+const DOUBTS_FOR: u32 = 12;
+/// So many steps in so long without a result are worth a word.
+const NO_RESULT_STEPS: u32 = 15;
+const NO_RESULT_FOR: i64 = 20 * MINUTE;
+/// Those with boosts of their own, by what the card says.
+pub(crate) const FIXES_FAIL: &str = "Its fixes don't work";
+pub(crate) const FIXES_BLINDLY: &str = "Fixes without looking";
+pub(crate) const NOT_CLEAR: &str = "Not sure what you want";
+pub(crate) const HAS_NO_IDEA: &str = "Its tries don't help";
+pub(crate) const GUESSES: &str = "It guesses";
+pub(crate) const LONG_PART: &str = "This part takes long";
+pub(crate) const NO_RESULT: &str = "No result for a while";
+pub(crate) const LONG_STEP: &str = "One step takes long";
+pub(crate) const HANGS: &str = "One step takes very long";
+pub(crate) const FAILS_OFTEN: &str = "Several steps went wrong";
+pub(crate) const ONE_FILE: &str = "Keeps changing one file";
+pub(crate) const REPEATS: &str = "Repeats the same step";
 /// These two have a boost of their own.
 pub(crate) const TESTS_PASSED: &str = "Tests passed a while ago";
 pub(crate) const ALL_TESTS: &str = "Runs all tests after each change";
@@ -138,9 +202,15 @@ impl Trail {
             self.over_at = Some(report.sent_at);
             return true;
         }
+        let has_heard = self.over_at.is_none() && self.hear(report);
+        if report.status.is_none() {
+            return has_heard;
+        }
         if report.status != Some(SessionStatus::Working) {
             self.checks.waits();
-            return false;
+            // It starts to count again when it goes on.
+            self.result_at = None;
+            return has_heard;
         }
         if report.goes_on {
             self.over_at = None;
@@ -148,13 +218,78 @@ impl Trail {
         let is_new = self.over_at.is_some_and(|over| report.is_after(over));
         if is_new {
             *self = Trail::default();
+            self.hear(report);
         }
         if report.action_done {
             self.add(report);
         } else {
             self.checks.begins(report);
         }
-        is_new || report.action_done
+        is_new || has_heard || report.action_done
+    }
+
+    /// What it has just written. Returns whether that was new.
+    fn hear(&mut self, report: &SessionReport) -> bool {
+        let Some(said) = report.said.as_deref().map(|said| clean(said, 60)).filter(|said| !said.is_empty() && *said != self.heard) else { return false };
+        self.heard = said;
+        let doubt = report.doubt.clone().unwrap_or_default();
+        if doubt.kind == SURE {
+            self.doubts.clear();
+            return true;
+        }
+        if !doubt.kind.is_empty() {
+            if self.since_doubt >= DOUBTS_FOR {
+                self.doubts.clear(); // Those are over, and a new one does not bring them back.
+            }
+            self.since_doubt = 0;
+        }
+        self.doubts.push(Doubt { kind: clean(&doubt.kind, 20), words: clean(&doubt.words, 40) });
+        if self.doubts.len() > HEARD {
+            self.doubts.remove(0);
+        }
+        true
+    }
+
+    /// How often its latest messages showed this, and the latest words for it.
+    fn doubts(&self, kind: &str) -> (usize, &str) {
+        let mut all = self.doubts.iter().filter(|d| d.kind == kind && self.since_doubt < DOUBTS_FOR);
+        let last = all.next_back();
+        (all.count() + usize::from(last.is_some()), last.map_or("", |d| &d.words))
+    }
+
+    /// What it does not know, from its own words.
+    fn in_doubt(&self) -> Option<(Mood, &'static str, String)> {
+        let wrote = |words: &str| format!("It wrote \"{words}\".");
+        let (unclear, lost, guess, maybe) = (self.doubts(UNCLEAR), self.doubts(LOST), self.doubts(GUESS), self.doubts(MAYBE));
+        if unclear.0 > 0 {
+            Some((Mood::Stuck, NOT_CLEAR, wrote(unclear.1)))
+        } else if lost.0 > 1 {
+            Some((Mood::Stuck, HAS_NO_IDEA, wrote(lost.1)))
+        } else if guess.0 > 0 {
+            Some((if guess.0 + maybe.0 > 1 { Mood::Stuck } else { Mood::Calm }, GUESSES, wrote(guess.1)))
+        } else {
+            (maybe.0 > 2).then(|| (Mood::Calm, GUESSES, format!("It often writes \"{}\".", maybe.1)))
+        }
+    }
+
+    /// It changed something, and the tests or the build fail as before.
+    fn fails_to_fix(&self) -> Option<(Mood, &'static str, String)> {
+        let failed = || format!("Still wrong after {} changes.", self.tries.failed);
+        if self.tries.blind >= 2 {
+            Some((Mood::Stuck, FIXES_BLINDLY, "It read nothing before the last tries.".into()))
+        } else {
+            (self.tries.failed >= TRIES).then(|| (Mood::Stuck, FIXES_FAIL, failed()))
+        }
+    }
+
+    /// `now`: by the clock of the reporter.
+    fn without_result(&self, now: Time) -> Option<i64> {
+        let since = now - self.result_at?;
+        (since >= NO_RESULT_FOR && self.since_result >= NO_RESULT_STEPS).then_some(since)
+    }
+
+    fn has_result(&mut self, at: Time) {
+        (self.result_at, self.since_result) = (Some(at), 0);
     }
 
     fn add(&mut self, report: &SessionReport) {
@@ -164,13 +299,30 @@ impl Trail {
         let call = clean(report.call.as_deref().unwrap_or_default(), 40);
         self.in_a_row = if !call.is_empty() && call == self.call { self.in_a_row.saturating_add(1) } else { 1 };
         self.call = call;
+        self.since_doubt = self.since_doubt.saturating_add(1);
+        self.since_result = self.since_result.saturating_add(1);
+        self.result_at = self.result_at.or(Some(report.sent_at));
+        let passed = report.tests.and_then(|run| run.passed);
+        if passed == Some(true) {
+            self.tries = Tries::default();
+        }
+        if passed == Some(true) || report.todo.is_some() || report.trouble.is_none() && parts(&action).any(|part| part.starts_with("git commit") || part.starts_with("git push")) {
+            self.has_result(report.sent_at);
+        }
 
         let is_change = report.trouble.is_none() && action.split(' ').next().is_some_and(is_change);
         self.checks.ends(report, is_change, self.changes > 0);
+        if is_change {
+            self.tries.has_changed = true;
+            self.has_result(report.sent_at);
+        }
         let Some(trouble) = &report.trouble else {
             self.went_well(&action);
             return;
         };
+        if matches!(&*trouble.kind, "tests" | "build") {
+            self.tries.fail(trouble.kind == "tests");
+        }
         let trouble = Trouble { kind: clean(&trouble.kind, 20), about: clean(&trouble.about, 40) };
         let is_same = |o: &Open| o.trouble.kind == trouble.kind && (!matches!(&*trouble.kind, "" | "file") || o.action == action);
         let times = self.open.iter().position(is_same).map_or(0, |at| self.open.remove(at).times);
@@ -193,6 +345,7 @@ impl Trail {
             }
         } else if LOOKS.contains(&word) {
             self.looks = self.looks.saturating_add(1);
+            self.tries.has_looked = true;
         }
         for open in &mut self.open {
             open.since = open.since.saturating_add(1);
@@ -204,6 +357,10 @@ impl Trail {
             }
         }
         self.open.retain(|o| !o.is_forgotten());
+        if !self.open.iter().any(|o| matches!(&*o.trouble.kind, "tests" | "build")) {
+            self.tries.failed = 0;
+            self.tries.blind = 0;
+        }
     }
 
     /// What matters most: whatever needs the person, then what failed most often.
@@ -287,20 +444,27 @@ impl Session {
         let say = |mood, head: &str, hint: String| Some((mood, head.to_owned(), hint));
         let has_agents = self.crew(now).next().is_some();
         let running = if self.action_done || self.action.is_empty() || has_agents { 0 } else { now - self.action_since };
-        if running >= 5 * LONG {
-            return say(Mood::Stuck, "One step takes very long", format!("{} already. It may hang.", about(running)));
+        if running >= VERY_LONG {
+            return say(Mood::Stuck, HANGS, format!("{} already. It may hang.", about(running)));
         }
-        if let Some(o) = trail.worst(|o| o.times >= o.trouble.patience()) {
+        let worst = trail.worst(|o| o.times >= o.trouble.patience());
+        if let Some((mood, head, hint)) = trail.fails_to_fix().filter(|_| worst.is_none_or(|o| !o.trouble.needs_person())) {
+            return say(mood, head, hint);
+        }
+        if let Some(o) = worst {
             return say(Mood::Stuck, &o.trouble.head(), o.hint());
         }
         // Not what went wrong before the last problem was solved.
         let failed = (trail.recent & 0b11_1111).count_ones();
         if failed >= 3 && trail.steps.saturating_sub(trail.solved_at) >= 6 {
-            return say(Mood::Stuck, "Several steps went wrong", format!("{failed} of the last 6."));
+            return say(Mood::Stuck, FAILS_OFTEN, format!("{failed} of the last 6."));
         }
         let is_lost = trail.open.iter().any(|o| matches!(&*o.trouble.kind, "tests" | "build"));
         if let Some((file, times)) = trail.files.iter().max_by_key(|f| f.1).filter(|f| f.1 >= 6 && is_lost) {
-            return say(Mood::Stuck, "Keeps changing one file", format!("{}, {times} times.", clean(file, 24)));
+            return say(Mood::Stuck, ONE_FILE, format!("{}, {times} times.", clean(file, 24)));
+        }
+        if let Some((mood, head, hint)) = trail.in_doubt() {
+            return say(mood, head, hint);
         }
         // With more steps on its list, it reads for the next one.
         let (done, all) = self.plan.progress();
@@ -308,10 +472,19 @@ impl Session {
             return say(Mood::Calm, TESTS_PASSED, format!("{} since, all without a change.", count(looks, "step")));
         }
         if trail.in_a_row >= 4 {
-            return say(Mood::Calm, "Repeats the same step", format!("{} times in a row.", trail.in_a_row));
+            return say(Mood::Calm, REPEATS, format!("{} times in a row.", trail.in_a_row));
         }
         if running >= LONG {
-            return say(Mood::Calm, "One step takes long", format!("{}, {} already.", clean(&self.action, 20), about(running)));
+            return say(Mood::Calm, LONG_STEP, format!("{}, {} already.", clean(&self.action, 20), about(running)));
+        }
+        if let Some(part) = self.plan.slow_part(now).filter(|_| !has_agents) {
+            let usual = part.usual.map_or(String::new(), |ms| format!(" The others: {}.", about(ms.max(MINUTE))));
+            return say(Mood::Calm, LONG_PART, format!("{}, {} already.{usual}", clean(part.words, 24), about(part.took)));
+        }
+        // The steps have the clock of its computer.
+        let since = trail.without_result(now - (self.last_seen - self.last_sent_at)).filter(|_| !has_agents && !self.is_planning(now));
+        if let Some(since) = since {
+            return say(Mood::Calm, NO_RESULT, format!("{} in {}.", count(trail.since_result, "step"), about(since)));
         }
         if trail.solved_after > 0 && trail.steps.saturating_sub(trail.solved_at) < FORGOTTEN_AFTER {
             return say(Mood::Good, "Problem solved", format!("After {}.", count(trail.solved_after, "failed try").replace("trys", "tries")));

@@ -493,6 +493,8 @@ struct Chat {
     /// When we looked closely last, and the mark of that answer.
     looked: Option<Instant>,
     answer: String,
+    /// The id of the latest message of Claude that the room has heard.
+    heard: String,
 }
 
 /// Asks one computer again and again.
@@ -890,6 +892,17 @@ impl Reader {
             room.apply(&SessionReport { sent_at: time::now(), task_name: Some(task.1.clone()), if_working: true, ..about(link, id) });
             chat.task = task;
         }
+        // In between, nobody else tells what it writes.
+        let words = if is_busy(string(thread, "status")) { words_of_turn(thread, projection) } else { Vec::new() };
+        let from = words.iter().position(|(id, _)| *id == chat.heard).map_or(words.len().saturating_sub(HEARD), |at| at + 1);
+        let thread_id = id;
+        for (id, said) in words.into_iter().skip(from).filter(|_| chat.is_shown) {
+            chat.last += 1;
+            let sorted = hook_translator::sort_out(said);
+            room.apply(&SessionReport { sent_at: chat.last, said: hook_translator::in_short(&sorted.said), doubt: classroom_core::doubt(&sorted.said), tip: sorted.tip,
+                if_working: true, ..about(link, thread_id) });
+            id.clone_into(&mut chat.heard);
+        }
         if is_away {
             room.apply(&hidden(link, id, true, archived));
         }
@@ -1070,6 +1083,23 @@ fn named_task(thread: &Value, projection: &Value) -> Option<(String, String)> {
     found.map(|name| (prompt.to_owned(), name))
 }
 
+/// So many messages are told at most when a chat is read for the first time.
+const HEARD: usize = 3;
+
+/// What Claude has written since the latest prompt, with the id of each message.
+fn words_of_turn<'a>(thread: &Value, projection: &'a Value) -> Vec<(&'a str, &'a str)> {
+    let mut all = Vec::new();
+    for item in list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).filter(|item| item["threadId"].is_null() || item["threadId"] == thread["id"]) {
+        match string(item, "type") {
+            "user_message" if item["idleCompaction"].is_null() => all.clear(),
+            "assistant_message" if item["streaming"] != true && !is_running(item) => all.push((string(item, "id"), words(projection, item))),
+            _ => {}
+        }
+    }
+    all.retain(|(id, said)| !id.is_empty() && !said.trim().is_empty());
+    all
+}
+
 /// All that has happened in a chat, as far as T3 Code tells it.
 fn events(thread: &Value, projection: &Value) -> Vec<Event> {
     let mut all = Vec::new();
@@ -1163,9 +1193,17 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
                 let Some((tool, input)) = tool_of(kind, item) else { continue };
                 let of = |event: &str| json!({ "hook_event_name": event, "tool_name": tool, "tool_input": input });
                 add(false, Kind::Tool, of("PreToolUse"));
-                if string(item, "status") == "failed" {
+                let code = item["exitCode"].as_i64().filter(|code| *code != 0);
+                let is_over = matches!(string(item, "status"), "failed" | "completed");
+                if string(item, "status") == "failed" || is_over && code.is_some() {
                     let mut hook = of("PostToolUseFailure");
-                    hook["error"] = item["output"].as_str().unwrap_or_default().into();
+                    // T3 Code leaves out what a command wrote. The code still says that it failed.
+                    let said = match &item["output"] {
+                        Value::Null => String::new(),
+                        Value::String(said) => said.clone(),
+                        more => more.to_string(),
+                    };
+                    hook["error"] = if said.trim().is_empty() { format!("Exit code {}", code.unwrap_or(1)) } else { said }.into();
                     add(true, Kind::Tool, hook);
                 } else if string(item, "status") == "completed" {
                     let mut hook = of("PostToolUse");
@@ -1186,7 +1224,14 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
 /// T3 Code leaves out what a command wrote, and also calls one done that only went on in the background. That one ends at once, or is in its list.
 fn result_of(thread: &Value, item: &Value, took: i64) -> Value {
     let goes_on = list(thread, "pendingBackgroundTasks").iter().any(|task| task["kind"] == "command");
-    if goes_on || took < SECOND || item["outputIndicatesFailure"] == true { json!({ "backgroundTaskId": "" }) } else { json!({}) }
+    if goes_on || took < SECOND {
+        json!({ "backgroundTaskId": "" })
+    } else if item["outputIndicatesFailure"] == true {
+        // T3 Code has seen an error in its output, but the command itself did not fail. Whether tests passed is not known then.
+        json!({ "backgroundTaskId": "", "outputIndicatesFailure": true })
+    } else {
+        json!({})
+    }
 }
 
 /// What still waits for the person comes last, and the end of the turn before that: both hold until something new begins.
@@ -1570,13 +1615,56 @@ mod tests {
         let slow = || vec![edit(1, 900), test(2, 880, 700, json!({ "status": "failed" })), edit(3, 600), test(4, 580, 400, json!({})), edit(5, 300)];
         assert_eq!("needed-tests", first(slow(), json!([])));
         // They passed, and then it reads for eight minutes.
-        let read = json!({ "toolName": "Read", "input": { "file_path": "/srv/a.rs" } });
-        let look = |n: usize| item(n, "dynamic_tool", 600 - n as i64 * 40, 599 - n as i64 * 40, read.clone());
+        let read = |n: usize| json!({ "toolName": "Read", "input": { "file_path": format!("/srv/{n}.rs") } });
+        let look = |n: usize| item(n, "dynamic_tool", 600 - n as i64 * 40, 599 - n as i64 * 40, read(n));
         let long = |more: Value| [vec![edit(90, 700), test(91, 680, 600, more)], (0..13).map(look).collect()].concat();
         assert_eq!("wrap-up", first(long(json!({})), json!([])));
         assert_eq!("", first(long(json!({ "input": "cargo test | tail" })), json!([])), "T3 Code does not say how that went");
         assert_eq!("", first(long(json!({ "completedAt": ago(680) })), json!([])), "it only began in the background");
         assert_eq!("", first(long(json!({})), json!([{ "kind": "command", "taskId": "b" }])), "it was moved to the background");
+    }
+
+    #[test]
+    fn what_goes_wrong_there_is_seen_here() {
+        let run = |items: Vec<Value>| {
+            let (there, temp) = (There::new(), TempDir::new());
+            let (room, mut reader) = connected(&there, &temp);
+            {
+                let mut says = lock(&there.says);
+                says.shell = json!({ "projects": [], "threads": [thread("mcp:t1", "running")] });
+                says.chats.insert("mcp:t1".into(), chat("mcp:t1", "running", [vec![prompt()], items].concat()));
+            }
+            assert_eq!(Ok(true), look(&room, &mut reader));
+            let one = only(&room);
+            let words = one.insight(time::now()).map_or(String::new(), |i| format!("{} / {}", i.head, i.hint));
+            (words, one.boosts(time::now()).first.map_or("", |b| b.id), one.said)
+        };
+        // As T3 Code 0.1.0 to 0.1.18 send it: no output, but its exit code or a mark.
+        let item = |n: i64, kind: &str, more: Value| {
+            let mut item = json!({ "id": format!("x{n}"), "type": kind, "status": "completed", "startedAt": ago(48 - 2 * n), "completedAt": ago(47 - 2 * n) });
+            more.as_object().unwrap().iter().for_each(|(name, value)| item[name] = value.clone());
+            item
+        };
+        let tries = |failed: Value| (0..3).flat_map(|i| {
+            let mut test = json!({ "input": "cargo test", "outputOmitted": true });
+            failed.as_object().unwrap().iter().for_each(|(name, value)| test[name] = value.clone());
+            [item(3 * i, "dynamic_tool", json!({ "toolName": "Read", "input": { "file_path": "/srv/a.rs" } })),
+                item(3 * i + 1, "file_change", json!({ "fileName": "/srv/a.rs" })), item(3 * i + 2, "command_execution", test)]
+        }).collect::<Vec<_>>();
+        for failed in [json!({ "exitCode": 101 }), json!({ "status": "failed" }), json!({ "outputIndicatesFailure": true })] {
+            let (words, boost, _) = run(tries(failed.clone()));
+            assert_eq!(("Its fixes don't work / Still wrong after 3 changes.", "rethink"), (&*words, boost), "{failed}");
+        }
+        assert_eq!("Going well / 1 file changed", run(tries(json!({ "exitCode": 0 }))).0);
+        let grep = (0..6).map(|i| item(i, "command_execution", json!({ "input": format!("grep x{i} a.rs"), "exitCode": 1 }))).collect();
+        assert_eq!("Going well / 6 steps so far", run(grep).0, "it only found nothing");
+        // What it writes in between counts, once all of it is there.
+        let wrote = |n: i64, text: &str, more: Value| { let mut item = item(n, "assistant_message", more); item["text"] = text.into(); item };
+        let read = || item(1, "dynamic_tool", json!({ "toolName": "Read", "input": { "file_path": "/srv/a.rs" } }));
+        let (words, boost, said) = run(vec![wrote(0, "I look at the server.", json!({})), read(), wrote(2, "I assume that the port is 8080.", json!({}))]);
+        assert_eq!(("It guesses / It wrote \"i assume\".", "look", "I assume that the port is 8080."), (&*words, boost, &*said));
+        let (words, _, said) = run(vec![wrote(0, "I look at the server.", json!({})), read(), wrote(2, "I assu", json!({ "status": "running", "streaming": true }))]);
+        assert_eq!(("Going well / 1 step so far", "I look at the server."), (&*words, &*said));
     }
 
     #[test]
