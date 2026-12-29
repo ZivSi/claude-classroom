@@ -193,7 +193,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - **Somebody does not appear:** send that session a prompt or start it again. Look at the line below the title: it says what is wrong. Sessions in WSL, in the claude.ai cloud and of other AIs on this computer are not shown.
 - **"Not connected":** wait, it comes back by itself. If not, start T3 Code or Claude Code, or restart the computer.
 - **No Classroom in T3 Code's list:** open T3 Code, wait a minute. Let its list show all projects, and switch **Local environment** on in its Settings. Else see `failures.txt` below.
-- **Older T3 Code:** works too. Before 0.1.12, open the right panel of Classroom once and maximize it. In 0.0.45, "Open in T3 Code" only brings T3 Code to the front.
+- **Older T3 Code:** works from 0.0.28 on. Before 0.1.12, open Classroom's right panel once and maximize it. In 0.0.45, "Open in T3 Code" only brings T3 Code to the front.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are off, remove "disableAllHooks" from its settings.
 - **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make it smaller with the arrows at the top right.
 - **An answer or boost was not sent:** the page says why. Try again, or write in the chat.
