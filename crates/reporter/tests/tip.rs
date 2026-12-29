@@ -83,6 +83,7 @@ fn claude_is_only_asked_while_the_switch_is_on() {
     let json: serde_json::Value = serde_json::from_str(&asked).unwrap();
     assert_eq!("UserPromptSubmit", json["hookSpecificOutput"]["hookEventName"]);
     assert_eq!((1, 1), (asked.lines().count(), asked.matches("TIP: nothing").count()));
+    assert_eq!(1, asked.matches("TASK:").count());
     // Newer models have no to-do list in Claude Code, and older ones only outside of T3 Code.
     home.know("11507A0E2F5E69D5DFA40A62", "new", serde_json::json!({"model": "claude-opus-5-6"}), 0);
     home.know("CBA06B5736FAF67E54B07B56", "old", serde_json::json!({"model": "claude-opus-4-6"}), 0);

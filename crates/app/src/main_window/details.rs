@@ -358,8 +358,8 @@ impl MainWindow {
         if self.settings.monitoring {
             parts.push(show_steps(&session, &self.opened, now));
         }
-        if let Some(why) = session.why_it_works(now) {
-            let words = vec![text("Why Claude thinks it works", 15.0, Color::hex("#11632F"), Weight::Bold), selectable(why, 15.0, false)];
+        if let Some(why) = session.why_it_is_done(now) {
+            let words = vec![text("Why Claude thinks he is done", 15.0, Color::hex("#11632F"), Weight::Bold), selectable(&why, 15.0, false)];
             parts.push(part("#DDF3E2", column(3.0, words)));
         }
         self.late = None;
@@ -385,7 +385,7 @@ impl MainWindow {
             if !facts.is_empty() {
                 parts.push(part("#EDF1F6", column(6.0, facts)));
             }
-            parts.extend(session.tokens_so_far().map(|used| tokens(&used)));
+            parts.extend(session.new_tokens().map(|used| tokens(&used)));
         }
         let to_sofa = !rests && session.waits_to_be_seen() && session.status_at(now) != SessionStatus::Working;
         let mut buttons = vec![button(if self.more { "Less" } else { "More" }, Act::More)];
@@ -767,16 +767,19 @@ fn facts(session: &Session, now: Time) -> Vec<Node> {
     all
 }
 
-/// All tokens until now: the sum, a bar with its parts, and what each part is.
+/// The new tokens until now: the sum, a bar with its parts, and what each part is.
 fn tokens(used: &TokenUse) -> Node {
-    const COLORS: [Color; 3] = [ACCENT, Color::hex("#2457D6"), Color::hex("#E3B7C9")];
+    const COLORS: [Color; 2] = [ACCENT, Color::hex("#2457D6")];
     let colors = || used.parts.iter().zip(COLORS);
     let bar = Node::new(Kind::Shares(colors().map(|(part, color)| (part.share, color)).collect())).margin(Edges::new(0.0, 2.0, 0.0, 4.0));
-    let mut all = vec![dock(text(&used.all, 18.0, INK, Weight::Bold), heading("Tokens so far").upright(Side::Center)), bar];
+    let mut all = vec![dock(text(&used.new, 18.0, INK, Weight::Bold), heading("New tokens").upright(Side::Center)), bar];
     all.extend(colors().map(|(part, color)| {
         let name = row(8.0, vec![Node::new(Kind::Dot(color)).upright(Side::Center), text(part.name, 13.0, MUTED, Weight::Regular)]);
         dock(text(&part.count, 13.0, INK, Weight::SemiBold), name)
     }));
+    if !used.again.is_empty() {
+        all.push(text(&format!("Not counted: {} of old chat.", used.again), 13.0, MUTED, Weight::Regular));
+    }
     part("#FBF2D8", column(5.0, all))
 }
 

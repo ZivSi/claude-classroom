@@ -213,7 +213,8 @@ impl Figure {
         let now = if self.has_mouse.get() || self.reach.get().is_some() { now.calm() } else { now };
         // The computer goes down before the hand comes up. Nobody types who is on the phone, and in the laboratory there are no keys.
         let up = self.phone.get().map_or(0.0, |p| p.up);
-        let now = Typing { hands: now.hands.map(|h| h * (1.0 - up)), ..now };
+        let keys = (1.0 - up) * (1.0 - self.kit());
+        let now = Typing { hands: now.hands.map(|h| h * keys), ..now };
         Some(match (1.0 - self.greeting().0) * (1.0 - up) * (1.0 - self.kit()) {
             1.0 => now,
             rest => Typing { lift: now.lift * rest, fists: now.fists * rest, jump: now.jump * rest, bend: now.bend * rest, winks: false, ..now },
@@ -676,6 +677,26 @@ mod tests {
                 let figure = Figure::create(theme, key);
                 let (body, accent) = colors.split_once('/').unwrap_or_default();
                 assert_eq!((Color::hex(body), Color::hex(accent)), (figure.color(), figure.accent()), "{} {key}", theme.name());
+            }
+        }
+    }
+
+    /// The hand that holds the page went on typing, which looked like clapping.
+    #[test]
+    fn with_the_notebook_no_hand_types() {
+        let (figure, camera) = (Figure::create(FigureTheme::Robots, "a"), Camera::new(0.0));
+        figure.plan(true, camera, 1.0, 0);
+        let hands = |time: f64| {
+            figure.plan(true, camera, time, 0);
+            [-1.0, 1.0].map(|side| (figure.arm(camera, side, SessionStatus::Working, time).hand, side == raised_side(camera)))
+        };
+        let first = hands(100.0);
+        for i in 0..4000 {
+            let time = 100.0 + f64::from(i) / 100.0;
+            for (at, (hand, writes)) in hands(time).into_iter().enumerate() {
+                let way = hand - first[at].0;
+                assert!(writes || way.dot(way) < 1e-9, "{time}: {way:?}");
+                assert!(!writes || figure.notebook.thinks() > 0.0 || way.z.abs() < 1e-9, "{time}: {way:?}");
             }
         }
     }

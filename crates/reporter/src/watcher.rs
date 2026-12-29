@@ -463,7 +463,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
         todo.get_or_insert_default().add(news, false);
     }
     // What was said before a prompt has nothing to do with it.
-    let (said, tip) = if report.task.is_some() { (None, None) } else { (old.said, old.tip) };
+    let (said, tip, task_name) = if report.task.is_some() { (None, None, None) } else { (old.said, old.tip, old.task_name) };
     // Why its work is right is only said at the end of a turn.
     let proof = old.proof.filter(|_| report.task.is_none() && report.said.is_none());
     let report = report.clone();
@@ -499,6 +499,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
         looks: false,
         said: report.said.or(said),
         tip: report.tip.or(tip),
+        task_name: report.task_name.or(task_name),
         proof: report.proof.or(proof),
         todo,
         // Both are in the questions.

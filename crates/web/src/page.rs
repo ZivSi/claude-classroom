@@ -173,6 +173,10 @@ pub struct Page {
     card: Option<Card>,
     notes: Option<bool>,
     start: bool,
+    /// When the person clicked the last note on the screen that this page has followed.
+    looked_at: Time,
+    /// It is on its way there: the way from one to the next does not begin with somebody else.
+    is_led: bool,
     computers: Vec<Computer>,
     /// The cards say how it goes, and with which steps.
     monitoring: bool,
@@ -198,7 +202,7 @@ impl Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
-            news: News::default(), header: Header::default(), card: None, notes: None, start: true, computers: Vec::new(), monitoring: false, suggests: true,
+            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), monitoring: false, suggests: true,
             productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
@@ -231,7 +235,20 @@ impl Page {
         if theme != self.scene.characters() {
             self.scene.set_characters(theme);
         }
-        self.refresh();
+        match state.look_at.filter(|to| to.at != self.looked_at) {
+            Some(to) => {
+                self.looked_at = to.at;
+                // Whoever has left meanwhile leaves everything as it is.
+                if self.find(&to.key).is_some() {
+                    self.is_led = true;
+                    self.select(Shown::Session(to.key, None));
+                    self.is_led = false;
+                } else {
+                    self.refresh();
+                }
+            }
+            None => self.refresh(),
+        }
         true
     }
 
@@ -351,7 +368,7 @@ impl Page {
                 mode.left(session, true);
             }
             let is_wanted = mode.next(&self.look.tables, now).is_some();
-            if is_wanted && matches!(self.shown, Shown::Session(..)) && self.doc.is_none() && !self.naming {
+            if is_wanted && !self.is_led && matches!(self.shown, Shown::Session(..)) && self.doc.is_none() && !self.naming {
                 self.show(Shown::Nothing);
             } else if matches!(self.shown, Shown::Session(..)) {
                 mode.stay(); // It does not jump later, when that one leaves.
@@ -1145,6 +1162,45 @@ mod tests {
             page.command(json!({ "do": "monitoring", "on": on }).to_string().as_bytes());
         }
         assert!(page.header.next == NextStep::Later && page.shown == Shown::Nothing);
+    }
+
+    #[test]
+    fn a_click_on_a_note_leads_to_that_one_once() {
+        let one = |id: &str| json!({ "sessionId": id, "status": "NeedsYou", "lastSeen": iso(now()) });
+        let state = |key: &str, at: i64| json!({ "monitoring": true, "tables": [one("a"), one("b")], "lookAt": { "key": key, "at": at } }).to_string();
+        for first in ["a", "b"] {
+            let mut page = Page::new();
+            assert!(page.set_state(state(first, 1).as_bytes()));
+            assert_eq!(Some(first), page.scene.selected_key.as_deref(), "also in a page that has just been opened");
+            assert_eq!(json!(first), said(&mut page)["card"]["key"]);
+            page.command(br#"{"do":"close"}"#);
+            assert!(page.set_state(state(first, 1).as_bytes()));
+            assert!(page.shown == Shown::Nothing, "it was followed already");
+            page.command(br#"{"do":"showThemes"}"#);
+            assert!(page.set_state(state("gone", 2).as_bytes()) && page.shown == Shown::Themes);
+            assert!(page.set_state(state("b", 3).as_bytes()));
+            assert_eq!(Some("b"), page.scene.selected_key.as_deref());
+        }
+    }
+
+    #[test]
+    fn the_task_has_a_short_name_and_the_prompt_is_under_more() {
+        let mut page = Page::new();
+        let mut look = |more: Value| {
+            let names = more["nickname"].as_str().map(|name| json!({ "a": name })).unwrap_or(json!({}));
+            let mut one = json!({ "sessionId": "a", "status": "Working", "lastSeen": iso(now()), "task": "please make it all faster", "goal": "please make it all faster", "t3Title": "Faster search" });
+            one.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            assert!(page.set_state(json!({ "tables": [one], "names": names }).to_string().as_bytes()));
+            page.command(br#"{"do":"select","key":"a"}"#);
+            let short = serde_json::to_value(&page.card).unwrap()["task"].clone();
+            page.command(br#"{"do":"more"}"#);
+            (short, serde_json::to_value(&page.card).unwrap()["task"]["words"].clone())
+        };
+        let words = "please make it all faster";
+        assert_eq!((json!({ "name": "", "words": words }), json!(words)), look(json!({})), "the name of its chat is above it already");
+        assert_eq!((json!({ "name": "Add an index", "words": "" }), json!(words)), look(json!({ "taskName": "Add an index" })));
+        assert_eq!(json!({ "name": "Faster search", "words": "" }), look(json!({ "nickname": "Bob" })).0);
+        assert_eq!(json!({ "name": "", "words": "Now the page" }), look(json!({ "nickname": "Bob", "task": "Now the page" })).0, "that chat was named after another task");
     }
 
     #[test]

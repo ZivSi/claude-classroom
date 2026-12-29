@@ -28,7 +28,8 @@ seconds means that the app was off, and stays empty. It keeps 12 hours in `timel
 `Notes` (`note`) gets everybody at the tables after each change. Whoever waits or was stopped by an error is on the list, and after 1.5 seconds
 on the screen: many permissions are given by a rule at once. Its window has a thread of its own that ends when nobody waits. It is above all others but
 never active, so it takes no keys. At most four stand in it, the longest wait at the bottom, so that nobody moves when one more comes.
-What the person puts away is remembered by session and question (`notes.json`), so the next question comes up again.
+What the person puts away is remembered by session and question (`notes.json`), so the next question comes up again. In the helper, a click brings T3 Code to the Classroom and says `lookAt` in the room's state for two
+minutes: each page goes to that Claude once, also one that only opens because of it.
 
 The functions of Windows for it are only loaded when they are called (`late!` in `gfx`): `claude-reporter` starts with every hook, and would load
 those libraries each time.
@@ -159,11 +160,13 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   in version 2.1.358). There `ASK_FOR_STEPS` asks for the steps in one line of text: "STEPS: Read code (why) > Fix bug (why)", and later "STEP: Fix bug" (`Todo::told`, `Todo::now`). They count for one task only.
   Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning.
 - `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 110 tokens, and
-  about 80 more with the steps. Only while "Advanced monitoring" is on in the app or in
+  about 80 more with the steps and 30 with the name of the task. Only while "Advanced monitoring" is on in the app or in
   T3 Code: the app answers a report with 202 instead of 204 while it is off, and the reporter remembers that for each app in a file `no-tips-*`. It may
   answer "nothing, I'm good", or not at all. `sort_out` takes these lines out of its message. We never make one up. Not for scripts
   (`claude -p`, also those that a session in T3 Code starts: `works_for_another`), not with `--no-text`. The marks only count in capitals, and
   never in a quote (`>`) or a block of code: that is somebody else's text.
+- `task_name`: a short name for the task from Claude itself: its line "TASK: ..." (`ASK_FOR_NAME`), or else the first of its own sentences that says what it
+  will do (`core/src/task_name.rs`), which costs no tokens and is all there is for a computer that T3 Code tells about. Without one, the card has the prompt.
 - `RoomAct::Say`: the person's answer to a tip. The helper gives it to T3 Code as its own windows do (`message.dispatch`, `deliveryIntent: auto`):
   who works gets it at once. Only for a session with a thread on this computer, and at most 2000 characters. The steps stay, because the work goes on.
   Each answer has a mark of the page (`id`), from which `plugin_t3::say` makes the id of the command. T3 Code does each id once, so whoever sends
@@ -172,7 +175,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   the work goes on. The side chat has no character of its own: `SessionStore::look` puts the latest question and its answer on the card of its parent (`Aside`).
   With `--no-text`, the answer stays in the side chat.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
-- `proof`: at the end of a turn, the sentences of the whole last message that say how Claude has checked its work (`core/src/proof.rs`).
+- `proof`: at the end of a turn, the sentences of the whole last message that say what is done, what is left, and how it was checked (`core/src/proof.rs`).
   Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again every 50 ms, until they are there, or
   their call (`tool_use_id`), which always comes after them, or 0.6 seconds are over. It only opens the transcript again if that has grown.
 - `productive.rs`: who comes next while advanced monitoring is on. `Productive::next` is the session that needs the person most, and `Session::advice` what they can do. It goes

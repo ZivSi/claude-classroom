@@ -5,7 +5,7 @@ use crate::asks;
 use crate::checks;
 use crate::fingerprint;
 use crate::json::Json;
-use classroom_core::{plain_task, shorten, text, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
+use classroom_core::{clean_name, plain_task, shorten, text, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
 
 /// Events registered in settings.json. True means the hook must finish before Claude Code goes on:
 /// SessionEnd and Interrupt, because Claude Code may exit or ignores "async" there.
@@ -152,7 +152,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             report.running = running;
             if include_text && !is_agent {
                 let words = last.unwrap_or_default();
-                (report.tip, report.todo) = (words.tip, words.todo);
+                (report.tip, report.todo, report.task_name) = (words.tip, words.todo, words.name);
                 if !report.reply {
                     (report.said, report.proof) = (in_short(&words.said), classroom_core::proof(&words.said));
                 }
@@ -237,6 +237,9 @@ pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom
 pub const ASK_FOR_STEPS: &str = " If the work takes more than two steps, also write one line \"STEPS: \" before you begin: each step in at most three words, \
     then in brackets why, with \" > \" between the steps. When you begin one of the later steps, write a line \"STEP: \" with its words.";
 
+/// A name for the card. The prompt itself is often long.
+pub const ASK_FOR_NAME: &str = " When you begin, also write one line \"TASK: \" with a name for this task in 2 to 5 words of your own.";
+
 /// Whether Claude Code offers this model a to-do list. Version 2.1.358 does so up to Claude 4.7. A model without a number is most likely new.
 pub fn has_list(model: &str) -> bool {
     // "claude-haiku-4-5-20251001", "claude-3-5-haiku-20241022", "claude-opus-5-6[1m]"
@@ -250,6 +253,8 @@ pub struct Words {
     pub said: String,
     /// Word for word.
     pub tip: Option<String>,
+    /// The task in a few words.
+    pub name: Option<String>,
     pub todo: Option<Todo>,
 }
 
@@ -297,10 +302,12 @@ pub fn sort_out(said: &str) -> Words {
         };
         let marked = |mark: &str| after_mark(line, mark).filter(|_| !is_code);
         // The last words of all, or it is a tip in some text that Claude wrote about something else.
-        let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP"].iter().any(|mark| after_mark(line, mark).is_some());
+        let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "TASK"].iter().any(|mark| after_mark(line, mark).is_some());
         let tip = marked("TIP").filter(|_| lines.clone().all(is_ours)).map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
         if tip.is_some() {
             words.tip = tip;
+        } else if let Some(name) = marked("TASK").map(clean_name).filter(|name| !name.is_empty()) {
+            words.name = Some(name);
         } else if let Some(steps) = marked("STEPS").map(told_steps).filter(|steps| steps.len() > 1) {
             (todo.all, todo.told, todo.steps) = (true, true, steps);
         } else if let Some(now) = marked("STEP") {

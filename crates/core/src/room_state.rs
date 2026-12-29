@@ -1,7 +1,7 @@
 //! What the page of the plugin shows, as the helper sends it, and what the person does there.
 
 use crate::session_store::Look;
-use crate::{json, Session};
+use crate::{json, Session, Time};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -39,9 +39,19 @@ pub struct RoomState<S = Session> {
     /// The person has heard what the sofa means for a chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_sofa: bool,
+    /// The person has clicked the note of this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_at: Option<LookAt>,
     /// Other computers whose Claudes T3 Code tells about.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::list")]
     pub computers: Vec<Computer>,
+}
+
+/// Whom the page is to show, by the key of the session. `at`: when the person asked for that, so that each page goes there once.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LookAt {
+    pub key: String,
+    pub at: Time,
 }
 
 /// Another computer that the person has connected, for Settings.
@@ -119,6 +129,7 @@ impl<'a> RoomState<&'a Session> {
             monitoring: false,
             no_suggestions: false,
             no_start: false,
+            look_at: None,
             knows_sofa: false,
             computers: Vec::new(),
         }
@@ -140,6 +151,7 @@ impl<S> RoomState<S> {
             monitoring: self.monitoring,
             no_suggestions: self.no_suggestions,
             no_start: self.no_start,
+            look_at: self.look_at.clone(),
             knows_sofa: self.knows_sofa,
             computers: self.computers.clone(),
         }

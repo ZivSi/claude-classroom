@@ -38,7 +38,7 @@ impl Note {
             _ => return None,
         };
         let what = if failed { session.failure().unwrap_or_default() } else { &session.activity };
-        Some(Note { key: session.key().into(), name: session.name().into(), failed, what: what.into(), task: session.task.clone(), since: session.last_seen })
+        Some(Note { key: session.key().into(), name: session.name().into(), failed, what: what.into(), task: session.task_in_short().into(), since: session.last_seen })
     }
 
     pub fn title(&self) -> String {

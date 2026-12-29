@@ -465,6 +465,12 @@ function sessionCard(c) {
   status.style.color = c.color;
   head.append(status);
   if (c.leader) head.append(make('p', '', 'Agent of ' + c.leader));
+  if (c.task) {
+    const task = make('div', 'part task-part');
+    task.append(make('h4', '', 'Task'), make('p', 'text', c.task.name || c.task.words));
+    if (c.task.name && c.task.words) task.append(make('small', 'text', c.task.words));
+    all.push(task);
+  }
   if (c.asks) all.push(asksBox(key, c.asks, c.wants));
   else if (c.reply !== null) {
     const box = make('div', 'asks');
@@ -481,11 +487,11 @@ function sessionCard(c) {
   if (c.way) all.push(wayBox(key, c.way));
   if (c.works) {
     const works = make('div', 'said works');
-    works.append(make('b', '', 'Why Claude thinks it works'), make('p', 'text', c.works));
+    works.append(make('b', '', 'Why Claude thinks he is done'), make('p', 'text', c.works));
     all.push(works);
   }
   for (const [name, value] of c.rows) {
-    const row = make('div', name === 'Error' ? 'part failed' : name === 'Task' ? 'part task-part' : 'part');
+    const row = make('div', name === 'Error' ? 'part failed' : 'part');
     row.append(make('h4', '', name), make('p', 'text', value));
     all.push(row);
   }
@@ -543,18 +549,19 @@ function asideBox(key, aside) {
 }
 
 /** All tokens until now: the sum, a bar with its parts, and what each part is. */
-function tokenBox({ all, parts }) {
+function tokenBox({ new: fresh, parts, again }) {
   const box = make('div', 'tokens'), top = make('div', 'line'), bar = make('div', 'bar'), list = make('dl');
-  top.append(make('h4', '', 'Tokens so far'), make('b', '', all));
-  for (const { name, count, share } of parts) {
+  top.append(make('h4', '', 'New tokens'), make('b', '', fresh));
+  for (const [at, { name, count, share }] of parts.entries()) {
     const piece = make('i');
     piece.style.flexGrow = share;
     if (share) bar.append(piece);
-    piece.className = name.replace(' ', '');
+    piece.className = ['wrote', 'read'][at];
     const title = make('dt', piece.className, name);
     list.append(title, make('dd', '', count));
   }
   box.append(top, bar, list);
+  if (again) box.append(make('small', '', `Not counted: ${again} of old chat. It goes along again at every step, and costs much less.`));
   return box;
 }
 
@@ -1239,7 +1246,7 @@ function themesCard(c) {
   };
   const turns = [turn('start', c.start, 'Start T3 Code in the classroom', 'T3 Code shows the classroom each time it starts. Without this, it starts with a new chat.')];
   // Not every computer has notes.
-  if (c.notes !== null) turns.push(turn('notes', c.notes, 'Keep a reminder on my screen while a Claude needs me', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.'));
+  if (c.notes !== null) turns.push(turn('notes', c.notes, 'Keep a reminder on my screen while a Claude needs me', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note. Click it to go to that Claude.'));
   return [title('Settings'), choice, ...turns, ...computers(c.computers)];
 }
 

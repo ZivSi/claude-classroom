@@ -79,14 +79,15 @@ Click a character to see its card. From top to bottom:
 
 - **Open in T3 Code**: opens its chat. Orange, and red when it needs you. It is missing for a session that was not started in T3 Code: look for its own window.
 - Its name, status and what it does now.
+- **Task**: a short name in Claude's own words, or your prompt. **More** shows both.
 - What it needs from you. Answer right there.
-- With advanced monitoring: how it goes, a tip and boosts.
+- With advanced monitoring: how it goes, tip, boosts.
 - **Claude wrote**: its latest words while it works.
 - With advanced monitoring: its steps.
-- **Why Claude thinks it works**: only when it has finished. What it said about its checks, or what its steps show.
-- **Error**: what stopped it. **Task**: your prompt.
-- **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, how full its conversation is, and its tokens. **Less** hides that.
-- **By the way**: ask it something on the side while it goes on working. A side chat that knows the same answers, on the card. This uses tokens.
+- **Why Claude thinks he is done**: only when it has finished. What it did, what is left, its checks.
+- **Error**: why it stopped.
+- **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, tokens, and how full its conversation is. **Less** hides that.
+- **By the way**: ask it something while it goes on working. A side chat answers on the card. This uses tokens.
 - **Send to sofa** or **Remove from sofa**.
 
 **Allow** and **Deny** count for this one time, and you see the whole command or change first. For plans, and file changes on another computer, use **Open in T3 Code**. To a question, pick an answer or write your own, then press **Send to Claude**.
@@ -95,9 +96,9 @@ Click a character to see its card. From top to bottom:
 
 Right-click a character, write a name (up to 40 letters) and press **Save name**. It stays for good. **Use its own name** takes it away. Without a name from you, it has the title of its chat in T3 Code, or else the name of its folder.
 
-### Tokens so far
+### New tokens
 
-Under **More**: all tokens of that chat, in three parts. "Written" is what Claude wrote. "Read" is new text it read. "Read again" is old text it went over again, which is much cheaper.
+Under **More**: what Claude wrote and newly read in that chat. The line below is the old chat, which goes along again at every step and costs much less.
 
 ## Agents
 
@@ -134,7 +135,7 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 
 - The characters: Robots, Smirks, Goofs, Ninjas, Pips or Claude. This changes only the look.
 - **Start T3 Code in the classroom**: T3 Code shows the classroom each time you open it. Switch it off to start with a new chat.
-- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays at the bottom right of the screen until you answer. Click it to open the chat. Its × puts it away until the next question.
+- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays on the screen until you answer. Click it to go to that Claude in the classroom. Its × puts it away until the next question.
 - **Other computers**: see below.
 
 ## Other computers

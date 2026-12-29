@@ -547,7 +547,7 @@ impl Program {
         if config.include_text && (self.wants_tips(&config) || config.plugin && plugin::is_monitoring(&self.state_dir)) {
             // Here Claude Code itself offers a list, also if the person has switched it on.
             let has_list = || variable("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_some() || watcher.model_of(&session).is_some_and(|model| hook_translator::has_list(&model));
-            let words = hook_translator::ASK_FOR_TIP.to_owned() + if is_script || is_in_t3 || !has_list() { hook_translator::ASK_FOR_STEPS } else { "" };
+            let words = hook_translator::ASK_FOR_TIP.to_owned() + hook_translator::ASK_FOR_NAME + if is_script || is_in_t3 || !has_list() { hook_translator::ASK_FOR_STEPS } else { "" };
             let words = Json::string(&words).compact();
             print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{words}}}}}"#));
         }
@@ -754,7 +754,7 @@ fn add_words(report: &mut SessionReport, transcript: &Transcript, tool_use: &str
     let last = transcript.last_words(tool_use);
     if let Some(said) = last.said {
         let words = hook_translator::sort_out(&said);
-        (report.said, report.tip) = (hook_translator::in_short(&words.said), words.tip);
+        (report.said, report.tip, report.task_name) = (hook_translator::in_short(&words.said), words.tip, words.name);
         report.todo = report.todo.take().or(words.todo);
     }
     last.has_call
@@ -772,11 +772,11 @@ fn wait_for_words(late: &mut SessionReport, first: &SessionReport, transcript: &
         let now = file.as_ref().map(Transcript::size);
         if let Some(transcript) = file.as_ref().filter(|_| seen != now) {
             seen = now;
-            (late.said, late.tip, late.todo) = (None, None, None);
+            (late.said, late.tip, late.todo, late.task_name) = (None, None, None, None);
             let has_call = add_words(late, transcript, tool_use);
             // It can also be nothing but a line for us.
-            let has_words = late.said.is_some() || late.tip.is_some() || late.todo.is_some();
-            if has_words && (&late.said, &late.tip, &late.todo) != (&first.said, &first.tip, &first.todo) {
+            let has_words = late.said.is_some() || late.tip.is_some() || late.todo.is_some() || late.task_name.is_some();
+            if has_words && (&late.said, &late.tip, &late.todo, &late.task_name) != (&first.said, &first.tip, &first.todo, &first.task_name) {
                 return true;
             }
             // The words stand in front of their call, so nothing comes any more.

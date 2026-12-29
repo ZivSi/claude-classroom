@@ -417,6 +417,8 @@ struct Chat {
     /// The other AI that has the chat instead of Claude. The person can give it back.
     other: Value,
     title: String,
+    /// The latest prompt, and the name that Claude's own words gave to that task.
+    task: (String, String),
     /// When T3 Code could not give it.
     failed: Option<Instant>,
     /// So often in a row the line broke while T3 Code gave it. Once is chance.
@@ -818,6 +820,10 @@ impl Reader {
         chat.is_shown |= !reports.is_empty();
         chat.title = title;
         reports.iter().for_each(|report| room.apply(report));
+        if let Some(task) = named_task(thread, projection).filter(|task| chat.is_shown && chat.task != *task) {
+            room.apply(&SessionReport { sent_at: time::now(), task_name: Some(task.1.clone()), if_working: true, ..about(link, id) });
+            chat.task = task;
+        }
         if is_away {
             room.apply(&hidden(link, id, true, archived));
         }
@@ -973,6 +979,23 @@ fn words<'a>(projection: &'a Value, item: &'a Value) -> &'a str {
         "" => list(projection, "messages").iter().find(|m| m["id"] == item["messageId"] && !m["id"].is_null()).map_or("", |m| string(m, "text")),
         text => text,
     }
+}
+
+/// The latest prompt with the name of its task, from the first words of Claude that say what it will do. All of them are here at each look.
+fn named_task(thread: &Value, projection: &Value) -> Option<(String, String)> {
+    let mut found = None;
+    let mut prompt = "";
+    for item in list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).filter(|item| item["threadId"].is_null() || item["threadId"] == thread["id"]) {
+        match string(item, "type") {
+            "user_message" if item["idleCompaction"].is_null() && !GOES_ON.iter().any(|start| string(item, "messageId").starts_with(start)) => (prompt, found) = (string(item, "id"), None),
+            "assistant_message" if found.is_none() => {
+                let words = hook_translator::sort_out(words(projection, item));
+                found = words.name.or_else(|| classroom_core::task_name(&words.said));
+            }
+            _ => {}
+        }
+    }
+    found.map(|name| (prompt.to_owned(), name))
 }
 
 /// All that has happened in a chat, as far as T3 Code tells it.
@@ -1501,6 +1524,16 @@ mod tests {
         set(again, chat("mcp:t1", "running", vec![prompt(), tests("completed"), question("completed")]));
         look(&room, &mut reader).unwrap();
         assert_eq!(SessionStatus::Working, only(&room).status);
+
+        // Claude's own words name the task, once.
+        let plan = |text: &str| json!({ "id": "i5", "type": "assistant_message", "status": "completed", "text": text, "startedAt": ago(3), "completedAt": ago(3) });
+        for text in ["Let me look around.", "I'll speed up the search, then test it.", "I'll fix the page."] {
+            let mut named = thread("mcp:t1", "running");
+            named["itemCount"] = text.len().into();
+            set(named, chat("mcp:t1", "running", vec![prompt(), tests("completed"), question("completed"), plan(text)]));
+            look(&room, &mut reader).unwrap();
+            assert_eq!(if text.starts_with("Let") { "" } else { "Speed up the search" }, only(&room).task_name);
+        }
 
         // T3 Code sends a text only once: here it is with the messages.
         let said = json!({ "id": "i4", "type": "assistant_message", "status": "completed", "text": "", "textOmitted": true, "messageId": "m9", "startedAt": ago(2), "completedAt": ago(2) });

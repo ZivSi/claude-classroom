@@ -69,6 +69,8 @@ pub struct Details {
     works: String,
     /// What Claude wrote last, while it works. It stands out.
     said: String,
+    /// Right below its name.
+    task: Option<TaskPart>,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
     /// What only matters now and then: names with what they are.
@@ -181,6 +183,13 @@ pub struct Step {
     took: Option<i64>,
 }
 
+/// Its task: the name that Claude gave to it, and the words of the person, which take more room and stand there without a name or with "More".
+#[derive(Clone, PartialEq, Serialize)]
+pub struct TaskPart {
+    name: String,
+    words: String,
+}
+
 /// A file that was read.
 #[derive(Clone, Default, PartialEq, Serialize)]
 pub struct File {
@@ -260,7 +269,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     if !s.waits_for_reply() && !s.is_done() {
         card.said.clone_from(&s.said);
     }
-    card.works = s.why_it_works(now).unwrap_or_default().to_owned();
+    card.works = s.why_it_is_done(now).unwrap_or_default().into_owned();
     if failed {
         card.row("Error", s.failure().unwrap_or_default());
         if !card.has_link {
@@ -270,7 +279,8 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     if !card.has_link {
         card.row("Chat", NO_CHAT);
     }
-    card.row("Task", &s.task);
+    let name = s.task_title().to_owned();
+    card.task = (!s.task.is_empty() || !name.is_empty()).then(|| TaskPart { words: if name.is_empty() || more { s.task.clone() } else { String::new() }, name });
     if more {
         card.read(s, &s.docs.iter().collect::<Vec<_>>(), "");
         card.add_more(s, now);
@@ -296,7 +306,7 @@ pub fn doc(s: &Session, path: &str) -> Card {
 
 /// All finished tasks.
 pub fn finished(sofa: &[Arc<Session>]) -> Card {
-    let task = |s: &Arc<Session>| Task { key: s.key().to_owned(), name: s.name().to_owned(), task: s.task.clone(), when: s.completed_at.map(when).unwrap_or_default() };
+    let task = |s: &Arc<Session>| Task { key: s.key().to_owned(), name: s.name().to_owned(), task: s.task_in_short().to_owned(), when: s.completed_at.map(when).unwrap_or_default() };
     Card::Finished { all: sofa.iter().map(task).collect() }
 }
 
@@ -352,7 +362,7 @@ impl Details {
         if let Some(full) = s.fullness() {
             self.fact("Conversation", &format!("{}% full", (full * 100.0).round()));
         }
-        self.tokens = s.tokens_so_far();
+        self.tokens = s.new_tokens();
     }
 }
 

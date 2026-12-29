@@ -1,6 +1,7 @@
 use crate::boost::is_boost;
 use crate::plain_task::{plain_task, GO_ON};
 use crate::plan::is_order;
+use crate::task_name::{task_name, MAX_NAME};
 use crate::text::{clean, len, short_number as short};
 use crate::{json, time, Plan, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
@@ -122,6 +123,9 @@ pub struct Session {
     /// What Claude itself says that it needs from the person, since the latest prompt. Never made up here.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tip: String,
+    /// A short name that Claude itself has given to its task. See `task_name`.
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
+    pub task_name: String,
     /// How its steps went. See `insight`.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "Trail::is_empty")]
     pub trail: Trail,
@@ -197,6 +201,7 @@ impl Default for Session {
             said: String::new(),
             proof: String::new(),
             tip: String::new(),
+            task_name: String::new(),
             trail: Trail::default(),
             plan: Plan::default(),
         }
@@ -234,11 +239,14 @@ impl Aside {
     }
 }
 
-/// For a bar with its parts, in words for people.
+/// For a bar with its parts, in words for people. The old chat is no part of it: that counts again at every step, and looks as if so much was used.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TokenUse {
-    pub all: String,
-    pub parts: [TokenPart; 3],
+    /// What is new: what it wrote and what it read.
+    pub new: String,
+    pub parts: [TokenPart; 2],
+    /// The old chat that went along again and again, or empty.
+    pub again: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -260,13 +268,14 @@ impl Session {
         Some((used as f64 / size as f64).min(1.0))
     }
 
-    /// All tokens of its main conversation until now, and what they were. None while nobody has told.
-    pub fn tokens_so_far(&self) -> Option<TokenUse> {
+    /// The new tokens of its main conversation until now, and what they were. None while nobody has told.
+    pub fn new_tokens(&self) -> Option<TokenUse> {
         let t = self.tokens.as_ref()?;
         let read = t.input.saturating_add(t.cache_write);
-        let all = read.saturating_add(t.output).saturating_add(t.cache_read);
-        let part = |name, count: i64| TokenPart { name, count: short(count), share: count as f64 / all as f64 };
-        (all > 0).then(|| TokenUse { all: short(all), parts: [part("Written", t.output), part("Read", read), part("Read again", t.cache_read)] })
+        let new = read.saturating_add(t.output);
+        let part = |name, count: i64| TokenPart { name, count: short(count), share: count as f64 / new as f64 };
+        let again = if t.cache_read > 0 { short(t.cache_read) } else { String::new() };
+        (new > 0).then(|| TokenUse { new: short(new), parts: [part("Claude wrote", t.output), part("Claude read", read)], again })
     }
 
     /// The subagents that work right now, in the order in which they came.
@@ -341,6 +350,24 @@ impl Session {
     /// Its chat has a name, or another one.
     pub(crate) fn set_title(&mut self, title: &Option<String>) {
         set(&mut self.t3_title, title, 200);
+    }
+
+    /// The first name that Claude gave to its task stays.
+    pub(crate) fn name_task(&mut self, name: &Option<String>) {
+        if self.task_name.is_empty() {
+            set(&mut self.task_name, name, MAX_NAME);
+        }
+    }
+
+    /// The short name of its task, or empty. The name of its chat is one for the first task, but often stands above it already.
+    pub fn task_title(&self) -> &str {
+        let is_seen = self.nickname.is_empty() || self.task != self.goal || matches!(&*self.t3_title, "New thread" | "Untitled thread");
+        if self.task_name.is_empty() && !is_seen { &self.t3_title } else { &self.task_name }
+    }
+
+    /// Its task in a few words, or else as the person wrote it.
+    pub fn task_in_short(&self) -> &str {
+        Some(self.task_title()).filter(|name| !name.is_empty()).unwrap_or(&self.task)
     }
 
     /// It only answers a question by the way.
@@ -432,6 +459,9 @@ impl Session {
             if !old.is_empty() {
                 *new = old;
             }
+        }
+        if now.task.is_empty() && now.task_name.is_empty() {
+            now.task_name = self.task_name;
         }
         for (old, new) in [(self.task, &mut now.task), (self.cwd, &mut now.cwd), (self.model, &mut now.model), (self.t3_title, &mut now.t3_title)] {
             if new.is_empty() {
@@ -536,6 +566,9 @@ impl Session {
         // But "Show 20 results" is what a tip asked for, in the middle of the work.
         let task = task.filter(|t| !(was_asked && len(t) <= ANSWER && (has_wish || !is_order(t))));
         set(&mut self.task, &task, 300);
+        if task.is_some() {
+            self.task_name.clear();
+        }
         if self.goal.is_empty() {
             set(&mut self.goal, &task, 300);
         }
@@ -552,6 +585,11 @@ impl Session {
             self.proof.clear();
         }
         set(&mut self.proof, &report.proof, 320);
+        if report.task_name.is_some() {
+            set(&mut self.task_name, &report.task_name, MAX_NAME);
+        } else if self.task_name.is_empty() {
+            self.task_name = report.said.as_deref().and_then(task_name).unwrap_or_default();
+        }
         set(&mut self.tip, &report.tip, 160);
         self.agents = clean_agents(&SubAgent::after(&self.agents, report, at));
         set(&mut self.model, &report.model, 80);
@@ -710,13 +748,13 @@ mod tests {
     }
 
     #[test]
-    fn all_tokens_so_far() {
-        assert_eq!(None, Session::default().tokens_so_far());
+    fn the_old_chat_is_no_new_token() {
+        assert_eq!(None, Session::default().new_tokens());
         let tokens = Some(TokenTotals { input: 1000, output: 2500, cache_read: 1_200_000, cache_write: 500 });
         assert_eq!(("999.9K", "1M"), (&*short(999_949), &*short(999_950)));
-        let used = Session { tokens, ..Session::default() }.tokens_so_far().unwrap();
-        assert_eq!(("1.2M", "2.5K 1.5K 1.2M"), (&*used.all, &*used.parts.each_ref().map(|p| p.count.as_str()).join(" ")));
-        assert!((used.parts.iter().map(|p| p.share).sum::<f64>() - 1.0).abs() < 1e-9 && used.parts[2].share > 0.99);
-        assert_eq!(None, Session { tokens: Some(TokenTotals::default()), ..Session::default() }.tokens_so_far());
+        let used = Session { tokens, ..Session::default() }.new_tokens().unwrap();
+        assert_eq!(("4K", "1.2M", "2.5K 1.5K"), (&*used.new, &*used.again, &*used.parts.each_ref().map(|p| p.count.as_str()).join(" ")));
+        assert!((used.parts.iter().map(|p| p.share).sum::<f64>() - 1.0).abs() < 1e-9);
+        assert_eq!(None, Session { tokens: Some(TokenTotals::default()), ..Session::default() }.new_tokens());
     }
 }

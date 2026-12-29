@@ -71,26 +71,26 @@ fn a_step_that_hangs_needs_no_words() {
 }
 
 #[test]
-fn whoever_has_finished_gets_no_boost_but_says_why_it_works() {
+fn whoever_has_finished_gets_no_boost_but_says_why_it_is_done() {
     let t = start();
     step(&t, "edit a.rs", None);
-    assert!(t.only().why_it_works(t.now()).is_none(), "it still works");
+    assert!(t.only().why_it_is_done(t.now()).is_none(), "it still works");
     finish(&t);
     let one = t.only();
     assert_eq!((classroom_core::Boosts::default(), "It ran no tests. Ask it to test its work.".to_owned()), (one.boosts(t.now()), one.advice(t.now())));
-    assert_eq!(Some("It ran no tests after its last change."), one.why_it_works(t.now()));
+    assert_eq!(Some("It ran no tests after its last change."), one.why_it_is_done(t.now()).as_deref());
     let t = start();
     step(&t, "edit a.rs", None);
     step(&t, "npm test", None);
     finish(&t);
-    assert_eq!(Some("It ran a test or a build after its last change."), t.only().why_it_works(t.now()));
+    assert_eq!(Some("It ran a test or a build after its last change."), t.only().why_it_is_done(t.now()).as_deref());
     t.clock.add(SECOND);
     t.store.apply(&SessionReport { said: some("Done."), proof: some("All 3 tests pass."), ..t.report(Some(Finished), 0) });
-    assert_eq!(Some("All 3 tests pass."), t.only().why_it_works(t.now()), "its own words count more");
+    assert_eq!(Some("All 3 tests pass."), t.only().why_it_is_done(t.now()).as_deref(), "its own words count more");
     t.clock.add(HOUR);
-    assert_eq!(Some("All 3 tests pass."), t.only().why_it_works(t.now()), "also later");
+    assert_eq!(Some("All 3 tests pass."), t.only().why_it_is_done(t.now()).as_deref(), "also later");
     t.store.apply(&SessionReport { task: some("Now the other one"), ..t.report(Some(Working), 0) });
-    assert!(t.only().proof.is_empty() && t.only().why_it_works(t.now()).is_none());
+    assert!(t.only().proof.is_empty() && t.only().why_it_is_done(t.now()).is_none());
 }
 
 #[test]

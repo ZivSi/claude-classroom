@@ -6,10 +6,10 @@ use super::settings::{folder, Settings};
 use crate::guide::{Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
-use classroom_core::room_state::{hash_without_beats, Reply, RoomAct, RoomState};
+use classroom_core::room_state::{hash_without_beats, LookAt, Reply, RoomAct, RoomState};
 use crate::t3_api::T3Api;
 use classroom_core::links::{self, Opened};
-use classroom_core::{duration, local_doc, text, time, Share, SystemClock, Time, Timeline, HOUR, SECOND};
+use classroom_core::{duration, local_doc, text, time, Share, SystemClock, Time, Timeline, HOUR, MINUTE, SECOND};
 use classroom_core::{Look, Session, SessionReport, SessionStatus, SessionStore};
 use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
@@ -154,8 +154,8 @@ pub struct Room {
     knows_sofa: AtomicBool,
     /// One at a time: they share a key of T3 Code.
     uncovering: Arc<Turns>,
-    /// The thread that was opened last, and the page's tabs that stood beside it then.
-    covers: Arc<Mutex<(String, Vec<String>)>>,
+    /// Whom the page is to show, because the person has clicked a note.
+    look_at: Mutex<Option<LookAt>>,
 }
 
 /// This file is there if the person wants no notes.
@@ -168,6 +168,8 @@ pub const MONITORING: &str = "monitoring";
 const NO_SUGGESTIONS: &str = "no-suggestions";
 /// This file is there if T3 Code is not to begin in the classroom.
 const NO_START: &str = "no-start";
+/// So long a page that comes late still goes to whom the person has clicked on the screen: T3 Code may have to start first.
+const LOOK_AT_FOR: Time = 2 * MINUTE;
 /// Whoever has just opened a chat from here wants to see that chat, also if T3 Code had to start for it.
 const WANTS_A_CHAT: Duration = Duration::from_secs(90);
 /// The sessions at the last start, if the file with those of now is damaged. Names are given for good.
@@ -216,15 +218,6 @@ impl Drop for Turn {
     fn drop(&mut self) {
         self.0.count.fetch_sub(1, Ordering::Relaxed);
     }
-}
-
-/// The page's tabs that hide a chat.
-enum Covers {
-    /// Close them.
-    Now,
-    /// Only look, to close them later with `Remembered`.
-    Remember,
-    Remembered,
 }
 
 /// The line on the page takes less, but several boosts together can be longer.
@@ -293,7 +286,7 @@ impl Room {
             me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
-            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(),
+            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
             asked: Asked::default(), knows_sofa,
         }
@@ -347,20 +340,19 @@ impl Room {
         !self.no_start.load(Ordering::Relaxed) && !wants_a_chat()
     }
 
-    /// The person clicked a note, or "and 2 more" for None. Takes seconds.
+    /// The person clicked a note, or "and 2 more" for None: shows the classroom, and in it who waits. Never the chat. Takes seconds.
     fn noticed(&self, key: Option<&str>) {
-        let home = || plugin_t3::home_link(self.state_dir()).is_some_and(|link| (self.open)(&link) == Opened::App);
-        match key.map(|key| (key, self.open(key, Covers::Remember))) {
-            Some((key, None)) => {
-                // Our page can stand in front of that chat. T3 Code needs a moment to show it.
-                std::thread::sleep(Duration::from_secs(2));
-                self.uncover(key, Covers::Remembered);
-            }
-            // Its own window is somewhere else, but the room says who it is.
-            Some((key, Some(NOT_OPENED | TOO_FAST))) => self.notes.reopen(key),
-            Some((key, _)) if !home() => self.notes.reopen(key),
-            None => drop(home()),
-            _ => {}
+        if let Some(key) = key {
+            // Before, so that a page that wakes up for this goes there at once.
+            *lock(&self.look_at) = Some(LookAt { key: key.to_owned(), at: time::now() });
+            self.ring(|state| {
+                state.news += 1;
+                state.urgent += 1;
+            });
+        }
+        let is_shown = plugin_t3::home_link(self.state_dir()).is_some_and(|link| (self.open)(&link) == Opened::App);
+        if let Some(key) = key.filter(|_| !is_shown) {
+            self.notes.reopen(key);
         }
     }
 
@@ -380,9 +372,9 @@ impl Room {
     fn do_act(&self, act: RoomAct) -> Option<&'static str> {
         let (mut to_settle, mut not_done) = (None, None);
         match act {
-            RoomAct::Open { key } => return self.open(&key, Covers::Now),
+            RoomAct::Open { key } => return self.open(&key),
             RoomAct::Uncover { key } => {
-                self.uncover(&key, Covers::Now);
+                self.uncover(&key);
                 return None;
             }
             RoomAct::Say { key, text, id } => return self.say(&key, &text, &id, false),
@@ -527,8 +519,7 @@ impl Room {
     }
 
     /// Only the link that we make for a session that we know. Nothing of the request gets into it.
-    /// `covers`: what to do about our page beside that chat.
-    fn open(&self, key: &str, covers: Covers) -> Option<&'static str> {
+    fn open(&self, key: &str) -> Option<&'static str> {
         let Some(session) = self.find(key) else { return Some(GONE) };
         let Some(link) = session.t3_link() else { return Some(NOT_FROM_T3) };
         // T3 Code would show an empty page, as if everything in it was lost.
@@ -540,18 +531,12 @@ impl Room {
         if let Err(words) = self.may_open(&link) {
             return words;
         }
-        let is_for_later = matches!(covers, Covers::Remember);
-        if is_for_later {
-            self.uncover(key, Covers::Remember); // Now, because opening it can take seconds.
-        }
         match (self.open)(&link) {
             // The page hides that chat, and it has to stay there.
             Opened::App if session.t3_thread.as_deref().is_some_and(|thread| plugin_t3::is_home(self.state_dir(), thread)) => Some(BEHIND),
             Opened::App => {
                 // The page asks for this as well, but only after all that it has asked for before, which can take seconds.
-                if !is_for_later {
-                    self.uncover(key, covers);
-                }
+                self.uncover(key);
                 None
             }
             Opened::Nobody => {
@@ -657,26 +642,15 @@ impl Room {
 
     /// Takes time, and nobody waits for it. One after the other: a click on the page asks for a look and for closing at about the same time,
     /// and if one of the two were left out, the chat could open behind the page.
-    fn uncover(&self, key: &str, covers: Covers) {
+    fn uncover(&self, key: &str) {
         // Our page stands only beside chats of this computer.
         let Some(thread) = self.find(key).filter(|s| s.t3_link().is_some() && self.is_here(s)).and_then(|s| s.t3_thread.clone()) else { return };
         let state_dir = self.state_dir().to_owned();
         let Some(turn) = self.uncovering.take() else { return };
-        let remembered = self.covers.clone();
         let work = move || {
             let mut t3 = turn.wait();
-            let mut find = || Settings::load(&state_dir).map_or(Ok(Vec::new()), |settings| t3.covers(&settings.url(), &thread));
-            let result = match covers {
-                Covers::Remember => {
-                    *lock(&remembered) = Default::default();
-                    find().map(|tabs| *lock(&remembered) = (thread, tabs))
-                }
-                Covers::Remembered => match std::mem::take(&mut *lock(&remembered)) {
-                    (opened, tabs) if opened == thread => t3.uncover(&thread, &tabs),
-                    _ => Ok(()),
-                },
-                Covers::Now => find().and_then(|tabs| t3.uncover(&thread, &tabs)),
-            };
+            let tabs = Settings::load(&state_dir).map_or(Ok(Vec::new()), |settings| t3.covers(&settings.url(), &thread));
+            let result = tabs.and_then(|tabs| t3.uncover(&thread, &tabs));
             if let Err(problem) = result {
                 log(&state_dir, &format!("plugin: {problem}"));
             }
@@ -748,6 +722,7 @@ impl Room {
             state.computers = self.remote.list();
             state.knows_sofa = self.knows_sofa.load(Ordering::Relaxed);
             state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
+            state.look_at = lock(&self.look_at).clone().filter(|to| (0..LOOK_AT_FOR).contains(&(time::now() - to.at)));
             state.no_start = self.no_start.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             let looks;
@@ -1124,6 +1099,26 @@ mod tests {
         room.act(RoomAct::Start { on: false });
         assert!(!room.begins_here());
         assert_eq!(2, TIMES.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_note_leads_to_its_claude_in_the_room_and_opens_no_chat() {
+        let temp = TempDir::new();
+        let open = |link: &str| if link.contains("/t") && !link.contains("classroom") { panic!("a chat") } else { Opened::App };
+        let room = Room { open, ..Room::load(Path::new(&temp.path("")), Weak::new()) };
+        room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("t".into()), ..report("a", SessionStatus::NeedsYou) });
+        let whom = || serde_json::from_str::<RoomState>(&room.latest().1).unwrap().look_at;
+        assert_eq!(None, whom());
+        room.noticed(None);
+        assert_eq!(None, whom(), "nobody in particular");
+        let before = room.latest().0;
+        room.noticed(Some("a"));
+        assert_eq!(Some("a"), whom().map(|to| to.key).as_deref());
+        assert!(room.latest().0 > before, "the page hears of it");
+        // A page that is opened much later stays as it is.
+        lock(&room.look_at).as_mut().unwrap().at -= LOOK_AT_FOR;
+        room.ring(|state| state.news += 1);
+        assert_eq!(None, whom());
     }
 
     #[test]

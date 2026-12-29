@@ -68,6 +68,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The program stays clean and simple: few controls, few words.
 - Small and light: the installer stays far below 10 MB, and memory use as low as possible.
 - Hovering over a character shows its original mission in two words.
+- The task stands right below the name on the card: a short name from Claude itself, not the prompt, which is only there without one or under "More".
 - The card of a character shows the .md files it has read, but only under "More". The card of one of its agents shows them at once. Clicking a file shows it as
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
 - "Advanced monitoring" is a switch beside Timeline and Settings, with a brain chip as its picture. On: the card says how it goes in a few words,
@@ -83,8 +84,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
   message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. "Wrap up" and
   "Only needed tests" (`checks.rs`) have one too, but are only there while they fit. They must never push a Claude to skip a check that is needed. Whoever has finished gets none.
-- "Claude wrote" is only for the middle of the work. Whoever has finished has "Why Claude thinks it works" instead, below the steps: the sentences of
-  its last message about its checks, or else what its steps show (`proof.rs`). Nobody is asked for it.
+- "Claude wrote" is only for the middle of the work. Whoever has finished has "Why Claude thinks he is done" instead, below the steps: the sentences of
+  its last message about what it has finished, what is left or stopped it, and how it checked, or else what its steps show (`proof.rs`). Nobody is asked for it.
 - While nobody needs the person and it has no other advice, the teacher offers "Click here for a motivation boost." A click makes it tell, large,
   how much got done in the last day, as "5X" and "+400%": all work of the Claudes against the time in which any of them worked (`Timeline::cheer`).
   Always measured, never made up, and never a number that is no gain, such as 1X or below.
@@ -103,7 +104,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" and then the "?" are always
   the last buttons. While the box below shows what Claude wants, the line with its status says only "Needs you".
 - The parts of the card are told apart by soft fill colours, never by lines or borders: how it goes, what Claude wrote and its plan, then the
-  task, the files, "More" and the buttons. The task is important and stands out in amber. Tokens so far are one bar with three parts. The app
+  task, the files, "More" and the buttons. The task is important and stands out in amber. "New tokens" are one bar with two parts, and the old chat that is read again is only a small line below: it made people think that so much was used. The app
   and the page look the same. The user loves its colours.
 - There is no switch of its own for going to people. With monitoring on, the program goes to the one who needs the person most, who is in a spotlight,
   while the rest of the room is a bit darker (`spotlight.rs`). They wave to the camera once when the light comes, and again and again only if
@@ -171,7 +172,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - T3 Code starts in the classroom, and a switch in Settings turns that off. It never takes a person away from a chat later (`Room::begin_at_home`).
 - Do not touch the user's Claude Code status line.
 - Whoever needs the person gets a note on the screen (`crates/note`), in the app and with T3 Code. It stays until that is answered, clicked or put
-  away: the user did not want the popups of Windows that leave after 5 seconds. Only "is finished" is still one of those.
+  away. With T3 Code, a click on it leads to that Claude in the classroom, with its card open, and never to the chat (`Room::noticed`). The user did not want the popups of Windows that leave after 5 seconds. Only "is finished" is still one of those.
 - First version: details on click. Not chosen: widget mode.
 - Nothing goes to the internet: no telemetry, no update check, no website, not even as a fallback. The version in T3 Code only talks to
   127.0.0.1 and to T3 Code on computers that the person connected in Settings, and the app and its reporters only to others, all in the same local network (`crates/core/src/near.rs`): the program is airgapped.

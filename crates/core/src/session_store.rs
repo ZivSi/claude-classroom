@@ -180,10 +180,14 @@ impl SessionStore {
             let mut room = self.room();
             let key = clean(&report.session_id, 80);
             let now = self.clock.now();
-            let title = report.t3_title.is_some() && report.if_working && !report.ended;
+            let title = (report.t3_title.is_some() || report.task_name.is_some()) && report.if_working && !report.ended;
             if title {
                 let room = &mut *room;
-                [&mut room.sessions, &mut room.completed, &mut room.lost].into_iter().filter_map(|p| p.get_mut(&key)).for_each(|s| Arc::make_mut(s).set_title(&report.t3_title));
+                [&mut room.sessions, &mut room.completed, &mut room.lost].into_iter().filter_map(|p| p.get_mut(&key)).for_each(|s| {
+                    let s = Arc::make_mut(s);
+                    s.set_title(&report.t3_title);
+                    s.name_task(&report.task_name);
+                });
             }
             if title && report.hidden.is_none() {
                 drop(room);
@@ -798,7 +802,8 @@ impl Room {
     fn apply_late(&mut self, key: &str, old: &Session, report: &SessionReport, at: Time, change: &mut Option<StatusChange>) -> bool {
         let mut late = old.clone();
         // The words in front of a quick step come after its end, and nobody tells them again if it was the last one.
-        if report.status.is_none() && !report.agent_done && at > old.task_sent_at && (report.tip.is_some() || report.todo.is_some()) {
+        if report.status.is_none() && !report.agent_done && at > old.task_sent_at && (report.tip.is_some() || report.todo.is_some() || report.task_name.is_some()) {
+            late.name_task(&report.task_name);
             if let Some(tip) = report.tip.as_deref().filter(|_| late.tip.is_empty()) {
                 late.tip = clean(tip, 160);
             }
@@ -831,6 +836,7 @@ impl Room {
             let Some(task) = report.task.as_deref().filter(|_| at > old.task_sent_at) else { return false };
             if !is_boost(task) || late.task.is_empty() {
                 late.task = clean(&plain_task(task), 300);
+                late.task_name.clear();
             }
             late.task_sent_at = at;
             if late.goal.is_empty() {
