@@ -67,6 +67,37 @@ fn an_agents_question_stays_open_when_the_turn_ends() {
 }
 
 #[test]
+fn an_answer_on_the_card_lets_it_go_on_at_once() {
+    let t = test();
+    let ask = |call: &str| SessionReport { call: some(call), activity: some(&format!("Allow {call}?")), rank: 1, ..t.by(Some(NeedsYou), "") };
+    t.store.apply(&t.by(Some(Working), ""));
+    for call in ["one", "two"] {
+        t.clock.add(100);
+        t.store.apply(&ask(call));
+    }
+    let (first, key) = (t.now(), t.only().key().to_owned());
+    t.store.answered_there(&key, true, first);
+    assert_eq!((NeedsYou, "Allow two?"), (t.only().status, &*t.only().activity), "the older one was answered");
+    let beat = SessionReport { beat: true, happened_at: Some(first), questions: Some(t.only().questions.clone()), ..ask("two") };
+    t.clock.add(SECOND);
+    let read_at = t.now();
+    t.clock.add(SECOND);
+    t.store.apply(&ask("three"));
+    t.store.answered_there(&key, false, read_at);
+    assert_eq!((NeedsYou, "Allow three?"), (t.only().status, &*t.only().activity), "it came after the card was read");
+    t.store.answered_there(&key, false, t.now());
+    assert_eq!((Working, "Thinking"), (t.only().status, &*t.only().activity));
+    // Its computer still repeats what it knows until the tool has finished.
+    t.clock.add(20 * SECOND);
+    t.store.apply(&SessionReport { sent_at: t.now(), ..beat });
+    assert_eq!(Working, t.only().status);
+    // An error or the end of a turn is nothing that T3 Code asks.
+    t.store.apply(&SessionReport { reply: true, call: None, ..ask("") });
+    t.store.answered_there(&key, false, t.now());
+    assert_eq!(NeedsYou, t.only().status);
+}
+
+#[test]
 fn tables_keep_their_order_after_a_restart_and_when_an_account_returns() {
     let t = test();
     let from = |account: &str, id: &str| SessionReport { session_id: id.into(), account_id: some(account), ..t.by(Some(Working), "") };

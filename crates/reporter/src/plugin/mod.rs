@@ -1,6 +1,7 @@
 //! Claude Classroom inside of T3 Code: `claude-reporter plugin ...`. One small background process, the helper, knows the sessions and serves
 //! the page on this computer only. docs/plugin/PLAN.md says what the page and the helper say to each other.
 
+mod asked;
 mod autostart;
 mod helper;
 mod page;
