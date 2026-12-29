@@ -25,8 +25,13 @@ const SCOPES: [&str; 3] = ["orchestration:read", "orchestration:operate", "previ
 pub const NO_ANSWER: &str = "T3 Code did not answer";
 /// How a problem begins when nobody is there, or the answer broke off.
 pub const NOT_REACHED: &str = "T3 Code cannot be reached";
+/// How a problem ends when this T3 Code does not know the method.
+pub const NOT_KNOWN: &str = "T3 Code did not understand this.";
 /// How long an answer may take, and how large it may be.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// So long for the first answer. Up to 0.1.0, T3 Code never answers a question that comes a moment before it is ready, but it does answer the next one.
+/// Longer than it takes to find out that nobody is there: on Windows, two seconds.
+const FIRST: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 2500 });
 /// The same for a list or a chat of another computer: so long without a single byte, and so long in all, because the line can be weak.
 const SILENCE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5000 });
 const WHOLE: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 30_000 });
@@ -92,7 +97,7 @@ impl T3Api {
         let mut api = T3Api { patience: (PATIENCE, WHOLE), ..T3Api::at((Ipv4Addr::LOCALHOST, port).into(), "") };
         // The file outlives a crash, and then the port can belong to anybody. So first see who is there, without the token.
         let ours = std::fs::read_to_string(home.join("userdata").join("environment-id")).unwrap_or_default();
-        let Ok((200, about)) = api.http("GET", "/.well-known/t3/environment", "") else { return Ok(None) };
+        let Ok((200, about)) = api.first("/.well-known/t3/environment") else { return Ok(None) };
         let about = Json::parse(&about).unwrap_or(Json::Null);
         if ours.trim().is_empty() || about.text("environmentId").as_deref() != Some(ours.trim()) {
             return Ok(None);
@@ -104,8 +109,14 @@ impl T3Api {
         if !ways.contains(&Json::string("desktop-bootstrap")) {
             return Ok(None);
         }
-        api.token = new_token(home, api.is_old)?;
+        api.token = new_token(restart::t3_commands(home), api.is_old, |token| api.accepts(token))?;
         Ok(Some(api))
+    }
+
+    /// Whether this server takes the key.
+    fn accepts(&self, token: &str) -> bool {
+        let session = T3Api { token: token.into(), patience: self.patience, ..T3Api::at(self.address, "") }.http("GET", "/api/auth/session", "");
+        session.is_ok_and(|(_, answer)| Json::parse(&answer).is_ok_and(|answer| answer.get("authenticated") == Some(&Json::Bool(true))))
     }
 
     /// The T3 Code of another computer. Empty token: for `about` and `exchange`.
@@ -147,6 +158,13 @@ impl T3Api {
         let answer = Json::parse(&text).unwrap_or(Json::Null);
         let token = answer.text("access_token").filter(|t| status == 200 && is_token(t));
         Ok(token.map(|token| (token.into_owned(), answer.integer("expires_in").unwrap_or(0))))
+    }
+
+    /// The first question to a server that can have started just now. Whoever is only slow gets more time the second time.
+    pub fn first(&self, path: &str) -> Result<(u16, String), String> {
+        let start = Instant::now();
+        let hasty = T3Api { patience: (FIRST, FIRST), ..T3Api::at(self.address, "") };
+        hasty.http("GET", path, "").or_else(|why| if start.elapsed() < FIRST { Err(why) } else { self.http("GET", path, "") })
     }
 
     /// Status and body.
@@ -450,15 +468,19 @@ fn port_in(runtime: &str) -> Option<u16> {
 }
 
 /// T3 Code's own command hands out a key for a few minutes. It is never saved.
-fn new_token(home: &Path, is_old: bool) -> Result<String, String> {
+/// The command can be from another version than the server, for example after somebody went back to an old one. Its keys are worth nothing then, so
+/// the next command is tried. If none is good, the first key has to do.
+fn new_token(commands: Vec<Command>, is_old: bool, is_good: impl Fn(&str) -> bool) -> Result<String, String> {
+    let mut first = None;
     let mut problem = "T3 Code's command \"t3\" was not found. Update T3 Code and open it once.".to_owned();
-    for command in restart::t3_commands(home) {
+    for command in commands {
         match token_from(command, is_old) {
-            Ok(token) => return Ok(token),
+            Ok(token) if is_good(&token) => return Ok(token),
+            Ok(token) => first = first.or(Some(token)),
             Err(why) => problem = why,
         }
     }
-    Err(problem)
+    first.ok_or(problem)
 }
 
 fn token_from(mut command: Command, is_old: bool) -> Result<String, String> {
@@ -579,7 +601,7 @@ fn read_frame(stream: &mut impl Read) -> io::Result<(u8, bool, Vec<u8>)> {
 fn answer_in(message: &str) -> Option<Result<String, String>> {
     let message = Json::parse(message).ok()?;
     if message.text("_tag")? == "Defect" {
-        return Some(Err("T3 Code did not understand this.".into()));
+        return Some(Err(NOT_KNOWN.into()));
     }
     let exit = message.get("exit").filter(|_| message.text("requestId").as_deref() == Some("1"))?;
     if exit.text("_tag").as_deref() == Some("Success") {
@@ -609,6 +631,22 @@ mod tests {
             std::fs::write(home.join("userdata/desktop-settings.json"), text).unwrap();
             assert_eq!(expected, uses_wsl(&home), "{text}");
         }
+    }
+
+    /// Somebody went from 0.1.0 back to 0.0.45, whose app has no such command. That of 0.1.0 is still there.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_of_another_version_is_not_used() {
+        let says = |text: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", &format!("echo {text}")]);
+            command
+        };
+        let (wrong, good) = ("wrong-key-of-another-version", "good-key-of-this-very-version");
+        let key = |commands: &[&str]| new_token(commands.iter().map(|text| says(text)).collect(), true, |token| token == good);
+        assert_eq!(Ok(good.to_owned()), key(&["no", wrong, good]));
+        assert_eq!(Ok(wrong.to_owned()), key(&[wrong, "no"]), "perhaps it only does not say that it takes it");
+        assert!(key(&["no"]).is_err() && key(&[]).is_err());
     }
 
     #[test]

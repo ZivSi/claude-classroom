@@ -76,6 +76,9 @@ const ROOM_FILE: &str = "t3-room.json";
 const REJECTED: &str = "previously rejected";
 const NO_PROJECT: &str = "T3 Code did not make the project.";
 const NOT_KEPT: &str = "T3 Code did not keep the thread.";
+/// Before 0.0.28. The page works there only in a browser.
+const NO_PANEL: &str = "This version of T3 Code has no browser panel, so the classroom cannot be in it. Update T3 Code, and \"Classroom\" appears there by itself. \
+    Until then, open the page above in a browser.";
 const THEME_CSS: &str = include_str!("plugin_t3.css");
 
 /// What we made in T3 Code.
@@ -336,7 +339,7 @@ fn about(t3_home: &Path) -> Option<(T3Api, String)> {
     let runtime = std::fs::read(t3_home.join("userdata").join("server-runtime.json")).ok()?;
     let port = serde_json::from_slice::<serde_json::Value>(&runtime).ok()?["port"].as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port != 0)?;
     let api = T3Api::at((Ipv4Addr::LOCALHOST, port).into(), "");
-    let (200, text) = api.http("GET", ABOUT, "").ok()? else { return None };
+    let (200, text) = api.first(ABOUT).ok()? else { return None };
     let about = Json::parse(&text).ok()?;
     let ours = std::fs::read_to_string(t3_home.join("userdata").join("environment-id")).unwrap_or_default();
     let is_ours = !ours.trim().is_empty() && about.text("environmentId").as_deref() == Some(ours.trim());
@@ -361,6 +364,7 @@ fn call(api: &T3Api, method: &str, payload: Json) -> Result<String, String> {
 
 /// A server of T3 Code, and how it wants to be spoken to. Before version 0.1 (protocol 1) it had the same commands, but some of them at other places.
 struct Server<'a> {
+    t3_home: &'a Path,
     api: &'a T3Api,
     is_old: bool,
 }
@@ -558,12 +562,13 @@ impl Keeper {
     fn rename(&mut self, place: &Place, title: &str) -> Result<bool, String> {
         let Some(room) = place.room().filter(|room| room.is_made) else { return Ok(true) };
         let done = self.key.with(&place.t3_home, |api| {
-            let (status, thread) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
+            let api = Server::of(&place.t3_home, api);
+            let (status, thread) = api.read(&room.id)?;
             if !matches!(status, 200 | 404) {
                 return Err(format!("T3 Code could not show the thread ({status})."));
             }
             if title_in(&thread).is_some_and(|now| now != title && is_our_title(&now)) {
-                Server::of(api).command(&room, RENAME, vec![("title", Json::string(title))])?;
+                api.command(&room, RENAME, vec![("title", Json::string(title))])?;
             }
             Ok(())
         });
@@ -648,6 +653,7 @@ impl Place {
                 None => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {first}"),
             },
             Ok(Shown::Gone) => return Err(format!("{NOT_KEPT} {MEANWHILE}")),
+            Err(why) if why == NO_PANEL => return Err(why),
             Err(why) => return Err(format!("{why} {MEANWHILE}")),
         };
         Ok(next)
@@ -699,7 +705,7 @@ impl Place {
         let Some(room) = self.room() else { return Ok("Claude Classroom is no longer in T3 Code.".into()) };
         if room.is_begun {
             let Ok(Some(api)) = T3Api::connect(&self.t3_home) else { return Err(BY_HAND.into()) };
-            let api = Server::of(&api);
+            let api = Server::of(&self.t3_home, &api);
             let thread = api.thread(&room.id)?;
             if !matches!(thread.0, 200 | 404) {
                 return Err(BY_HAND.into());
@@ -751,12 +757,17 @@ impl Place {
 
     fn show_with(&self, api: &T3Api, url: &str) -> Result<Shown, String> {
         let Some(mut room) = self.room() else { return Ok(Shown::Gone) };
-        let api = &Server::of(api);
+        let api = &Server::of(&self.t3_home, api);
         let mut standing = if room.is_made { self.standing(api, &room)? } else { None };
         if room.is_made && standing.is_none() {
             room = self.renew(api, &room)?;
         }
         if !room.is_made {
+            // An empty chat would help nobody.
+            let nothing = Json::Object(vec![("threadId".into(), Json::string(&room.id))]);
+            if api.is_old && call(api.api, "preview.list", nothing).is_err_and(|why| why.ends_with(t3_api::NOT_KNOWN)) {
+                return Err(NO_PANEL.into());
+            }
             (room.is_begun, room.is_made) = (true, false);
             self.remember(&room)?;
             self.publish_theme(); // It holds the id.
@@ -991,20 +1002,32 @@ impl Place {
 }
 
 impl Server<'_> {
-    fn of(api: &T3Api) -> Server<'_> {
-        Server { api, is_old: api.is_old() }
+    fn of<'a>(t3_home: &'a Path, api: &'a T3Api) -> Server<'a> {
+        Server { t3_home, api, is_old: api.is_old() }
+    }
+
+    /// Before 0.0.29, T3 Code had no address for a list or for one thread, only for everything with all chats. Its database says it as well.
+    fn or_from_database(&self, answer: (u16, String), look: impl Fn() -> Option<(u16, String)>) -> (u16, String) {
+        // It shows its own page for every address that it does not know.
+        let is_missing = self.is_old && matches!(answer.0, 200 | 404) && !answer.1.contains("thread_not_found") && Json::parse(&answer.1).is_err();
+        if is_missing { look().unwrap_or(answer) } else { answer }
+    }
+
+    fn read(&self, id: &str) -> Result<(u16, String), String> {
+        let answer = self.api.http("GET", &format!("/api/orchestration/threads/{id}"), "")?;
+        Ok(self.or_from_database(answer, || t3_threads::old_answers(self.t3_home, id)))
     }
 
     fn thread(&self, id: &str) -> Result<(u16, String), String> {
-        let read = || self.api.http("GET", &format!("/api/orchestration/threads/{id}"), "");
-        let answer = read()?;
+        let answer = self.read(id)?;
         // An old one says the same about a thread in the archive. Only if it does not come back from there, it is gone.
         let may_be_archived = self.is_old && answer.0 == 404 && answer.1.contains("thread_not_found");
-        if may_be_archived && self.command(&Room { id: id.into(), ..Room::default() }, "thread.unarchive", Vec::new()).is_ok() { read() } else { Ok(answer) }
+        if may_be_archived && self.command(&Room { id: id.into(), ..Room::default() }, "thread.unarchive", Vec::new()).is_ok() { self.read(id) } else { Ok(answer) }
     }
 
     fn projects(&self) -> Result<(u16, String), String> {
-        self.api.http("GET", if self.is_old { "/api/orchestration/shell" } else { "/api/projects" }, "")
+        let answer = self.api.http("GET", if self.is_old { "/api/orchestration/shell" } else { "/api/projects" }, "")?;
+        Ok(self.or_from_database(answer, || t3_threads::old_projects(self.t3_home)))
     }
 
     fn command(&self, room: &Room, kind: &str, more: Vec<(&'static str, Json)>) -> Result<(), String> {
@@ -1127,6 +1150,8 @@ struct Standing {
     /// Settled or snoozed.
     is_resting: bool,
     is_pinned: bool,
+    /// False if this T3 Code cannot pin at all.
+    has_pins: bool,
     /// Its place among the pinned ones: a text, and the smallest is the first. Those without one come after all others.
     place: Option<String>,
 }
@@ -1139,6 +1164,7 @@ impl Standing {
             is_archived: has("archivedAt"),
             is_resting: thread.text("settledOverride").as_deref() == Some("settled") || has("snoozedUntil"),
             is_pinned: has("pinnedAt"),
+            has_pins: thread.get(t3_threads::HAS_PINS) != Some(&Json::Bool(false)),
             place: thread.text("pinOrderKey").map(Cow::into_owned),
         }
     }
@@ -1149,8 +1175,8 @@ impl Standing {
 
     /// Also true if nothing can be done about it.
     fn is_in_place(&self, others: &[String]) -> bool {
-        let is_up = self.is_pinned && !self.is_archived && !self.is_resting;
-        !self.is_deleted && is_up && (self.is_first(others) || first_place(others).is_none())
+        let is_first = || self.is_pinned && (self.is_first(others) || first_place(others).is_none());
+        !self.is_deleted && !self.is_archived && !self.is_resting && (!self.has_pins || is_first())
     }
 }
 
@@ -1835,6 +1861,8 @@ mod tests {
         has_more: bool,
         /// It speaks protocol 1, as before version 0.1.
         is_old: bool,
+        /// It answers with its page where later ones have a list or a thread.
+        has_no_lists: bool,
         /// Commands that this version does not know yet.
         lacks: Vec<&'static str>,
         /// The lock of the installation, and whether it was held whenever something was made or deleted.
@@ -1859,6 +1887,7 @@ mod tests {
 
         fn call(&mut self, method: &str, payload: &serde_json::Value) -> Result<String, &'static str> {
             match method {
+                "preview.list" if self.lacks.contains(&"preview.list") => return Err(t3_api::NOT_KNOWN),
                 "preview.list" if self.has_tab => {
                     return Ok(format!(r#"{{"sessions":[{{"tabId":"a","navStatus":{{"_tag":"Success","url":"{URL}"}}}}]}}"#));
                 }
@@ -1969,6 +1998,10 @@ mod tests {
                             write!(stream, "HTTP/1.0 400 Bad Request\r\n\r\n{{\"code\":\"invalid_request\"}}").unwrap();
                             continue;
                         }
+                    }
+                    if me.has_no_lists && head.starts_with("GET /api/orchestration/") {
+                        write!(stream, "HTTP/1.0 200 OK\r\n\r\n<!doctype html>").unwrap();
+                        continue;
                     }
                     // The same answer for one that was deleted just now and for one that it has never seen.
                     let is_shown = !me.is_strange && me.thread["deletedAt"].is_null() && !(me.is_old && !me.thread["archivedAt"].is_null());
@@ -2328,7 +2361,7 @@ mod tests {
         assert!(room.is_made && t3.lock().unwrap().projects == vec![room.id.clone()]);
         assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
         assert_eq!("", done());
-        Server::of(&api).command(&room, RENAME, vec![("title", Json::string("Classroom · 1 stopped"))]).unwrap();
+        Server::of(&place.t3_home, &api).command(&room, RENAME, vec![("title", Json::string("Classroom · 1 stopped"))]).unwrap();
         assert_eq!("meta.update", done());
         assert_eq!("Classroom · 1 stopped", t3.lock().unwrap().thread["title"]);
         // Deleted by the person, once with a thread of their own beside it.
@@ -2344,11 +2377,71 @@ mod tests {
         assert_eq!(("unarchive".to_owned(), room.id), (done(), place.room().unwrap().id));
         // Its themes have no CSS, so theirs is not replaced for nothing.
         assert!(place.has_look().is_err() && place.set_look(true).is_err());
-        let (_, answer) = Server::of(&api).thread("x").unwrap();
+        let (_, answer) = Server::of(&place.t3_home, &api).thread("x").unwrap();
         assert!(!has_messages(&answer) && title_in(&answer).is_some());
         for used in [r#"{"thread":{"messages":[{}],"latestTurn":null}}"#, r#"{"thread":{"messages":[],"latestTurn":{}}}"#, r#"{"thread":{}}"#, "{}", ""] {
             assert!(has_messages(used), "{used}");
         }
+    }
+
+    /// As the real 0.0.28 is: it answers with its page instead of a list or a thread, and only its database says what there is.
+    #[cfg(unix)]
+    #[test]
+    fn a_t3_code_without_lists_is_asked_through_its_database() {
+        let (_temp, place) = rig(None);
+        let t3 = FakeT3::start(&place, serde_json::Value::Null);
+        (t3.lock().unwrap().is_old, t3.lock().unwrap().has_no_lists) = (true, true);
+        std::fs::write(place.t3_home.join("userdata/state.sqlite"), include_bytes!("../testdata/old.sqlite")).unwrap();
+        let api = about(&place.t3_home).unwrap().0.speaking(true);
+        let api = Server::of(&place.t3_home, &api);
+        let standing = |id: &str| api.read(id).map(|(status, answer)| (status, title_in(&answer), has_messages(&answer))).unwrap();
+        assert_eq!((200, Some("Title 1".into()), false), standing("thread:1"));
+        assert_eq!((404, None, true), standing("thread:5"), "it is deleted");
+        assert_eq!((404, None, true), standing("thread:99"));
+        // That one has no projects at all.
+        assert!(!has_project(&api.projects().unwrap().1, "x") && !is_without(&api.projects().unwrap(), "x"), "nobody knows");
+    }
+
+    /// As the real 0.0.22 is.
+    #[cfg(unix)]
+    #[test]
+    fn a_t3_code_without_a_browser_gets_no_empty_chat() {
+        let (_temp, place) = rig(None);
+        place.want().unwrap();
+        let t3 = FakeT3::start(&place, serde_json::Value::Null);
+        (t3.lock().unwrap().is_old, t3.lock().unwrap().lacks) = (true, vec!["preview.list"]);
+        let api = about(&place.t3_home).unwrap().0.speaking(true);
+        assert_eq!(Err(NO_PANEL.into()), place.show_with(&api, URL));
+        assert!(t3.lock().unwrap().done.is_empty() && !place.room().unwrap().is_begun);
+        // Updated.
+        t3.lock().unwrap().lacks.clear();
+        assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
+    }
+
+    /// As the real 0.0.30 is. The helper would try for ever to pin it, with longer and longer pauses, and then be too late when it is deleted.
+    #[test]
+    fn where_nothing_can_be_pinned_our_thread_is_in_its_place() {
+        let is_in_place = |thread: &str| Standing::of(&Json::parse(thread).unwrap()).is_in_place(&[]);
+        assert!(is_in_place(r#"{"hasPins":false,"pinnedAt":null}"#));
+        assert!(!is_in_place(r#"{"hasPins":true,"pinnedAt":null}"#) && !is_in_place(r#"{"pinnedAt":null}"#));
+        assert!(!is_in_place(r#"{"hasPins":false,"archivedAt":"2026"}"#) && !is_in_place(r#"{"hasPins":false,"deletedAt":"2026"}"#));
+        assert!(!is_in_place(r#"{"hasPins":false,"settledOverride":"settled"}"#));
+    }
+
+    /// As the real ones are up to 0.1.0, a moment before they are ready.
+    #[test]
+    fn a_question_that_is_never_answered_is_asked_again() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = T3Api::at(listener.local_addr().unwrap(), "");
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _too_early = listener.accept().unwrap();
+                answer_as_t3(&listener, 1);
+            });
+            let start = Instant::now();
+            assert_eq!(200, api.first(ABOUT).unwrap().0);
+            assert!(start.elapsed() < Duration::from_secs(3));
+        });
     }
 
     /// As the real 0.0.39 and 0.0.30 are.

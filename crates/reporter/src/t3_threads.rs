@@ -35,10 +35,16 @@ pub struct Thread {
     pub is_deleted: bool,
 }
 
-/// An update leaves the old one there.
+/// An update leaves the old one there, and whoever goes back to an old version has the new one there. So it is the one that was written last.
 fn database_in(t3_home: &Path) -> PathBuf {
     let [new, old] = ["statev2.sqlite", "state.sqlite"].map(|name| t3_home.join("userdata").join(name));
-    if !new.exists() && old.exists() { old } else { new }
+    let written = |path: &Path| dates_of(path).into_iter().max().flatten();
+    if written(&old) > written(&new) { old } else { new }
+}
+
+/// Of the database and its log.
+fn dates_of(database: &Path) -> Marks {
+    [database, &database.with_extension("sqlite-wal")].map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok()).into()
 }
 
 /// From a version before 0.1, as JSON with the names that later ones use.
@@ -48,7 +54,34 @@ fn old_thread_in(database: &Database, id: &str) -> Option<serde_json::Value> {
         Some((_, Value::Text(text))) => text.as_str().into(),
         _ => serde_json::Value::Null,
     };
-    Some(OLD_COLUMNS.iter().map(|(column, name)| ((*name).to_owned(), value(column))).collect::<serde_json::Map<_, _>>().into())
+    let mut thread: serde_json::Map<_, _> = OLD_COLUMNS.iter().map(|(column, name)| ((*name).to_owned(), value(column))).collect();
+    thread.insert(HAS_PINS.into(), row.iter().any(|(column, _)| column == "pinned_at").into());
+    Some(thread.into())
+}
+
+/// Before 0.0.36, T3 Code could not pin. False then, and missing or true otherwise.
+pub const HAS_PINS: &str = "hasPins";
+
+/// What T3 Code says about a thread and its projects since 0.0.29, for one that cannot be asked yet: status and answer. None: its database cannot be read.
+pub fn old_answers(t3_home: &Path, id: &str) -> Option<(u16, String)> {
+    let database = Database::open(&database_in(t3_home))?;
+    let Some(mut thread) = old_thread_in(&database, id).filter(|thread| thread["deletedAt"].is_null()) else {
+        database.each(OLD_TABLE, ["thread_id"], &mut |_| {})?;
+        return Some((404, "thread_not_found".into()));
+    };
+    let is_used = database.row(OLD_TABLE, id)?.iter().any(|(column, value)| ["latest_turn_id", "latest_user_message_at"].contains(&&**column) && *value != Value::Null);
+    (thread["messages"], thread["latestTurn"]) = (if is_used { serde_json::json!([{}]) } else { serde_json::json!([]) }, serde_json::Value::Null);
+    Some((200, serde_json::json!({ "thread": thread }).to_string()))
+}
+
+pub fn old_projects(t3_home: &Path) -> Option<(u16, String)> {
+    let mut all = Vec::new();
+    Database::open(&database_in(t3_home))?.each("projection_projects", ["project_id", "deleted_at"], &mut |[id, deleted]| {
+        if let (Value::Text(id), Value::Null) = (id, deleted) {
+            all.push(serde_json::json!({ "id": id }));
+        }
+    })?;
+    Some((200, serde_json::json!({ "projects": all }).to_string()))
 }
 
 fn thread_in(database: &Database, id: &str) -> Option<Thread> {
@@ -118,11 +151,15 @@ fn listed(database: &Database) -> Option<Vec<[Value; 3]>> {
         return Some(all);
     }
     all.clear();
-    database.each(OLD_TABLE, ["thread_id", "archived_at", "deleted_at", "pinned_at", "pin_order_key"], &mut |[id, archived, deleted, pinned, place]| {
+    let mut pick = |[id, archived, deleted, pinned, place]: [Value; 5]| {
         if (&archived, &deleted) == (&Value::Null, &Value::Null) && pinned != Value::Null {
             all.push([id, pinned, place]);
         }
-    })?;
+    };
+    if database.each(OLD_TABLE, ["thread_id", "archived_at", "deleted_at", "pinned_at", "pin_order_key"], &mut pick).is_none() {
+        // It has no pins yet.
+        database.each(OLD_TABLE, ["thread_id"], &mut |_| {})?;
+    }
     Some(all)
 }
 
@@ -157,8 +194,7 @@ pub fn is_gone(t3_home: &Path, id: &str) -> bool {
 
 /// Something else after each change of the database.
 pub fn changes(t3_home: &Path) -> Marks {
-    let database = database_in(t3_home);
-    [&database, &database.with_extension("sqlite-wal")].map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok()).into()
+    dates_of(&database_in(t3_home))
 }
 
 /// A session whose thread is watched.
@@ -431,7 +467,12 @@ mod tests {
         assert_ne!(vec![None, None], changes(&home));
         // After an update, the old file stays, and nothing in it counts any more.
         std::fs::write(home.join("userdata/statev2.sqlite"), include_bytes!("../testdata/unlisted.sqlite")).unwrap();
+        let written = |name: &str, at: u64| std::fs::File::options().write(true).open(home.join("userdata").join(name)).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(at));
+        written("state.sqlite", 1000).unwrap();
         assert_eq!(None, session(1));
+        // Unless the person has gone back to the old version.
+        written("statev2.sqlite", 999).unwrap();
+        assert_eq!(Some("thread:3".into()), session(1));
     }
 
     #[test]
