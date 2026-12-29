@@ -432,7 +432,12 @@ pub fn t3_place_of(thread: &str) -> Option<(String, String)> {
 }
 
 pub fn t3_home() -> PathBuf {
-    variable("T3CODE_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".t3"))
+    t3_home_from(variable("T3CODE_HOME"))
+}
+
+/// T3 Code leaves out spaces around it, too.
+fn t3_home_from(variable: Option<String>) -> PathBuf {
+    variable.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).map_or_else(|| home().join(".t3"), PathBuf::from)
 }
 
 fn t3_place_in(home: &Path, thread: &str) -> Option<(String, String)> {
@@ -451,6 +456,12 @@ fn t3_place_in(home: &Path, thread: &str) -> Option<(String, String)> {
 mod tests {
     use super::*;
     use crate::testing::TempDir;
+
+    #[test]
+    fn t3_code_is_found_where_it_looks_itself() {
+        assert_eq!(PathBuf::from("D:\\my t3"), t3_home_from(Some(" D:\\my t3 ".into())));
+        assert!([None, Some("  ".into())].into_iter().all(|v| t3_home_from(v) == home().join(".t3")));
+    }
 
     fn read_transcript(path: &str) -> Option<TranscriptFacts> {
         Some(Transcript::open(path)?.facts_with_docs()?.0)

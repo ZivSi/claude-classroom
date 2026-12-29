@@ -45,6 +45,8 @@ claude-reporter plugin: Claude Classroom inside of T3 Code, for the sessions on 
 /// What `plugin install` ends with when everything is installed, but the helper does not answer yet, or T3 Code did not take the page.
 const NOT_RUNNING_YET: i32 = 2;
 const NOT_IN_T3: i32 = 3;
+/// All is well, but after the next start of the computer nobody is there: Windows was told not to start us.
+const NOT_BY_ITSELF: i32 = 5;
 /// What `plugin look` ends with. The Windows installer asks only then.
 const LOOK_IS_OFF: i32 = 4;
 /// What `plugin uninstall` ends with when only the entry in T3 Code is left.
@@ -152,12 +154,14 @@ pub fn run(program: &Program, args: &[String]) -> Res<i32> {
         return look(program, &args[1..]);
     }
     let mut options = crate::Options::default();
-    let (mut autostart, mut leave_t3) = (true, false);
+    let (mut autostart, mut leave_t3, mut why_file) = (true, false, None);
     let mut rest = args.iter().skip(1);
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--no-autostart" => autostart = false,
             "--leave-t3" => leave_t3 = true,
+            // For the Windows setup: its list cuts long lines off, so it shows the reason in a box.
+            "--why-file" => why_file = Some(PathBuf::from(rest.next().ok_or("--why-file needs a value.")?)),
             "--config-dir" => options.config_dir = Some(rest.next().filter(|v| !v.starts_with("--")).ok_or("--config-dir needs a value.")?.clone()),
             _ => return Err(format!("Unknown option {arg}.")),
         }
@@ -166,8 +170,16 @@ pub fn run(program: &Program, args: &[String]) -> Res<i32> {
     match args.first().map_or("help", String::as_str) {
         "install" => {
             let is_new = !program.state_dir.exists();
-            let turn = take_turn(&program.state_dir)?;
-            let result = install(program, &dir, options.config_dir.is_none(), autostart);
+            let why = |problem: &str| {
+                if let Some(file) = &why_file {
+                    let _ = std::fs::write(file, for_the_setup(problem));
+                }
+            };
+            let turn = take_turn(&program.state_dir).inspect_err(|problem| why(problem))?;
+            let result = install(program, &dir, options.config_dir.is_none(), autostart, why);
+            if let Err(problem) = &result {
+                why(problem);
+            }
             // As if nothing had happened.
             if result.is_err() && is_new && !Settings::exist(&program.state_dir) {
                 removal::remove_program(&program.state_dir);
@@ -253,7 +265,15 @@ pub fn start_quietly(program: &Program) -> Res<()> {
     if is_installed(&program.state_dir) { start(program) } else { Ok(()) }
 }
 
-fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res<i32> {
+/// One line in UTF-16, which is what the setup can read. It takes 1023 letters in all, and shows no page "above".
+fn for_the_setup(problem: &str) -> Vec<u8> {
+    let sentences: Vec<&str> = problem.split(". ").filter(|sentence| !sentence.contains("page above")).collect();
+    let line = sentences.join(". ").replace(|c: char| c.is_control(), " ");
+    line.encode_utf16().take(900).flat_map(u16::to_le_bytes).collect()
+}
+
+/// `why`: is told why the page is not in T3 Code.
+fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool, why: impl Fn(&str)) -> Res<i32> {
     let state_dir = &program.state_dir;
     if !Path::new(dir).is_dir() && !paths_equal(dir, &local_files::default_config_dir()) {
         return Err(format!("There is no folder {dir}. Check --config-dir."));
@@ -321,10 +341,12 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
         Ok(next) => print_line(next),
         Err(problem) => {
             eprint_line(&format!("The page is not in T3 Code yet: {problem}"));
+            why(problem);
             log(state_dir, &format!("plugin: the installation could not put the page into T3 Code: {problem}"));
         }
     }
-    if autostart && autostart::is_blocked() {
+    let is_blocked = autostart && autostart::is_blocked();
+    if is_blocked {
         print_line(NO_START);
     }
     if t3_api::home().is_some_and(|home| t3_api::uses_wsl(&home)) {
@@ -335,6 +357,7 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     Ok(match placed {
         Err(_) => NOT_IN_T3,
         Ok(_) if !runs => NOT_RUNNING_YET,
+        Ok(_) if is_blocked => NOT_BY_ITSELF,
         Ok(_) => 0,
     })
 }
@@ -607,7 +630,14 @@ fn status(program: &Program) -> Res<i32> {
     } else if autostart::is_set() { "Starts with the computer." } else { "Starts with the next session of Claude Code." });
     // One that has just been started may need a moment.
     let runs = nudge(program);
-    print_line(&if runs { format!("Runs on port {}.", settings.port) } else { "Does not run right now.".into() });
+    print_line(&if runs {
+        format!("Runs on port {}.", settings.port)
+    } else if is_running(state_dir) {
+        format!("Runs, but does not answer on port {0} yet. If another program uses port {0}, the classroom takes another one within a minute.", settings.port)
+    } else {
+        "Does not run right now. It starts with the next session of Claude Code, or if you run the setup again.".into()
+    });
+    print_line(&plugin_t3::whereabouts(runs || is_running(state_dir)));
     // Without the autostart, that is as it should be.
     Ok(i32::from(!runs && (autostart::is_set() || is_running(state_dir))))
 }
