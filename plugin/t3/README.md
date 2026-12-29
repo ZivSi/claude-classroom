@@ -28,7 +28,9 @@ update. Then it is left alone, and the action still works.
 
 ## Older versions of T3 Code
 
-Decided by what is there (protocol, files, tables), and only for the look by the version. Tried with the real servers of 0.0.45, 0.1.0, 0.1.3, 0.1.9, 0.1.12, 0.1.14, 0.1.17 and 0.1.18.
+Decided by what is there (protocol, files, tables), and only for the look by the version. Tried with the real servers of 0.0.45, 0.1.0, 0.1.3, 0.1.9, 0.1.12, 0.1.14, 0.1.17 and 0.1.18, and in Wine with the
+real Windows apps of 0.0.30, 0.0.39 and 0.0.45. Before 0.0.45, a command can be missing, so there a refusal is no failure (`unless_unknown`): 0.0.30 cannot pin,
+and 0.0.39 cannot keep a thread from being settled by itself.
 
 | | 0.0.45 (protocol 1) | 0.1.0 to 0.1.9 | from 0.1.12 |
 |---|---|---|---|
