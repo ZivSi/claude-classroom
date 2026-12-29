@@ -3,7 +3,7 @@
 use crate::card::{self, Card, Sent, Themes};
 use classroom_core::room_state::{Computer, RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
-use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND, SOFA_LESSON};
+use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND, SERIOUS_LESSON, SOFA_LESSON};
 use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::figure::FigureTheme;
@@ -50,6 +50,7 @@ pub enum Command {
     Theme { name: String },
     Notes { on: bool },
     Start { on: bool },
+    Serious { on: bool },
     Monitoring { on: bool },
     Suggestions { on: bool },
     /// To the next one who needs the person.
@@ -100,6 +101,7 @@ impl TryFrom<Said> for Command {
             "theme" => Command::Theme { name: name? },
             "notes" => Command::Notes { on: on? },
             "start" => Command::Start { on: on? },
+            "serious" => Command::Serious { on: on? },
             "monitoring" => Command::Monitoring { on: on? },
             "suggestions" => Command::Suggestions { on: on? },
             "nextStep" => Command::NextStep,
@@ -137,6 +139,7 @@ struct Header {
     empty: bool,
     monitoring: bool,
     suggestions: bool,
+    serious: bool,
     next: NextStep,
     /// What the teacher says, for screen readers.
     advice: String,
@@ -165,6 +168,9 @@ pub struct Page {
     height: u32,
     scale: f64,
     look: Look,
+    /// Those on the sofa, and whose chair stays free, while serious mode has no sofa: they are not in `look`.
+    resting: (Vec<Arc<Session>>, Vec<Arc<Session>>),
+    serious: bool,
     shown: Shown,
     /// The path of the file whose text is on the card.
     doc: Option<String>,
@@ -189,8 +195,8 @@ pub struct Page {
     productive: Option<Productive>,
     /// Whose tip was answered here or who got a boost, which it was, and after which prompt Claude had asked for that.
     answered: HashMap<String, (String, Time, Sent)>,
-    /// Both switches as the helper told them last, and when the person pressed one here.
-    told: (bool, bool),
+    /// The switches for monitoring, suggestions and serious mode as the helper told them last, and when the person pressed one here.
+    told: (bool, bool, bool),
     switched: Time,
     /// The teacher offers to say how much got done.
     offers: bool,
@@ -204,9 +210,9 @@ impl Page {
     pub fn new() -> Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
-            look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
+            look: Look::default(), resting: Default::default(), serious: false, shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), monitoring: false, suggests: true,
-            productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
+            productive: None, answered: Default::default(), told: (false, true, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
 
@@ -224,6 +230,9 @@ impl Page {
             }
         }
         self.look = state.look();
+        self.resting = Default::default();
+        self.told = (state.monitoring, !state.no_suggestions, state.serious);
+        self.follow_told(now);
         // The same words after another prompt are a new wish.
         let mut answered = std::mem::take(&mut self.answered);
         answered.retain(|key, (tip, asked, _)| self.find(key).is_some_and(|s| s.tip == *tip && s.task_sent_at == *asked));
@@ -233,7 +242,6 @@ impl Page {
         self.start = !state.no_start;
         self.computers = state.computers;
         self.knows_sofa |= state.knows_sofa;
-        self.told = (state.monitoring, !state.no_suggestions);
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
             self.scene.set_characters(theme);
@@ -285,7 +293,7 @@ impl Page {
             return REFRESH as f64;
         }
         let now = now();
-        if !(0..REFRESH).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != (self.monitoring, self.suggests) {
+        if !(0..REFRESH).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != (self.monitoring, self.suggests, self.serious) {
             self.refresh();
         }
         let size = self.size();
@@ -322,9 +330,7 @@ impl Page {
     fn refresh(&mut self) {
         let now = now();
         self.refreshed = now;
-        if !self.waits_for_echo(now) {
-            (self.monitoring, self.suggests) = self.told;
-        }
+        self.follow_told(now);
         self.turn_productive(now);
         if let Some(mode) = &mut self.productive {
             mode.no_boosts = !self.suggests;
@@ -358,6 +364,32 @@ impl Page {
 
     fn waits_for_echo(&self, now: Time) -> bool {
         (0..ECHO).contains(&now.saturating_sub(self.switched))
+    }
+
+    /// The switches are as the helper says, except right after the person pressed one here.
+    fn follow_told(&mut self, now: Time) {
+        let mut serious = self.serious;
+        if !self.waits_for_echo(now) {
+            (self.monitoring, self.suggests, serious) = self.told;
+        }
+        self.set_serious(serious);
+    }
+
+    /// In serious mode, whoever rests is not in the room at all.
+    fn set_serious(&mut self, on: bool) {
+        if on != self.serious {
+            (self.serious, self.scene.serious) = (on, on);
+            self.is_kept = false; // A new picture at once, although nobody may have moved.
+            if self.scene.lesson().is_some_and(|words| words == SOFA_LESSON || words == SERIOUS_LESSON) {
+                self.scene.end_lesson(); // It has the words of the other mode.
+            }
+        }
+        let Look { sofa, kept, .. } = &mut self.look;
+        if on && !sofa.is_empty() {
+            self.resting = (std::mem::take(sofa), std::mem::take(kept));
+        } else if !on && !self.resting.0.is_empty() {
+            (*sofa, *kept) = std::mem::take(&mut self.resting);
+        }
     }
 
     /// With advanced monitoring comes the way from one to the next.
@@ -430,14 +462,14 @@ impl Page {
         let today = local(now).day_number;
         // Somebody who finished yesterday can still sit at the table.
         let sitting = look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Finished);
-        let finished = sitting.chain(&look.sofa).filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
+        let finished = sitting.chain(&look.sofa).chain(&self.resting.0).filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
         let empty = look.tables.is_empty() && look.sofa.is_empty();
         let next = self.next_step(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), dim: night::is_dim(), empty,
-            monitoring: self.monitoring, suggestions: self.suggests, next, advice: self.scene.lesson().or(self.scene.teacher.as_deref()).unwrap_or_default().to_owned(),
+            monitoring: self.monitoring, suggestions: self.suggests, serious: self.serious, next, advice: self.scene.lesson().or(self.scene.teacher.as_deref()).unwrap_or_default().to_owned(),
         };
         if header != self.header {
             self.header.clone_from(&header);
@@ -457,7 +489,7 @@ impl Page {
             Shown::Nothing => None,
             Shown::Finished => Some(card::finished(&self.look.sofa)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
-            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, computers: self.computers.clone() })),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, computers: self.computers.clone() })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
                 if let Some(path) = &self.doc {
                     return card::doc(s, path);
@@ -465,7 +497,7 @@ impl Page {
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
                 let sent = self.answered.get(s.key()).map(|a| a.2);
-                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, (self.monitoring, self.suggests), now).sent(sent), |a| card::agent(s, a))
+                agent.map_or_else(|| card::session(s, rests, self.naming, self.more, (self.monitoring, self.suggests, self.serious), now).sent(sent), |a| card::agent(s, a))
             }),
         };
         if card != self.card {
@@ -567,7 +599,7 @@ impl Page {
     fn explain_sofa(&mut self, key: &str) {
         if !self.knows_sofa && self.find(key).is_some_and(|s| s.t3_link().is_some()) {
             self.knows_sofa = true;
-            self.scene.teach(SOFA_LESSON);
+            self.scene.teach(if self.serious { SERIOUS_LESSON } else { SOFA_LESSON });
             self.refresh();
         }
     }
@@ -667,6 +699,12 @@ impl Page {
             Command::Theme { name } => self.news.acts.push(RoomAct::Theme { name }),
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
             Command::Start { on } => self.news.acts.push(RoomAct::Start { on }),
+            Command::Serious { on } => {
+                self.switched = now();
+                self.set_serious(on);
+                self.news.acts.push(RoomAct::Serious { on });
+                self.refresh();
+            }
             Command::Monitoring { on } => {
                 (self.monitoring, self.switched) = (on, now());
                 // It takes the person to whoever needs them most, also from the timeline.
@@ -851,6 +889,106 @@ mod tests {
         let mut empty = Page::new();
         empty.command(br#"{"do":"step","on":true}"#);
         assert!(empty.shown == Shown::Nothing);
+    }
+
+    #[test]
+    fn serious_mode_has_no_sofa_and_brings_it_back() {
+        let at = iso(now());
+        let one = |id: &str, status: &str| json!({ "sessionId": id, "accountId": "me", "status": status, "firstSeen": at, "lastSeen": at, "lastSentAt": at, "completedAt": at, "t3Environment": "e", "t3Thread": id });
+        let state = |serious: Value, tables: Value, sofa: Value| json!({ "serious": serious, "tables": tables, "sofa": sofa, "kept": ["s"] }).to_string();
+        let (a, b, s) = (one("a", "Finished"), one("b", "NeedsYou"), one("s", "Finished"));
+        let all = |serious: bool| state(json!(serious), json!([a, b]), json!([s]));
+        // From the first picture on.
+        let mut page = Page::new();
+        page.resize(700, 900, 1.0);
+        assert!(page.set_state(all(true).as_bytes()));
+        assert!(page.scene.serious && page.look.sofa.is_empty() && page.look.kept.is_empty());
+        page.draw();
+        assert_eq!((json!(true), json!("1 waiting for you  ·  2 finished today")), { let h = &said(&mut page)["header"]; (h["serious"].clone(), h["summary"].clone()) });
+        // The arrow keys and a click on an old list lead to nobody who rests.
+        for _ in 0..6 {
+            page.command(br#"{"do":"step","on":true}"#);
+            assert!(matches!(&page.shown, Shown::Session(key, _) if key != "s"));
+        }
+        page.command(br#"{"do":"select","key":"s"}"#);
+        assert!(page.shown == Shown::Nothing);
+        // The same button with another name, and the words of the teacher the first time.
+        page.command(br#"{"do":"select","key":"a"}"#);
+        let card = said(&mut page)["card"].clone();
+        assert_eq!((json!("Remove Claude"), json!(true)), (card["leave"].clone(), card["toSofa"].clone()));
+        page.command(br#"{"do":"dismiss","key":"a"}"#);
+        let news = said(&mut page);
+        assert_eq!((json!([{ "act": "dismiss", "key": "a" }]), json!(SERIOUS_LESSON), Value::Null), (news["acts"].clone(), news["header"]["advice"].clone(), news["card"].clone()));
+        assert!(page.set_state(state(json!(true), json!([b]), json!([a, s])).as_bytes()));
+        assert!(page.find("a").is_none());
+        // Its thread was brought back.
+        assert!(page.set_state(all(true).as_bytes()));
+        assert!(page.find("a").is_some());
+        page.command(br#"{"do":"endLesson"}"#);
+        page.command(br#"{"do":"dismiss","key":"a"}"#);
+        assert!(page.scene.lesson().is_none(), "only the first time");
+        // Off: they are back, at once and with a new picture.
+        page.draw();
+        page.command(br#"{"do":"serious","on":false}"#);
+        assert!(page.is_stale() && !page.scene.serious && page.look.sofa.len() == 1 && page.look.kept.len() == 1);
+        assert_eq!(json!({ "act": "serious", "on": false }), said(&mut page)["acts"].as_array().and_then(|acts| acts.last().cloned()).unwrap());
+        assert!(page.set_state(all(true).as_bytes()) && !page.serious, "the helper tells of the press before");
+        page.command(br#"{"do":"select","key":"s"}"#);
+        assert_eq!(json!("Remove from sofa"), said(&mut page)["card"]["leave"]);
+        // Another window switches it on while this card is open.
+        page.switched = time::MIN;
+        assert!(page.set_state(all(true).as_bytes()));
+        assert!(page.shown == Shown::Nothing && page.serious && page.is_stale());
+        assert!(said(&mut page).as_object().unwrap()["card"].is_null());
+        // A helper from before this mode says nothing about it.
+        assert!(page.set_state(json!({ "tables": [a], "sofa": [s] }).to_string().as_bytes()));
+        assert!(!page.serious && page.look.sofa.len() == 1);
+    }
+
+    #[test]
+    fn next_step_never_leads_to_whoever_was_removed() {
+        let one = |id: &str, status: &str| json!({ "sessionId": id, "status": status, "lastSeen": iso(now()), "completedAt": iso(now()) });
+        let mut page = Page::new();
+        let state = |tables: Value, sofa: Value| json!({ "monitoring": true, "serious": true, "tables": tables, "sofa": sofa }).to_string();
+        assert!(page.set_state(state(json!([one("a", "Finished"), one("b", "NeedsYou")]), json!([one("s", "Finished")])).as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.command(br#"{"do":"dismiss","key":"a"}"#);
+        assert_eq!(Some("b"), page.scene.selected_key.as_deref());
+        assert!(page.set_state(state(json!([]), json!([one("a", "Finished"), one("s", "Finished")])).as_bytes()));
+        assert!(page.shown == Shown::Nothing && page.header.empty && page.header.next == NextStep::Nobody);
+        page.command(br#"{"do":"nextStep"}"#);
+        page.command(br#"{"do":"step","on":true}"#);
+        assert!(page.shown == Shown::Nothing);
+    }
+
+    #[test]
+    fn the_label_removes_like_the_card_in_serious_mode() {
+        let at = iso(now());
+        let state = json!({ "serious": true, "tables": [{ "sessionId": "a", "status": "Finished", "firstSeen": at, "lastSeen": at, "completedAt": at, "t3Environment": "e", "t3Thread": "t" }] });
+        let mut page = page(&state);
+        page.take();
+        // The × is somewhere at its label.
+        let acts = (0..900).step_by(5).flat_map(|y| (0..700).step_by(5).map(move |x| Point::new(x as f64, y as f64))).find_map(|at| {
+            page.command(br#"{"do":"close"}"#);
+            page.scene.show_all();
+            page.moved(at);
+            page.pressed(at, false, false);
+            page.released(at, false);
+            said(&mut page)["acts"].as_array().cloned()
+        });
+        assert_eq!(Some(json!([{ "act": "dismiss", "key": "a" }])), acts.map(Value::Array));
+        assert_eq!(Some(SERIOUS_LESSON), page.scene.lesson());
+    }
+
+    #[test]
+    fn an_open_lesson_about_the_sofa_ends_with_it() {
+        let mut page = page(&json!({}));
+        page.scene.teach(SOFA_LESSON);
+        page.command(br#"{"do":"showThemes"}"#);
+        assert_eq!(json!(false), said(&mut page)["card"]["serious"]);
+        page.command(br#"{"do":"serious","on":true}"#);
+        let news = said(&mut page);
+        assert_eq!((json!(true), json!("")), (news["card"]["serious"].clone(), news["header"]["advice"].clone()));
     }
 
     #[test]
@@ -1260,14 +1398,14 @@ mod tests {
             };
             let mut page = page(&anybody(roll(6561)));
             // What the helper has, and the card and the switches as the script knows them.
-            let (mut state, mut helper, mut card, mut header) = (anybody(1), false, Value::Null, Value::Null);
+            let (mut state, mut helper, mut serious, mut card, mut header) = (anybody(1), false, false, Value::Null, Value::Null);
             for step in 0..1500 {
                 let was = (page.shown.clone(), page.doc.is_some() || page.naming);
                 let was_next = if page.header.next == NextStep::Go { "go" } else { "" };
                 let key = ["a", "b", "c", "d", "nobody"][roll(5) as usize];
                 let at = Point::new(roll(700) as f64, roll(900) as f64);
                 let is_on = roll(2) == 0;
-                let what = roll(26);
+                let what = roll(27);
                 let mut tell = |command: Value| page.command(command.to_string().as_bytes());
                 match what {
                     0 => tell(json!({ "do": "close" })),
@@ -1291,11 +1429,13 @@ mod tests {
                     22 => page.switched = time::MIN,
                     23 => tell(json!({ "do": "answered", "key": key, "tip": "Give me a card" })),
                     24 => tell(json!({ "do": "step", "on": is_on })),
+                    25 => tell(json!({ "do": "serious", "on": is_on })),
                     _ => {
                         if roll(3) == 0 {
                             state = anybody(roll(6561));
                         }
                         state["monitoring"] = json!(helper);
+                        state["serious"] = json!(serious);
                         assert!(page.set_state(state.to_string().as_bytes()));
                     }
                 }
@@ -1307,6 +1447,9 @@ mod tests {
                     if act["act"] == "monitoring" {
                         helper = act["on"] == true;
                     }
+                    if act["act"] == "serious" {
+                        serious = act["on"] == true;
+                    }
                 }
                 if let Some(new) = news.get("card") {
                     card = new.clone();
@@ -1314,6 +1457,10 @@ mod tests {
                 if news.get("header").is_some() {
                     header = news["header"].clone();
                 }
+                // Nobody rests in serious mode, and nothing speaks of it.
+                assert_eq!((page.serious, json!(page.serious)), (page.scene.serious, header["serious"].clone()));
+                let sofa = format!("{card} {header}").replace("toSofa", "").to_lowercase().contains("sofa");
+                assert!(!page.serious || page.look.sofa.is_empty() && page.shown != Shown::Finished && !sofa, "seed {seed}, step {step}, {what}: {card} {header}");
                 let said = format!("seed {seed}, step {step}, {what}: {card} {header}");
                 if let (15 | 16, "go", false, true) = (what, was_next, page.is_pressed, page.monitoring) {
                     let to = page.scene.selected_key.as_deref();

@@ -39,6 +39,9 @@ pub struct RoomState<S = Session> {
     /// The person has heard what the sofa means for a chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_sofa: bool,
+    /// Serious mode: no sofa, no high fives, no waving, and a normal walk.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub serious: bool,
     /// The person has clicked the note of this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_at: Option<LookAt>,
@@ -96,6 +99,8 @@ pub enum RoomAct {
     Suggestions { on: bool },
     /// T3 Code begins in the classroom.
     Start { on: bool },
+    /// Without a sofa and jokes.
+    Serious { on: bool },
     /// Another computer, by the pairing link or code that T3 Code has made for it.
     Link { text: String },
     /// `key`: the id of that computer.
@@ -126,6 +131,7 @@ impl RoomAct {
             RoomAct::Monitoring { .. } => "monitoring",
             RoomAct::Suggestions { .. } => "suggestions",
             RoomAct::Start { .. } => "start",
+            RoomAct::Serious { .. } => "serious mode",
             RoomAct::Link { .. } => "link",
             RoomAct::Unlink { .. } => "unlink",
             RoomAct::Say { .. } => "say",
@@ -155,6 +161,7 @@ impl<'a> RoomState<&'a Session> {
             no_start: false,
             look_at: None,
             knows_sofa: false,
+            serious: false,
             computers: Vec::new(),
         }
     }
@@ -177,6 +184,7 @@ impl<S> RoomState<S> {
             no_start: self.no_start,
             look_at: self.look_at.clone(),
             knows_sofa: self.knows_sofa,
+            serious: self.serious,
             computers: self.computers.clone(),
         }
     }

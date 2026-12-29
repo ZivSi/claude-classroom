@@ -30,6 +30,10 @@ const RULES: &str = "You are the help of the program Claude Classroom. Below is 
     guide only. If the guide does not say it, say that you do not know it, and never guess. Use simple, short words and at most about 120 words. Begin with \
     the answer itself. Use the names of buttons as the guide has them, in bold. Plain Markdown is fine, but no links and no headings. Answer in the \
     language of the question. Do not speak of \"the guide\" unless something is missing in it.";
+/// The guide tells of the room as it is without this switch.
+const SERIOUS: &str = "The person has switched on \"Serious mode\" in Settings. Now there is no sofa, no high five, no waving and no game controller, and everybody \
+    walks normally. The button \"Send to sofa\" is called \"Remove Claude\": that Claude leaves the room, and its thread in T3 Code is settled. If the person \
+    brings the thread back in T3 Code, the Claude is back at its table. So never write the word sofa, unless the person asks about it.";
 /// Who is asked, and for what.
 pub struct Job {
     pub model: &'static str,
@@ -59,7 +63,7 @@ struct Before {
 
 impl Question {
     /// All that the Claude is told, whichever way it is asked. None: there is no question, or a much too long one.
-    pub fn text(&self) -> Option<String> {
+    pub fn text(&self, is_serious: bool) -> Option<String> {
         let question = readable(&self.question, usize::MAX);
         if question.is_empty() || text::len(&question) > MAX_QUESTION {
             return None;
@@ -68,6 +72,9 @@ impl Question {
         let mut all = format!("{RULES}\n\n<guide>\n{GUIDE}\n</guide>\n");
         for one in self.before.iter().skip(self.before.len().saturating_sub(MAX_BEFORE)) {
             all += &format!("\nEarlier question: {}\nYour answer: {}\n", readable(&one.q, MAX_QUESTION), readable(&one.a, MAX_ANSWER / 3));
+        }
+        if is_serious {
+            all += &format!("\n{SERIOUS}\n");
         }
         Some(format!("{all}\nQuestion: {question}\n"))
     }
@@ -155,8 +162,8 @@ impl Desk {
     }
 
     /// The answer as Markdown, or what the person should know.
-    pub fn answer(&self, state_dir: &Path, question: &Question, elsewhere: Elsewhere, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
-        self.ask(state_dir, &question.text().ok_or("Write a question of up to 2,000 letters.")?, &HELP, elsewhere, is_wanted)
+    pub fn answer(&self, state_dir: &Path, question: &Question, is_serious: bool, elsewhere: Elsewhere, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
+        self.ask(state_dir, &question.text(is_serious).ok_or("Write a question of up to 2,000 letters.")?, &HELP, elsewhere, is_wanted)
     }
 
     pub fn ask(&self, state_dir: &Path, text: &str, job: &Job, elsewhere: Elsewhere, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
@@ -346,10 +353,13 @@ mod tests {
 
     #[test]
     fn the_text_has_the_guide_the_last_questions_and_the_question() {
-        let text = question(r#"{"question":" What is a\u200b ghost?\u0007 ","before":[{"q":"q1","a":"a1"},{"q":"q2","a":"a2"},{"q":"q3","a":"a3"},{"q":"q4","a":"a4"}]}"#).text().unwrap();
+        let text = question(r#"{"question":" What is a\u200b ghost?\u0007 ","before":[{"q":"q1","a":"a1"},{"q":"q2","a":"a2"},{"q":"q3","a":"a3"},{"q":"q4","a":"a4"}]}"#).text(false).unwrap();
         assert!(text.starts_with(RULES) && text.contains(GUIDE) && text.ends_with("Your answer: a4\n\nQuestion: What is a ghost?\n"), "{text}");
         assert!(!text.contains("q1") && text.contains("Earlier question: q2\nYour answer: a2\n"));
-        let of = |words: String| Question { question: words, before: Vec::new() }.text();
+        assert!(!text.contains("Remove Claude"));
+        let serious = question(r#"{"question":"Why?"}"#).text(true).unwrap();
+        assert!(serious.contains("called \"Remove Claude\"") && serious.ends_with("\nQuestion: Why?\n"));
+        let of = |words: String| Question { question: words, before: Vec::new() }.text(false);
         assert!(of(" \n ".into()).is_none() && of("é".repeat(MAX_QUESTION)).is_some() && of("é".repeat(MAX_QUESTION + 1)).is_none());
         assert!(serde_json::from_str::<Question>("{}").is_err());
     }
@@ -375,17 +385,17 @@ mod tests {
         let left: Way = |_, _, _, _| Err(Problem::Left);
         let desk = |ways: &[Way]| Desk { ways: ways.to_vec(), ..Desk::default() };
         let here = Path::new("/nowhere");
-        assert_eq!(Ok("Question: Why?\n".into()), desk(&[nobody, yes]).answer(here, &ask, &|_, _, _| None, &|| true));
-        assert_eq!(Err(Problem::NoClaude.words()), desk(&[nobody]).answer(here, &ask, &|_, _, _| None, &|| true));
-        assert_eq!(Err(Problem::Left.words()), desk(&[left, yes]).answer(here, &ask, &|_, _, _| None, &|| true));
+        assert_eq!(Ok("Question: Why?\n".into()), desk(&[nobody, yes]).answer(here, &ask, false, &|_, _, _| None, &|| true));
+        assert_eq!(Err(Problem::NoClaude.words()), desk(&[nobody]).answer(here, &ask, false, &|_, _, _| None, &|| true));
+        assert_eq!(Err(Problem::Left.words()), desk(&[left, yes]).answer(here, &ask, false, &|_, _, _| None, &|| true));
         let busy = Desk { ways: vec![yes], is_busy: AtomicBool::new(true) };
         // A computer far away is asked last, and not when nobody waits any more.
         let far = |text: &str, _: &Job, _: &dyn Fn() -> bool| Some(Ok(format!("far {}", text.len() > 100)));
-        assert_eq!(Ok("far true".into()), desk(&[nobody]).answer(here, &ask, &far, &|| true));
-        assert_eq!(Ok("Question: Why?\n".into()), desk(&[yes]).answer(here, &ask, &far, &|| true));
-        assert!(desk(&[left]).answer(here, &ask, &far, &|| true).is_err());
-        assert_eq!(Err(Problem::UsedUp.words()), desk(&[nobody]).answer(here, &ask, &|_, _, _| Some(Err(Problem::UsedUp)), &|| true));
-        assert!(busy.answer(here, &ask, &|_, _, _| None, &|| true).unwrap_err().contains("another question"));
+        assert_eq!(Ok("far true".into()), desk(&[nobody]).answer(here, &ask, false, &far, &|| true));
+        assert_eq!(Ok("Question: Why?\n".into()), desk(&[yes]).answer(here, &ask, false, &far, &|| true));
+        assert!(desk(&[left]).answer(here, &ask, false, &far, &|| true).is_err());
+        assert_eq!(Err(Problem::UsedUp.words()), desk(&[nobody]).answer(here, &ask, false, &|_, _, _| Some(Err(Problem::UsedUp)), &|| true));
+        assert!(busy.answer(here, &ask, false, &|_, _, _| None, &|| true).unwrap_err().contains("another question"));
     }
 
     #[cfg(unix)]

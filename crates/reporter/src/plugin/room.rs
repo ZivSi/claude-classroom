@@ -132,6 +132,8 @@ pub struct Room {
     no_suggestions: AtomicBool,
     /// T3 Code begins with its own page, and not here.
     no_start: AtomicBool,
+    /// Without a sofa and jokes.
+    serious: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
     /// What the teacher knows about the last day, and which tips it has given.
@@ -173,6 +175,8 @@ pub const MONITORING: &str = "monitoring";
 const NO_SUGGESTIONS: &str = "no-suggestions";
 /// This file is there if T3 Code is not to begin in the classroom.
 const NO_START: &str = "no-start";
+/// This file is there while serious mode is on.
+const SERIOUS: &str = "serious";
 /// So long a page that comes late still goes to whom the person has clicked on the screen: T3 Code may have to start first.
 const LOOK_AT_FOR: Time = 2 * MINUTE;
 /// Whoever has just opened a chat from here wants to see that chat, also if T3 Code had to start for it.
@@ -231,6 +235,8 @@ const NOT_SENT: &str = "T3 Code did not take it. Open the chat and write there."
 const NOT_REACHED: &str = "T3 Code cannot be reached there right now. Nothing was sent. Try again in a moment.";
 const NOT_SURE: &str = "T3 Code does not answer. Send it once more: it cannot arrive twice.";
 const NOT_SETTLED: &str = "It is on the sofa, but T3 Code did not settle its chat. Settle it there.";
+/// The same in serious mode.
+const NOT_SETTLED_EITHER: &str = "It is removed here, but T3 Code did not settle its chat. Settle it there.";
 const GONE: &str = "This session is no longer here.";
 const NOT_FROM_T3: &str = "This session was not started in T3 Code. Look for it in its own window.";
 const TOO_FAST: &str = "That was too fast. Click again.";
@@ -289,8 +295,9 @@ impl Room {
         let knows_sofa = AtomicBool::new(folder.join(KNOWS_SOFA).exists());
         let no_suggestions = AtomicBool::new(folder.join(NO_SUGGESTIONS).exists());
         let no_start = AtomicBool::new(folder.join(NO_START).exists());
+        let serious = AtomicBool::new(folder.join(SERIOUS).exists());
         Room {
-            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start,
+            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
@@ -427,6 +434,7 @@ impl Room {
             RoomAct::Monitoring { on } => self.switch(&self.monitoring, MONITORING, on),
             RoomAct::Suggestions { on } => self.switch(&self.no_suggestions, NO_SUGGESTIONS, !on),
             RoomAct::Start { on } => self.switch(&self.no_start, NO_START, !on),
+            RoomAct::Serious { on } => self.switch(&self.serious, SERIOUS, on),
         }
         self.show_notes();
         self.ring(|state| {
@@ -519,7 +527,11 @@ impl Room {
             return None;
         };
         log(self.state_dir(), &format!("plugin: {problem}"));
-        Some(NOT_SETTLED)
+        Some(if self.is_serious() { NOT_SETTLED_EITHER } else { NOT_SETTLED })
+    }
+
+    fn is_serious(&self) -> bool {
+        self.serious.load(Ordering::Relaxed)
     }
 
     fn find(&self, key: &str) -> Option<Arc<Session>> {
@@ -678,7 +690,7 @@ impl Room {
 
     /// A question about the program itself.
     pub fn answer(&self, question: &Question, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
-        self.guide.answer(self.state_dir(), question, &|text, job, is_wanted| self.remote.answer(text, job, is_wanted), is_wanted)
+        self.guide.answer(self.state_dir(), question, self.is_serious(), &|text, job, is_wanted| self.remote.answer(text, job, is_wanted), is_wanted)
     }
 
     pub fn state_dir(&self) -> &Path {
@@ -739,7 +751,10 @@ impl Room {
     pub fn work(&self, hours: i64) -> String {
         let shares = lock(&self.timeline).0.shares(time::now() - hours.clamp(1, 12) * HOUR);
         let words = |time: i64| if time < SECOND { String::new() } else { duration(time) };
-        let row = |s: &Share| serde_json::json!({ "key": &*s.key, "name": &*s.name, "worked": s.worked, "waited": s.waited, "workedFor": duration(s.worked), "waitedFor": words(s.waited), "here": self.find(&s.key).is_some() });
+        // In serious mode, nobody sees those who rest.
+        let look = self.store.look();
+        let is_here = |key: &str| look.tables.iter().chain(&look.helpers).any(|s| s.key() == key) || !self.is_serious() && look.sofa.iter().any(|s| s.key() == key);
+        let row = |s: &Share| serde_json::json!({ "key": &*s.key, "name": &*s.name, "worked": s.worked, "waited": s.waited, "workedFor": duration(s.worked), "waitedFor": words(s.waited), "here": is_here(&s.key) });
         serde_json::Value::Array(shares.iter().map(row).collect()).to_string()
     }
 
@@ -779,6 +794,7 @@ impl Room {
             state.knows_sofa = self.knows_sofa.load(Ordering::Relaxed);
             state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
             state.look_at = lock(&self.look_at).clone().filter(|to| (0..LOOK_AT_FOR).contains(&(time::now() - to.at)));
+            state.serious = self.is_serious();
             state.no_start = self.no_start.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             let looks;
@@ -1040,6 +1056,40 @@ mod tests {
         assert_eq!([None, Some(NOT_SETTLED), None, None], [dismiss("a"), dismiss("b"), dismiss("c"), dismiss("nobody")]);
         assert_eq!(3, state(&room).sofa.len(), "all the same");
         assert!(state(&room).knows_sofa && state(&Room::load(&dir, Weak::new())).knows_sofa);
+    }
+
+    #[test]
+    fn serious_mode_is_remembered_and_has_no_sofa_in_its_words() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let mut room = Room::load(&dir, Weak::new());
+        room.settle = |_, _| Err("is still running".into());
+        let hear = |status: SessionStatus| ["a", "b"].map(|id| {
+            room.apply(&SessionReport { t3_environment: Some("e".into()), t3_thread: Some(id.into()), machine: process::machine_name(), ..report(id, status) });
+        });
+        hear(SessionStatus::Working);
+        room.note_time(false).unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        room.note_time(false).unwrap();
+        hear(SessionStatus::Finished);
+        assert!(!state(&room).serious && !room.latest().1.contains("serious"), "an older page gets what it knows");
+        let act = |on: bool| room.act(serde_json::from_str(&format!(r#"{{"act":"serious","on":{on}}}"#)).unwrap());
+        act(true);
+        assert!(state(&room).serious && state(&Room::load(&dir, Weak::new())).serious);
+        let words = room.act(RoomAct::Dismiss { key: "a".into() }).unwrap();
+        assert!(!words.contains("sofa"), "{words}");
+        // The page leaves out whoever rests, and shows them again later.
+        assert_eq!((1, 1), (state(&room).tables.len(), state(&room).sofa.len()));
+        let here = || {
+            let work: serde_json::Value = serde_json::from_str(&room.work(4)).unwrap();
+            work.as_array().unwrap().iter().map(|w| (w["key"].as_str().unwrap().to_owned(), w["here"] == true)).collect::<HashMap<_, _>>()
+        };
+        let both = |a: bool| HashMap::from([("a".to_owned(), a), ("b".to_owned(), true)]);
+        assert_eq!(both(false), here(), "the timeline opens no card of whoever was removed");
+        act(false);
+        assert_eq!(both(true), here());
+        assert!(!state(&room).serious && !state(&Room::load(&dir, Weak::new())).serious);
     }
 
     #[test]
