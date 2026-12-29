@@ -238,7 +238,7 @@ impl Matrix {
         (self.m11 + self.m12 + self.m21 + self.m22 + self.dx + self.dy).is_finite()
     }
     /// How much larger things get, on average.
-    pub(crate) fn mean_scale(&self) -> f64 {
+    pub fn mean_scale(&self) -> f64 {
         self.determinant().abs().sqrt()
     }
     /// The factor, if it only moves and scales equally in both directions.

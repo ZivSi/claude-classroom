@@ -221,10 +221,7 @@ fn texts() -> Sheet {
             ..Default::default()
         };
         let stay = if i == 5 { 5 } else { 1 } * MINUTE;
-        s.cell(150.0, 70.0, move |c| label::draw(c, Point::new(75.0, 32.0), &session, now, 1.7, i == 8, i == 9, Some(stay)));
-    }
-    for (action, asking) in [("", false), ("", true), ("grep", false), ("git push", true), ("cargo test --workspace --all", false)] {
-        s.cell(200.0, 80.0, move |c| bubble::draw(c, Point::new(100.0, 60.0), action, asking, 0.8));
+        s.cell(150.0, 70.0, move |c| label::draw(c, Point::new(75.0, 32.0), Point::new(75.0, 90.0), &session, now, 1.7, i == 8, i == 9, Some(stay)));
     }
     for mission in ["Fix login", "Dark mode", "Größe ändern"] {
         let room = Rect::new(0.0, 0.0, 200.0, 80.0);

@@ -7,7 +7,7 @@ use crate::iso::P3;
 use crate::pastime::{has_other_work, is_in_plain_work, lot, Pastime};
 use crate::phone::Phone;
 use crate::walk::{Errand, Walk};
-use crate::{alert_bubble, bubble, label, path_finder, place};
+use crate::{alert_bubble, label, path_finder, place};
 use classroom_core::{SessionStatus, Time, MINUTE};
 use classroom_gfx::{Canvas, Matrix, Point, Rect};
 
@@ -176,12 +176,8 @@ impl SceneView {
             }
             let middle = self.label_of(walk, at, now);
             c.with_opacity(shows(label::shown(middle, &walk.session, status, now).y), |c| {
-                label::draw(c, middle, &walk.session, now, time, is_it(&self.selected_key), is_it(&self.hovered), None)
+                label::draw(c, middle, foot, &walk.session, now, time, is_it(&self.selected_key), is_it(&self.hovered), None)
             });
-            if walk.stand.is_none() && status == SessionStatus::Working {
-                let (tip, action) = (foot + Point::new(-4.0, -132.0), bubble::words(&walk.session, now));
-                c.with_opacity(shows(bubble::area(tip, action, false).y), |c| bubble::draw(c, tip, action, false, time));
-            }
         });
     }
 }

@@ -349,13 +349,18 @@ label.switch input { flex: none; width: 18px; height: 18px; margin: 0; accent-co
 .step b { font-weight: 400 }
 :is(.next, .guess) b, .step .time { color: var(--muted) }
 /* The last one is for the person, so it is larger than all others. */
-.step.pull { grid-template-columns: 18px 1fr; padding: 12px 0 2px }
-.session .pull button { padding: 13px 16px; border: 2px solid #F2CF2B; border-radius: 14px; text-align: left; color: var(--ink); background: linear-gradient(#FFFDF0, #FFF3A6); box-shadow: 0 2px 10px #F2CF2B66 }
-.session .pull button:hover { background: #FFEE85 }
-.pull b { display: block; font-size: 18px; line-height: 24px; font-weight: 700 }
-.pull b::after { content: " ↗" }
-.pull small { display: block; font-weight: 400; color: var(--muted); overflow-wrap: anywhere }
-.pull .node { border: 0; background: #F2CF2B }
+.step.pull { grid-template-columns: 18px 1fr; padding: 8px 0 2px }
+.session .pull > button { display: flex; align-items: center; gap: 9px; justify-self: start; max-width: 100%; padding: 6px 9px 6px 11px; border: 1.5px solid #F5D486; border-radius: 26px; text-align: left; color: #241A17; background: radial-gradient(circle at 22px 50%, #B07A2E, #C08A3C00 25px), linear-gradient(100deg, #E3B565, #E0C3A0 40%, #DACCCD 78%, #F0DFCD); box-shadow: 0 0 10px #F2C55A99 }
+.session .pull > button:hover { box-shadow: 0 0 20px #F2C55A }
+.session .pull > button[aria-disabled=true] { cursor: default; opacity: .75; box-shadow: none }
+.pull .why p { color: var(--bad); margin: 0 0 6px; overflow-wrap: anywhere }
+.pull .why:empty { display: none }
+.pull span { flex: 1; min-width: 0 }
+.pull svg { flex: none; width: 22px; height: 22px; fill: #FFEB9C; stroke: #FFEB9C; stroke-width: 0 }
+.pull .go { border-radius: 50%; background: #FFE9CB; stroke: #33261F }
+.pull b { display: block; font-size: 15px; line-height: 19px; font-weight: 700 }
+.pull small { display: block; font-size: 12px; line-height: 15px; font-weight: 400; color: #4A3A33; overflow-wrap: anywhere }
+.pull .node { border: 0; background: #E3B04B }
 .pull .node::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #FFF }
 .node { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; border: 1.5px dashed #9AA5B5 }
 .done .node { border: 0; background: #16A34A }

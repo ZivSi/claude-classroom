@@ -30,8 +30,17 @@ impl SceneView {
     fn hit_close(&self, point: Point) -> Option<Arc<Session>> {
         let now = self.now();
         // The label of whoever comes back from the whiteboard is with them.
-        let walker = self.hit_walker(point).map(|i| &self.walks[i]).filter(|w| self.is_on_close(w, point));
-        walker.map(|w| w.session.clone()).or_else(|| self.find_in(point, |place, p| place.hit_close(self.camera, p, now)))
+        if let Some(walker) = self.hit_walker(point).map(|i| &self.walks[i]) {
+            if self.is_on_close(walker, point) {
+                return Some(walker.session.clone());
+            }
+            // The × of somebody behind that label cannot be seen.
+            let at = walker.position(self.seconds()).0;
+            if self.view().invert().is_some_and(|m| self.is_on_label(walker, at, m.apply(point))) {
+                return None;
+            }
+        }
+        self.find_in(point, |place, p| place.hit_close(self.camera, p, now))
     }
 
     /// The teacher is in front of everything, and a click on it does nothing.

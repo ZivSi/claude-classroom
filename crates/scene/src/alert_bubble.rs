@@ -5,7 +5,7 @@ use classroom_gfx::{Brush, Canvas, Color, PathBuilder, Point, Rect};
 
 const RADIUS: f64 = 90.0;
 const BEAT_SECONDS: f64 = 1.2;
-const ORANGE: Color = Color::hex("#E8590C");
+const RED: Color = Color::hex("#FF4B55");
 
 /// `foot`: where the robot's seat stands on the floor.
 pub fn draw(c: &mut Canvas, foot: Point, time: f64) {
@@ -41,5 +41,5 @@ fn bump(x: f64, at: f64) -> f64 {
 
 /// Rounded to a few steps.
 fn tint(opacity: f64) -> Color {
-    ORANGE.with_alpha(((opacity * 32.0).round_ties_even() * 255.0 / 32.0) as u8)
+    RED.with_alpha(((opacity * 32.0).round_ties_even() * 255.0 / 32.0) as u8)
 }

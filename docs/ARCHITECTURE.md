@@ -201,9 +201,9 @@ To teach it a new kind of trouble, add a line to `KINDS` and an example to `core
 
 ## Actions
 
-`action_name.rs` makes the speech bubble text. For shell commands it takes program names only, never arguments, because those
+`action_name.rs` makes the text for the current action. For shell commands it takes program names only, never arguments, because those
 can hold secrets. A first word in quotes is data too, unless it is a path. The end of a tool call repeats the name with
-`actionDone`, so a fast command is seen even if its first report is lost. The bubble keeps it on screen for 4 seconds.
+`actionDone`, so a fast command is seen even if its first report is lost. The label keeps it on screen for 4 seconds.
 
 A command that runs tests keeps the word that says so ("npm test:unit", "gradlew test"), and is found behind `timeout` and after other commands.
 `core/src/testing.rs` knows these words. After each report the helper works out `testingUntil`, and the page only compares it with the clock
@@ -315,7 +315,7 @@ Everything is code, with no image files.
 - `shared_screen.rs`: that screen, with everybody's pointer in their own colour, and `DeskKit`, a keyboard with a mouse.
 - `merge.rs`: an agent that is done rises, is pulled into its parent along lines of a magnetic field, and a ring spreads.
 - `label.rs`: the name and the status, up to three lines. The status is written out, except for whoever has finished: a green tick, never colour alone.
-- `bubble.rs`: the speech bubble with the current action, or dots while Claude thinks.
+- `bubble.rs`: the words for the current action, which `label.rs` shows, and the popup with the task.
 - `alert_bubble.rs`: the big beating bubble around a robot that needs the person.
 - `table_state.rs`: what survives an update: who sits where, and the length of the table. Seats never change. The length
   moves smoothly, and `floor_plan.rs` works out all places anew for each picture, so tables never touch (`tests/room.rs`).

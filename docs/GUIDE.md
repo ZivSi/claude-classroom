@@ -9,7 +9,7 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 - A new session takes a seat by itself. A session that was open before the installation appears after its next prompt.
 - A session keeps its character for ever.
 - Under each character is its name, and its status in words and colour.
-- The speech bubble shows what it really does right now: a command, a file, or three dots while it thinks.
+- Its label shows what it really does right now: a command, a file, or "Working" while it thinks.
 - The line below the title counts: working, waiting for you, stopped, finished today.
 - The furthest corner has a sofa with beanbags, for those whose work is done and seen.
 
@@ -18,10 +18,10 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | State | Look | Meaning |
 | --- | --- | --- |
 | Working | blue | Claude thinks or uses a tool |
-| Needs you | orange label, big orange bubble that beats | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
+| Needs you | rosy pill, big red bubble that beats | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
 | Stopped | red label, a red line or lightning in the eyes, a red warning sign above | An error or a usage limit stopped it. Point at it to read the error |
 | Finished | green tick, it waves or glows now and then | Its task is done, and you have not sent it to the sofa yet |
-| PR for you | shining gold label | It has finished and opened a pull request, or pushed to it. The last step on its card opens it |
+| PR for you | shining gold pill | It has finished and opened a pull request, or pushed to it. The last step on its card opens it |
 | Settled | on the sofa | You have seen it. Its chat is settled |
 | Idle | gray | Open, but nothing runs, or you interrupted it |
 | No signal | gray | It was working, but was silent for 15 minutes. It may hang |
@@ -153,7 +153,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 ## What is only for fun, and what has a meaning
 
-- **Laboratory**: while a Claude runs tests, its computer is replaced by test tubes. "testing..." stands above it. It lasts a little longer than the test.
+- **Laboratory**: while a Claude runs tests, its computer is replaced by test tubes. Its label says "testing". It lasts a little longer than the test.
 - **Notebook**: a Claude in plan mode writes with a pencil in a paper notebook, and scratches its head.
 - **Phone calls**: now and then two Claudes call each other. They do not really talk.
 - **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on meanwhile.

@@ -1,17 +1,16 @@
-//! The speech bubble over a robot's head: its current action, or moving dots while it thinks.
+//! What a robot does right now, for its label, and what it was started for, over its head.
 
-use crate::paint;
 use classroom_core::{Session, Time};
 use classroom_gfx::{Canvas, Color, Matrix, Point, Rect, Text, Weight};
 
-/// How far the bubble pushes the label up.
+/// How far the sign of an error pushes the label up.
 pub const SPACE: f64 = 50.0;
-/// Instead of an action, for whoever runs tests. Its dots move like those of somebody who thinks.
-pub const TESTING: &str = "testing...";
+/// Instead of an action, for whoever runs tests.
+pub const TESTING: &str = "testing";
 /// The same for whoever makes a plan and does nothing else right now.
-pub const PLANNING: &str = "planning...";
+pub const PLANNING: &str = "planning";
 
-/// What the bubble of somebody at work says.
+/// What the label of somebody at work says. Empty: only that it works.
 pub(crate) fn words(session: &Session, now: Time) -> &str {
     match session.action_at(now) {
         _ if session.is_testing(now) => TESTING,
@@ -19,9 +18,6 @@ pub(crate) fn words(session: &Session, now: Time) -> &str {
         action => action,
     }
 }
-const HEIGHT: f64 = 32.0;
-const MAX_TEXT: f64 = 142.0;
-const INK: Color = Color::hex("#10243F");
 
 /// What a session was started for, shown while the mouse is on it. `matrix`: from where `tip` is to the window.
 /// It stays inside `room`, and away from the `taken` parts of the window.
@@ -51,63 +47,6 @@ fn draw_mission_box(c: &mut Canvas, tip: Point, area: Rect, text: &Text) {
     c.rect(fill, None, area, 14.0, 14.0);
     c.with_transform(Matrix::translate(tip.x, tip.y), |c| c.polygon(fill, None, &[Point::new(-8.0, -10.0), Point::new(8.0, -10.0), Point::new(0.0, 0.0)]));
     c.text(text, Point::new(area.x + 14.0, area.center().y - text.height() / 2.0));
-}
-
-/// The box without its tail.
-pub fn area(tip: Point, action: &str, asking: bool) -> Rect {
-    area_of(tip, text(action, asking).as_ref())
-}
-
-fn area_of(tip: Point, text: Option<&Text>) -> Rect {
-    let width = (text.map_or(0.0, |t| t.width()) + 22.0).max(46.0);
-    Rect::new(tip.x - width / 2.0, tip.y - 9.0 - HEIGHT, width, HEIGHT)
-}
-
-fn text(action: &str, asking: bool) -> Option<Text> {
-    let mono = |text: &str| Text::mono(text, 14.5, INK, Weight::Bold, MAX_TEXT);
-    match (action, asking) {
-        ("", _) => None,
-        (_, true) => Some(mono(&format!("{action}?"))),
-        _ => Some(mono(action)),
-    }
-}
-
-/// `tip`: where the tail points, just above the head.
-pub fn draw(c: &mut Canvas, tip: Point, action: &str, asking: bool, time: f64) {
-    let text = text(action, asking);
-    let area = area_of(tip, text.as_ref());
-    let fill = Color::hex("#FFF6D6");
-    let outline = paint::pen(if asking { Color::hex("#C2410C") } else { INK }, 2.0).round_join();
-
-    c.rect(fill, Some(outline), area, 12.0, 12.0);
-    let (left, right) = (Point::new(tip.x - 7.0, area.bottom()), Point::new(tip.x + 7.0, area.bottom()));
-    // The tail first covers the outline of the box, then gets its own on two sides.
-    const TAIL: [Point; 5] = [Point::new(-6.0, -11.0), Point::new(6.0, -11.0), Point::new(7.0, -9.0), Point::new(0.0, 0.0), Point::new(-7.0, -9.0)];
-    c.with_transform(Matrix::translate(tip.x, tip.y), |c| c.polygon(fill, None, &TAIL));
-    c.line(outline, left, tip);
-    c.line(outline, tip, right);
-
-    let middle = area.center();
-    // From the middle of the bubble to that of the dots, from one dot to the next, and their size
-    let (mut right, mut step, mut size) = (0.0, 10.0, 2.8);
-    if let Some(mut text) = text {
-        let left = middle.x - text.width() / 2.0;
-        // Its dots are drawn below.
-        let moves = [TESTING, PLANNING].contains(&action);
-        if moves {
-            let word = action.trim_end_matches('.');
-            (right, step, size) = (30.0 + 4.4 * (word.len() - 7) as f64, 7.5, 2.1);
-            text = Text::mono(word, 14.5, INK, Weight::Bold, MAX_TEXT);
-        }
-        c.text(&text, Point::new(left, middle.y - text.height() / 2.0));
-        if !moves {
-            return;
-        }
-    }
-    for i in 0..3 {
-        let n = i as f64;
-        c.ellipse(INK, None, middle + Point::new(right + (n - 1.0) * step, right * 0.1 + (time * 5.0 - n * 0.9).sin() * 3.0), size, size);
-    }
 }
 
 #[cfg(test)]

@@ -30,7 +30,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   part before the @, and nothing if it is the only table.
 - Flat 2D isometric drawing in the style of a light blue classroom with toy robots. Keep the robots original.
 - Sessions run on other computers, so status arrives over the network.
-- Robots are spread out, with speech bubbles that show their current action (find, cd).
+- Robots are spread out. The label is one speech bubble of light glass with a tail: the name, and below it the current action (find, cd) or "Working",
+  with moving dots after the words. There is no second bubble. Whoever needs the person or has stopped has a rosy pill with a red sign. Never blur behind labels: it
+  made the room four times slower to paint (`label.rs`, `glow`).
 - The default characters are Cubes; with Orbs and Slabs they are the sober ones: no face, no arms, no legs, they float (`figure/`). Nothing may give them limbs.
 - A big bubble with a beating animation surrounds a robot when action is needed.
 - Cubes are the default theme, and Orbs and Slabs are of the same kind (`figure/faceless.rs`): no face, arms, hands, legs or feet, anywhere. They float,
@@ -128,12 +130,12 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   while that is green: otherwise it does nothing. It always stands at the top left, below the title,
   whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`teacher.rs`).
 - Everyone works on a tiny computer, except whoever runs tests: a small laboratory stands there instead (`laboratory.rs`), with a white coat and square
-  glasses, and the bubble says "testing..." with moving dots. They let drops of colour fall, take notes, measure and swirl. Calm, no explosions.
+  glasses, and the label says "testing" with moving dots. They let drops of colour fall, take notes, measure and swirl. Calm, no explosions.
   It lasts at least 20 seconds, and ends at once when somebody needs the person, has finished or is gone (`core/src/testing.rs`).
   A team keeps its shared screen: there, only the session itself gets the coat and the glasses. Whoever tests has full hands: no high fives, no tossing,
   no calls, no whiteboard. The kit moves away while they write, and a body hides what is behind it.
 - Whoever makes a plan has a paper notebook instead of the computer (`notebook.rs`), writes some lines and scratches its head with the end of the pencil. That is
-  plan mode, or a step of its own list that is a plan (`core/src/planning.rs`). The bubble goes on showing what it does, and "planning..." instead of dots alone.
+  plan mode, or a step of its own list that is a plan (`core/src/planning.rs`). The label goes on showing what it does, and "planning" instead of "Working".
   Tests come first. A team keeps its shared screen. Its hands are full like those of whoever tests.
 - Whoever has finished lets the eyes wander to the ceiling and to the sides (`wondering` in `figure.rs`). No closed, happy eyes: the user does not like them.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
@@ -175,8 +177,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - In T3 Code, the Classroom entry is a soft, subtle blue with a yellow edge and a robot, set apart from the others by a thin line. The user
   wants no pink there, and a bold colour was too much. When a Claude waits or was stopped, it turns warm yellow and beats like a heart. When
   one has finished and is not on the sofa yet, it is green. The name says how many (`title` in `plugin_t3.rs`). Its text keeps T3 Code's own colours (`plugin_t3.css`).
-- Whoever has finished and opened a pull request shows a shining gold "PR for you" instead of the green tick (`core/src/pull_request.rs`). It is
-  also the last and largest step on the card. A click there, and nothing else, opens its address in the person's browser (`links::open_pull`). No orange for it.
+- Whoever has finished and opened a pull request shows a pill of golden glass, "PR for you", instead of the green tick (`core/src/pull_request.rs`). It is
+  also the last step, bold, on the card. A click there, and nothing else, opens its address in the person's browser (`links::open_pull`). No orange for it.
 - In T3 Code, nobody can settle, archive, snooze or unpin Classroom, and it is always the first in the list. T3 Code cannot forbid that, so the helper
   takes it back within about a second (`Keeper::guard`). If the person deletes it, a new one is made. Only a removal takes it away.
 - The Claudes of another computer (T3 Code on Windows, Claude Code on a Linux server) sit in the room as well. The classroom reads them from T3 Code

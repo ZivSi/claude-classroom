@@ -251,7 +251,7 @@ const BEHIND: &str = "This chat is behind this page. Make the page smaller with 
 const DELETED: &str = "This chat was deleted in T3 Code.";
 const NOT_OPENED: &str = "T3 Code could not be opened. Close it, start it again and click once more.";
 const NO_ADDRESS: &str = "Its address is not known. Open its chat instead.";
-const NOT_BROWSED: &str = "No browser opened it. Copy the address into yours.";
+const NOT_BROWSED: &str = "It did not open. Copy the address into your browser.";
 
 impl Room {
     /// `me`: the room itself, for the clicks on its notes.

@@ -72,20 +72,7 @@ impl Seat {
         self.session.is_testing(now)
     }
 
-    /// What its bubble says.
-    fn words(&self, now: Time) -> &str {
-        bubble::words(&self.session, now)
-    }
-
-    fn has_bubble(&self, now: Time) -> bool {
-        match self.session.status_at(now) {
-            SessionStatus::Working => true,
-            SessionStatus::NeedsYou => !self.session.action_at(now).is_empty(),
-            _ => false,
-        }
-    }
-
-    /// The sign of an error, in place of a bubble.
+    /// The sign of an error, above the head.
     fn has_sign(&self, now: Time) -> bool {
         self.session.status_at(now) == SessionStatus::Failed
     }
@@ -96,14 +83,14 @@ impl Seat {
 
     /// How much room its label leaves for what is above the head.
     fn label_lift(&self, now: Time) -> f64 {
-        if self.has_bubble(now) || self.has_sign(now) {
+        if self.has_sign(now) {
             1.0
         } else if self.session.status_at(now) == SessionStatus::Gone {
             0.6 // Its halo
         } else if self.asks() {
             0.5 // The circle around it
         } else {
-            0.0
+            0.24 // The tail
         }
     }
 
@@ -556,7 +543,7 @@ impl AccountTable {
             number: usize,
             natural: Point,
             center: Point,
-            high: f64,
+            size: Size,
             is_above: bool,
         }
         // Not those whose part of the table is still coming.
@@ -564,21 +551,24 @@ impl AccountTable {
         let mut tags: Vec<Tag> = seats()
             .map(|s| {
                 let natural = self.label_center(camera, s, now);
-                Tag { number: s.number, natural, center: natural, high: label::shown(natural, &s.session, s.session.status_at(now), now).h, is_above: natural.y < camera.project(s.position).y }
+                Tag { number: s.number, natural, center: natural, size: label::shown(natural, &s.session, s.session.status_at(now), now).size(), is_above: natural.y < camera.project(s.position).y }
             })
             .collect();
-        if self.shape.wings.len() > 1 || camera.angle() != 0.0 {
+        if self.shape.wings.len() > 1 || camera.angle() != 0.0 || tags.iter().any(|t| t.size.w > label::WIDTH) {
+            let all = self.bounds(camera);
             // Bubbles, faces, and whoever waves, with the raised arm
-            let bubbles = seats().filter(|s| s.has_bubble(now) || s.has_sign(now)).map(|s| {
-                let wide = if s.has_sign(now) { 84.0 } else { bubble::area(Point::default(), s.words(now), s.asks()).w.max(84.0) };
-                (self.bubble_tip(camera, s) + Point::new(0.0, -27.0), Size::new(wide, 40.0))
-            });
+            let bubbles = seats().filter(|s| s.has_sign(now)).map(|s| (self.bubble_tip(camera, s) + Point::new(0.0, -27.0), Size::new(84.0, 40.0)));
             let is_seen = |s: &&Seat| camera.turned(s.turn.angle()).facing(AHEAD) > -0.2;
             let faces = seats().filter(is_seen).map(|s| (camera.project(s.position) + Point::new(-2.0, -112.0), Size::new(60.0, 54.0)));
             let waves = |s: &&Seat| {
                 matches!(s.session.status_at(now), SessionStatus::NeedsYou | SessionStatus::Finished) || spotlight::is_on(&s.session)
             };
-            let arms = seats().filter(waves).map(|s| (camera.project(s.position) + Point::new(0.0, -100.0), Size::new(132.0, 110.0)));
+            // The circle around whoever needs the person, or the arms of the others
+            let arms = seats().filter(waves).map(|s| {
+                let (foot, asks) = (camera.project(s.position), s.session.status_at(now) == SessionStatus::NeedsYou);
+                let area = if asks { alert_bubble::area(foot).inflate(-6.0) } else { Rect::new(foot.x - 66.0, foot.y - 155.0, 132.0, 110.0) };
+                (area.center(), area.size())
+            });
             let mut fixed: Vec<(Point, Size)> = bubbles.collect();
             let words = fixed.len();
             fixed.extend(faces.chain(arms));
@@ -588,7 +578,8 @@ impl AccountTable {
                 let fixed = if round < 16 { &fixed[..] } else { &fixed[..words] };
                 for i in 0..tags.len() {
                     for j in 0..i {
-                        if let Some(push) = apart(tags[i].center - tags[j].center, label::WIDTH + 4.0, (tags[i].high + tags[j].high) / 2.0 + 5.0) {
+                        let wide = tags[i].size.w.max(tags[j].size.w) > label::WIDTH; // It shines, too
+                        if let Some(push) = apart(tags[i].center - tags[j].center, (tags[i].size.w + tags[j].size.w) / 2.0 + if wide { 16.0 } else { 4.0 }, (tags[i].size.h + tags[j].size.h) / 2.0 + if wide { 16.0 } else { 5.0 }) {
                             tags[i].center += push * 0.5;
                             tags[j].center -= push * 0.5;
                             moved = true;
@@ -596,8 +587,8 @@ impl AccountTable {
                     }
                     let tag = &mut tags[i];
                     for (center, room) in fixed {
-                        let (between, high) = (tag.center - *center, (tag.high + room.h) / 2.0);
-                        if let Some(push) = apart(between, (label::WIDTH + room.w) / 2.0, high) {
+                        let (between, high) = (tag.center - *center, (tag.size.h + room.h) / 2.0);
+                        if let Some(push) = apart(between, (tag.size.w + room.w) / 2.0, high) {
                             // Whoever is stuck between two of them goes on past both, away from the table.
                             tag.center += if round < 16 { push } else { Point::new(0.0, if tag.is_above { -high } else { high } - between.y) };
                             moved = true;
@@ -606,6 +597,13 @@ impl AccountTable {
                     // Everybody still has to see whose it is.
                     let way = tag.center - tag.natural;
                     tag.center = tag.natural + Point::new(way.x.clamp(-90.0, 90.0), way.y.clamp(-80.0, 80.0));
+                    if tag.size.w > label::WIDTH {
+                        // Only so much of the window is kept for the table.
+                        let half = tag.size.w / 2.0 + 14.0;
+                        tag.center.x = tag.center.x.min(all.right() - half).max(all.x + half);
+                        // Its rays stay below the line above the table.
+                        tag.center.y = tag.center.y.max(all.y + self.plate_height() + tag.size.h / 2.0 + 14.0);
+                    }
                 }
                 if !moved {
                     break;
@@ -734,15 +732,12 @@ impl Place for AccountTable {
             let key = Some(seat.session.key());
             let at = self.shown_label(camera, seat, now);
             let opacity = opacity * scene.shows(self.label_area(camera, seat, now).y);
-            c.with_opacity(opacity, |c| label::draw(c, at, &seat.session, now, time, key == selected, key == hovered, ghosts_stay_for));
+            let head = camera.project(seat.position) + Point::new(-4.0, -88.0);
+            c.with_opacity(opacity, |c| label::draw(c, at, head, &seat.session, now, time, key == selected, key == hovered, ghosts_stay_for));
         }
         // Over the labels, which can pass in front while the room is turned.
         for seat in &seats {
-            // Whoever visits a neighbour left the chair that the bubble belongs to.
-            if seat.has_bubble(now) && visit.is_none_or(|v| v.first.number != seat.number) {
-                let (tip, action) = (self.bubble_tip(camera, seat), seat.words(now));
-                c.with_opacity(scene.shows(bubble::area(tip, action, seat.asks()).y), |c| bubble::draw(c, tip, action, seat.asks(), time));
-            } else if seat.has_sign(now) {
+            if seat.has_sign(now) {
                 let tip = self.bubble_tip(camera, seat);
                 c.with_opacity(scene.shows(tip.y - 56.0), |c| failure::draw_sign(c, tip, time));
             }
@@ -799,12 +794,9 @@ impl Place for AccountTable {
             // With the halo and with raised arms
             let head = 170.0;
             out.push(Rect::new(foot.x - 60.0, foot.y - head, 120.0, head + 4.0));
-            out.push(label::area(self.shown_label(camera, seat, now)));
+            out.push(label::area(self.shown_label(camera, seat, now)).union(self.label_area(camera, seat, now)));
             let tip = self.bubble_tip(camera, seat);
-            if seat.has_bubble(now) {
-                let area = bubble::area(tip, seat.words(now), seat.asks());
-                out.push(Rect::new(area.x, area.y, area.w, tip.y - area.y));
-            } else if seat.has_sign(now) {
+            if seat.has_sign(now) {
                 out.push(Rect::new(tip.x - 30.0, tip.y - 56.0, 60.0, 56.0));
             }
             if seat.session.status_at(now) == SessionStatus::NeedsYou {
@@ -830,7 +822,7 @@ impl Place for AccountTable {
         // The nearest first, because it is drawn on top.
         let seat = if labels {
             let sign = |s: &Seat| s.has_sign(now) && Rect::new(-30.0, -56.0, 60.0, 56.0).translate(self.bubble_tip(camera, s)).contains(point);
-            let bubble = |s: &Seat| !self.strolls(s) && (sign(s) || s.has_bubble(now) && bubble::area(self.bubble_tip(camera, s), s.words(now), s.asks()).contains(point));
+            let bubble = |s: &Seat| !self.strolls(s) && sign(s);
             self.nearest(camera, bubble).or_else(|| self.nearest(camera, |s| !self.strolls(s) && self.label_area(camera, s, now).contains(point)))
         } else {
             let moment = self.state.together.borrow().current;
@@ -856,7 +848,7 @@ impl Place for AccountTable {
     fn mission_tip(&self, camera: Camera, key: &str, now: Time) -> Option<Point> {
         let seat = self.seats.iter().find(|s| s.session.key() == key)?;
         let label = self.label_area(camera, seat, now);
-        let above = if seat.has_bubble(now) || seat.has_sign(now) { bubble::SPACE - 6.0 } else { 0.0 };
+        let above = if seat.has_sign(now) { bubble::SPACE - 6.0 } else { 0.0 };
         let head = camera.project(seat.position) + Point::new(-6.0, -167.0 - above);
         // Above its label if that is over the head, too.
         Some(if label.y < head.y { Point::new(label.center().x, label.y - 3.0) } else { head })
@@ -1038,6 +1030,15 @@ mod tests {
 
     /// People with long names, in all situations. `team`: how many agents some of them have.
     fn table(account: &str, count: usize, team: usize) -> AccountTable {
+        make(account, count, team, 0)
+    }
+
+    fn table_with_pulls(account: &str, count: usize, all: bool) -> AccountTable {
+        make(account, count, 0, if all { 2 } else { 1 })
+    }
+
+    /// `pulls`: 0 for none, 1 for some and 2 for all who have finished.
+    fn make(account: &str, count: usize, team: usize, pulls: u8) -> AccountTable {
         use SessionStatus::{Finished, Idle, NeedsYou, Working};
         let names = ["Fix the login page on mobile", "Make the parser accept empty lines", "Internationalizationconfigurationmanager", "תקן את דף הכניסה לנייד", "Docs"];
         let one = |i: usize| {
@@ -1049,6 +1050,7 @@ mod tests {
                 account_id: account.into(),
                 status,
                 nickname: names[i % 5].into(),
+                pull: (status == Finished && (pulls == 2 || pulls == 1 && i % 3 == 1)).then(|| classroom_core::PullRequest { link: String::new(), waits: true }),
                 action: ["read main.rs", "", "cargo test", ""][i % 4].into(),
                 first_seen: NOW + i as i64,
                 last_seen: NOW,
@@ -1070,9 +1072,8 @@ mod tests {
         let goals = t.label_goals(camera, NOW);
         let at = |s: &Seat| t.label_center(camera, s, NOW) + goals.iter().find(|g| g.0 == s.number).map_or(Point::default(), |g| g.1);
         let labels: Vec<Rect> = t.seats.iter().map(|s| label::shown(at(s), &s.session, s.session.status_at(NOW), NOW).inflate(-1.0)).collect();
-        let bubbles = t.seats.iter().filter(|s| s.has_bubble(NOW)).map(|s| bubble::area(t.bubble_tip(camera, s), s.session.action_at(NOW), s.asks()));
         let seen = t.seats.iter().filter(|s| camera.turned(s.turn.angle()).facing(AHEAD) > -0.2).map(|s| camera.project(s.position));
-        let others: Vec<Rect> = bubbles.chain(seen.map(|foot| Rect::new(foot.x - 32.0, foot.y - 138.0, 60.0, 50.0))).map(|r| r.inflate(-1.0)).collect();
+        let others: Vec<Rect> = seen.map(|foot| Rect::new(foot.x - 31.0, foot.y - 137.0, 58.0, 48.0)).collect();
         let hits = |i: usize, a: &Rect| labels[..i].iter().chain(&others).filter(|b| a.intersects(**b)).count();
         if camera.angle() == 0.0 {
             // Below the line above the table, and in the part of the window that is kept for it.
@@ -1112,17 +1113,19 @@ mod tests {
     }
 
     /// The person found the labels of neighbours too close. With long names, in the whole room as one sees it first, no label is closer than that to
-    /// another one or to the bubble of somebody else, also not across a table or between two of them.
+    /// another one, also not across a table or between two of them.
     #[test]
     fn labels_have_air_around_them() {
         const AIR: f64 = 14.0;
         let camera = Camera::new(0.0);
         for (count, tables) in [(1, 1), (4, 1), (8, 1), (16, 1), (30, 1), (8, 3), (16, 3), (30, 3), (30, 6)] {
-            for round in 0..8 {
+            for round in 0..10 {
                 let share = |t: usize| count / tables + usize::from(t < count % tables);
                 let all: Vec<AccountTable> = (0..tables).map(|t| table(&format!("{round}-{t}"), share(t), round % 2 * 3)).collect();
+                // Of the last ones, some have opened a pull request. Their labels are much wider.
+                let all = if round < 8 { all } else { (0..tables).map(|t| table_with_pulls(&format!("{round}-{t}"), share(t), round == 9)).collect() };
                 let layout = crate::floor_plan::choose(&all, None, Size::new(1232.0, 680.0), 1.25);
-                let (mut labels, mut bubbles) = (Vec::new(), Vec::new());
+                let mut labels = Vec::new();
                 for (which, floor) in crate::floor_plan::make(&all, None, layout) {
                     let crate::floor_plan::Which::Table(i) = which else { continue };
                     let (t, shift) = (&all[i], camera.project(floor) - camera.project(all[i].center()));
@@ -1130,15 +1133,12 @@ mod tests {
                     for s in &t.seats {
                         let at = t.label_center(camera, s, NOW) + goals.iter().find(|g| g.0 == s.number).map_or(Point::default(), |g| g.1);
                         labels.push(((i, s.number), label::shown(at + shift, &s.session, s.session.status_at(NOW), NOW)));
-                        if s.has_bubble(NOW) {
-                            bubbles.push(((i, s.number), bubble::area(t.bubble_tip(camera, s) + shift, s.words(NOW), s.asks())));
-                        }
                     }
                 }
                 assert_eq!(count, labels.len());
                 let gap = |a: &Rect, b: &Rect| (a.x.max(b.x) - a.right().min(b.right())).max(a.y.max(b.y) - a.bottom().min(b.bottom()));
                 for (who, a) in &labels {
-                    for (other, b) in labels.iter().chain(&bubbles).filter(|b| b.0 != *who) {
+                    for (other, b) in labels.iter().filter(|b| b.0 != *who) {
                         assert!(gap(a, b) >= AIR, "{count} at {tables}, round {round}: {who:?} and {other:?} are {} apart", gap(a, b));
                     }
                 }

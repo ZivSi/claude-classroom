@@ -515,7 +515,7 @@ function sessionCard(c) {
     said.append(make('h4', '', 'Claude wrote'), make('p', 'text', c.said));
     all.push(said);
   }
-  if (c.way || c.pull) all.push(wayBox(key, c.way || { steps: [] }, c.pull));
+  if (c.way || c.pull) all.push(wayBox(key, c.way || { steps: [] }, c.pull, c.hasLink));
   if (c.works) {
     const works = make('div', 'works');
     works.append(make('h4', '', 'Why Claude thinks he is done'), make('p', 'text', c.works));
@@ -708,7 +708,7 @@ function asksBox(key, mark, wants) {
   // It was answered or asked meanwhile, or the card was closed and is open again.
   if (mine.mark !== mark || !cardBox.contains(mine.box)) {
     Object.assign(mine, { mark, tries: 0 });
-    if (!mine.id) mine.box.replaceChildren(make('small', '', 'One moment…'));
+    if (!mine.id) mine.box.replaceChildren(...wants ? [make('p', '', wants)] : [], make('small', '', 'One moment…'));
     loadAsks(key, mine);
   }
   return mine.box;
@@ -887,13 +887,17 @@ const ROCKET = [['#F59E0B', 'M8.2 14.2C5.6 14.8 4.6 17 4.4 19.6 7 19.4 9.2 18.4 
   ['#DC2626', 'M9.2 9.2 5.4 9.6 3 13.2 7.6 13.4ZM14.8 14.8 14.4 18.6 10.8 21 10.6 16.4Z'],
   ['#2563EB', 'M21 3C15 2.8 10.6 5.6 7.4 12.6L11.4 16.6C18.4 13.4 21.2 9 21 3Z'], ['#FFF', 'M15.2 6.7A2.1 2.1 0 1 0 15.21 6.7Z']];
 function rocket() {
+  return drawing('rocket', '0 0 24 24', ROCKET.map(([fill, d]) => ({ fill, d })));
+}
+/** A picture of paths. */
+function drawing(name, viewBox, paths) {
   const draw = (tag, more) => {
     const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
     for (const name in more) e.setAttribute(name, more[name]);
     return e;
   };
-  const picture = draw('svg', { viewBox: '0 0 24 24', class: 'rocket', 'aria-hidden': true });
-  picture.append(...ROCKET.map(([fill, d]) => draw('path', { fill, d })));
+  const picture = draw('svg', { viewBox, class: name, 'aria-hidden': true });
+  picture.append(...paths.map(path => draw('path', path)));
   return picture;
 }
 const boosting = new Map(); // What is chosen, sent or went wrong, by the key of the session
@@ -1007,12 +1011,12 @@ async function copy(text) {
 
 const SIGNS = { done: 'Done', now: 'Now', next: 'Next', guess: 'A guess' };
 let asked = { key: '', steps: new Set(), folds: new Set() }; // What the person has opened on this card
-function wayBox(key, way, pull) {
+function wayBox(key, way, pull, hasChat) {
   if (asked.key !== key) asked = { key, steps: new Set(), folds: new Set() };
   const box = make('div', 'way'), list = make('ol'), lines = [], running = [], times = {};
   if (!way.steps.length) {
     if (!pull) return make('p', 'none', 'No steps yet.');
-    list.append(pullLine(key, pull));
+    list.append(pullLine(key, pull, hasChat));
     box.append(list);
     return box;
   }
@@ -1028,24 +1032,58 @@ function wayBox(key, way, pull) {
   if (earlier.length) list.append(foldLine('earlier', earlier), ...earlier);
   list.append(...lines.slice(from, until));
   if (later.length) list.append(foldLine('later', later), ...later);
-  if (pull) list.append(pullLine(key, pull));
+  if (pull) list.append(pullLine(key, pull, hasChat));
   box.append(list);
   if (running.length) tick(running);
   return box;
 }
 
+const reviewing = new Map(); // The session whose pull request is on its way to the browser, or did not get there
 /** The last step is for the person: a click shows the pull request in their browser. Without its address, it leads to the chat that has it. */
-function pullLine(key, pull) {
-  const line = make('li', 'step pull'), sign = make('i', 'node'), button = make('button'), about = make('small', '', pull.link || 'Its address is in the chat.');
-  button.type = 'button';
-  button.dataset.name = 'pull';
-  button.append(make('b', '', pull.name ? 'Review PR ' + pull.name : 'Review the PR'), about);
-  button.onclick = async () => {
-    if (!pull.link) return command({ do: 'open', key });
-    const problem = await sendTo(key, '', '', 'review');
-    if (problem) about.textContent = problem + ' ' + pull.link;
+function pullLine(key, pull, hasChat) {
+  const line = make('li', 'step pull'), button = make('button'), name = make('b'), about = make('small');
+  const said = make('div', 'why'), problem = make('p', 'wrong text'), take = make('button', '', 'Copy address');
+  [button.type, button.dataset.name, take.type, take.dataset.name] = ['button', 'pull', 'button', 'copy pull'];
+  said.setAttribute('role', 'status');
+  const words = make('span'), stroke = { fill: 'none', 'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+  words.append(name, about);
+  // A branch that comes back, and an arrow
+  button.append(drawing('branch', '0 0 24 24', [{ ...stroke, d: 'M8.5 4.5 6 19.5M7.6 11 17.5 9l1.3 9' },
+    { d: 'M8.5 1.2a3.4 3.4 0 1 0 .01 0ZM6 16.2a3.4 3.4 0 1 0 .01 0ZM18.8 15a3.4 3.4 0 1 0 .01 0ZM17.5 6.8a2.2 2.2 0 1 0 .01 0Z' }]),
+  words, drawing('go', '0 0 24 24', [{ ...stroke, d: 'm10 7 5 5-5 5' }]));
+  const show = () => {
+    const { busy, wrong } = reviewing.get(key) || {};
+    name.textContent = busy ? 'Opening…' : pull.name ? 'Review PR ' + pull.name : 'Review the PR';
+    about.textContent = pull.link || (hasChat ? 'Its address is in the chat.' : 'Its address is not known.');
+    // Not `disabled`, which would take the keyboard away from it.
+    button.setAttribute('aria-disabled', !!busy || !pull.link && !hasChat);
+    problem.textContent = wrong || '';
+    said.replaceChildren(...wrong ? [problem, take] : []);
   };
-  line.append(sign, button);
+  button.onclick = async () => {
+    if (reviewing.get(key)?.busy) return;
+    if (!pull.link) return hasChat && command({ do: 'open', key });
+    const set = news => {
+      reviewing.set(key, news);
+      // The card can have been made anew since then.
+      if (reviewing.shown?.key === key) reviewing.shown.show();
+      cover();
+    };
+    set({ busy: true });
+    const wrong = await sendTo(key, '', '', 'review');
+    if (wrong && (reviewing.shown?.key !== key || !cardBox.contains(reviewing.shown.line))) say('The pull request did not open. ' + wrong);
+    if (wrong) return set({ wrong });
+    // The browser needs a moment. An impatient click would open it again.
+    setTimeout(() => set({}), 2000);
+  };
+  take.onclick = async () => {
+    const failed = await copy(pull.link);
+    if (failed) problem.textContent = failed;
+    else take.textContent = 'Copied';
+  };
+  reviewing.shown = { key, show, line };
+  show();
+  line.append(make('i', 'node'), button, said);
   return line;
 }
 

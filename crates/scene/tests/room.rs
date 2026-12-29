@@ -317,14 +317,14 @@ fn draw_labels(table: &AccountTable, time: f64) {
     table.draw_labels(Surface::new().begin(10, 10, 1.0), &scene, None, None, None);
 }
 
-/// It was 50 further down in the next picture.
+/// It was further down in the next picture at once.
 #[test]
-fn a_label_glides_when_a_bubble_goes() {
+fn a_label_glides_when_its_room_changes() {
     let top = |t: &AccountTable| t.mission_tip(Camera::new(0.0), "a-0", time::now()).unwrap().y;
-    let working = with(TableState::new("a"), &[SessionStatus::Working]);
-    draw_labels(&working, 1.0);
-    let before = top(&working);
-    let idle = with(working.into_state(), &[SessionStatus::Idle]);
+    let waiting = with(TableState::new("a"), &[SessionStatus::NeedsYou]);
+    draw_labels(&waiting, 1.0);
+    let before = top(&waiting);
+    let idle = with(waiting.into_state(), &[SessionStatus::Idle]);
     let mut last = before;
     for i in 1..40 {
         draw_labels(&idle, 1.0 + i as f64 * 0.033);
@@ -332,7 +332,7 @@ fn a_label_glides_when_a_bubble_goes() {
         assert!((0.0..=16.0).contains(&(y - last)), "from {last} to {y}");
         last = y;
     }
-    assert!((last - before - 50.0).abs() < 0.01, "{before} {last}");
+    assert!((last - before - 15.5).abs() < 0.01, "{before} {last}");
 }
 
 /// Where a table is bent, the label of a neighbour was over the hand.
