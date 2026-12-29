@@ -32,7 +32,9 @@ Decided by what is there (protocol, files, tables), and only for the look by the
 real Windows apps of 0.0.30, 0.0.39 and 0.0.45. Before 0.0.45, a command can be missing, so there a refusal is no failure (`unless_unknown`): 0.0.30 cannot pin,
 and 0.0.39 cannot keep a thread from being settled by itself. 0.0.28 has no address for a list or one thread and answers with its page, so its database says it
 (`or_from_database`). Earlier ones have no browser panel, and get no thread, but the reason (`NO_PANEL`). Up to 0.1.0, T3 Code never answers a question that comes a
-moment before it is ready, so the first one is asked twice (`T3Api::first`).
+moment before it is ready, so the first one is asked twice (`T3Api::first`). Somebody can also go back from 0.1 to 0.0.45: then
+the command `t3` and `statev2.sqlite` of the newer one are still there, so a key is checked, and the database that was written last counts. A thread of ours that
+an earlier installation left behind (`--leave-t3`) is used again (`left_behind`), or there would be two.
 
 | | 0.0.45 (protocol 1) | 0.1.0 to 0.1.9 | from 0.1.12 |
 |---|---|---|---|

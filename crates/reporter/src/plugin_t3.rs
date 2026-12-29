@@ -762,6 +762,15 @@ impl Place {
         if room.is_made && standing.is_none() {
             room = self.renew(api, &room)?;
         }
+        if !room.is_begun {
+            if let Some(id) = self.left_behind(api)? {
+                room = Room { id, is_begun: true, is_made: true, ..room };
+                self.make_folder(&room)?;
+                self.remember(&room)?;
+                self.publish_theme();
+                standing = self.standing(api, &room)?;
+            }
+        }
         if !room.is_made {
             // An empty chat would help nobody.
             let nothing = Json::Object(vec![("threadId".into(), Json::string(&room.id))]);
@@ -798,6 +807,21 @@ impl Place {
             call(api.api, "preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
         }
         Ok(Shown::InList)
+    }
+
+    /// A thread of ours that nobody knows any more: its installation was removed while T3 Code was closed, or the person went back to an older T3 Code,
+    /// which has another database, and is here again. With a new one, there would be two. One with messages is the person's.
+    fn left_behind(&self, api: &Server) -> Result<Option<String>, String> {
+        for (id, title) in t3_threads::beginning_with(&self.t3_home, OUR_ID) {
+            if title == DELETED_TITLE || !is_our_title(&title) || !is_room_id(&id) {
+                continue;
+            }
+            let (status, thread) = api.thread(&id)?;
+            if status == 200 && title_in(&thread).is_some() && !has_messages(&thread) && has_project(&api.projects()?.1, &id) {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
     }
 
     /// The next thread gets the same name if this one is deleted. By then it is too late to look: T3 Code takes the name away with it.
@@ -877,8 +901,7 @@ impl Place {
 
     /// Every command here has a fixed id, and T3 Code carries out each id only once. So this can stop anywhere and be done again.
     fn make(&self, api: &Server, room: &Room) -> Result<(), String> {
-        let folder = self.folder(room);
-        std::fs::create_dir_all(&folder).and_then(|()| write_file(&folder.join("favicon.svg"), ICON, false)).map_err(|e| e.to_string())?;
+        let folder = self.make_folder(room)?;
         // Refused if it exists already. A thread without its project would be a mess, so look.
         api.project(room, "project.create", vec![("title", Json::string("Claude Classroom")), ("workspaceRoot", Json::string(&folder.to_string_lossy()))])?;
         let projects = api.projects()?;
@@ -952,6 +975,12 @@ impl Place {
         self.state_dir.join("t3").join(&room.id)
     }
 
+    fn make_folder(&self, room: &Room) -> Result<PathBuf, String> {
+        let folder = self.folder(room);
+        std::fs::create_dir_all(&folder).and_then(|()| write_file(&folder.join("favicon.svg"), ICON, false)).map_err(|e| e.to_string())?;
+        Ok(folder)
+    }
+
     fn room_file(&self) -> PathBuf {
         self.state_dir.join(ROOM_FILE)
     }
@@ -959,9 +988,7 @@ impl Place {
     fn room(&self) -> Option<Room> {
         let text = std::fs::read(self.room_file()).ok()?;
         let room: Room = serde_json::from_slice(&text).ok().or_else(|| self.lost_room())?;
-        // The id becomes a part of addresses.
-        let is_id = (1..=100).contains(&room.id.len()) && room.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-        is_id.then_some(room)
+        is_room_id(&room.id).then_some(room)
     }
 
     /// If the file is damaged, the folder of our project still has the name. Otherwise there would soon be two threads.
@@ -1115,9 +1142,17 @@ fn theme(room: &str) -> String {
     theme.pretty("\n") + "\n"
 }
 
+/// It becomes a part of addresses.
+fn is_room_id(id: &str) -> bool {
+    (1..=100).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// How each `new_id` begins.
+const OUR_ID: &str = "classroom-";
+
 pub fn new_id() -> String {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-    format!("classroom-{}", fingerprint::of(&format!("{} {}", now.as_nanos(), std::process::id()), 8).to_lowercase())
+    format!("{OUR_ID}{}", fingerprint::of(&format!("{} {}", now.as_nanos(), std::process::id()), 8).to_lowercase())
 }
 
 /// Only our own page, and nothing that could mean something else in a file of settings.
@@ -2384,22 +2419,25 @@ mod tests {
         }
     }
 
-    /// As the real 0.0.28 is: it answers with its page instead of a list or a thread, and only its database says what there is.
+    /// As the real 0.0.28 is: it answers with its page instead of a list or a thread, cannot pin, and only its database says what there is.
+    /// Four threads are not to be touched there: of another project, deleted, renamed, and one in which the person wrote.
     #[cfg(unix)]
     #[test]
-    fn a_t3_code_without_lists_is_asked_through_its_database() {
+    fn a_thread_that_was_left_behind_is_used_again() {
         let (_temp, place) = rig(None);
+        place.want().unwrap();
         let t3 = FakeT3::start(&place, serde_json::Value::Null);
-        (t3.lock().unwrap().is_old, t3.lock().unwrap().has_no_lists) = (true, true);
-        std::fs::write(place.t3_home.join("userdata/state.sqlite"), include_bytes!("../testdata/old.sqlite")).unwrap();
+        (t3.lock().unwrap().is_old, t3.lock().unwrap().has_no_lists, t3.lock().unwrap().lacks) = (true, true, vec!["thread.pin", "thread.pin.reorder"]);
+        std::fs::write(place.t3_home.join("userdata/state.sqlite"), include_bytes!("../testdata/left.sqlite")).unwrap();
         let api = about(&place.t3_home).unwrap().0.speaking(true);
-        let api = Server::of(&place.t3_home, &api);
-        let standing = |id: &str| api.read(id).map(|(status, answer)| (status, title_in(&answer), has_messages(&answer))).unwrap();
-        assert_eq!((200, Some("Title 1".into()), false), standing("thread:1"));
-        assert_eq!((404, None, true), standing("thread:5"), "it is deleted");
-        assert_eq!((404, None, true), standing("thread:99"));
-        // That one has no projects at all.
-        assert!(!has_project(&api.projects().unwrap().1, "x") && !is_without(&api.projects().unwrap(), "x"), "nobody knows");
+        let server = Server::of(&place.t3_home, &api);
+        let read = |id: &str| server.read(id).map(|(status, answer)| (status, title_in(&answer), has_messages(&answer))).unwrap();
+        assert_eq!([(404, None, true), (200, Some("My own".into()), false), (200, Some("Classroom".into()), true)], ["classroom-0", "classroom-1", "classroom-2"].map(read));
+        let projects = server.projects().unwrap();
+        assert!(has_project(&projects.1, "classroom-3") && is_without(&projects, "classroom-0") && is_without(&projects, "x"));
+        assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
+        assert_eq!(("classroom-3".to_owned(), vec!["open".to_owned()]), (place.room().unwrap().id, t3.lock().unwrap().done.clone()));
+        assert!(place.folder(&place.room().unwrap()).is_dir());
     }
 
     /// As the real 0.0.22 is.

@@ -186,6 +186,19 @@ pub fn of_session(t3_home: &Path, session: &str) -> Option<String> {
     found
 }
 
+/// The ids and titles of all threads that are not deleted and whose id begins like this.
+pub fn beginning_with(t3_home: &Path, start: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut pick = |[id, deleted, title]: [Value; 3]| match (id, deleted, title) {
+        (Value::Text(id), Value::Null, Value::Text(title)) if id.starts_with(start) => found.push((id, title)),
+        _ => {}
+    };
+    if let Some(database) = Database::open(&database_in(t3_home)) {
+        let _ = [TABLE, OLD_TABLE].iter().any(|table| database.each(table, ["thread_id", "deleted_at", "title"], &mut pick).is_some());
+    }
+    found
+}
+
 /// T3 Code removes what it had about a deleted thread some time later. False if its database cannot be read as we know it.
 pub fn is_gone(t3_home: &Path, id: &str) -> bool {
     let Some(database) = Database::open(&database_in(t3_home)) else { return false };
@@ -458,6 +471,8 @@ mod tests {
         std::fs::write(home.join("userdata/state.sqlite"), include_bytes!("../testdata/old.sqlite")).unwrap();
         assert_eq!([Some("h".into()), Some("h n".into()), None], ["thread:1", "thread:3", "thread:99"].map(order));
         assert!(is_gone(&home, "thread:99") && !is_gone(&home, "thread:5"));
+        assert_eq!(vec![("thread:1".to_owned(), "Title 1".to_owned())], beginning_with(&home, "thread:1"));
+        assert!(beginning_with(&home, "thread:5").is_empty(), "it is deleted");
         let away = ["thread:1", "thread:3", "thread:4", "thread:5"].map(|id| look_up(&home, id).map(|t| (t.is_away, t.is_archived, t.is_deleted)).unwrap());
         assert_eq!([(false, false, false), (true, false, false), (true, true, false), (true, true, true)], away);
         assert_eq!("Title 3", look_up(&home, "thread:3").unwrap().title);

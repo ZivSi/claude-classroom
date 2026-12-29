@@ -299,6 +299,13 @@ class Try:
         self.tell("uninstalled", None if code == 0 and sorted(left) == ["mine-a", "mine-b"] else "%d %s %s" % (code, left, self.said))
         self.install(0, "installed again: the installer is content")
         self.check("installed again after a removal", 3)
+        # As the setup does it while T3 Code is closed.
+        t3.stop()
+        code = self.plugin("uninstall", "--leave-t3")
+        t3.start()
+        self.tell("removed while closed", None if code == 0 else self.said)
+        self.install(0, "installed again after that: the installer is content")
+        self.check("installed again after that", 3)
 
     def never(self):
         self.install(3, "no T3 Code yet: the installer says so")
