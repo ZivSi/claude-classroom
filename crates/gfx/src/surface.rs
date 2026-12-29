@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Larger windows do not exist. The rest is cut off.
 const MAX_SIZE: u32 = 32000;
-/// So many tiles keep what lies still below what moves, at most. Together that is 4 MB.
-const MAX_BELOW: usize = 256;
+/// So many tiles keep what lies still below what moves, at most. Together that is 2 MB.
+const MAX_BELOW: usize = 128;
 /// After so many frames without use, that goes.
 const UNUSED: u32 = 100;
 

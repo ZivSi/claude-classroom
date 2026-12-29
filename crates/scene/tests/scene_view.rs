@@ -379,6 +379,30 @@ fn whatever_happens_it_goes_on() {
     }
 }
 
+/// What stands still below hands, notebooks and pencils is kept. Nothing of an earlier picture may stay, near and far.
+#[test]
+fn moving_pencils_leave_nothing_behind() {
+    let mut now = people(8, 2);
+    for (i, s) in now.tables.iter_mut().enumerate() {
+        let s = Arc::make_mut(s);
+        (s.status, s.plan_mode, s.action) = (SessionStatus::Working, i % 4 != 3, String::new());
+    }
+    let mut screen = open(&now);
+    for round in 0..8 {
+        if round == 4 {
+            screen.view.wheel(Point::new(500.0, 420.0), 4.0);
+            wait(&mut screen, 1000);
+        }
+        // Longer than it takes to write and to scratch the head, all together.
+        for picture in 0..37 {
+            assert!(screen.frame(50).2 > 0.0, "round {round}, picture {picture}: nobody moves");
+        }
+        let mut anew = vec![0; screen.pixels.len()];
+        screen.surface.finish(&mut anew, false);
+        assert!(anew == screen.pixels, "round {round}: the window shows something old");
+    }
+}
+
 #[test]
 fn the_card_of_a_stopped_session_can_be_reached_and_clicked() {
     let mut now = people(3, 0);

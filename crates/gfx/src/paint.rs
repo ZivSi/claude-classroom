@@ -82,7 +82,8 @@ impl Painter {
                 Kind::Rect => {
                     let ([x0, y0], [x1, y1]) = (frame.points[start], frame.points[start + 1]);
                     let shade = frame.shade(op);
-                    rectangle(&mut self.tile, clip, inner, [x0 - left as f32, y0 - top as f32, x1 - left as f32, y1 - top as f32], op.color, shade, left, top);
+                    let place = [x0 - left as f32, y0 - top as f32, x1 - left as f32, y1 - top as f32];
+                    rectangle(&mut self.tile, clip, inner, place, op.color, shade, left, top);
                 }
                 Kind::Glyphs => {
                     for g in &frame.glyphs[start..end] {
