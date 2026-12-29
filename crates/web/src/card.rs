@@ -34,6 +34,8 @@ pub struct Themes {
     pub notes: Option<bool>,
     /// The switch for T3 Code to begin in the classroom.
     pub start: bool,
+    /// The switch for the serious mode.
+    pub serious: bool,
     pub computers: Vec<classroom_core::room_state::Computer>,
 }
 
@@ -245,8 +247,8 @@ fn way(s: &Session, now: Time) -> Way {
     Way { own: s.has_plan(), runs, view: [view.start, view.end], steps: steps.into_iter().map(step).collect() }
 }
 
-/// `monitoring`: also how it goes, and its steps. `suggests`: and the boosts.
-pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, suggests): (bool, bool), now: Time) -> Card {
+/// `monitoring`: also how it goes, and its steps. `suggests`: and the boosts. `serious`: there is no sofa.
+pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, suggests, serious): (bool, bool, bool), now: Time) -> Card {
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
     let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
@@ -286,7 +288,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
         card.add_more(s, now);
     }
     card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
-    card.leave = if card.to_sofa { "Send to sofa" } else if rests { "Remove from sofa" } else { "" };
+    card.leave = if card.to_sofa { if serious { "Remove Claude" } else { "Send to sofa" } } else if rests { "Remove from sofa" } else { "" };
     Card::Session(Box::new(card))
 }
 

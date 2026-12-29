@@ -53,7 +53,7 @@ pub use session_store::{MAX_RESTING, Goodbye, Look, Nickname, SavedSessions, Ses
 pub use sub_agent::SubAgent;
 pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
 pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};
-pub use productive::{NextStep, Productive, SOFA_LESSON};
+pub use productive::{NextStep, Productive, SERIOUS_LESSON, SOFA_LESSON};
 pub use plan::{in_view, shorten, Plan, PlanStep, State as StepState, Todo, TodoStep};
 pub use proof::proof;
 pub use task_name::{clean_name, task_name, MAX_NAME};

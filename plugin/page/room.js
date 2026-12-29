@@ -323,6 +323,7 @@ function showHeader(news) {
   $('whole').disabled = !header.moved;
   $('next').hidden = $('ideas').hidden = !header.monitoring;
   $('suggestions').setAttribute('aria-pressed', !!header.suggestions);
+  $('examples').children[0].textContent = header.serious ? 'What does "Remove Claude" do?' : 'What does the sofa do?';
   $('next').classList.toggle('inviting', header.next === 'go');
   // Gray means off. Not `disabled`, which would take the keyboard away from it for good.
   $('next').setAttribute('aria-disabled', header.next !== 'go');
@@ -1373,6 +1374,7 @@ function themesCard(c) {
   const turns = [turn('start', c.start, 'Start T3 Code in the classroom', 'T3 Code shows the classroom each time it starts. Without this, it starts with a new chat.')];
   // Not every computer has notes.
   if (c.notes !== null) turns.push(turn('notes', c.notes, 'Keep a reminder on my screen while a Claude needs me', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note. Click it to go to that Claude.'));
+  turns.push(turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".'));
   return [title('Settings'), choice, ...turns, ...computers(c.computers), failuresPart()];
 }
 
