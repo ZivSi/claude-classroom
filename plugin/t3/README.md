@@ -23,8 +23,24 @@ everything is as without the theme. In a window of up to 980 pixels, T3 Code sli
 leave an empty panel until the next start, so `keep_tab` puts the tab back once nobody looks. After a closed panel, T3 Code shows the page in a small
 player over the chat; the button would hide it, so the CSS puts it away, and the page rests. Other threads never change.
 
-The action is a documented setting. The thread uses the protocol of T3 Code's own window (version 2), which may change with any
+The action is a documented setting. The thread uses the protocol of T3 Code's own window (version 1 or 2), which may change with any
 update. Then it is left alone, and the action still works.
+
+## Older versions of T3 Code
+
+Decided by what is there (protocol, files, tables), and only for the look by the version. Tried with the real servers of 0.0.45, 0.1.0, 0.1.3, 0.1.9, 0.1.12, 0.1.14, 0.1.17 and 0.1.18.
+
+| | 0.0.45 (protocol 1) | 0.1.0 to 0.1.9 | from 0.1.12 |
+|---|---|---|---|
+| Our thread, its tab, and `Keeper` | yes, `Server` in `plugin_t3.rs` has the differences | yes | yes |
+| `t3` in T3 Code's folder | no: `restart::t3_commands` starts the app itself as Node, as `t3` does it later | yes | yes |
+| Database | `state.sqlite`, with columns instead of `payload_json` | `statev2.sqlite`, without the index of the list: all threads are looked through | with the index |
+| The look (custom CSS in themes) | no: open the right panel and maximize it by hand | no | yes |
+| The chat of a Claude | from the database (`t3_threads::of_session`) | the same, if `T3CODE_THREAD_ID` is not set (up to 0.1.3) | from `T3CODE_THREAD_ID` |
+| `t3code://threads/...` opens a chat | no, it only brings T3 Code to the front | yes | yes |
+
+If the entry cannot be there, `place()` is an error with the reason, also in `failures.txt`, and says what to click instead. That T3 Code is only closed is
+no error. `Keeper` tells each reason once, with the version of T3 Code, and goes on trying. Without any T3 Code, it adds the entry once there is one.
 
 ## For the helper
 
@@ -56,6 +72,10 @@ update. Then it is left alone, and the action still works.
 ## Trying it against a real T3 Code
 
 Never with your own home: use a throwaway one that T3 Code was started with (`HOME` or `T3CODE_HOME`).
+
+A server without the app is one for us if it is started like the app does it: `t3 --mode desktop --bootstrap-fd 3`, where 3 is a file with
+`{"mode":"desktop","noBrowser":true,"port":4310,"t3Home":"/tmp/x/.t3","host":"127.0.0.1","desktopBootstrapToken":"...","tailscaleServeEnabled":false,"tailscaleServePort":443}`.
+Whoever starts it has to stay, or it ends. From 0.1 on, `bin/t3` in that folder has to start the same version.
 
     REAL_T3_HOME=/tmp/x/.t3 REAL_STATE=/tmp/x/ours REAL_URL='http://127.0.0.1:48291/?k=test' REAL_DO=place \
       cargo test -p claude-reporter plugin_t3::tests::real -- --ignored --nocapture

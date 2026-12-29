@@ -381,9 +381,41 @@ pub fn find_claude() -> Option<PathBuf> {
 
 /// The first of these that exists: in the usual places, then where the system looks.
 pub fn find(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
-    let names: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
     let path = std::env::var_os("PATH").unwrap_or_default();
-    places.iter().cloned().chain(std::env::split_paths(&path)).filter(|p| p.is_absolute()).flat_map(|p| names.iter().map(move |end| p.join(format!("{name}{end}")))).find(|p| p.is_file())
+    find_in(name, places).or_else(|| find_in(name, &std::env::split_paths(&path).collect::<Vec<_>>()))
+}
+
+fn find_in(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    places.iter().filter(|p| p.is_absolute()).flat_map(|p| names.iter().map(move |end| p.join(format!("{name}{end}")))).find(|p| p.is_file())
+}
+
+/// All ways to run T3 Code's own command, the best first. Its app puts it into its folder, but only since version 0.1. Before that, the app can do
+/// the same itself: it is started as Node with its own server, exactly as that command does it.
+pub fn t3_commands(home: &Path) -> Vec<Command> {
+    let runtime = std::fs::read(home.join("userdata").join("server-runtime.json")).unwrap_or_default();
+    let server = serde_json::from_slice::<serde_json::Value>(&runtime).ok().and_then(|r| i32::try_from(r["pid"].as_i64()?).ok());
+    let mut all: Vec<Command> = find_in("t3", &[home.join("bin")]).iter().map(|program| quiet(program)).collect();
+    all.extend(server.and_then(process::image_of).and_then(|app| app_as_t3(&app)));
+    let folders: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    all.extend(find_in("t3", &folders).iter().map(|program| quiet(program)));
+    for command in &mut all {
+        command.env("T3CODE_HOME", home).current_dir(home);
+    }
+    all
+}
+
+/// The program that runs T3 Code's server: the app, or "t3" itself.
+fn app_as_t3(app: &Path) -> Option<Command> {
+    if app.file_stem().is_some_and(|name| name.eq_ignore_ascii_case("t3")) {
+        return Some(quiet(app));
+    }
+    let resources = app.parent()?.join("resources");
+    // On Windows, the server is in a file of its own. Only Electron can look into these files.
+    let archive = ["server.asar", "app.asar"].map(|name| resources.join(name)).into_iter().find(|file| file.exists())?;
+    let mut command = quiet(app);
+    command.env("ELECTRON_RUN_AS_NODE", "1").arg(archive.join("apps").join("server").join("dist").join("bin.mjs"));
+    Some(command)
 }
 
 /// Without a window, and without what the session left behind that started this process: it would look like a part of that one.
@@ -764,6 +796,31 @@ mod tests {
         sleep(Duration::from_millis(500));
         assert!(!Path::new(&out).exists());
         rig.allow(false);
+    }
+
+    #[test]
+    fn the_app_itself_can_do_what_t3_does() {
+        let temp = TempDir::new();
+        let app = PathBuf::from(temp.path("T3 Code/t3-code-desktop"));
+        program(&app, "echo \"$ELECTRON_RUN_AS_NODE $@\"");
+        assert!(app_as_t3(&app).is_none(), "some other program");
+        let resources = app.with_file_name("resources");
+        std::fs::create_dir_all(&resources).unwrap();
+        for archive in ["app.asar", "server.asar"] {
+            std::fs::write(resources.join(archive), "").unwrap();
+            let said = app_as_t3(&app).unwrap().arg("auth").output().unwrap().stdout;
+            assert_eq!(format!("1 {}/apps/server/dist/bin.mjs auth\n", resources.join(archive).display()), String::from_utf8(said).unwrap());
+        }
+        // Its own command comes first, then whoever runs the server.
+        let home = PathBuf::from(temp.path("t3"));
+        std::fs::create_dir_all(home.join("userdata")).unwrap();
+        let count = |home: &Path| t3_commands(home).len();
+        let none = count(&home);
+        std::fs::write(home.join("userdata/server-runtime.json"), format!(r#"{{"pid":{}}}"#, std::process::id())).unwrap();
+        assert_eq!(none, count(&home), "we are not T3 Code");
+        program(&home.join("bin/t3"), "echo $T3CODE_HOME");
+        let mut all = t3_commands(&home);
+        assert_eq!((none + 1, format!("{}\n", home.display())), (all.len(), String::from_utf8(all[0].output().unwrap().stdout).unwrap()));
     }
 
     #[test]
