@@ -7,7 +7,7 @@ use crate::picture::Image;
 use crate::raster::{Clip, Raster, TILE};
 use crate::text::{self, Mask};
 
-type Row = [u32; TILE];
+pub(crate) type Row = [u32; TILE];
 
 pub(crate) struct Painter {
     pub tile: Box<[Row]>,
@@ -19,9 +19,16 @@ impl Painter {
         Painter { tile: vec![[0; TILE]; TILE].into(), raster: Raster::new() }
     }
 
-    /// The tile whose first pixel is at `left`, `top`. Only the pixels in `needed` are right afterwards.
-    pub fn paint<'a>(&mut self, frame: &Frame, ops: impl Iterator<Item = &'a Op>, left: i32, top: i32, needed: Clip, background: u32) {
-        self.tile.fill([background; TILE]);
+    /// Nothing but this colour, or what was painted there before. Only in the rows of `needed`.
+    pub fn begin(&mut self, needed: Clip, background: u32) {
+        self.tile[needed.y0..needed.y1].fill([background; TILE]);
+    }
+    pub fn go_on(&mut self, needed: Clip, before: &[Row]) {
+        self.tile[needed.y0..needed.y1].copy_from_slice(&before[needed.y0..needed.y1]);
+    }
+
+    /// Paints over what is in the tile, whose first pixel is at `left`, `top`. Only the pixels in `needed` are right afterwards.
+    pub fn paint<'a>(&mut self, frame: &Frame, ops: impl Iterator<Item = &'a Op>, left: i32, top: i32, needed: Clip) {
         for op in ops {
             let part = |v: i32, from: i32| (v - from).clamp(0, TILE as i32) as usize;
             let clip = Clip { x0: part(op.area.x0, left), y0: part(op.area.y0, top), x1: part(op.area.x1, left), y1: part(op.area.y1, top) };
@@ -29,7 +36,7 @@ impl Painter {
             if inner.x0 >= inner.x1 || inner.y0 >= inner.y1 {
                 continue;
             }
-            // Shapes and colours are rounded from where they begin, so those are always painted as if the whole tile was needed.
+            // Shapes and colours are rounded from where they begin, so those are always worked out as if the whole tile was needed.
             let clip = if matches!(op.kind, Kind::Path | Kind::TextPath) || op.kind == Kind::Rect && op.gradient > 0 { clip } else { inner };
             let (start, end) = (op.start as usize, op.end as usize);
             match op.kind {
@@ -39,7 +46,7 @@ impl Painter {
                     match frame.shade(op) {
                         Some(shade) => {
                             let (mut colors, mut known) = ([0; TILE], usize::MAX);
-                            self.raster.sweep(clip, |y, x0, x1, alpha| {
+                            self.raster.sweep(inner, |y, x0, x1, alpha| {
                                 if known != y {
                                     known = y;
                                     shade.row(left + clip.x0 as i32, top + y as i32, &mut colors[clip.x0..clip.x1]);
@@ -47,7 +54,7 @@ impl Painter {
                                 over_row(&mut tile[y][x0..x1], &colors[x0..x1], times(alpha, shade.opacity));
                             });
                         }
-                        None if op.color >> 24 == 255 => self.raster.sweep(clip, |y, x0, x1, alpha| {
+                        None if op.color >> 24 == 255 => self.raster.sweep(inner, |y, x0, x1, alpha| {
                             if alpha == 255 {
                                 tile[y][x0..x1].fill(op.color);
                             } else {
@@ -56,7 +63,7 @@ impl Painter {
                                 }
                             }
                         }),
-                        None => self.raster.sweep(clip, |y, x0, x1, alpha| {
+                        None => self.raster.sweep(inner, |y, x0, x1, alpha| {
                             if x1 - x0 == 1 {
                                 let pixel = &mut tile[y][x0];
                                 *pixel = over(*pixel, scaled(op.color, alpha));
@@ -70,12 +77,13 @@ impl Painter {
                     let table = &text::TABLES[(op.gradient >> 9) as usize & 7];
                     self.raster.add(&frame.points[start..end], left as f32, top as f32, clip, inner);
                     let tile = &mut self.tile;
-                    self.raster.sweep(clip, |y, x0, x1, alpha| over_all(&mut tile[y][x0..x1], scaled(op.color, table[alpha as usize & 255] as u32)));
+                    self.raster.sweep(inner, |y, x0, x1, alpha| over_all(&mut tile[y][x0..x1], scaled(op.color, table[alpha as usize & 255] as u32)));
                 }
                 Kind::Rect => {
                     let ([x0, y0], [x1, y1]) = (frame.points[start], frame.points[start + 1]);
                     let shade = frame.shade(op);
-                    rectangle(&mut self.tile, clip, [x0 - left as f32, y0 - top as f32, x1 - left as f32, y1 - top as f32], op.color, shade, left, top);
+                    let place = [x0 - left as f32, y0 - top as f32, x1 - left as f32, y1 - top as f32];
+                    rectangle(&mut self.tile, (clip, inner), place, op.color, shade, left, top);
                 }
                 Kind::Glyphs => {
                     for g in &frame.glyphs[start..end] {
@@ -96,7 +104,8 @@ pub(crate) fn image(frame: &Frame, w: usize, h: usize) -> Image {
     let (mut rows, mut pixels) = (Vec::with_capacity(h), Vec::new());
     for top in (0..h).step_by(TILE) {
         for left in (0..w).step_by(TILE) {
-            painter.paint(frame, frame.ops.iter(), left as i32, top as i32, Clip::ALL, 0);
+            painter.begin(Clip::ALL, 0);
+            painter.paint(frame, frame.ops.iter(), left as i32, top as i32, Clip::ALL);
             let width = TILE.min(w - left);
             for (y, row) in painter.tile.iter().enumerate() {
                 strip[y * w + left..][..width].copy_from_slice(&row[..width]);
@@ -229,7 +238,8 @@ impl Shade {
     }
 }
 
-fn rectangle(tile: &mut [Row], clip: Clip, [x0, y0, x1, y1]: [f32; 4], color: u32, shade: Option<&Shade>, left: i32, top: i32) {
+/// `clip`: where the colours begin. `needed`: the part of it that is painted.
+fn rectangle(tile: &mut [Row], (clip, needed): (Clip, Clip), [x0, y0, x1, y1]: [f32; 4], color: u32, shade: Option<&Shade>, left: i32, top: i32) {
     /// How much of the pixel at `at` lies between the two.
     fn share(at: usize, from: f32, to: f32) -> f32 {
         (to.min(at as f32 + 1.0) - from.max(at as f32)).clamp(0.0, 1.0)
@@ -237,13 +247,13 @@ fn rectangle(tile: &mut [Row], clip: Clip, [x0, y0, x1, y1]: [f32; 4], color: u3
     let mut colors = [0; TILE];
     // The pixels at both ends may be covered in part, those between them are whole.
     let inner = (clip.x0 + (share(clip.x0, x0, x1) < 1.0) as usize, clip.x1 - (share(clip.x1 - 1, x0, x1) < 1.0) as usize);
-    for y in clip.y0..clip.y1 {
+    for y in needed.y0..needed.y1 {
         let tall = share(y, y0, y1) * 255.0;
         if let Some(shade) = shade {
             shade.row(left + clip.x0 as i32, top + y as i32, &mut colors[clip.x0..clip.x1]);
         }
         let mut part = |from: usize, to: usize, alpha: f32| {
-            let alpha = (alpha + 0.5) as u32;
+            let (from, to, alpha) = (from.max(needed.x0), to.min(needed.x1), (alpha + 0.5) as u32);
             if from >= to || alpha == 0 {
                 return;
             }
