@@ -117,6 +117,8 @@ pub enum RoomAct {
     Respond { key: String, request: String, #[serde(default)] allow: Option<bool>, #[serde(default)] answers: Vec<Reply> },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
+    /// Its pull request, in the browser of the person.
+    Review { key: String },
     /// Closes this page where it stands beside that thread in T3 Code: a maximized page hides the chat.
     Uncover { key: String },
 }
@@ -141,6 +143,7 @@ impl RoomAct {
             RoomAct::Ask { .. } => "ask",
             RoomAct::Respond { .. } => "respond",
             RoomAct::Open { .. } => "open",
+            RoomAct::Review { .. } => "review",
             RoomAct::Uncover { .. } => "uncover",
         }
     }

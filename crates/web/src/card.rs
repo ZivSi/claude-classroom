@@ -67,7 +67,7 @@ pub struct Details {
     way: Option<Way>,
     /// Messages that make it work better.
     boosts: Option<Help>,
-    /// A pull request that it has opened for the person to review.
+    /// It has a pull request for the person to review.
     pull: Option<Pull>,
     /// Once it is done: why it thinks that its work is right.
     works: String,
@@ -187,7 +187,7 @@ pub struct Step {
     took: Option<i64>,
 }
 
-/// What "PR for you" is about. The address is only shown and copied: nothing is opened from here.
+/// The last of its steps: the pull request that it has opened. A click shows it in the browser.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct Pull {
     /// Such as "blog #12". Both can be empty.
@@ -261,8 +261,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
     let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
-    let pull = s.pull_for_you(now).filter(|_| !rests);
-    let (words, color) = if pull.is_some() { label::PULL } else { (words, color) };
+    let (words, color) = if !rests && s.pull_for_you(now).is_some() { label::PULL } else { (words, color) };
     let activity = if failed || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
@@ -282,7 +281,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     if !s.waits_for_reply() && !s.is_done() {
         card.said.clone_from(&s.said);
     }
-    card.pull = pull.map(|p| Pull { name: p.name(), link: p.link.clone() });
+    card.pull = s.pull.as_ref().filter(|p| p.waits).map(|p| Pull { name: p.name(), link: p.link.clone() });
     card.works = s.why_it_is_done(now).unwrap_or_default().into_owned();
     if failed {
         card.row("Error", s.failure().unwrap_or_default());

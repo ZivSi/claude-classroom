@@ -154,6 +154,7 @@ pub struct Room {
     /// The link that was opened last, and when.
     opened: Mutex<Option<(String, Instant)>>,
     open: fn(&str) -> Opened,
+    browse: fn(&str) -> Opened,
     say: fn(&str, &str, &str) -> Result<(), String>,
     settle: fn(&Path, &str) -> Result<(), String>,
     ask: fn(&Path, &str, &str, &str) -> Result<(), String>,
@@ -249,6 +250,8 @@ const TOO_FAST: &str = "That was too fast. Click again.";
 const BEHIND: &str = "This chat is behind this page. Make the page smaller with the two arrows at the top right.";
 const DELETED: &str = "This chat was deleted in T3 Code.";
 const NOT_OPENED: &str = "T3 Code could not be opened. Close it, start it again and click once more.";
+const NO_ADDRESS: &str = "Its address is not known. Open its chat instead.";
+const NOT_BROWSED: &str = "No browser opened it. Copy the address into yours.";
 
 impl Room {
     /// `me`: the room itself, for the clicks on its notes.
@@ -307,7 +310,7 @@ impl Room {
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
-            open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
+            open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
             asked: Asked::default(), knows_sofa,
         }
     }
@@ -413,6 +416,7 @@ impl Room {
         let (mut to_settle, mut not_done) = (None, None);
         match act {
             RoomAct::Open { key } => return self.open(&key),
+            RoomAct::Review { key } => return self.review(&key),
             RoomAct::Uncover { key } => {
                 self.uncover(&key);
                 return None;
@@ -597,6 +601,19 @@ impl Room {
                 Some(NOT_OPENED)
             }
         }
+    }
+
+    /// The address is the one that we know. Nothing of the request gets into it.
+    fn review(&self, key: &str) -> Option<&'static str> {
+        let Some(session) = self.find(key) else { return Some(GONE) };
+        let Some(link) = session.pull.as_ref().map(|pull| &*pull.link).filter(|link| !link.is_empty()) else { return Some(NO_ADDRESS) };
+        if let Err(words) = self.may_open(link) {
+            return words;
+        }
+        (self.browse)(link).eq(&Opened::Nobody).then(|| {
+            *lock(&self.opened) = None;
+            NOT_BROWSED
+        })
     }
 
     /// The error is what `open` answers. Another chat than the last one only has to wait for a moment: no click is lost.
@@ -1162,6 +1179,19 @@ mod tests {
         room.save(true).unwrap();
         let work: serde_json::Value = serde_json::from_str(&Room::load(&dir, Weak::new()).work(i64::MAX)).unwrap();
         assert_eq!(("a", "1 s", "", true), (work[0]["key"].as_str().unwrap(), work[0]["workedFor"].as_str().unwrap(), work[0]["waitedFor"].as_str().unwrap(), work[0]["here"] == true));
+    }
+
+    #[test]
+    fn a_click_shows_the_pull_request_that_we_know() {
+        static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        const LINK: &str = "https://github.com/me/blog/pull/12";
+        let temp = TempDir::new();
+        let room = Room { browse: |link| { lock(&SHOWN).push(link.into()); Opened::App }, ..Room::load(Path::new(&temp.path("")), Weak::new()) };
+        room.apply(&report("plain", SessionStatus::Working));
+        room.apply(&SessionReport { action_done: true, pull: Some(classroom_core::PullNews::Opened(LINK.into())), ..report("a", SessionStatus::Working) });
+        let review = |key: &str| room.act(RoomAct::Review { key: key.into() });
+        assert_eq!([Some(GONE), Some(NO_ADDRESS), None, None], [LINK, "plain", "a", "a"].map(review));
+        assert_eq!(vec![LINK], *lock(&SHOWN), "a double click shows it once");
     }
 
     #[test]

@@ -21,7 +21,7 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | Needs you | orange label, big orange bubble that beats | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
 | Stopped | red label, a red line or lightning in the eyes, a red warning sign above | An error or a usage limit stopped it. Point at it to read the error |
 | Finished | green tick, it waves or glows now and then | Its task is done, and you have not sent it to the sofa yet |
-| PR for you | shining gold label | It has finished and opened a pull request, or pushed to it. Its card has the link to copy |
+| PR for you | shining gold label | It has finished and opened a pull request, or pushed to it. The last step on its card opens it |
 | Settled | on the sofa | You have seen it. Its chat is settled |
 | Idle | gray | Open, but nothing runs, or you interrupted it |
 | No signal | gray | It was working, but was silent for 15 minutes. It may hang |

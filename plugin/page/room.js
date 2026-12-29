@@ -488,7 +488,7 @@ function sessionCard(c) {
     head.append(form);
   }
   // Its status stands out, and what it does right now is quiet.
-  const [words, ...doing] = c.status.split('  ·  '), status = make('p', 'status'), dot = make('i', 'dot');
+  const [words, ...doing] = c.status.split('  ·  '), status = make('p', words === 'PR for you' ? 'status gold' : 'status'), dot = make('i', 'dot');
   if (c.urgent || words === 'Working') dot.classList.add('beats');
   // News make the card anew, and the pulse goes on where it was.
   dot.style.setProperty('--begun', -(Date.now() % 1600) + 'ms');
@@ -501,17 +501,6 @@ function sessionCard(c) {
     task.append(make('h4', '', 'Task'), make('p', 'text', c.task.name || c.task.words));
     if (c.task.name && c.task.words) task.append(make('small', 'text', c.task.words));
     all.push(task);
-  }
-  if (c.pull) {
-    const pull = make('div', 'pull');
-    pull.append(make('h4', '', 'Pull request for you'), make('p', 'text', c.pull.name || 'Its address is in the chat.'));
-    if (c.pull.link) {
-      const button = make('button', '', 'Copy link');
-      button.dataset.name = 'copy pull';
-      button.onclick = async () => button.textContent = await copy(c.pull.link) ? 'Not copied' : 'Copied';
-      pull.append(make('small', 'text', c.pull.link), button);
-    }
-    all.push(pull);
   }
   if (c.asks) all.push(asksBox(key, c.asks, c.wants));
   else if (c.reply !== null) {
@@ -526,7 +515,7 @@ function sessionCard(c) {
     said.append(make('h4', '', 'Claude wrote'), make('p', 'text', c.said));
     all.push(said);
   }
-  if (c.way) all.push(wayBox(key, c.way));
+  if (c.way || c.pull) all.push(wayBox(key, c.way || { steps: [] }, c.pull));
   if (c.works) {
     const works = make('div', 'works');
     works.append(make('h4', '', 'Why Claude thinks he is done'), make('p', 'text', c.works));
@@ -1018,10 +1007,15 @@ async function copy(text) {
 
 const SIGNS = { done: 'Done', now: 'Now', next: 'Next', guess: 'A guess' };
 let asked = { key: '', steps: new Set(), folds: new Set() }; // What the person has opened on this card
-function wayBox(key, way) {
+function wayBox(key, way, pull) {
   if (asked.key !== key) asked = { key, steps: new Set(), folds: new Set() };
-  if (!way.steps.length) return make('p', 'none', 'No steps yet.');
   const box = make('div', 'way'), list = make('ol'), lines = [], running = [], times = {};
+  if (!way.steps.length) {
+    if (!pull) return make('p', 'none', 'No steps yet.');
+    list.append(pullLine(key, pull));
+    box.append(list);
+    return box;
+  }
   box.append(make('h4', '', way.own ? "Claude's plan" : 'What Claude did'));
   if (!way.own) box.append(make('p', 'quiet', 'It has not written a list.'));
   way.steps.forEach(step => {
@@ -1034,9 +1028,25 @@ function wayBox(key, way) {
   if (earlier.length) list.append(foldLine('earlier', earlier), ...earlier);
   list.append(...lines.slice(from, until));
   if (later.length) list.append(foldLine('later', later), ...later);
+  if (pull) list.append(pullLine(key, pull));
   box.append(list);
   if (running.length) tick(running);
   return box;
+}
+
+/** The last step is for the person: a click shows the pull request in their browser. Without its address, it leads to the chat that has it. */
+function pullLine(key, pull) {
+  const line = make('li', 'step pull'), sign = make('i', 'node'), button = make('button'), about = make('small', '', pull.link || 'Its address is in the chat.');
+  button.type = 'button';
+  button.dataset.name = 'pull';
+  button.append(make('b', '', pull.name ? 'Review PR ' + pull.name : 'Review the PR'), about);
+  button.onclick = async () => {
+    if (!pull.link) return command({ do: 'open', key });
+    const problem = await sendTo(key, '', '', 'review');
+    if (problem) about.textContent = problem + ' ' + pull.link;
+  };
+  line.append(sign, button);
+  return line;
 }
 
 /** One line for the steps above or below those in view. A click shows them, and another one folds them again. */
@@ -1426,7 +1436,6 @@ function explained(line, name, words) {
 }
 
 /** Computers whose Claudes T3 Code tells about, and a line to connect one. */
-const HOW_TO_LINK = 'For chats that T3 Code runs on another computer, such as a Linux server. Type the name or address with which you connect to it in T3 Code. The classroom logs in there once with SSH, as T3 Code does, and gets its own key. Nothing is installed there. Without SSH: in T3 Code, open Settings, then "Sharing & access", click "Create link" for that computer, and paste the link here.';
 let linking; // The same line for as long as the page is open: a card that is made anew takes nothing away
 function computers(all) {
   if (!linking) {
@@ -1487,7 +1496,7 @@ function computers(all) {
     line.append(about, remove);
     list.append(line);
   }
-  return [explained(make('h4', '', 'Other computers'), 'computers', HOW_TO_LINK), make('p', 'quiet', 'Just type its name or IP address. The classroom does the rest.'), list, linking];
+  return [make('h4', '', 'Other computers'), make('p', 'quiet', 'Type its name or IP address.'), list, linking];
 }
 
 /** Who worked how long. The longest bar has all the room, and the others are as long beside it as their time is. */

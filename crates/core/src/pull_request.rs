@@ -19,7 +19,7 @@ pub enum PullNews {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PullRequest {
-    /// Only shown, never opened from here. Can be empty.
+    /// Only opened when the person clicks on it (`links::open_pull`). Can be empty.
     pub link: String,
     /// There is something new in it since the latest prompt.
     pub waits: bool,

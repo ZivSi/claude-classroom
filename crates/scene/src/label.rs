@@ -97,7 +97,7 @@ pub fn shown(center: Point, session: &Session, status: SessionStatus, now: Time)
 pub const SETTLED: (&str, Color) = ("Settled", Color::hex("#15803D"));
 
 /// Whoever has finished and opened a pull request.
-pub const PULL: (&str, Color) = ("PR for you", Color::hex("#9A6200"));
+pub const PULL: (&str, Color) = ("PR for you", Color::hex("#E8C21A"));
 
 pub fn describe(status: SessionStatus) -> (&'static str, Color) {
     match status {
@@ -230,13 +230,13 @@ pub fn draw(c: &mut Canvas, center: Point, session: &Session, now: Time, time: f
 /// The person has a pull request to review: gold, with a glow that breathes and a shine that passes now and then.
 fn draw_gold(c: &mut Canvas, area: Rect, edge: Option<Pen>, time: f64) {
     thread_local! {
-        static GOLD: Brush = Brush::linear(&[(0.0, Color::hex("#FFF0A8")), (0.45, Color::hex("#FFCF33")), (1.0, Color::hex("#F0A800"))], Point::new(0.0, 0.0), Point::new(0.0, 1.0));
+        static GOLD: Brush = Brush::linear(&[(0.0, Color::hex("#FFFBE3")), (0.5, Color::hex("#FFE768")), (1.0, Color::hex("#F6D22E"))], Point::new(0.0, 0.0), Point::new(0.0, 1.0));
     }
     let breath = 0.5 + 0.5 * (time * 2.4).sin();
     for (far, strength) in [(8.0, 0.16), (4.0, 0.34)] {
-        c.rect(Color::argb((255.0 * strength * (0.45 + 0.55 * breath)) as u8, 255, 190, 0), None, area.inflate(far), 14.0 + far, 14.0 + far);
+        c.rect(Color::argb((255.0 * strength * (0.45 + 0.55 * breath)) as u8, 255, 236, 120), None, area.inflate(far), 14.0 + far, 14.0 + far);
     }
-    let edge = edge.unwrap_or_else(|| paint::pen(Color::hex("#B97700"), 1.6));
+    let edge = edge.unwrap_or_else(|| paint::pen(WHITE, 2.0));
     c.rect(GOLD.with(Brush::clone), Some(edge), area, 14.0, 14.0);
     let passed = time.rem_euclid(3.2) / 0.9;
     if passed < 1.0 {
@@ -248,7 +248,7 @@ fn draw_gold(c: &mut Canvas, area: Rect, edge: Option<Pen>, time: f64) {
             c.polygon(Color::hex("#B0FFFFFF"), None, &shape(4.0));
         });
     }
-    let dark = Color::hex("#5A3400");
+    let dark = Color::hex("#10243F");
     let star = |at: Point, size: f64| {
         let corner = |i: usize| {
             let (sin, cos) = (i as f64 * std::f64::consts::FRAC_PI_4).sin_cos();

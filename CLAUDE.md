@@ -175,8 +175,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - In T3 Code, the Classroom entry is a soft, subtle blue with a yellow edge and a robot, set apart from the others by a thin line. The user
   wants no pink there, and a bold colour was too much. When a Claude waits or was stopped, it turns warm yellow and beats like a heart. When
   one has finished and is not on the sofa yet, it is green. The name says how many (`title` in `plugin_t3.rs`). Its text keeps T3 Code's own colours (`plugin_t3.css`).
-- Whoever has finished and opened a pull request shows a shining gold "PR for you" instead of the green tick (`core/src/pull_request.rs`). The link is
-  only shown and copied: nothing opens a website.
+- Whoever has finished and opened a pull request shows a shining gold "PR for you" instead of the green tick (`core/src/pull_request.rs`). It is
+  also the last and largest step on the card. A click there, and nothing else, opens its address in the person's browser (`links::open_pull`). No orange for it.
 - In T3 Code, nobody can settle, archive, snooze or unpin Classroom, and it is always the first in the list. T3 Code cannot forbid that, so the helper
   takes it back within about a second (`Keeper::guard`). If the person deletes it, a new one is made. Only a removal takes it away.
 - The Claudes of another computer (T3 Code on Windows, Claude Code on a Linux server) sit in the room as well. The classroom reads them from T3 Code

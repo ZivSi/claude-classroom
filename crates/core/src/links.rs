@@ -1,4 +1,5 @@
-//! Opens a session in T3 Code, for the app and for the helper of the plugin. The ids in the link come from the network, so nothing but this one form of link is ever opened.
+//! Opens a session in T3 Code, for the app and for the helper of the plugin, and a pull request in the person's own browser when they click on it. The
+//! links come from the network, so nothing but these two forms is ever opened.
 
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
@@ -44,14 +45,34 @@ pub fn open_link_and_wait(link: &str) -> Opened {
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// Shows a pull request in the browser, only after a click of the person on its address. We ourselves connect to nobody.
+pub fn open_pull(link: &str) -> Opened {
+    if !is_pull(link) {
+        return Opened::Nobody;
+    }
+    match in_background(link.to_owned(), system::browse).map(|answer| answer.recv_timeout(PATIENCE)) {
+        Some(Ok(opened)) => opened,
+        Some(Err(RecvTimeoutError::Timeout)) => Opened::App,
+        _ => Opened::Nobody,
+    }
+}
+
+/// A plain address without a user name, an option or anything else that could mean more than it shows.
+fn is_pull(link: &str) -> bool {
+    crate::pull_link(link) == Some(link) && link.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~/:%+".contains(&b)) && !link.contains("..")
+}
+
 /// None if it is not such a link.
 fn start(link: &str) -> Option<Receiver<Opened>> {
     let ids = ids(link)?;
-    let link = format!("{APP}{ids}");
+    in_background(format!("{APP}{ids}"), system::open)
+}
+
+fn in_background(link: String, open: fn(&str) -> bool) -> Option<Receiver<Opened>> {
     let (tell, answer) = channel();
     // Starting a program can take seconds, and loads parts of Windows that need a normal stack.
     let work = move || {
-        let _ = tell.send(if system::open(&link) { Opened::App } else { Opened::Nobody });
+        let _ = tell.send(if open(&link) { Opened::App } else { Opened::Nobody });
     };
     std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).ok()?;
     Some(answer)
@@ -102,6 +123,11 @@ mod system {
     }
 
     pub fn open(link: &str) -> bool {
+        is_installed() && browse(link)
+    }
+
+    /// With whatever program the person has for such links.
+    pub fn browse(link: &str) -> bool {
         std::env::remove_var(AS_NODE); // What we start inherits our variables. On Windows, this is safe at any time.
         // SAFETY: these are the types that Windows documents for these names.
         let (start, stop) = unsafe {
@@ -109,7 +135,7 @@ mod system {
         };
         // SAFETY: belongs to the last lines, on the same thread.
         let ready = start.is_some_and(|start| unsafe { start(null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) } >= 0);
-        let opened = is_installed() && execute(link);
+        let opened = execute(link);
         if let (true, Some(stop)) = (ready, stop) {
             // SAFETY: as above.
             unsafe { stop() };
@@ -155,6 +181,8 @@ mod system {
     use super::AS_NODE;
     use std::process::{Command, Stdio};
 
+    pub use open as browse;
+
     /// It fails if no program is there for such a link.
     pub fn open(link: &str) -> bool {
         Command::new("/usr/bin/open").arg(link).env_remove(AS_NODE).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
@@ -168,10 +196,10 @@ mod system {
 
     pub fn open(link: &str) -> bool {
         let known = Command::new("xdg-mime").args(["query", "default", "x-scheme-handler/t3code"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
-        known.is_ok_and(|known| !known.stdout.trim_ascii().is_empty()) && execute(link)
+        known.is_ok_and(|known| !known.stdout.trim_ascii().is_empty()) && browse(link)
     }
 
-    fn execute(link: &str) -> bool {
+    pub fn browse(link: &str) -> bool {
         // Older xdg-open versions take "t3code:" for a file, because of the digit.
         [&["gio", "open"][..], &["xdg-open"]].iter().any(|program| {
             Command::new(program[0]).args(&program[1..]).arg(link).env_remove(AS_NODE).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
@@ -190,6 +218,18 @@ mod tests {
         assert!(!is_again(now.as_ref(), "t3code://threads/a/c") && !is_again(None, "t3code://threads/a/b"));
         let before = now.and_then(|(link, at)| Some((link, at.checked_sub(Duration::from_secs(2))?)));
         assert!(!is_again(before.as_ref(), "t3code://threads/a/b"));
+    }
+
+    #[test]
+    fn only_addresses_of_pull_requests_are_shown() {
+        for good in ["https://github.com/me/blog/pull/12", "http://git.lan:3000/a/b/pulls/3", "https://gitlab.lan/a/b/-/merge_requests/3"] {
+            assert!(is_pull(good), "{good}");
+        }
+        for bad in ["https://github.com/me/blog", "https://a@b.lan/x/pull/1", "https://b.lan/x/pull/1?a=b", "https://b.lan/x/pull/1/files", "https://b.lan/../pull/1", "https://b.lan/&calc/pull/1",
+            "file:///x/pull/1", "calc.exe", " https://b.lan/x/pull/1", "-https://b.lan/x/pull/1", ""] {
+            assert!(!is_pull(bad), "{bad}");
+            assert_eq!(Opened::Nobody, open_pull(bad));
+        }
     }
 
     #[test]
