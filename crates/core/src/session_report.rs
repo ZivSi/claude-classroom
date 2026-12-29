@@ -1,4 +1,4 @@
-use crate::{json, time, Question, ReadDoc, SubAgent, Time, Todo, Trouble, MINUTE, SECOND};
+use crate::{json, time, Question, ReadDoc, SubAgent, TestRun, Time, Todo, Trouble, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 
 /// What a session is doing. Quiet and Gone are only ever computed by the hub, never sent.
@@ -102,6 +102,12 @@ pub struct SessionReport {
     /// With `action_done`: what went wrong in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<Trouble>,
+    /// With `action_done`: it ran tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<TestRun>,
+    /// With `action_done`: it changed no file, as far as its command says. Not set in doubt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub looks: bool,
     /// What Claude has just written to the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
@@ -114,6 +120,9 @@ pub struct SessionReport {
     /// What Claude itself says that it needs from the person, or that it needs nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip: Option<String>,
+    /// Whether it is in plan mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_mode: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, with = "time::iso::option", skip_serializing_if = "Option::is_none")]

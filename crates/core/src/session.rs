@@ -43,6 +43,9 @@ pub struct Session {
     /// Hub clock: so long it counts as running tests. See `is_testing`.
     #[serde(with = "time::iso", skip_serializing_if = "is_never")]
     pub testing_until: Time,
+    /// It may only look around and make a plan. See `is_planning`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plan_mode: bool,
     #[serde(deserialize_with = "json::or_default")]
     pub model: String,
     #[serde(with = "time::iso")]
@@ -165,6 +168,7 @@ impl Default for Session {
             action_since: time::MIN,
             action_done: false,
             testing_until: time::MIN,
+            plan_mode: false,
             model: String::new(),
             started_at: time::MIN,
             tokens: None,
@@ -591,6 +595,9 @@ impl Session {
             }
             self.action = action;
             self.action_done = report.action_done;
+        }
+        if report.agent.as_ref().is_none_or(|a| a.is_empty()) {
+            self.plan_mode = report.plan_mode.unwrap_or(self.plan_mode);
         }
         self.note_test(report.task.is_some(), report.action.is_some(), now);
         open.drain(..open.len().saturating_sub(20));

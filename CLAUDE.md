@@ -81,7 +81,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   "Guide: no change needed". A Stop hook (`.claude/settings.json`, `scripts/guide-stop.sh`) and `scripts/hooks/commit-msg` ask for that.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
-  message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. Whoever has finished gets none.
+  message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. "Wrap up" and
+  "Only needed tests" (`checks.rs`) have one too, but are only there while they fit. They must never push a Claude to skip a check that is needed. Whoever has finished gets none.
 - "Claude wrote" is only for the middle of the work. Whoever has finished has "Why Claude thinks it works" instead, below the steps: the sentences of
   its last message about its checks, or else what its steps show (`proof.rs`). Nobody is asked for it.
 - While nobody needs the person and it has no other advice, the teacher offers "Click here for a motivation boost." A click makes it tell, large,
@@ -114,6 +115,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   It lasts at least 20 seconds, and ends at once when somebody needs the person, has finished or is gone (`core/src/testing.rs`).
   A team keeps its shared screen: there, only the session itself gets the coat and the glasses. Whoever tests has full hands: no high fives, no tossing,
   no calls, no whiteboard. The kit moves away while they write, and a body hides what is behind it.
+- Whoever makes a plan has a paper notebook instead of the computer (`notebook.rs`), writes some lines and scratches its head with the end of the pencil. That is
+  plan mode, or a step of its own list that is a plan (`core/src/planning.rs`). The bubble goes on showing what it does, and "planning..." instead of dots alone.
+  Tests come first. A team keeps its shared screen. Its hands are full like those of whoever tests.
 - Whoever has finished lets the eyes wander to the ceiling and to the sides (`wondering` in `figure.rs`). No closed, happy eyes: the user does not like them.
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
