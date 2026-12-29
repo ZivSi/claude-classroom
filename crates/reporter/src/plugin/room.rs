@@ -225,7 +225,8 @@ impl Room {
             me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
-            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(), open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(), knows_sofa,
+            saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(),
+            open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(), knows_sofa,
         }
     }
 
@@ -402,7 +403,8 @@ impl Room {
             return None;
         }
         let is_far = far.is_some();
-        let result = far.map_or_else(|| (self.settle)(&local_files::t3_home(), thread), |first| self.insist(session, first, |api| plugin_t3::settle_to(api, thread)));
+        let here = || (self.settle)(&local_files::t3_home(), thread);
+        let result = far.map_or_else(here, |first| self.insist(session, first, |api| plugin_t3::settle_to(api, thread)));
         let Err(problem) = result else {
             if is_far {
                 return None;
@@ -496,7 +498,8 @@ impl Room {
         let result = if let Some(api) = far {
             // The same one for both attempts.
             let id = if id.is_empty() { &plugin_t3::new_id() } else { id };
-            self.insist(&session, api, |api| if aside { plugin_t3::ask_to(api, thread, words, id) } else { plugin_t3::say_to(api, thread, words, id) })
+            let send = if aside { plugin_t3::ask_to } else { plugin_t3::say_to };
+            self.insist(&session, api, |api| send(api, thread, words, id))
         } else if aside { 
             (self.ask)(&local_files::t3_home(), thread, words, id)
         } else {

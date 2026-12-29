@@ -140,7 +140,8 @@ impl T3Api {
         let known = if mark.is_empty() { String::new() } else { format!("If-None-Match: {mark}\r\n") };
         // With HTTP 1.0 the answer simply ends where the connection does.
         let mut stream = self.open(&format!(
-            "{method} {path} HTTP/1.0\r\nHost: {}\r\n{}{known}x-t3-orchestration-protocol: {PROTOCOL}\r\nAccept-Encoding: gzip\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.0\r\nHost: {}\r\n{}{known}\
+             x-t3-orchestration-protocol: {PROTOCOL}\r\nAccept-Encoding: gzip\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
             self.address,
             self.authorization(),
             body.len()
@@ -449,10 +450,12 @@ fn read_head(stream: &mut BufReader<Line>) -> Result<Head, String> {
     }
     let head = String::from_utf8_lossy(&head);
     let status = head.split_ascii_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or("T3 Code gave an answer that is not HTTP.")?;
-    let value = |wanted: &str| head.lines().filter_map(|l| l.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim());
+    let lines = || head.lines().filter_map(|l| l.split_once(':'));
+    let value = |wanted: &str| lines().find(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim());
     // It goes back into a header.
     let mark = value("etag").filter(|m| m.len() < 200 && m.bytes().all(|b| b.is_ascii_graphic()));
-    Ok(Head { status, date: value("date").and_then(read_date), length: value("content-length").and_then(|l| l.parse().ok()), is_packed: value("content-encoding") == Some("gzip"), mark: mark.unwrap_or_default().into() })
+    Ok(Head { status, date: value("date").and_then(read_date), length: value("content-length").and_then(|l| l.parse().ok()),
+        is_packed: value("content-encoding") == Some("gzip"), mark: mark.unwrap_or_default().into() })
 }
 
 /// A client has to mask what it sends. A mask of zeros is one too, and changes nothing.

@@ -496,6 +496,11 @@ fn is_busy(status: &str) -> bool {
     matches!(status, "preparing" | "queued" | "starting" | "running" | "waiting")
 }
 
+/// Whoever waits for an answer does not.
+fn takes_steps(thread: &Value) -> bool {
+    is_busy(string(thread, "status")) && thread["pendingRuntimeRequest"].is_null()
+}
+
 fn is_running(item: &Value) -> bool {
     matches!(string(item, "status"), "pending" | "running" | "waiting")
 }
@@ -662,7 +667,7 @@ impl Reader {
         let watches = self.has_news && room.viewers() > 0;
         let mut is_complete = true;
         for thread in &all {
-            if !is_news && !(watches && is_at_work(thread) && self.chats.get(string(thread, "id")).is_some_and(is_due)) {
+            if !is_news && !(watches && takes_steps(thread) && self.chats.get(string(thread, "id")).is_some_and(is_due)) {
                 continue;
             }
             let Err(problem) = self.look_at(room, link, api, thread, shell) else { continue };
@@ -735,7 +740,7 @@ impl Reader {
             room.apply(&SessionReport { sent_at: time::now(), t3_title: Some(title.clone()), if_working: true, ..about(link, id) });
         }
         let mark = ["updatedAt", "status", "latestRunId", "itemCount", "pendingRuntimeRequest", "runningSubagentCount", "hasActionableProposedPlan"].map(|name| thread[name].to_string()).concat();
-        let is_due = self.has_news && is_busy(status) && chat.looked.is_some_and(|at| at.elapsed() >= AGAIN);
+        let is_due = self.has_news && takes_steps(thread) && chat.looked.is_some_and(|at| at.elapsed() >= AGAIN);
         if chat.mark == mark && !is_due {
             return Ok(());
         }
@@ -747,7 +752,7 @@ impl Reader {
             _ => Ok(Some((answer.mark.clone(), read(answer)?))),
         });
         let found = answer.inspect_err(|e| {
-            // If nobody is there at all, that is not because of this chat. But if it happens with this one each time, the others must not wait for it.
+            // If nobody is there at all, that is not because of this chat. But if it happens with this one each time, the others go on.
             chat.broke = if e.starts_with(t3_api::NOT_REACHED) { chat.broke + 1 } else { 2 };
             if chat.broke > 1 {
                 (chat.failed, chat.broke) = (Some(Instant::now()), 0);
@@ -1244,7 +1249,8 @@ mod tests {
         let has_key = head.contains(&format!("Authorization: Bearer {KEY}\r\n"));
         says.asked.push(format!("{path} {has_key} {body}"));
         let (status, answer) = match path.split('?').next().unwrap() {
-            "/.well-known/t3/environment" => (200, json!({ "environmentId": says.environment, "label": "linux-box", "orchestrationProtocolVersion": 2 })),
+            "/.well-known/t3/environment" => (200,
+                json!({ "environmentId": says.environment, "label": "linux-box", "orchestrationProtocolVersion": 2 })),
             "/oauth/token" if body.contains("subject_token=GOODCODE") => (200, json!({ "access_token": KEY, "expires_in": 2_592_000 })),
             "/oauth/token" => (400, json!({})),
             _ if !has_key || says.is_revoked => (401, json!({})),
@@ -1253,7 +1259,8 @@ mod tests {
                 return converse(reader, mine);
             }
             "/api/orchestration/shell" => (200, says.shell.clone()),
-            chat => says.chats.iter().find(|(id, _)| chat.contains(&escaped(id))).map_or((404, json!({})), |(_, c)| (200, json!({ "projection": c }))),
+            chat => says.chats.iter().find(|(id, _)| chat.contains(&escaped(id))).map_or((404, json!({})),
+                |(_, c)| (200, json!({ "projection": c }))),
         };
         let (ill, date) = (says.ill.filter(|(part, _)| path.contains(part)).map(|(_, ill)| ill), written(time::now() - says.behind));
         drop(says);
@@ -1851,7 +1858,8 @@ mod tests {
         for ill in [Ill::Half, Ill::Silent, Ill::Endless, Ill::Huge] {
             let (there, temp) = (There::new(), TempDir::new());
             let (room, mut reader) = connected(&there, &temp);
-            set(&there, vec![(thread("bad", "running"), chat("bad", "running", vec![prompt()])), (thread("good", "running"), chat("good", "running", vec![prompt()]))]);
+            set(&there, vec![(thread("bad", "running"), chat("bad", "running", vec![prompt()])),
+                (thread("good", "running"), chat("good", "running", vec![prompt()]))]);
             lock(&there.says).ill = Some(("threads/bad/", ill));
             let looks = (0..3).map(|_| look(&room, &mut reader)).collect::<Vec<_>>();
             assert_eq!(Some(&Ok(true)), looks.last(), "{looks:?}");
@@ -1874,7 +1882,8 @@ mod tests {
     #[test]
     fn news_come_at_once() {
         let (there, temp) = (There::new(), TempDir::new());
-        let step = |name: &str| json!({ "id": name, "type": "command_execution", "status": "running", "input": name, "startedAt": ago(0), "completedAt": null });
+        let step = |name: &str| json!({ "id": name, "type": "command_execution", "status": "running", "input": name, "startedAt": ago(0),
+            "completedAt": null });
         set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
         {
             let mut says = lock(&there.says);
@@ -1884,13 +1893,15 @@ mod tests {
         let _page = room.enter().unwrap();
         assert_eq!(None, room.act(RoomAct::Link { text: there.link() }));
         soon("it comes", || !state(&room).tables.is_empty());
-        soon("it wants the news", || lock(&there.says).asked.iter().any(|a| a.contains(NEWS) && a.contains(r#""afterSequence":7"#) && a.contains(r#""eventLogId":"log""#)));
+        soon("it wants the news", || lock(&there.says).asked.iter().any(|a| a.contains(NEWS) && a.contains(r#""afterSequence":7"#)
+            && a.contains(r#""eventLogId":"log""#)));
         let mut times = Vec::new();
         for (number, name) in ["ls", "npm test", "git diff"].into_iter().enumerate() {
             let mut says = lock(&there.says);
             says.chats.insert("t".into(), chat("t", "running", vec![prompt(), step(name)]));
             // The list itself is not told about it, so this can only come from the news.
-            says.news.push(json!({ "kind": "thread.patched", "sequence": 8 + number, "location": "active", "threadId": "t", "patch": { "itemCount": 10 + number } }));
+            says.news.push(json!({ "kind": "thread.patched", "sequence": 8 + number, "location": "active", "threadId": "t",
+                "patch": { "itemCount": 10 + number } }));
             drop(says);
             times.push(soon(name, || state(&room).tables[0].action == name));
         }
@@ -1901,6 +1912,28 @@ mod tests {
         lock(&there.says).is_revoked = true;
         soon("it has ended", || how(&room).starts_with("Its link has ended"));
         assert_eq!(1, state(&room).tables.len(), "as it was seen last");
+        room.stop();
+    }
+
+    /// T3 Code leaves out small changes that come soon after another one.
+    #[test]
+    fn a_step_without_news_is_seen_too() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let step = |name: &str| json!({ "id": name, "type": "command_execution", "status": "running", "input": name, "startedAt": ago(0),
+            "completedAt": null });
+        set(&there, vec![(thread("one", "running"), chat("one", "running", vec![prompt()])),
+            (thread("two", "running"), chat("two", "running", vec![prompt()]))]);
+        {
+            let mut says = lock(&there.says);
+            (says.tells, says.shell["snapshotSequence"], says.shell["threads"][1]["pendingRuntimeRequest"]) = (true, 7.into(), json!({}));
+        }
+        let room = room(&temp);
+        let _page = room.enter().unwrap();
+        room.act(RoomAct::Link { text: there.link() });
+        soon("both come", || state(&room).tables.len() == 2);
+        lock(&there.says).chats.insert("one".into(), chat("one", "running", vec![prompt(), step("npm test")]));
+        soon("the step is seen", || state(&room).tables.iter().any(|s| s.action == "npm test"));
+        assert_eq!(1, lock(&there.says).asked.iter().filter(|a| a.contains("/threads/two/")).count(), "whoever waits takes no steps");
         room.stop();
     }
 
@@ -1956,20 +1989,30 @@ mod tests {
 
     #[test]
     fn a_list_follows_what_is_told() {
-        let mut shell = json!({ "eventLogId": "log", "snapshotSequence": 1, "projects": [{ "id": "p" }], "threads": [{ "id": "a", "status": "running" }, { "id": "b" }] });
+        let mut shell = json!({ "eventLogId": "log", "snapshotSequence": 1, "projects": [{ "id": "p" }],
+            "threads": [{ "id": "a", "status": "running" }, { "id": "b" }] });
         let mut tell = |change: Value| (take_in(&mut shell, &change), shell["snapshotSequence"].as_i64(), shell["threads"].clone());
-        assert_eq!((true, Some(2), json!([{ "id": "a", "status": null, "itemCount": 5 }, { "id": "b" }])), tell(json!({ "kind": "thread.patched", "sequence": 2, "location": "active", "threadId": "a", "patch": { "status": null, "itemCount": 5 } })));
-        assert_eq!((true, Some(3), json!([{ "id": "a", "title": "x" }, { "id": "b" }])), tell(json!({ "kind": "thread.updated", "sequence": 3, "location": "active", "thread": { "id": "a", "title": "x" } })));
-        assert_eq!((true, Some(4), json!([{ "id": "b" }])), tell(json!({ "kind": "thread.removed", "sequence": 4, "location": "active", "threadId": "a" })));
-        assert_eq!((true, Some(5), json!([{ "id": "b" }, { "id": "c" }])), tell(json!({ "kind": "thread.updated", "sequence": 5, "location": "active", "thread": { "id": "c" } })));
-        assert_eq!((true, Some(6), json!([{ "id": "c" }])), tell(json!({ "kind": "thread.updated", "sequence": 6, "location": "archive", "thread": { "id": "b" } })));
+        assert_eq!((true, Some(2), json!([{ "id": "a", "status": null, "itemCount": 5 }, { "id": "b" }])),
+            tell(json!({ "kind": "thread.patched", "sequence": 2, "location": "active", "threadId": "a",
+                "patch": { "status": null, "itemCount": 5 } })));
+        assert_eq!((true, Some(3), json!([{ "id": "a", "title": "x" }, { "id": "b" }])),
+            tell(json!({ "kind": "thread.updated", "sequence": 3, "location": "active", "thread": { "id": "a", "title": "x" } })));
+        assert_eq!((true, Some(4), json!([{ "id": "b" }])),
+            tell(json!({ "kind": "thread.removed", "sequence": 4, "location": "active", "threadId": "a" })));
+        assert_eq!((true, Some(5), json!([{ "id": "b" }, { "id": "c" }])),
+            tell(json!({ "kind": "thread.updated", "sequence": 5, "location": "active", "thread": { "id": "c" } })));
+        assert_eq!((true, Some(6), json!([{ "id": "c" }])),
+            tell(json!({ "kind": "thread.updated", "sequence": 6, "location": "archive", "thread": { "id": "b" } })));
         assert_eq!((true, Some(7), json!([{ "id": "c" }])), tell(json!({ "kind": "cursor", "sequence": 7 })));
-        assert_eq!((true, Some(7), json!([{ "id": "c" }])), tell(json!({ "kind": "snapshot", "snapshot": { "threads": [] }, "resolvedRepositoryIdentityRoots": ["/x"] })));
+        assert_eq!((true, Some(7), json!([{ "id": "c" }])),
+            tell(json!({ "kind": "snapshot", "snapshot": { "threads": [] }, "resolvedRepositoryIdentityRoots": ["/x"] })));
         // Then the list is read again.
-        for strange in [json!({ "kind": "snapshot-required" }), json!({ "kind": "thread.patched", "threadId": "nobody", "patch": {} }), json!({ "kind": "thread.patched", "threadId": "c", "patch": 5 }), json!({ "kind": "new" }), json!(null), json!([1])] {
+        for strange in [json!({ "kind": "snapshot-required" }), json!({ "kind": "thread.patched", "threadId": "nobody", "patch": {} }),
+            json!({ "kind": "thread.patched", "threadId": "c", "patch": 5 }), json!({ "kind": "new" }), json!(null), json!([1])] {
             assert!(!tell(strange.clone()).0, "{strange}");
         }
-        assert_eq!((true, Some(9), json!([{ "id": "z" }])), tell(json!({ "kind": "snapshot", "snapshot": { "snapshotSequence": 9, "threads": [{ "id": "z" }] } })));
+        assert_eq!((true, Some(9), json!([{ "id": "z" }])),
+            tell(json!({ "kind": "snapshot", "snapshot": { "snapshotSequence": 9, "threads": [{ "id": "z" }] } })));
         for mut nonsense in [json!(null), json!([]), json!({}), json!({ "threads": 5 }), json!({ "threads": [null, 5] })] {
             assert!(!take_in(&mut nonsense, &json!({ "kind": "thread.patched", "threadId": "a", "patch": {} })));
         }
@@ -1981,7 +2024,8 @@ mod tests {
         let (there, temp) = (There::new(), TempDir::new());
         set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
         let hanging: Vec<TcpListener> = (0..7).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
-        let link = |name: &str, port: u16| Link { environment: name.into(), label: "same name".into(), address: format!("127.0.0.1:{port}"), key: KEY.into(), until: Time::MAX, ..Default::default() };
+        let link = |name: &str, port: u16| Link { environment: name.into(), label: "same name".into(), address: format!("127.0.0.1:{port}"),
+            key: KEY.into(), until: Time::MAX, ..Default::default() };
         let mut links: Vec<Link> = hanging.iter().enumerate().map(|(n, l)| link(&format!("env-{n}"), l.local_addr().unwrap().port())).collect();
         links.push(link("env-far", there.port));
         std::fs::create_dir_all(temp.path("plugin")).unwrap();
@@ -2033,7 +2077,8 @@ mod tests {
         }
         // Without a line, the person hears that nothing was sent.
         lock(&there.says).environment = "somebody-else".into();
-        assert!(room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(), id: "x".into() }).is_some_and(|words| words.contains("did not take it")));
+        assert!(room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(),
+            id: "x".into() }).is_some_and(|words| words.contains("did not take it")));
     }
 
     /// Its clock is five hours behind, and somebody sets it while we are connected.
@@ -2041,7 +2086,8 @@ mod tests {
     fn a_clock_can_be_set_at_any_time() {
         let (there, temp) = (There::new(), TempDir::new());
         let (room, mut reader) = connected(&there, &temp);
-        let ask = |id: &str, words: &str, seconds: i64| json!({ "id": id, "type": "user_message", "status": "completed", "text": words, "startedAt": ago(seconds), "completedAt": ago(seconds) });
+        let ask = |id: &str, words: &str, seconds: i64| json!({ "id": id, "type": "user_message", "status": "completed", "text": words,
+            "startedAt": ago(seconds), "completedAt": ago(seconds) });
         lock(&there.says).behind = 5 * 3600 * SECOND;
         set(&there, vec![(thread("t", "running"), chat("t", "running", vec![ask("a", "First", 5 * 3600 + 10)]))]);
         let link = room.remote().find("env-far").unwrap();
@@ -2064,7 +2110,8 @@ mod tests {
     fn who_needs_the_person_is_seen_first() {
         let (there, temp) = (There::new(), TempDir::new());
         let (room, mut reader) = connected(&there, &temp);
-        let mut all: Vec<(Value, Value)> = (0..400).map(|n| (thread(&format!("t{n}"), "completed"), chat(&format!("t{n}"), "completed", vec![prompt()]))).collect();
+        let mut all: Vec<(Value, Value)> = (0..400).map(|n| (thread(&format!("t{n}"), "completed"),
+            chat(&format!("t{n}"), "completed", vec![prompt()]))).collect();
         (all[200].0["status"], all[300].0["status"], all[300].0["pendingRuntimeRequest"]) = ("running".into(), "waiting".into(), json!({}));
         set(&there, all);
         lock(&there.says).asked.clear();
