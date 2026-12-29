@@ -11,9 +11,9 @@ use classroom_core::{text, time, Ask, Time};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Requests that a page has shown and that are not answered, and those that were answered here.
 const KEEP: usize = 64;
@@ -98,6 +98,8 @@ pub struct Done {
 pub struct Asked {
     /// T3 Code's key for this computer. One at a time.
     key: Mutex<Key>,
+    /// The same for an old T3 Code, and since when.
+    old_key: Mutex<Option<(T3Api, Instant)>>,
     memory: Mutex<Memory>,
 }
 
@@ -161,9 +163,26 @@ impl Asked {
     fn with<T>(&self, way: &Way, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<T, String> {
         match way {
             Way::There(api) => work(api),
-            Way::Here { .. } => lock(&self.key).with(&local_files::t3_home(), work)?
-                .ok_or_else(|| format!("{}: it is not open", t3_api::NOT_REACHED)),
+            Way::Here { .. } => {
+                let done = match lock(&self.key).with(&local_files::t3_home(), &work) {
+                    Err(e) if e == t3_api::OTHER_VERSION => self.with_old(&local_files::t3_home(), work),
+                    other => other,
+                };
+                done?.ok_or_else(|| format!("{}: it is not open", t3_api::NOT_REACHED))
+            }
         }
+    }
+}
+
+impl Asked {
+    /// Its key holds for five minutes, and getting one takes a second.
+    fn with_old<T>(&self, t3_home: &Path, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<Option<T>, String> {
+        let mut key = lock(&self.old_key);
+        if let Some(Ok(done)) = key.as_ref().filter(|(_, since)| since.elapsed() < Duration::from_secs(240)).map(|(api, _)| work(api)) {
+            return Ok(Some(done));
+        }
+        *key = T3Api::connect_any(t3_home)?.map(|api| (api, Instant::now()));
+        key.as_ref().map(|(api, _)| work(api)).transpose()
     }
 }
 
@@ -212,8 +231,8 @@ fn oldest(api: &T3Api, thread: &str, way: &Way, answered: &VecDeque<String>) -> 
         serde_json::from_str::<Value>(&api.call("orchestration.getTurnItem", which).ok()?).ok()
     };
     let input = |call: &str| match way {
-        Way::Here { session, folders } => written(folders, session, call),
-        Way::There(_) => None,
+        Way::Here { session, folders } if !call.is_empty() => written(folders, session, call),
+        _ => None,
     };
     let projection = projection(api, thread)?;
     let mut all = open_requests(&projection);
@@ -245,11 +264,11 @@ impl Request {
                 }
             }
             "approval_request" if is_plain && item["pushHooks"].is_null() => {
-                let prompt = string(item, "prompt");
                 read.why = seen(text::head(string(item, "reason"), 1000));
                 let call = string(&request["nativeRequestRef"], "nativeId");
                 let is_tool = |i: &&Value| !call.is_empty() && string(&i["nativeItemRef"], "nativeId") == call && i["requestId"].is_null();
                 let tool = items().find(is_tool);
+                let prompt = whole_command(string(item, "prompt"), tool);
                 let (about, parts) = parts(prompt, tool, input(call).filter(|_| !call.is_empty()), whole);
                 let parts = parts.filter(|_| can_be_allowed_once(item));
                 // What the card shows as a whole does not stand there twice.
@@ -304,6 +323,13 @@ impl Request {
             _ => Err(CHANGED),
         }
     }
+}
+
+/// T3 Code before 0.1.9 writes the tool before a command, and cuts it after so many characters. The call itself has all of it.
+fn whole_command<'a>(prompt: &'a str, tool: Option<&'a Value>) -> &'a str {
+    let whole = tool.filter(|t| t["type"] == "command_execution").map_or("", |t| string(t, "input"));
+    let is_same = |cut: &str| cut == whole || whole.starts_with(cut) && cut.encode_utf16().count() == 400;
+    if !whole.is_empty() && prompt.strip_prefix("Bash: ").is_some_and(is_same) { whole } else { prompt }
 }
 
 /// T3 Code can offer other ways to answer, or warn of one. Then they belong together, and stand there.
@@ -517,6 +543,20 @@ mod tests {
             json!([{ "id": "a", "question": "x".repeat(MAX_WORDS + 1) }]), json!([{ "question": "A?" }]),
             json!([{ "id": "a", "question": "A?", "options": [{ "label": 5 }] }]), json!([{ "id": "a", "question": "A?", "minSelections": 2 }])] {
             assert_eq!(What::Other, questions(odd).what);
+        }
+    }
+
+    #[test]
+    fn a_command_of_an_older_t3_code_is_whole_too() {
+        let long = format!("echo {}", "x".repeat(500));
+        let show = |prompt: &str, input: &str| read(vec![tool("command_execution", json!({ "input": input })), approval("command", prompt)], &|_| None, &|_| None);
+        for (prompt, input) in [("Bash: rm -rf build".to_owned(), "rm -rf build"), (format!("Bash: {}", &long[..400]), &long)] {
+            let shown = show(&prompt, input);
+            assert_eq!(("Bash", What::May(Some(vec![part("command", input)]))), (&*shown.about, shown.what));
+        }
+        // It must be the same command, and cut only where T3 Code cuts.
+        for (prompt, input) in [("Bash: rm -rf build", "rm -rf /"), ("Bash: rm", "rm -rf /"), ("Bash: ", "rm -rf /"), ("Bash: rm -rf build", "")] {
+            assert_eq!(What::May(None), show(prompt, input).what, "{prompt}");
         }
     }
 

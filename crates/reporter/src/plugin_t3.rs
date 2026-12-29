@@ -158,7 +158,7 @@ pub fn say(thread: &str, words: &str, mark: &str) -> Result<(), String> {
 }
 
 fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    say_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
+    say_to(&T3Api::connect_any(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
 }
 
 /// The same on any computer.
@@ -168,7 +168,7 @@ pub fn say_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), 
 
 /// What `/btw` in T3 Code does: a side chat that knows all that the thread knows, while that one goes on with its work.
 pub fn ask(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    ask_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
+    ask_to(&T3Api::connect_any(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
 }
 
 pub fn ask_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), String> {
@@ -209,7 +209,8 @@ fn dispatch<'a>(api: &T3Api, thread: &str, words: &str, mark: &str, command: imp
     for attempt in 0..10 {
         let id = format!("classroom-{}", fingerprint::of(&format!("{attempt}\n{mark}\n{thread}\n{words}"), 16).to_lowercase());
         result = api.call("orchestration.dispatchCommand", command(&id)).map(|_| id);
-        if !result.as_ref().is_err_and(|why| why.contains(REJECTED)) {
+        // An old T3 Code says it without "was".
+        if !result.as_ref().is_err_and(|why| why.contains("previously rejected")) {
             break;
         }
     }
@@ -235,7 +236,7 @@ pub fn delete_question(api: &T3Api, thread: &str) -> Result<(), String> {
 
 /// What "Settle" in T3 Code does. It refuses while the thread works or waits for an answer.
 pub fn settle(t3_home: &Path, thread: &str) -> Result<(), String> {
-    settle_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread)
+    settle_to(&T3Api::connect_any(t3_home)?.ok_or(NOT_OPEN)?, thread)
 }
 
 pub fn settle_to(api: &T3Api, thread: &str) -> Result<(), String> {
