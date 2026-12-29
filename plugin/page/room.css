@@ -234,7 +234,8 @@ label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; c
 .reminder { width: 100%; gap: 0 10px; align-items: center; margin-top: 14px }
 .reminder label.switch, .reminder h4 { flex: 1; margin: 0 }
 .reminder h4 ~ .why { padding-left: 0 }
-.computers .line { width: 100%; justify-content: space-between; margin-top: 8px }
+.computers { width: 100% }
+.computers .line { justify-content: space-between; margin-top: 8px }
 .computers small, .link small { display: block; color: var(--muted) }
 .link { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; margin-top: 8px }
 .link small, .link input ~ input { grid-column: 1 / -1 }

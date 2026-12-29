@@ -1463,12 +1463,12 @@ function computers(all) {
       if (problem.startsWith('Log in')) {
         login(true);
         (user.value ? password : user).focus();
-        said.scrollIntoView({ block: 'nearest' });
       }
       isBusy = false;
       send.removeAttribute('aria-disabled');
       said.className = problem ? 'wrong' : '';
       said.textContent = problem;
+      if (problem) said.scrollIntoView({ block: 'nearest' });
       if (!problem) {
         input.value = user.value = '';
         login(false);
