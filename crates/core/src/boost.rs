@@ -1,7 +1,7 @@
 //! Ways to make a Claude work better: a message that is ready to be sent, and when it helps. Each comes from Anthropic's own guides or from a
 //! paper, and docs/BOOSTS.md says from which. None of them needs the internet: Claude can work where there is none. Which one fits is worked out from the reported steps, so it costs nothing until one is sent.
 
-use crate::insight::Mood;
+use crate::insight::{Mood, ALL_TESTS, TESTS_PASSED};
 use crate::{text, Session, SessionStatus, Time};
 use serde::Serialize;
 
@@ -125,7 +125,26 @@ const THINK: Boost = Boost {
     ..PLAIN
 };
 
-const ALL: [&Boost; 13] = [&TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &STEPS, &ASK, &NOTES, &FAN_OUT, &LOOK, &LIST, &OFFLINE, &THINK];
+/// Its text asks for what is missing first: tests that pass do not prove that the work is done, and no check that is needed may fall away.
+const WRAP_UP: Boost = Boost {
+    id: "wrap-up", name: "Wrap up",
+    why: "Its tests passed, and it has only looked around since then.",
+    text: "Your tests passed and no file has changed since. Is a part of the task or a check that it needs still missing? Then name it and do it. \
+        If not, finish now: sum up what you did and how you checked it.",
+    from: "Paper: Termination Lag",
+    color: "#CDEBD3",
+};
+const NEEDED_TESTS: Boost = Boost {
+    id: "needed-tests", name: "Only needed tests",
+    why: "Running all tests takes long, and it does so after each change.",
+    text: "While you work, run only the tests that belong to what you change, and a few more if you are not sure which those are. \
+        When everything is done, run all tests once and fix what fails.",
+    from: "Anthropic: Claude Code best practices, and common sense",
+    color: "#E3D5F8",
+};
+
+const ALL: [&Boost; 15] = [&WRAP_UP, &NEEDED_TESTS, &TEST, &REVIEW, &RETHINK, &CAUSE, &FRESH, &STEPS, &ASK, &NOTES, &FAN_OUT, &LOOK, &LIST, &OFFLINE,
+    &THINK];
 
 /// What the "?" beside the switch "Suggestions" says. The page in T3 Code has the same words (`plugin/page/index.html`). The first are above
 /// the cards of `SHOWN`, and the others below them.
@@ -200,7 +219,11 @@ impl Session {
         let has_changed = self.plan.is_tested().is_some();
         let is_long = self.fullness().unwrap_or_default() >= 0.6;
         let first = self.best_boost(now);
-        let all: [(&'static Boost, bool); 13] = [(&FAN_OUT, true), (&RETHINK, true), (&STEPS, true), (&ASK, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true),
+        // These two belong to one moment, and would be wrong at any other.
+        let insight = self.insight(now);
+        let is_now = |head: &str| insight.as_ref().is_some_and(|i| i.head == head);
+        let all: [(&'static Boost, bool); 15] = [(&FAN_OUT, true), (&WRAP_UP, is_now(TESTS_PASSED)), (&NEEDED_TESTS, is_now(ALL_TESTS)),
+            (&RETHINK, true), (&STEPS, true), (&ASK, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true),
             (&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&NOTES, true), (&FRESH, is_long), (&THINK, true)];
         let more = all.iter().filter(|(boost, fits)| *fits && first != Some(*boost)).map(|(boost, _)| *boost).collect();
         Boosts { first, more }
@@ -225,7 +248,10 @@ impl Session {
                 "tests" => &CAUSE,
                 _ => &RETHINK,
             }),
+            // Whoever is nearly done needs no notes, even with a full memory.
+            SessionStatus::Working if head == TESTS_PASSED => Some(&WRAP_UP),
             SessionStatus::Working if full >= FULL => Some(&NOTES),
+            SessionStatus::Working if head == ALL_TESTS => Some(&NEEDED_TESTS),
             SessionStatus::Working if head == "Reading up first" => Some(&ASK),
             _ => None,
         }

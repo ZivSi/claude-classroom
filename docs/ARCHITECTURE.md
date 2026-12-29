@@ -148,6 +148,10 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   name of a missing program or package. The output itself never travels.
 - `insight.rs`: `Trail` counts the steps of the session itself since its latest prompt, not those of its agents. `Session::insight` makes a mood,
   a few words, one short line and the latest 8 steps as marks. Trouble is over when the same step goes well, or after some good ones.
+- `checks.rs`: what a step says about tests (`tests`: whether all of them ran, and whether they passed) and whether it surely changed no file (`looks`).
+  The reporter works both out from the command, which stays there. In `core`, `Checks` in the `Trail` follows them for two of the boosts: when the tests
+  passed with all changes in, and how long the runs of all tests took. T3 Code of another computer gives real times but no output, so there
+  "npm test | tail" counts as unknown (`result_of` in `remote.rs`).
 - `plan.rs`: `Session::steps` are the steps of the to-do list that Claude keeps itself (`todo`: `TodoWrite`, `TaskCreate`, `TaskUpdate`), in at
   most three words, with the reason and the time. Without a list they are the kinds of work it did, and what usually comes next is a `Guess`.
   Claude Code switches its to-do list off in sessions that a program starts, as T3 Code does, and for models after Claude 4.7 (`has_list`, seen
@@ -312,11 +316,14 @@ Everything is code, with no image files.
   differ. Rack and flask stay, and go further away while it writes. The rest is only there during its act. It is drawn with the hands
   (`Figure::draw_hands`), so a body seen from behind covers it. Everything is in lists of small numbers, because the page has to stay small.
   `Figure::is_testing` and `Seat::is_testing` tell the others.
+- `notebook.rs`: the notebook and the pencil of whoever makes a plan, in rounds of 9.5 seconds by time and seat: three lines, then the pencil goes up to the
+  head. After two rounds the page is full and a new one comes. `Figure::kit` says how far the computer has made way for this or the laboratory. Claude Code
+  tells plan mode as `permission_mode` with its hooks, and T3 Code as `interactionMode` of a chat on another computer: `SessionReport::plan_mode`.
 - `ghost.rs`: someone whose session is gone.
 - `together.rs`: a high five when `table_state.rs` sees that a session has just finished (with agents: when they are done too),
   and now and then tossing something. No words.
 - `pastime.rs`: when somebody makes a call or goes to the whiteboard, and who may: everything follows from a hash of the time and the
-  keys of the sessions, so every window shows nearly the same. `has_other_work` is true for whoever tests: a call ends, and from the board
+  keys of the sessions, so every window shows nearly the same. `has_other_work` is true for whoever tests or plans: a call ends, and from the board
   they walk back before the coat goes on.
   `scene_view/life.rs` starts both. `SceneView::call_now` and `write_now` make one happen for tests and pictures, `set_pastimes` turns both off.
 - `phone.rs`: a call, as a `Pose` for each of the two in every picture. `figure.rs` draws it.

@@ -8,10 +8,16 @@ use classroom_gfx::{Canvas, Color, Matrix, Point, Rect, Text, Weight};
 pub const SPACE: f64 = 50.0;
 /// Instead of an action, for whoever runs tests. Its dots move like those of somebody who thinks.
 pub const TESTING: &str = "testing...";
+/// The same for whoever makes a plan and does nothing else right now.
+pub const PLANNING: &str = "planning...";
 
 /// What the bubble of somebody at work says.
 pub(crate) fn words(session: &Session, now: Time) -> &str {
-    if session.is_testing(now) { TESTING } else { session.action_at(now) }
+    match session.action_at(now) {
+        _ if session.is_testing(now) => TESTING,
+        "" if session.is_planning(now) => PLANNING,
+        action => action,
+    }
 }
 const HEIGHT: f64 = 32.0;
 const MAX_TEXT: f64 = 142.0;
@@ -86,13 +92,15 @@ pub fn draw(c: &mut Canvas, tip: Point, action: &str, asking: bool, time: f64) {
     let (mut right, mut step, mut size) = (0.0, 10.0, 2.8);
     if let Some(mut text) = text {
         let left = middle.x - text.width() / 2.0;
-        let tests = action == TESTING;
-        if tests {
-            (right, step, size) = (30.0, 7.5, 2.1);
-            text = Text::mono(&TESTING[..7], 14.5, INK, Weight::Bold, MAX_TEXT);
+        // Its dots are drawn below.
+        let moves = [TESTING, PLANNING].contains(&action);
+        if moves {
+            let word = action.trim_end_matches('.');
+            (right, step, size) = (30.0 + 4.4 * (word.len() - 7) as f64, 7.5, 2.1);
+            text = Text::mono(word, 14.5, INK, Weight::Bold, MAX_TEXT);
         }
         c.text(&text, Point::new(left, middle.y - text.height() / 2.0));
-        if !tests {
+        if !moves {
             return;
         }
     }

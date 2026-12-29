@@ -181,3 +181,177 @@ fn several_go_out_as_one_message() {
     assert_eq!(format!("{}\n\n{}", chosen[0].text, chosen[1].text), classroom_core::Boosts::text(&chosen));
     assert!(classroom_core::Boosts::text(&boosts.all().collect::<Vec<_>>()).len() <= classroom_core::Prompt::MAX_TEXT);
 }
+
+/// A step that took so many seconds, with what a reporter says about it.
+fn did(t: &Test, action: &str, seconds: i64, more: SessionReport) {
+    t.clock.add(SECOND);
+    let report = |more| SessionReport { action: some(action), call: some(action), ..more };
+    t.store.apply(&report(t.report(Some(Working), 0)));
+    t.clock.add(seconds * SECOND);
+    let SessionReport { sent_at, machine, session_id, status, .. } = t.report(Some(Working), 0);
+    t.store.apply(&report(SessionReport { sent_at, machine, session_id, status, action_done: true, ..more }));
+}
+
+fn looked(t: &Test, times: usize, seconds: i64) {
+    (0..times).for_each(|_| did(t, "read a.rs", seconds, SessionReport { looks: true, ..Default::default() }));
+}
+
+fn edited(t: &Test) {
+    did(t, "edit a.rs", 1, SessionReport::default());
+}
+
+/// `passed`: None if nobody can see it.
+fn tested(t: &Test, action: &str, whole: bool, passed: Option<bool>, seconds: i64) {
+    let trouble = (passed == Some(false)).then(|| Trouble { kind: "tests".into(), ..Default::default() });
+    did(t, action, seconds, SessionReport { tests: Some(classroom_core::TestRun { whole, passed }), looks: true, trouble, ..Default::default() });
+}
+
+fn offers(t: &Test, id: &str) -> bool {
+    t.only().boosts(t.now()).all().any(|b| b.id == id)
+}
+
+#[test]
+fn whoever_only_looks_long_after_its_tests_passed_can_wrap_up() {
+    let t = start();
+    edited(&t);
+    tested(&t, "npm test", true, Some(true), 20);
+    looked(&t, 8, 40);
+    assert_eq!("", first(&t), "a careful last look is fine");
+    looked(&t, 1, 40);
+    tested(&t, "npm test", true, Some(true), 20); // Once more, with nothing new in it
+    assert_eq!("wrap-up", first(&t));
+    assert_eq!("Its tests passed a while ago. Send it \"Wrap up\".", t.only().advice(t.now()));
+    assert_eq!("10 steps since, all without a change.", t.only().insight(t.now()).unwrap().hint);
+    // Also with a full memory, and after a restart of the app
+    t.store.apply(&SessionReport { context: Some(190_000), context_size: Some(200_000), ..t.report(Some(Working), 0) });
+    assert_eq!(("wrap-up", "Its tests passed a while ago. Send it \"Wrap up\"."), (first(&t), &*t.only().advice(t.now())));
+    let other = t.another();
+    other.load(&t.store.save());
+    assert_eq!(t.only().boosts(t.now()), other.snapshot()[0].boosts(t.now()));
+    // It has the message, so it is not offered again for the same work.
+    let text = t.only().boosts(t.now()).first.unwrap().text;
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { task: some(text), ..t.report(Some(Working), 0) });
+    looked(&t, 12, 40);
+    assert!(!offers(&t, "wrap-up") && t.only().task == "Fix it");
+}
+
+#[test]
+fn nobody_is_told_to_wrap_up_in_the_middle_of_its_work() {
+    let passed = || {
+        let t = start();
+        edited(&t);
+        tested(&t, "npm test", true, Some(true), 20);
+        t
+    };
+    let never = |t: &Test, why: &str| {
+        looked(t, 14, 40);
+        assert!(!offers(t, "wrap-up"), "{why}");
+    };
+    let t = start();
+    never(&t, "it reads before its first change");
+    tested(&t, "npm test", true, Some(true), 20);
+    never(&t, "its first test run only shows how things are");
+    let t = passed();
+    looked(&t, 14, 1);
+    assert!(!offers(&t, "wrap-up"), "all that took no minute");
+    let t = passed();
+    looked(&t, 3, 200);
+    assert!(!offers(&t, "wrap-up"), "a few long steps");
+    let t = passed();
+    for _ in 0..4 {
+        looked(&t, 6, 40);
+        edited(&t);
+        assert!(!offers(&t, "wrap-up"), "it still changes files");
+    }
+    never(&t, "the last change is not tested");
+    let t = passed();
+    did(&t, "python", 1, SessionReport::default());
+    never(&t, "that could have changed a file");
+    let t = passed();
+    let trouble = Some(Trouble { kind: "build".into(), ..Default::default() });
+    did(&t, "cargo build", 1, SessionReport { looks: true, trouble, ..Default::default() });
+    never(&t, "something has to be repaired");
+    let t = passed();
+    t.store.apply(&SessionReport { agent: some("x"), action: some("edit b.rs"), action_done: true, ..t.report(Some(Working), 1) });
+    never(&t, "an agent of it has changed something");
+    // A part of the tests passes, but all of them have failed.
+    let t = start();
+    edited(&t);
+    tested(&t, "cargo test", true, Some(false), 20);
+    tested(&t, "cargo test parser", false, Some(true), 5);
+    never(&t, "the others can still fail");
+    let t = start();
+    edited(&t);
+    tested(&t, "npm test · grep", true, None, 20);
+    never(&t, "nobody saw how it went");
+    // Its own list says that more comes.
+    let t = passed();
+    let step = |words: &str, state| TodoStep { words: words.into(), state: Some(state), ..Default::default() };
+    let steps = vec![step("Fix the parser", StepState::Done), step("Read the shop", StepState::Now), step("Fix the shop", StepState::Next)];
+    t.store.apply(&SessionReport { todo: Some(Todo { all: true, steps, ..Default::default() }), ..t.report(Some(Working), 1) });
+    never(&t, "it reads for the next part");
+}
+
+#[test]
+fn slow_runs_of_all_tests_that_repeat() {
+    let t = start();
+    tested(&t, "cargo test", true, Some(true), 240);
+    edited(&t);
+    assert!(!offers(&t, "needed-tests"), "how things were before");
+    tested(&t, "cargo test", true, Some(false), 240);
+    edited(&t);
+    assert!(!offers(&t, "needed-tests"), "once is right");
+    tested(&t, "cargo test", true, Some(true), 240);
+    looked(&t, 3, 1);
+    assert!(!offers(&t, "needed-tests"), "it can be the last time");
+    edited(&t);
+    assert_eq!("needed-tests", first(&t));
+    assert_eq!("It runs all tests each time. Send it \"Only needed tests\".", t.only().advice(t.now()));
+    assert_eq!("4 min each time.", t.only().insight(t.now()).unwrap().hint);
+    // It does so by itself now.
+    tested(&t, "cargo test parser", false, Some(true), 70);
+    edited(&t);
+    assert!(!offers(&t, "needed-tests"));
+    tested(&t, "cargo test", true, Some(true), 240);
+    assert!(!offers(&t, "needed-tests"), "all of them once at the end");
+}
+
+#[test]
+fn tests_that_are_quick_or_few_need_no_words() {
+    for (whole, seconds, why) in [(true, 40, "quick"), (false, 200, "only some"), (true, 5 * 3600, "the computer slept")] {
+        let t = start();
+        for _ in 0..5 {
+            edited(&t);
+            tested(&t, "cargo test", whole, Some(true), seconds);
+        }
+        edited(&t);
+        assert!(!offers(&t, "needed-tests"), "{why}");
+    }
+    // The tests are quick, but the person was not.
+    let t = start();
+    for _ in 0..3 {
+        edited(&t);
+        t.clock.add(SECOND);
+        let test = || SessionReport { action: some("cargo test"), call: some("c"), ..t.report(Some(Working), 0) };
+        t.store.apply(&test());
+        t.store.apply(&SessionReport { status: Some(NeedsYou), rank: 1, ..test() });
+        t.clock.add(5 * MINUTE);
+        t.store.apply(&SessionReport { action_done: true, tests: Some(classroom_core::TestRun { whole: true, passed: Some(true) }), ..test() });
+    }
+    edited(&t);
+    assert!(!offers(&t, "needed-tests"));
+}
+
+#[test]
+fn both_have_a_colour_of_their_own_only_while_they_fit() {
+    let t = start();
+    edited(&t);
+    tested(&t, "npm test", true, Some(true), 20);
+    looked(&t, 12, 40);
+    let boosts = t.only().boosts(t.now());
+    let colors: Vec<_> = boosts.all().map(|b| b.color).filter(|c| !c.is_empty()).collect();
+    assert!(colors.len() == 2 && colors[0] != colors[1], "{colors:?}");
+    assert!(boosts.all().filter(|b| b.id == "wrap-up").count() == 1 && !offers(&t, "needed-tests"));
+    assert_eq!(classroom_core::Boosts::default(), { finish(&t); t.only().boosts(t.now()) });
+}
