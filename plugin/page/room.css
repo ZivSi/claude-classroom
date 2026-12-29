@@ -355,12 +355,12 @@ label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; c
 .link .wrong, .computers .wrong { color: #B3261E }
 .reminder .why { flex-basis: 100%; padding: 6px 0 0 27px; color: var(--muted) }
 label.switch input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
-.choice { display: flex; flex-wrap: wrap; gap: 10px }
+.choice { display: grid; grid-template-columns: repeat(3, minmax(0, 104px)); gap: 8px }
 .choice button { padding: 3px 5px; border: 3px solid transparent; font-size: 13px }
 /* The pictures have the colour of the button in them. */
 .choice button:hover, .choice button:active { background: #E3F1FD; border-color: #ACD2F2 }
 .choice button.chosen { border-color: var(--accent) }
-.choice canvas { display: block; width: 88px; height: 80px }
+.choice canvas { display: block; width: 100%; height: auto }
 /* The high contrast of Windows takes away all colours, and most of these are nothing else. */
 @media (forced-colors: active) {
   button { border: 1px solid }
