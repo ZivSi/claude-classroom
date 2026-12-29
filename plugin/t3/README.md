@@ -28,7 +28,7 @@ update. Then it is left alone, and the action still works.
 
 ## Older versions of T3 Code
 
-Decided by what is there (protocol, files, tables), and only for the look by the version. Tried with the real servers of 0.0.45, 0.1.0, 0.1.3, 0.1.9, 0.1.12, 0.1.14, 0.1.17 and 0.1.18, and in Wine with the
+Decided by what is there (protocol, files, tables), and only for the look by the version. Tried with the real servers of 0.0.22, 0.0.28, 0.0.30, 0.0.36, 0.0.39, 0.0.45, 0.1.0, 0.1.3, 0.1.9, 0.1.12, 0.1.14, 0.1.17, 0.1.18 and the nightly 0.1.19, and in Wine with the
 real Windows apps of 0.0.30, 0.0.39 and 0.0.45. Before 0.0.45, a command can be missing, so there a refusal is no failure (`unless_unknown`): 0.0.30 cannot pin,
 and 0.0.39 cannot keep a thread from being settled by itself. 0.0.28 has no address for a list or one thread and answers with its page, so its database says it
 (`or_from_database`). Earlier ones have no browser panel, and get no thread, but the reason (`NO_PANEL`). Up to 0.1.0, T3 Code never answers a question that comes a
@@ -84,7 +84,7 @@ A server without the app is one for us if it is started like the app does it: `t
 Whoever starts it has to stay, or it ends. From 0.1 on, `bin/t3` in that folder has to start the same version.
 
 `scripts/t3-matrix.py` does this for many versions and situations: installed before, during and after the start of T3 Code, twice, after updates and crashes, and with
-a thread that was archived, settled, unpinned or deleted. It reads back from T3 Code itself what is there. `--quick` leaves out most of the slower ones.
+a thread that was archived, settled, unpinned or deleted. It reads back from T3 Code itself what is there. `--quick` takes two minutes, all of it twelve.
 
     REAL_T3_HOME=/tmp/x/.t3 REAL_STATE=/tmp/x/ours REAL_URL='http://127.0.0.1:48291/?k=test' REAL_DO=place \
       cargo test -p claude-reporter plugin_t3::tests::real -- --ignored --nocapture

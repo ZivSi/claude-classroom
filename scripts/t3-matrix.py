@@ -4,7 +4,7 @@
   python3 -I scripts/t3-matrix.py <claude-reporter> <folder for homes> <version>=<folder> ...      [--only <situation>] [--quick]
 
 <folder> holds the server "t3", or the unpacked desktop app with "t3code" and resources/ (its AppImage, with --appimage-extract).
-The versions from old to new: the situation "upgrade" goes through all of them with one home. Claude never runs here."""
+The versions from old to new. All situations are: upgrade, later, back, open, closed, never, starting, stops. "upgrade" goes through all of them with one home. Claude never runs here."""
 
 import concurrent.futures, http.client, json, os, shutil, signal, socket, sqlite3, struct, subprocess, sys, time
 
@@ -404,13 +404,15 @@ def main():
     reporter, homes, *versions = [a for a in args if not a.startswith("--")]
     versions = [v.split("=", 1) for v in versions]
     jobs = [("upgrade", "upgrade", [folder for _, folder in versions])] if len(versions) > 1 else []
+    # Quick: about two minutes. All: about twelve.
+    some = [name for name, _ in versions[::-4]]
     # An update from any of them straight to the newest.
     jobs += [("%s-newest" % name, "upgrade", [folder, versions[-1][1]]) for name, folder in versions[:-2] if not is_quick]
-    jobs += [("%s-%s" % (name, s), s, [folder]) for name, folder in versions for s in SITUATIONS if not is_quick or s in ["open", "never"]]
+    jobs += [("%s-%s" % (name, s), s, [folder]) for name, folder in versions for s in SITUATIONS if not is_quick or s == "never" or s == "open" and name in some]
     old, new = [[v for v in versions if v[0].startswith("0.0.") == is_old] for is_old in [True, False]]
-    if old and new:
+    if old and new and not is_quick:
         jobs += [("back", "back", [new[0][1], old[-1][1], new[-1][1]])]
-    jobs[1:1] = [("%s-later" % name, "later", [folder]) for name, folder in {versions[0][0]: versions[0][1], versions[-1][0]: versions[-1][1]}.items()]
+    jobs[1:1] = [] if is_quick else [("%s-later" % name, "later", [folder]) for name, folder in {versions[0][0]: versions[0][1], versions[-1][0]: versions[-1][1]}.items()]
     jobs = [job for job in jobs if only in (None, job[1])]
 
     def run(job):
