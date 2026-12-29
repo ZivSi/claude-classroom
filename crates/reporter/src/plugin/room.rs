@@ -178,6 +178,8 @@ const MAX_VIEWERS: usize = 16;
 const MAX_THEME: usize = 40;
 /// Whatever the page does, it cannot open one window after the other.
 const OPEN_EVERY: Duration = Duration::from_secs(1);
+/// A line that breaks says so within this time.
+const INSIST: Duration = Duration::from_secs(4);
 
 /// Lets a few pieces of work wait for each other. More than that are left out.
 #[derive(Default)]
@@ -285,7 +287,7 @@ impl Room {
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(),
-                open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
+            open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
             asked: Asked::default(), knows_sofa,
         }
     }
@@ -357,7 +359,7 @@ impl Room {
     }
 
     fn do_act(&self, act: RoomAct) -> Option<&'static str> {
-        let mut to_settle = None;
+        let (mut to_settle, mut not_done) = (None, None);
         match act {
             RoomAct::Open { key } => return self.open(&key, Covers::Now),
             RoomAct::Uncover { key } => {
@@ -374,7 +376,7 @@ impl Room {
                 return result.err();
             }
             RoomAct::Unlink { key } => {
-                self.remote.unlink(&key);
+                not_done = self.remote.unlink(&key).err();
                 self.forget_computer(&key);
             }
             RoomAct::Dismiss { key } => to_settle = self.store.dismiss(&key),
@@ -407,7 +409,7 @@ impl Room {
         // What a person did is never done again by itself.
         self.is_urgent.store(true, Ordering::Relaxed);
         let _ = self.save(false); // Tried again soon.
-        to_settle.and_then(|session| self.settle(&session))
+        not_done.or_else(|| to_settle.and_then(|session| self.settle(&session)))
     }
 
     pub fn remote(&self) -> &Remote {
@@ -447,6 +449,22 @@ impl Room {
         self.remote.api(session.t3_environment.as_deref()?)
     }
 
+    /// Does something there. If the line breaks in the middle, it is tried once more: T3 Code does the same thing only once.
+    /// `first`: what `far` gave.
+    fn insist(&self, session: &Session, first: Result<T3Api, String>, work: impl Fn(&T3Api) -> Result<(), String>) -> Result<(), String> {
+        let start = Instant::now();
+        let Err(problem) = first.and_then(|api| work(&api)) else { return Ok(()) };
+        let is_line = [t3_api::NO_ANSWER, t3_api::NOT_REACHED, super::remote::NOT_FOUND].iter().any(|line| problem.starts_with(line));
+        // Whoever was silent for long would be silent again, and the person waits.
+        if !is_line || start.elapsed() > INSIST {
+            return Err(problem);
+        }
+        std::thread::sleep(OPEN_EVERY);
+        let again = self.far(session).unwrap_or(Err(problem.clone())).and_then(|api| work(&api));
+        // The first one can have arrived.
+        again.map_err(|other| if problem.starts_with(t3_api::NO_ANSWER) { problem } else { other })
+    }
+
     /// The name alone does not tell: the Linux in Windows has the same one.
     fn is_here(&self, session: &Session) -> bool {
         session.machine == process::machine_name() && !session.t3_environment.as_deref().is_some_and(|id| self.remote.has(id))
@@ -464,7 +482,8 @@ impl Room {
             return None;
         }
         let is_far = far.is_some();
-        let result = far.map_or_else(|| (self.settle)(&local_files::t3_home(), thread), |api| plugin_t3::settle_to(&api?, thread));
+        let here = || (self.settle)(&local_files::t3_home(), thread);
+        let result = far.map_or_else(here, |first| self.insist(session, first, |api| plugin_t3::settle_to(api, thread)));
         let Err(problem) = result else {
             if is_far {
                 return None;
@@ -556,7 +575,10 @@ impl Room {
             return None;
         }
         let result = if let Some(api) = far {
-            api.and_then(|api| if aside { plugin_t3::ask_to(&api, thread, words, id) } else { plugin_t3::say_to(&api, thread, words, id) })
+            // The same one for both attempts.
+            let id = if id.is_empty() { &plugin_t3::new_id() } else { id };
+            let send = if aside { plugin_t3::ask_to } else { plugin_t3::say_to };
+            self.insist(&session, api, |api| send(api, thread, words, id))
         } else if aside { 
             (self.ask)(&local_files::t3_home(), thread, words, id)
         } else {

@@ -7,6 +7,7 @@ mod checks;
 mod files;
 mod fingerprint;
 mod guide;
+mod gunzip;
 mod hook_installer;
 mod hook_translator;
 mod hub_link;

@@ -2,9 +2,11 @@
 //! computer in the same network, for which the person has made a pairing code (`plugin/remote.rs`).
 //! This way in is not a promise of T3 Code. So everything here may fail at any time, and nobody may depend on it.
 
+use crate::gunzip::gunzip;
 use crate::json::Json;
 use crate::{local_files, restart};
 use classroom_core::{near, time, Time};
+use serde_json::Value;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,11 @@ pub const NO_ANSWER: &str = "T3 Code did not answer";
 pub const NOT_REACHED: &str = "T3 Code cannot be reached";
 /// How long an answer may take, and how large it may be.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// The same for a list or a chat of another computer: so long without a single byte, and so long in all, because the line can be weak.
+const SILENCE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 5000 });
+const WHOLE: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 30_000 });
+/// Who has news for us says that it is still there within this time.
+const SIGN_OF_LIFE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 4000 });
 const MAX_ANSWER: u64 = 8 << 20;
 const JSON: &str = "application/json";
 pub const OTHER_VERSION: &str = "This version of T3 Code speaks another protocol.";
@@ -27,6 +34,19 @@ pub const OTHER_VERSION: &str = "This version of T3 Code speaks another protocol
 pub struct T3Api {
     address: SocketAddr,
     token: String,
+    /// So long nobody may be silent, and so long an answer may take.
+    patience: (Duration, Duration),
+}
+
+/// What came back.
+#[derive(Debug, Default)]
+pub struct Answer {
+    pub status: u16,
+    pub text: String,
+    /// So far that computer's clock is behind ours. None: it did not say.
+    pub clock: Option<i64>,
+    /// The mark of this answer. Whoever shows it gets the same answer only once.
+    pub mark: String,
 }
 
 /// Who answers at an address.
@@ -52,7 +72,7 @@ impl T3Api {
     /// tabs run in a second, hidden Chromium.
     pub fn connect(home: &Path) -> Result<Option<T3Api>, String> {
         let Some(port) = port_in(&std::fs::read_to_string(runtime_file(home)).unwrap_or_default()) else { return Ok(None) };
-        let mut api = T3Api { address: (Ipv4Addr::LOCALHOST, port).into(), token: String::new() };
+        let mut api = T3Api { address: (Ipv4Addr::LOCALHOST, port).into(), token: String::new(), patience: (PATIENCE, WHOLE) };
         // The file outlives a crash, and then the port can belong to anybody. So first see who is there, without the token.
         let ours = std::fs::read_to_string(home.join("userdata").join("environment-id")).unwrap_or_default();
         let Ok((200, about)) = api.http("GET", "/.well-known/t3/environment", "") else { return Ok(None) };
@@ -75,21 +95,21 @@ impl T3Api {
 
     /// The T3 Code of another computer. Empty token: for `about` and `exchange`.
     pub fn at(address: SocketAddr, token: &str) -> T3Api {
-        T3Api { address, token: token.into() }
+        T3Api { address, token: token.into(), patience: (SILENCE, WHOLE) }
     }
 
     /// Who is there. Asked before anybody gets a key: an address can belong to somebody else tomorrow.
     pub fn about(&self) -> Result<About, String> {
-        let (status, text, date) = T3Api::at(self.address, "").send("GET", "/.well-known/t3/environment", JSON, "")?;
+        // Whoever drips is no T3 Code, and others can be tried meanwhile.
+        let nobody = T3Api { patience: (SILENCE, SILENCE), ..T3Api::at(self.address, "") };
+        let Answer { status, text, clock, .. } = nobody.send("GET", "/.well-known/t3/environment", JSON, "", "")?;
         let about = Json::parse(&text).unwrap_or(Json::Null);
         let environment = about.text("environmentId").filter(|id| status == 200 && !id.is_empty()).ok_or("This is not T3 Code.")?;
         if about.integer("orchestrationProtocolVersion").map(|v| v.to_string()).as_deref() != Some(PROTOCOL) {
             return Err(OTHER_VERSION.into());
         }
         let label = classroom_core::text::clean(&about.text("label").unwrap_or_default(), 60);
-        // The date has no parts of a second, so a small difference means nothing.
-        let clock = date.map_or(0, |there| time::now() - there);
-        Ok(About { environment: environment.into_owned(), label, clock: if clock.abs() < 3 * time::SECOND { 0 } else { clock } })
+        Ok(About { environment: environment.into_owned(), label, clock: clock.unwrap_or(0) })
     }
 
     /// Turns a pairing code into a key that can only read chats and write into them, and says for how many seconds it holds.
@@ -100,7 +120,7 @@ impl T3Api {
             "grant_type={urn}grant-type%3Atoken-exchange&subject_token={code}&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap\
              &requested_token_type={urn}token-type%3Aaccess_token&scope=orchestration%3Aread%20orchestration%3Aoperate&client_label=Claude%20Classroom"
         );
-        let (status, text, _) = self.send("POST", "/oauth/token", "application/x-www-form-urlencoded", &body)?;
+        let Answer { status, text, .. } = self.send("POST", "/oauth/token", "application/x-www-form-urlencoded", "", &body)?;
         let answer = Json::parse(&text).unwrap_or(Json::Null);
         let token = answer.text("access_token").filter(|t| status == 200 && is_token(t));
         Ok(token.map(|token| (token.into_owned(), answer.integer("expires_in").unwrap_or(0))))
@@ -108,86 +128,249 @@ impl T3Api {
 
     /// Status and body.
     pub fn http(&self, method: &str, path: &str, body: &str) -> Result<(u16, String), String> {
-        self.send(method, path, JSON, body).map(|(status, text, _)| (status, text))
+        self.send(method, path, JSON, "", body).map(|answer| (answer.status, answer.text))
     }
 
-    /// Also the date that the other side writes on its answer.
-    fn send(&self, method: &str, path: &str, kind: &str, body: &str) -> Result<(u16, String, Option<Time>), String> {
+    /// `mark`: the one of the answer that we have. 304 without a text says that it still holds.
+    pub fn get(&self, path: &str, mark: &str) -> Result<Answer, String> {
+        self.send("GET", path, JSON, mark, "")
+    }
+
+    fn send(&self, method: &str, path: &str, kind: &str, mark: &str, body: &str) -> Result<Answer, String> {
+        let known = if mark.is_empty() { String::new() } else { format!("If-None-Match: {mark}\r\n") };
         // With HTTP 1.0 the answer simply ends where the connection does.
         let mut stream = self.open(&format!(
-            "{method} {path} HTTP/1.0\r\nHost: {}\r\n{}x-t3-orchestration-protocol: {PROTOCOL}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.0\r\nHost: {}\r\n{}{known}\
+             x-t3-orchestration-protocol: {PROTOCOL}\r\nAccept-Encoding: gzip\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
             self.address,
             self.authorization(),
             body.len()
-        ))?;
-        let (status, date) = read_head(&mut stream)?;
-        let mut text = String::new();
-        stream.take(MAX_ANSWER).read_to_string(&mut text).map_err(explain)?;
-        Ok((status, text, date))
+        ), self.patience)?;
+        let head = read_head(&mut stream)?;
+        // The date has no parts of a second, so a small difference means nothing.
+        let clock = head.date.map(|there| time::now() - there).map(|clock| if clock.abs() < 3 * time::SECOND { 0 } else { clock });
+        if head.length.is_some_and(|length| length > MAX_ANSWER) {
+            return Err("T3 Code gave an answer that is too large.".into());
+        }
+        let mut bytes = Vec::new();
+        stream.take(MAX_ANSWER).read_to_end(&mut bytes).map_err(explain)?;
+        // A line that breaks looks like the end of the answer.
+        if head.status != 304 && head.length.is_some_and(|length| (bytes.len() as u64) < length) {
+            return Err(explain(io::ErrorKind::UnexpectedEof.into()));
+        }
+        if head.is_packed {
+            bytes = gunzip(&bytes, MAX_ANSWER as usize).ok_or("T3 Code gave an answer that is damaged or too large.")?;
+        }
+        Ok(Answer { status: head.status, text: String::from_utf8_lossy(&bytes).into_owned(), clock, mark: head.mark })
     }
 
     /// Calls a method of T3 Code's WebSocket and returns its answer as JSON.
     pub fn call(&self, method: &str, payload: Json) -> Result<String, String> {
-        // The key only shows that the other side speaks WebSocket. Nothing between us keeps answers, so a fixed one will do.
-        let mut stream = self.open(&format!(
-            "GET /ws?orchestrationProtocol={PROTOCOL} HTTP/1.1\r\nHost: {}\r\n{}Upgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: Y2xhdWRlLWNsYXNzcm9vbQ==\r\n\r\n",
-            self.address,
-            self.authorization()
-        ))?;
-        let (status, _) = read_head(&mut stream)?;
-        if status != 101 {
-            return Err(format!("T3 Code refused the connection ({status})."));
-        }
-        let request = Json::Object(vec![
-            ("_tag".into(), Json::string("Request")),
-            ("id".into(), Json::string("1")),
-            ("tag".into(), Json::string(method)),
-            ("payload".into(), payload),
-            ("headers".into(), Json::List(Vec::new())),
-        ]);
+        let mut stream = self.socket((PATIENCE, PATIENCE))?;
         let no_answer = |e: io::Error| format!("{NO_ANSWER}: {method}: {e}");
-        stream.get_mut().write_all(&frame(1, request.compact().as_bytes())).map_err(no_answer)?;
-        let start = Instant::now();
+        stream.get_mut().patience = PATIENCE;
+        stream.get_mut().until = Instant::now() + PATIENCE;
+        stream.get_mut().stream.write_all(&request(method, payload)).map_err(no_answer)?;
         let mut message = Vec::new();
-        while start.elapsed() < PATIENCE {
-            let (kind, is_last, part) = read_frame(&mut stream).map_err(no_answer)?;
-            match kind {
-                0 | 1 => message.extend_from_slice(&part),
-                8 => break,
-                9 => stream.get_mut().write_all(&frame(10, &part)).map_err(no_answer)?,
-                _ => continue,
-            }
-            if message.len() as u64 > MAX_ANSWER {
-                break;
-            }
-            if kind > 1 || !is_last {
-                continue;
-            }
-            if let Some(answer) = answer_in(&String::from_utf8_lossy(&std::mem::take(&mut message))) {
+        while let Some(text) = read_message(&mut stream, &mut message).map_err(no_answer)? {
+            if let Some(answer) = answer_in(&text) {
                 return answer.map_err(|why| format!("{method}: {why}"));
             }
         }
         Err(format!("{NO_ANSWER}: {method}"))
     }
 
+    /// Calls a method that goes on telling what happens.
+    pub fn follow(&self, method: &str, payload: Json) -> Result<News, String> {
+        let mut stream = self.socket(self.patience)?;
+        stream.get_mut().stream.write_all(&request(method, payload)).map_err(explain)?;
+        Ok(News { stream, message: Vec::new(), heard: Instant::now(), asked: None })
+    }
+
+    /// A WebSocket that is open.
+    fn socket(&self, patience: (Duration, Duration)) -> Result<BufReader<Line>, String> {
+        // The key only shows that the other side speaks WebSocket. Nothing between us keeps answers, so a fixed one will do.
+        let mut stream = self.open(&format!(
+            "GET /ws?orchestrationProtocol={PROTOCOL} HTTP/1.1\r\nHost: {}\r\n{}Upgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: Y2xhdWRlLWNsYXNzcm9vbQ==\r\n\r\n",
+            self.address,
+            self.authorization()
+        ), patience)?;
+        let status = read_head(&mut stream)?.status;
+        if status != 101 {
+            return Err(format!("T3 Code refused the connection ({status})."));
+        }
+        Ok(stream)
+    }
+
     fn authorization(&self) -> String {
         if self.token.is_empty() { String::new() } else { format!("Authorization: Bearer {}\r\n", self.token) }
     }
 
-    fn open(&self, request: &str) -> Result<BufReader<TcpStream>, String> {
+    fn open(&self, request: &str, (patience, whole): (Duration, Duration)) -> Result<BufReader<Line>, String> {
         // The program is airgapped, whatever a pairing link says.
         if !near::is_near(self.address.ip()) {
             return Err(near::TOO_FAR.into());
         }
         let connect = || {
             let mut stream = TcpStream::connect_timeout(&self.address, Duration::from_secs(2))?;
-            stream.set_read_timeout(Some(PATIENCE))?;
-            stream.set_write_timeout(Some(PATIENCE))?;
+            stream.set_write_timeout(Some(patience))?;
+            stream.set_nodelay(true)?;
             stream.write_all(request.as_bytes())?;
-            Ok(BufReader::new(stream))
+            Ok(BufReader::new(Line { stream, patience, until: Instant::now() + whole }))
         };
         connect().map_err(explain)
+    }
+}
+
+/// A connection on which nobody can keep us waiting: neither with silence nor with a drop now and then.
+struct Line {
+    stream: TcpStream,
+    patience: Duration,
+    until: Instant,
+}
+
+impl Read for Line {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now()).min(self.patience);
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(into)
+    }
+}
+
+/// What T3 Code tells by itself, as soon as it happens.
+pub struct News {
+    stream: BufReader<Line>,
+    message: Vec<u8>,
+    heard: Instant,
+    /// When we asked whether it is still there.
+    asked: Option<Instant>,
+}
+
+/// Why there are no more news.
+#[derive(Debug, PartialEq)]
+pub enum Silent {
+    /// The connection was closed.
+    Closed,
+    /// Nothing comes any more. Nobody knows whether anybody is there.
+    Lost,
+    /// T3 Code does not want to tell us.
+    Refused(String),
+}
+
+impl News {
+    /// All that has come, or nothing if so much time has passed. `quiet`: after so long without a word it asks whether anybody is there.
+    pub fn wait(&mut self, patience: Duration, quiet: Duration) -> Result<Vec<Value>, Silent> {
+        let until = Instant::now() + patience;
+        let mut values = Vec::new();
+        loop {
+            // First only a look whether there is something, so no message is ever cut in two.
+            match self.is_there(if values.is_empty() { until } else { Instant::now() }) {
+                Ok(true) => {}
+                Ok(false) if !values.is_empty() => return Ok(values),
+                Ok(false) => {
+                    match self.asked {
+                        Some(at) if at.elapsed() > SIGN_OF_LIFE => return Err(Silent::Lost),
+                        None if self.heard.elapsed() > quiet => {
+                            self.say(r#"{"_tag":"Ping"}"#)?;
+                            self.asked = Some(Instant::now());
+                        }
+                        _ => {}
+                    }
+                    if Instant::now() >= until {
+                        return Ok(values);
+                    }
+                    continue;
+                }
+                Err(_) => return Err(Silent::Closed),
+            }
+            (self.stream.get_mut().patience, self.stream.get_mut().until) = (SILENCE, Instant::now() + WHOLE);
+            let text = match read_message(&mut self.stream, &mut self.message) {
+                Ok(Some(text)) => text,
+                Ok(None) => return Err(Silent::Closed),
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Err(Silent::Lost),
+                Err(_) => return Err(Silent::Closed),
+            };
+            (self.heard, self.asked) = (Instant::now(), None);
+            if let Some(end) = answer_in(&text) {
+                return Err(Silent::Refused(end.err().unwrap_or_default()));
+            }
+            let Ok(Value::Object(mut message)) = serde_json::from_str(&text) else { continue };
+            if message.get("_tag").is_none_or(|tag| tag != "Chunk") {
+                continue;
+            }
+            // It sends the next one only after that.
+            self.say(r#"{"_tag":"Ack","requestId":"1"}"#)?;
+            if let Some(Value::Array(more)) = message.remove("values") {
+                values.extend(more);
+            }
+            // Whoever talks without end is heard later. Meanwhile the others shall know what we have.
+            if values.len() > 500 {
+                return Ok(values);
+            }
+        }
+    }
+
+    fn say(&mut self, words: &str) -> Result<(), Silent> {
+        self.stream.get_mut().stream.write_all(&frame(1, words.as_bytes())).map_err(|_| Silent::Closed)
+    }
+
+    fn is_there(&mut self, until: Instant) -> io::Result<bool> {
+        if !self.stream.buffer().is_empty() {
+            return Ok(true);
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        let stream = &self.stream.get_ref().stream;
+        let found = if left.is_zero() {
+            // Windows would wait for half a second, however short the time is.
+            stream.set_nonblocking(true)?;
+            let found = stream.peek(&mut [0]);
+            stream.set_nonblocking(false)?;
+            found
+        } else {
+            stream.set_read_timeout(Some(left))?;
+            stream.peek(&mut [0])
+        };
+        match found {
+            Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(_) => Ok(true),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// The start of a call on a WebSocket. There is only one on each.
+fn request(method: &str, payload: Json) -> Vec<u8> {
+    let request = Json::Object(vec![
+        ("_tag".into(), Json::string("Request")),
+        ("id".into(), Json::string("1")),
+        ("tag".into(), Json::string(method)),
+        ("payload".into(), payload),
+        ("headers".into(), Json::List(Vec::new())),
+    ]);
+    frame(1, request.compact().as_bytes())
+}
+
+/// The next text. None: the other side has ended the conversation. `begun`: what has come of it.
+fn read_message(stream: &mut BufReader<Line>, begun: &mut Vec<u8>) -> io::Result<Option<String>> {
+    loop {
+        let (kind, is_last, part) = read_frame(stream)?;
+        match kind {
+            0 | 1 => begun.extend_from_slice(&part),
+            8 => return Ok(None),
+            9 => stream.get_mut().stream.write_all(&frame(10, &part))?,
+            _ => {}
+        }
+        if begun.len() as u64 > MAX_ANSWER {
+            return Err(io::Error::other("the answer is too large"));
+        }
+        if kind <= 1 && is_last {
+            return Ok(Some(String::from_utf8_lossy(&std::mem::take(begun)).into_owned()));
+        }
     }
 }
 
@@ -244,8 +427,16 @@ fn read_date(text: &str) -> Option<Time> {
     time::from_parts(year.parse().ok()?, month, day.parse().ok()?, hour.parse().ok()?, minute.parse().ok()?, second.parse().ok()?, 0)
 }
 
-/// The status, and the date if there is one. What follows the head stays in the reader.
-fn read_head(stream: &mut BufReader<TcpStream>) -> Result<(u16, Option<Time>), String> {
+struct Head {
+    status: u16,
+    date: Option<Time>,
+    length: Option<u64>,
+    is_packed: bool,
+    mark: String,
+}
+
+/// What follows the head stays in the reader.
+fn read_head(stream: &mut BufReader<Line>) -> Result<Head, String> {
     let mut head = Vec::new();
     let mut limited = stream.take(64 << 10);
     loop {
@@ -254,13 +445,17 @@ fn read_head(stream: &mut BufReader<TcpStream>) -> Result<(u16, Option<Time>), S
         match head.get(before..) {
             Some(b"\r\n" | b"\n") => break,
             Some([.., b'\n']) => {}
-            _ => return Err("T3 Code broke off its answer.".into()),
+            _ => return Err(explain(io::ErrorKind::UnexpectedEof.into())),
         }
     }
     let head = String::from_utf8_lossy(&head);
     let status = head.split_ascii_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or("T3 Code gave an answer that is not HTTP.")?;
-    let date = head.lines().filter_map(|l| l.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case("date"));
-    Ok((status, date.and_then(|(_, date)| read_date(date.trim()))))
+    let lines = || head.lines().filter_map(|l| l.split_once(':'));
+    let value = |wanted: &str| lines().find(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim());
+    // It goes back into a header.
+    let mark = value("etag").filter(|m| m.len() < 200 && m.bytes().all(|b| b.is_ascii_graphic()));
+    Ok(Head { status, date: value("date").and_then(read_date), length: value("content-length").and_then(|l| l.parse().ok()),
+        is_packed: value("content-encoding") == Some("gzip"), mark: mark.unwrap_or_default().into() })
 }
 
 /// A client has to mask what it sends. A mask of zeros is one too, and changes nothing.
