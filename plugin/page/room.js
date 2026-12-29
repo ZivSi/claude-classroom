@@ -336,7 +336,7 @@ function showHeader(news) {
   $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || problem;
   $('empty').hidden = !header.empty || !(silent || connected && isKnown);
   $('empty').children[0].textContent = silent ? 'Not connected' : 'The classroom is empty';
-  $('empty').children[1].textContent = silent ? 'The room comes back by itself.' : 'Start Claude Code, and it takes a seat here.';
+  $('empty').children[1].textContent = silent ? 'The room comes back by itself.' : 'Start Claude Code, and it takes a seat here. For chats on another computer, connect that computer in Settings.';
 }
 
 let card = null, waiting; // The card that has to wait until the mouse button is let go
@@ -1396,7 +1396,7 @@ function explained(line, name, words) {
 }
 
 /** Computers whose Claudes T3 Code tells about, and a line to connect one. */
-const HOW_TO_LINK = 'For Claudes that T3 Code runs on another computer, such as a Linux server. In T3 Code, open Settings, then "Sharing & access", and click "Create link" for that computer. Paste the link or the code here. Nothing has to be installed there. If only a code is not enough, write the address before it: 192.168.1.7:3773 ABCD1234';
+const HOW_TO_LINK = 'For chats that T3 Code runs on another computer, such as a Linux server. In T3 Code, open Settings, then "Sharing & access", and click "Create link" for that computer. Paste the link or the code here. Nothing has to be installed there. If only a code is not enough, write the address before it: 192.168.1.7:3773 ABCD1234';
 let linking; // The same line for as long as the page is open: a card that is made anew takes nothing away
 function computers(all) {
   if (!linking) {

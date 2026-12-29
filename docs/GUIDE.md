@@ -141,7 +141,7 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 
 ## Other computers
 
-Claudes that T3 Code runs on another computer, such as a Linux server, sit here too, at a table of their own with the name of that computer. The classroom reads them from T3 Code there, so nothing has to be installed on it.
+Chats that T3 Code runs on another computer, such as a Linux server, sit here too, whichever AI they use, at a table of their own with its name. Nothing has to be installed there.
 
 1. Connect to that computer in T3 Code first, as always (Settings, Environments).
 2. In T3 Code, open Settings, then **Sharing & access**. Click **Create link**, pick that computer, click **Create link** again, then copy the link or the code.
@@ -150,8 +150,8 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 - A code works once and for about five minutes. If it is refused, make a new one.
 - If only a code is not found, write the address before it, as T3 Code shows it: `192.168.1.7:3773 ABCD1234`. With SSH in T3 Code, the code alone is enough.
 - The connection lasts 30 days, then paste a new link. **Remove** ends it here. In T3 Code, "Sharing & access" can take it away too.
-- "Does not answer" beside its name: connect to that computer in T3 Code again. The Claudes stay as they were last seen, and it comes back by itself.
-- Links with https and T3 Connect do not work here, only SSH or an address in your own network.
+- "Does not answer" beside its name: connect to that computer in T3 Code again, and it comes back by itself.
+- Links with https and T3 Connect do not work here, only SSH or an address in your own network. If yours looks strange to it, press **Connect** once more, but never for a computer on the internet.
 - These Claudes do nearly all that others do: open the chat, answer, "By the way", boosts, sofa. Missing are the tip from Claude, the text of .md files and the tokens so far. Chats that were done more than a day before you connected do not come.
 
 ## What is only for fun, and what has a meaning
@@ -193,7 +193,7 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 
 ## When something does not work
 
-- **Somebody does not appear:** send that session a prompt or start it again. Look at the line below the title: it says what is wrong. Sessions in WSL, in the claude.ai cloud and of other agents such as Codex are not shown.
+- **Somebody does not appear:** send that session a prompt or start it again. Look at the line below the title: it says what is wrong. Sessions in WSL, in the claude.ai cloud and of other AIs on this computer are not shown.
 - **"Not connected":** wait, it comes back by itself. If not, start T3 Code or a Claude Code session, or restart the computer.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are switched off, remove "disableAllHooks" from its settings.
 - **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make it smaller with the arrows at the top right.
@@ -204,7 +204,7 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 
 ## Limits
 
-- Only Claude Code sessions are shown, up to 20 on the sofa.
+- On this computer, only Claude Code is shown. Up to 20 rest on the sofa.
 - The timeline knows only the time in which the classroom ran.
 - .md files can be read only from this computer.
 - Up to 8 other computers.

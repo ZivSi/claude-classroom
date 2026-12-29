@@ -1,4 +1,4 @@
-//! Claudes that T3 Code runs on another computer, such as a Linux server. Nothing of ours is installed there: T3 Code itself tells what they do.
+//! Chats that T3 Code runs on another computer, such as a Linux server, with whichever AI they have. Nothing of ours is installed there: T3 Code itself tells what they do.
 //! The person makes a pairing code for that computer in T3 Code and pastes it into Settings. It gives us a key that can read chats and write into
 //! them, for 30 days, and that the person can take back in T3 Code. We turn each step of a chat into the event that Claude Code would have given to
 //! our hook, so all rules about sessions are the same as for the Claudes of this computer.
@@ -8,7 +8,7 @@ use crate::files::{read_patiently, write_file};
 use crate::guide::{readable, Job, Problem, MAX_ANSWER};
 use crate::json::Json;
 use crate::t3_api::{self, About, Answer, News, Silent, T3Api};
-use crate::{fingerprint, hook_translator, hub_link, local_files, log, plugin_t3, process};
+use crate::{fingerprint, hook_translator, hub_link, local_files, local_name, log, plugin_t3, process};
 use classroom_core::room_state::Computer;
 use classroom_core::{near, text, time, Aside, SessionReport, Time, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,8 @@ const THIS_ONE: &str = "This is the T3 Code of this computer. Its Claudes are he
 const TOO_MANY: &str = "There are too many computers. Remove one first.";
 const NOT_FORGOTTEN: &str = "It is gone here, but the file could not be changed, so it comes back after a restart. Is the disk full?";
 const NOT_SAVED: &str = "The connection could not be saved. Is the disk full?";
-const NOT_NEAR: &str = "This address is not in your own network, and Classroom never goes further. SSH in T3 Code works.";
+const NOT_NEAR: &str = "This address does not look like your own network. If that computer is in your own network, press Connect once more.";
+const NOT_NEAR_NAME: &str = "No computer nearby answers to this name. If it is in your own network, press Connect once more, and your network is asked for it.";
 
 /// A computer that the person has connected, as it is in our file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -82,6 +83,8 @@ struct Link {
     place: String,
     key: String,
     until: Time,
+    /// The person has said that its address or name belongs to their own network.
+    is_confirmed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -106,6 +109,10 @@ struct Links {
 pub struct Remote {
     file: PathBuf,
     links: Mutex<Links>,
+    /// The place that did not look like the own network. The next click means that it is.
+    refused: Mutex<Option<((String, u16), Instant)>>,
+    /// When all ports of this computer were asked for a tunnel to that one.
+    asked_all: Mutex<HashMap<String, Instant>>,
 }
 
 /// What the person pasted.
@@ -172,34 +179,46 @@ fn unescaped(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Asks only the local network for a name, never a name server.
-fn addresses(name: &str, port: u16) -> Result<Vec<SocketAddr>, &'static str> {
+/// Asks only the local network for a name. `is_sure`: the person has said that this place is in their own network, so its name server is asked too.
+fn addresses(name: &str, port: u16, is_sure: bool) -> Result<Vec<SocketAddr>, &'static str> {
+    let is_good = |ip: IpAddr| near::is_near(ip) || is_sure && near::is_one_computer(ip);
     if let Ok(address) = name.parse::<IpAddr>() {
-        return if near::is_near(address) { Ok(vec![(address, port).into()]) } else { Err(NOT_NEAR) };
+        return if is_good(address) { Ok(vec![(address, port).into()]) } else { Err(NOT_NEAR) };
     }
-    if !near::is_near_name(name) {
-        return Err(NOT_NEAR);
+    let mut found = if near::is_near_name(name) { hub_link::look_up(name, port).unwrap_or_default() } else { Vec::new() };
+    if found.is_empty() {
+        if !is_sure {
+            return Err(NOT_NEAR_NAME);
+        }
+        found = local_name::ask_name_server(name, port);
     }
-    let found = hub_link::look_up(name, port).unwrap_or_default();
-    Ok(found.into_iter().filter(|a| near::is_near(a.ip())).take(8).collect())
+    Ok(found.into_iter().filter(|a| is_good(a.ip())).take(8).collect())
 }
 
 /// All that could be the other end of a tunnel.
 fn tunnels() -> Vec<SocketAddr> {
     // Tests must not meet real ones.
-    let mut ports = if cfg!(test) { Vec::new() } else { process::ports_of(&TUNNELS) };
+    ports_here(if cfg!(test) { Vec::new() } else { process::ports_of(&TUNNELS) }, 40)
+}
+
+/// Every program here that waits for connections from this computer only. They are asked who they are, and hear nothing else.
+fn all_ports() -> Vec<SocketAddr> {
+    ports_here(if cfg!(test) { Vec::new() } else { process::ports_of(&[]) }, 120)
+}
+
+fn ports_here(mut ports: Vec<u16>, most: usize) -> Vec<SocketAddr> {
     ports.sort_unstable();
     ports.dedup();
-    ports.into_iter().take(40).map(|port| (Ipv4Addr::LOCALHOST, port).into()).collect()
+    ports.into_iter().take(most).map(|port| (Ipv4Addr::LOCALHOST, port).into()).collect()
 }
 
 /// Asks all of them at once who they are, because one that is silent must not delay the others. They come in the order in which they answer.
-fn who_is_at(addresses: Vec<SocketAddr>) -> mpsc::Receiver<(SocketAddr, Result<About, String>)> {
+fn who_is_at(addresses: Vec<SocketAddr>, is_confirmed: bool) -> mpsc::Receiver<(SocketAddr, Result<About, String>)> {
     let (send, receive) = mpsc::channel();
     for address in addresses {
         let send = send.clone();
         // Nobody waits any more for whoever comes too late.
-        let work = move || drop(send.send((address, T3Api::at(address, "").about())));
+        let work = move || drop(send.send((address, T3Api::at(address, "").confirmed(is_confirmed).about())));
         let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn(work);
     }
     receive
@@ -215,7 +234,7 @@ impl Remote {
         let file = folder.join(FILE);
         let all: Vec<Link> = read_patiently(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         let all = all.into_iter().filter(|l| !l.environment.is_empty()).take(MOST).map(|l| (l, State::Asking)).collect();
-        Remote { file, links: Mutex::new(Links { all, asked: HashSet::new() }) }
+        Remote { file, links: Mutex::new(Links { all, asked: HashSet::new() }), refused: Mutex::default(), asked_all: Mutex::default() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -260,7 +279,7 @@ impl Remote {
         let last = link.address.parse::<SocketAddr>().ok();
         let mut problem = String::from(NOT_FOUND);
         let mut find = |addresses: Vec<SocketAddr>| {
-            for (address, about) in who_is_at(addresses) {
+            for (address, about) in who_is_at(addresses, link.is_confirmed) {
                 match about {
                     Ok(about) if about.environment == link.environment => return Some((address, about.clock)),
                     Err(e) if e == t3_api::OTHER_VERSION => problem = e,
@@ -271,13 +290,22 @@ impl Remote {
         };
         let mut found = find(last.into_iter().collect());
         if found.is_none() {
-            let named = link.place.rsplit_once(':').and_then(|(name, port)| addresses(name, port.parse().ok()?).ok());
+            let named = link.place.rsplit_once(':').and_then(|(name, port)| addresses(name, port.parse().ok()?, link.is_confirmed).ok());
             found = find(tunnels().into_iter().chain(named.unwrap_or_default()).filter(|a| Some(*a) != last).collect());
+            // Seldom: that asks many programs.
+            if found.is_none() && last.is_some_and(|a| a.ip().is_loopback()) {
+                let mut asked = lock(&self.asked_all);
+                if asked.get(&link.environment).is_none_or(|at| at.elapsed() >= NO_NEWS) {
+                    asked.insert(link.environment.clone(), Instant::now());
+                    drop(asked);
+                    found = find(all_ports());
+                }
+            }
             if let Some((address, _)) = found {
                 self.change(&link.environment, |l| l.address = address.to_string());
             }
         }
-        found.map(|(address, clock)| (T3Api::at(address, &link.key), clock)).ok_or(problem)
+        found.map(|(address, clock)| (T3Api::at(address, &link.key).confirmed(link.is_confirmed), clock)).ok_or(problem)
     }
 
     fn change(&self, environment: &str, work: impl FnOnce(&mut Link)) {
@@ -303,36 +331,71 @@ impl Remote {
     /// Connects a computer. The error is for the person.
     pub fn link(&self, pasted: &str) -> Result<(), &'static str> {
         let pairing = read_pairing(pasted)?;
-        let places = match &pairing.place {
-            Some((name, port)) => addresses(name, *port)?,
-            None => tunnels(),
+        let is_sure = pairing.place.as_ref().is_some_and(|place| self.is_sure(place));
+        let (places, refusal) = match pairing.place.as_ref().map(|(name, port)| addresses(name, *port, is_sure)) {
+            Some(Ok(places)) => (places, None),
+            Some(Err(why)) => (Vec::new(), Some(why)),
+            None => (Vec::new(), None),
         };
         // An address of the other computer itself, such as 127.0.0.1 there, leads nowhere from here, but a tunnel can.
-        let mut other = Vec::new();
-        if pairing.place.as_ref().is_some_and(|_| places.iter().all(|a| a.ip().is_loopback())) {
-            other = tunnels();
-        }
-        let own = own_environment();
+        let needs_tunnel = places.iter().all(|a| a.ip().is_loopback());
         let nobody = if pairing.place.is_some() { NOT_FOUND } else { NO_TUNNEL };
-        let (mut problem, mut seen) = (nobody, HashSet::new());
-        let places: Vec<SocketAddr> = places.into_iter().chain(other).collect();
-        let mut answers: Vec<_> = who_is_at(places.clone()).into_iter().collect();
+        let mut problem = nobody;
+        let mut seen = HashSet::from([own_environment()]);
+        let mut asked = Vec::new();
+        for round in 0..3 {
+            let places = match round {
+                0 => places.clone(),
+                1 => tunnels(),
+                // Some tunnels belong to another program than ssh.
+                _ if needs_tunnel && problem == nobody => all_ports(),
+                _ => break,
+            };
+            let places: Vec<SocketAddr> = places.into_iter().filter(|a| !asked.contains(a)).collect();
+            asked.extend(&places);
+            if self.link_at(&pairing, places, is_sure && round == 0, &mut seen, &mut problem)? {
+                *lock(&self.refused) = None;
+                return Ok(());
+            }
+        }
+        if let (Some(_), Some(place)) = (refusal, pairing.place) {
+            *lock(&self.refused) = Some((place, Instant::now()));
+        }
+        let problem = refusal.unwrap_or(problem);
+        if let Some(state_dir) = self.file.parent().and_then(std::path::Path::parent) {
+            log(state_dir, &format!("plugin: a computer was not connected, {} places were asked: {problem}", asked.len()));
+        }
+        Err(problem)
+    }
+
+    /// The person was told what is strange about this place, and wants it all the same. Or this was so for the link before.
+    fn is_sure(&self, place: &(String, u16)) -> bool {
+        // The second half of a double click is no answer.
+        let is_answer = |at: &Instant| (Duration::from_millis(700)..Duration::from_secs(600)).contains(&at.elapsed());
+        let (name, port) = place;
+        let is_known = |l: &Link| l.is_confirmed && (l.place == format!("{name}:{port}") || name.parse().is_ok_and(|ip: IpAddr| l.address == SocketAddr::from((ip, *port)).to_string()));
+        lock(&self.refused).as_ref().is_some_and(|(refused, at)| refused == place && is_answer(at)) || lock(&self.links).all.iter().any(|(l, _)| is_known(l))
+    }
+
+    /// Tries the code with everybody at these places who is a T3 Code. True: it is connected now.
+    fn link_at(&self, pairing: &Pairing, places: Vec<SocketAddr>, is_confirmed: bool, seen: &mut HashSet<String>, problem: &mut &'static str) -> Result<bool, &'static str> {
+        let is_first = seen.len() == 1 && pairing.place.is_some();
+        let mut answers: Vec<_> = who_is_at(places.clone(), is_confirmed).into_iter().collect();
         answers.sort_by_key(|(address, _)| places.iter().position(|p| p == address));
         for (address, about) in answers {
             let about = match about {
                 Ok(about) => about,
                 Err(e) if e == t3_api::OTHER_VERSION => {
-                    problem = "The T3 Code there has another version. Update T3 Code on both computers.";
+                    *problem = "The T3 Code there has another version. Update T3 Code on both computers.";
                     continue;
                 }
                 Err(_) => continue,
             };
-            if about.environment == own {
-                problem = if problem == nobody { THIS_ONE } else { problem };
-                continue;
-            }
-            // The same computer can answer at several addresses, and a code works only once.
+            // The same computer can answer at several addresses, and a code works only once. Our own one is no other computer.
             if !seen.insert(about.environment.clone()) {
+                if is_first && about.environment == own_environment() && [NOT_FOUND, NO_TUNNEL].contains(problem) {
+                    *problem = THIS_ONE;
+                }
                 continue;
             }
             // Before the code is used up.
@@ -340,37 +403,40 @@ impl Remote {
             if Some(&*lock(&self.links)).is_some_and(|links| links.all.len() >= MOST && is_new(links)) {
                 return Err(TOO_MANY);
             }
-            let api = T3Api::at(address, "");
+            let api = T3Api::at(address, "").confirmed(is_confirmed);
             let Ok(Some((key, seconds))) = api.exchange(&pairing.code) else {
-                problem = USED_UP;
+                *problem = USED_UP;
                 continue;
             };
             let label = if about.label.is_empty() { "Other computer".into() } else { about.label };
             let until = time::now() + seconds.clamp(0, 400 * 86_400) * SECOND;
             let place = pairing.place.as_ref().filter(|(name, _)| name.parse::<IpAddr>().is_err()).map(|(name, port)| format!("{name}:{port}"));
-            let link = Link { environment: about.environment, label, address: address.to_string(), place: place.unwrap_or_default(), key, until };
+            let link = Link { environment: about.environment, label, address: address.to_string(), place: place.unwrap_or_default(), key, until, is_confirmed };
             let mut links = lock(&self.links);
             links.all.retain(|(l, _)| l.environment != link.environment);
             if links.all.len() >= MOST {
                 return Err(TOO_MANY);
             }
             links.all.push((link, State::Asking));
-            return self.save(&links).map_err(|_| NOT_SAVED);
+            return self.save(&links).map(|()| true).map_err(|_| NOT_SAVED);
         }
-        Err(problem)
+        Ok(false)
     }
 
-    /// A question about the program itself, for a Claude there. Its chat is gone again afterwards. None: nobody there can be asked.
+    /// A question about the program itself, for a Claude there, or else for the AI that has worked there last. Its chat is gone again afterwards. None: nobody there can be asked.
     pub fn answer(&self, text: &str, job: &Job, is_wanted: &dyn Fn() -> bool) -> Option<Result<String, Problem>> {
         let links: Vec<Link> = lock(&self.links).all.iter().filter(|(_, state)| *state == State::Connected).map(|(link, _)| link.clone()).collect();
         links.iter().find_map(|link| {
             let (api, _) = self.reach(link).ok()?;
             let shell = ask(&api, SHELL).ok()?;
-            // Where a Claude has worked last, one can work now.
-            let is_claude = |thread: &&Value| ["claude", "opus", "sonnet", "haiku", "fable"].iter().any(|name| string(&thread["modelSelection"], "model").starts_with(name));
-            let last = list(&shell, "threads").iter().filter(is_claude).max_by_key(|thread| moment(thread, "updatedAt"))?;
+            // Who has worked last can work now.
+            let is_claude = |thread: &Value| ["claude", "opus", "sonnet", "haiku", "fable"].iter().any(|name| string(&thread["modelSelection"], "model").starts_with(name));
+            let latest = |of_claude: bool| list(&shell, "threads").iter().filter(|t| is_claude(t) == of_claude).max_by_key(|thread| moment(thread, "updatedAt"));
+            let last = latest(true).or_else(|| latest(false))?;
+            // Another AI only knows its own models.
+            let model = if is_claude(last) { job.model } else { string(&last["modelSelection"], "model") };
             let thread = format!("{QUESTION}{}", plugin_t3::new_id());
-            let started = plugin_t3::start_question(&api, &thread, string(last, "projectId"), string(&last["modelSelection"], "instanceId"), (text, job.model));
+            let started = plugin_t3::start_question(&api, &thread, string(last, "projectId"), string(&last["modelSelection"], "instanceId"), (text, model));
             let answer = started.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &thread, is_wanted));
             let _ = plugin_t3::delete_question(&api, &thread);
             Some(answer)
@@ -417,8 +483,6 @@ struct Chat {
     agents: Vec<(String, String)>,
     agents_at: Time,
     is_away: bool,
-    /// The other AI that has the chat instead of Claude. The person can give it back.
-    other: Value,
     title: String,
     /// The latest prompt, and the name that Claude's own words gave to that task.
     task: (String, String),
@@ -745,7 +809,7 @@ impl Reader {
         let touched = moment(thread, "latestRunCompletedAt").or(moment(thread, "latestRunRequestedAt"));
         // What was finished long before the computer was connected does not come to the table.
         let is_old = !is_busy(status) && touched.is_none_or(|at| time::now() - at - self.clock > DAY);
-        if !chat.other.is_null() && chat.other == *instance(thread) || !chat.is_shown && (is_away || is_old) {
+        if !chat.is_shown && (is_away || is_old) {
             return Ok(());
         }
         let title = text::clean(string(thread, "title"), 200);
@@ -777,18 +841,6 @@ impl Reader {
         chat.answer = answer;
         self.clock = clock.unwrap_or(self.clock);
         let projection = &whole["projection"];
-        if let Some(driver) = driver(thread, projection).filter(|d| *d != "claudeAgent") {
-            if !driver.is_empty() {
-                chat.other = instance(thread).clone();
-                if chat.is_shown {
-                    room.apply(&hidden(link, id, true, false));
-                }
-            }
-            return Ok(());
-        }
-        if !std::mem::take(&mut chat.other).is_null() && chat.is_shown && !is_away {
-            room.apply(&hidden(link, id, false, false));
-        }
         let mut events = events(thread, projection);
         chat.agents = open_agents(&events);
         events.iter_mut().for_each(|e| e.at = (e.at + self.clock).min(time::now()));
@@ -954,19 +1006,6 @@ fn take_in(shell: &mut Value, change: &Value) -> bool {
         all.insert("snapshotSequence".into(), change["sequence"].clone());
     }
     is_done
-}
-
-/// The name of the AI in the settings of T3 Code.
-fn instance(thread: &Value) -> &Value {
-    let (own, wanted) = (&thread["providerInstanceId"], &thread["modelSelection"]["instanceId"]);
-    if own.is_null() { wanted } else { own }
-}
-
-/// Which AI it is. The list itself does not say.
-fn driver<'a>(thread: &Value, projection: &'a Value) -> Option<&'a str> {
-    let threads = list(projection, "providerThreads");
-    let found = threads.iter().find(|t| t["id"] == thread["activeProviderThreadId"]).or(threads.last()).or(list(projection, "providerSessions").last())?;
-    found["driver"].as_str()
 }
 
 #[derive(Default)]
@@ -1242,9 +1281,10 @@ mod tests {
     #[test]
     fn goes_no_further_than_the_own_network() {
         for far in ["8.8.8.8", "example.com", "100.64.1.2", "2001:db8::1"] {
-            assert_eq!(Err(NOT_NEAR), addresses(far, 80), "{far}");
+            let why = if far == "example.com" { NOT_NEAR_NAME } else { NOT_NEAR };
+            assert_eq!(Err(why), addresses(far, 80, false), "{far}");
         }
-        assert_eq!(Ok(vec!["192.168.1.7:80".parse().unwrap()]), addresses("192.168.1.7", 80));
+        assert_eq!(Ok(vec!["192.168.1.7:80".parse().unwrap()]), addresses("192.168.1.7", 80, false));
     }
 
     /// A T3 Code of another computer, as far as we ask it. What it says can be changed while it runs.
@@ -1623,20 +1663,14 @@ mod tests {
     }
 
     #[test]
-    fn only_new_work_of_claude_comes() {
+    fn only_new_work_comes() {
         let (there, temp) = (There::new(), TempDir::new());
         let (room, mut reader) = connected(&there, &temp);
         let mut old = thread("old", "completed");
         old["latestRunCompletedAt"] = ago(90_000).into();
         let mut settled = thread("settled", "completed");
         settled["settledOverride"] = "settled".into();
-        let mut codex = chat("codex", "running", vec![prompt()]);
-        codex["providerThreads"][0]["driver"] = "codex".into();
-        {
-            let mut says = lock(&there.says);
-            says.shell = json!({ "threads": [old, settled, thread("codex", "running"), { "id": "strange" }, 5, null], "archivedThreads": "?" });
-            says.chats.insert("codex".into(), codex);
-        }
+        lock(&there.says).shell = json!({ "threads": [old, settled, { "id": "strange" }, 5, null], "archivedThreads": "?" });
         look(&room, &mut reader).unwrap();
         assert!(state(&room).tables.is_empty());
         lock(&there.says).shell = json!([1, 2]);
@@ -1854,25 +1888,47 @@ mod tests {
         assert_eq!((SessionStatus::NeedsYou, "Make the search faster", "Faster search"), (one.status, &*one.task, &*one.t3_title));
     }
 
-    /// T3 Code can give a chat to another AI, and back.
+    /// Whoever T3 Code runs there gets a character, and it stays the same one with another AI.
     #[test]
-    fn a_chat_can_go_to_another_ai_and_back() {
+    fn every_ai_has_a_character() {
         let (there, temp) = (There::new(), TempDir::new());
         let (room, mut reader) = connected(&there, &temp);
-        let step = |driver: &str, status: &str, count: i64| {
+        for (n, (driver, status, seen)) in [("opencode", "running", SessionStatus::Working), ("codex", "completed", SessionStatus::Finished), ("claudeAgent", "running", SessionStatus::Working)].into_iter().enumerate() {
             let (mut shell, mut whole) = (thread("t", status), chat("t", status, vec![prompt()]));
-            (shell["providerInstanceId"], shell["itemCount"], whole["providerThreads"][0]["driver"]) = (driver.into(), count.into(), driver.into());
-            (shell, whole)
-        };
-        set(&there, vec![step("claudeAgent", "running", 1)]);
-        look(&room, &mut reader).unwrap();
-        only(&room);
-        set(&there, vec![step("codex", "running", 2)]);
-        look(&room, &mut reader).unwrap();
-        assert!(state(&room).tables.is_empty(), "this one is not of Claude");
-        set(&there, vec![step("claudeAgent", "running", 3)]);
-        look(&room, &mut reader).unwrap();
-        assert_eq!(SessionStatus::Working, only(&room).status);
+            (shell["providerInstanceId"], shell["itemCount"], whole["providerThreads"][0]["driver"]) = (driver.into(), n.into(), driver.into());
+            if n == 2 {
+                (shell["latestRunId"], whole["runs"][0]["id"]) = ("r2".into(), "r2".into());
+                let next = json!({ "item": { "id": "i7", "threadId": "t", "type": "user_message", "status": "completed", "text": "Now the tests", "startedAt": ago(0), "completedAt": ago(0) } });
+                whole["visibleTurnItems"].as_array_mut().unwrap().push(next);
+            }
+            set(&there, vec![(shell, whole)]);
+            look(&room, &mut reader).unwrap();
+            assert_eq!(seen, only(&room).status, "{driver}");
+        }
+    }
+
+    /// Closed networks can use any address and any name. The person has to say so, and for each computer again.
+    #[test]
+    fn a_strange_address_needs_a_second_click() {
+        let temp = TempDir::new();
+        let room = room(&temp);
+        let link = |text: &str| room.act(RoomAct::Link { text: text.into() });
+        // Nobody is there: these are for examples in books.
+        assert_eq!(Some(NOT_NEAR), link("192.0.2.1:3773 GOODCODE"));
+        assert_eq!(Some(NOT_NEAR), link("192.0.2.1:3773 GOODCODE"), "a double click is no answer");
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(Some(NOT_NEAR), link("192.0.2.2:3773 GOODCODE"), "another computer");
+        let sure = |place: &str| room.remote().is_sure(&(place.into(), 3773));
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(sure("192.0.2.2") && !sure("192.0.2.1"));
+        assert_eq!(Ok(vec!["192.0.2.2:3773".parse().unwrap()]), addresses("192.0.2.2", 3773, true));
+        assert_eq!(Err(NOT_NEAR), addresses("224.0.0.1", 3773, true), "this is no computer");
+        assert_eq!(Some(NOT_NEAR_NAME), link("linux1.company.example:3773 GOODCODE"));
+        // Kept with the link, for a new code and after a new start.
+        let known = Link { environment: "e".into(), address: "192.0.2.9:3773".into(), is_confirmed: true, ..Default::default() };
+        lock(&room.remote().links).all.push((known, State::Away));
+        assert!(sure("192.0.2.9") && !sure("192.0.2.8"));
+        assert!(serde_json::from_str::<Link>(r#"{"environment":"e"}"#).is_ok_and(|old| !old.is_confirmed));
     }
 
     /// A command in the background is done, so T3 Code wakes Claude up. The person wrote nothing.

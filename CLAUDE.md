@@ -179,6 +179,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - First version: details on click. Not chosen: widget mode.
 - Nothing goes to the internet: no telemetry, no update check, no website, not even as a fallback. The version in T3 Code only talks to
   127.0.0.1 and to T3 Code on computers that the person connected in Settings, and the app and its reporters only to others, all in the same local network (`crates/core/src/near.rs`): the program is airgapped.
+  An address or name that does not look like the local network works only for a connected computer that the person has confirmed with a second click.
   `crates/reporter/tests/airgap.rs` fails if new code opens a connection, names a website or brings a network library. For a question with the "?",
   the helper starts the person's own Claude Code, which has a connection of its own, or asks a Claude on a connected computer. The helper still opens none.
 

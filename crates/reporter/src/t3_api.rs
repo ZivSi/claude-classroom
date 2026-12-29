@@ -37,6 +37,8 @@ pub struct T3Api {
     token: String,
     /// So long nobody may be silent, and so long an answer may take.
     patience: (Duration, Duration),
+    /// The person has said that this address is in their own network, although it does not look like that.
+    is_confirmed: bool,
 }
 
 /// What came back.
@@ -80,7 +82,7 @@ impl T3Api {
     /// tabs run in a second, hidden Chromium.
     pub fn connect(home: &Path) -> Result<Option<T3Api>, String> {
         let Some(port) = port_in(&std::fs::read_to_string(runtime_file(home)).unwrap_or_default()) else { return Ok(None) };
-        let mut api = T3Api { address: (Ipv4Addr::LOCALHOST, port).into(), token: String::new(), patience: (PATIENCE, WHOLE) };
+        let mut api = T3Api { address: (Ipv4Addr::LOCALHOST, port).into(), token: String::new(), patience: (PATIENCE, WHOLE), is_confirmed: false };
         // The file outlives a crash, and then the port can belong to anybody. So first see who is there, without the token.
         let ours = std::fs::read_to_string(home.join("userdata").join("environment-id")).unwrap_or_default();
         let Ok((200, about)) = api.http("GET", "/.well-known/t3/environment", "") else { return Ok(None) };
@@ -103,13 +105,18 @@ impl T3Api {
 
     /// The T3 Code of another computer. Empty token: for `about` and `exchange`.
     pub fn at(address: SocketAddr, token: &str) -> T3Api {
-        T3Api { address, token: token.into(), patience: (SILENCE, WHOLE) }
+        T3Api { address, token: token.into(), patience: (SILENCE, WHOLE), is_confirmed: false }
+    }
+
+    /// `is_confirmed`: only what the person has answered for exactly this computer.
+    pub fn confirmed(self, is_confirmed: bool) -> T3Api {
+        T3Api { is_confirmed, ..self }
     }
 
     /// Who is there. Asked before anybody gets a key: an address can belong to somebody else tomorrow.
     pub fn about(&self) -> Result<About, String> {
         // Whoever drips is no T3 Code, and others can be tried meanwhile.
-        let nobody = T3Api { patience: (SILENCE, SILENCE), ..T3Api::at(self.address, "") };
+        let nobody = T3Api { patience: (SILENCE, SILENCE), is_confirmed: self.is_confirmed, ..T3Api::at(self.address, "") };
         let Answer { status, text, clock, .. } = nobody.send("GET", "/.well-known/t3/environment", JSON, "", "")?;
         let about = Json::parse(&text).unwrap_or(Json::Null);
         let environment = about.text("environmentId").filter(|id| status == 200 && !id.is_empty()).ok_or("This is not T3 Code.")?;
@@ -217,7 +224,8 @@ impl T3Api {
 
     fn open(&self, request: &str, (patience, whole): (Duration, Duration)) -> Result<BufReader<Line>, String> {
         // The program is airgapped, whatever a pairing link says.
-        if !near::is_near(self.address.ip()) {
+        let ip = self.address.ip();
+        if !near::is_near(ip) && !(self.is_confirmed && near::is_one_computer(ip)) {
             return Err(near::TOO_FAR.into());
         }
         let connect = || {
@@ -595,6 +603,8 @@ mod tests {
         let far = T3Api::at("8.8.8.8:80".parse().unwrap(), "");
         assert_eq!(Err(near::TOO_FAR.into()), far.http("GET", "/", ""));
         assert!(far.about().is_err_and(|e| e == near::TOO_FAR));
+        let all = T3Api::at("224.0.0.1:80".parse().unwrap(), "").confirmed(true);
+        assert_eq!(Err(near::TOO_FAR.into()), all.http("GET", "/", ""));
     }
 
     #[test]

@@ -12,6 +12,12 @@ pub fn is_near(address: IpAddr) -> bool {
     }
 }
 
+/// One computer, wherever it is. Closed networks, such as those of companies, also use addresses that are not near for us. The person has to say so.
+pub fn is_one_computer(address: IpAddr) -> bool {
+    let address = address.to_canonical();
+    !address.is_unspecified() && !address.is_multicast() && address != IpAddr::V4(Ipv4Addr::BROADCAST)
+}
+
 /// For a visitor. At home a computer can also have a public address of the new kind: it is near if ours starts the same way.
 pub fn is_neighbour(visitor: IpAddr, own: IpAddr) -> bool {
     is_near(visitor)
@@ -43,6 +49,13 @@ mod tests {
         for text in ["8.8.8.8", "172.32.0.1", "192.169.0.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::", "2001:db8::1", "::ffff:8.8.8.8", "64:ff9b::808:808", "ff02::1"] {
             assert!(!near(text), "{text}");
         }
+    }
+
+    #[test]
+    fn everybody_at_once_is_no_computer() {
+        let one = |text: &str| is_one_computer(text.parse().unwrap());
+        assert!(["100.64.0.1", "20.1.2.3", "2001:db8::1", "10.0.0.1"].iter().all(|a| one(a)));
+        assert!(["0.0.0.0", "224.0.0.1", "255.255.255.255", "::", "ff02::1", "::ffff:224.0.0.1"].iter().all(|a| !one(a)));
     }
 
     #[test]

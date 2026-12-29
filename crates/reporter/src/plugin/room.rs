@@ -793,7 +793,13 @@ impl Room {
     }
 
     pub fn trouble(&self) -> (String, bool) {
-        lock(&self.trouble).clone()
+        let trouble = lock(&self.trouble).clone();
+        if !trouble.0.is_empty() || !self.store.look().tables.is_empty() {
+            return trouble;
+        }
+        // The reason why nobody is here.
+        let away = self.remote.list().into_iter().find(|c| !c.fine);
+        away.map_or(trouble, |c| (format!("{}: {}", c.name, c.state), true))
     }
 
     pub fn set_trouble(&self, trouble: (String, bool)) {

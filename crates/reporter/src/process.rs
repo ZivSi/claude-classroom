@@ -78,7 +78,7 @@ mod unix {
         let mut ports = Vec::new();
         for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
             let name = std::fs::read_to_string(process.path().join("comm")).unwrap_or_default();
-            if !names.contains(&name.trim()) {
+            if !names.is_empty() && !names.contains(&name.trim()) {
                 continue;
             }
             for file in std::fs::read_dir(process.path().join("fd")).into_iter().flatten().flatten() {
@@ -466,7 +466,7 @@ mod windows {
         // State, own address, own port, other address, other port, process. Addresses and ports are written as in the network.
         let rows = table.get(1..).unwrap_or_default().as_chunks::<6>().0.iter().take(count);
         let here = rows.filter(|row| row[1].to_ne_bytes() == [127, 0, 0, 1]);
-        let is_it = |id: u32| i32::try_from(id).ok().and_then(|id| open(id).ok()).is_some_and(|p| names.contains(&&*name(&p)));
+        let is_it = |id: u32| names.is_empty() || i32::try_from(id).ok().and_then(|id| open(id).ok()).is_some_and(|p| names.contains(&&*name(&p)));
         here.filter(|row| is_it(row[5])).map(|row| u16::from_be((row[2] & 0xffff) as u16)).collect()
     }
 
@@ -608,6 +608,7 @@ mod tests {
         let ports = ports_of(&[&me]);
         assert!(ports.contains(&near.local_addr().unwrap().port()), "{me}: {ports:?}");
         assert!(!ports.contains(&open.local_addr().unwrap().port()), "only what this computer alone can reach");
+        assert!(ports_of(&[]).contains(&near.local_addr().unwrap().port()), "without a name, everybody counts");
         assert!(ports_of(&["no-such-program"]).is_empty());
     }
 

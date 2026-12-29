@@ -1,7 +1,7 @@
 //! Asks the local network for "NAME.local" (multicast DNS), which Windows computers and Macs answer themselves. The
 //! system's own way would also ask a name server, which can be on the internet. No router passes on what is sent here.
 
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 const EVERYONE: (Ipv4Addr, u16) = (Ipv4Addr::new(224, 0, 0, 251), 5353);
@@ -26,6 +26,18 @@ pub fn look_up(name: &str, port: u16) -> Vec<SocketAddr> {
         }
     }
     Vec::new()
+}
+
+/// Asks the name server of the network. That could be on the internet, so only after the person has said that this name is in their own network.
+pub fn ask_name_server(name: &str, port: u16) -> Vec<SocketAddr> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let name = name.to_owned();
+    let work = move || drop(send.send((name.as_str(), port).to_socket_addrs().map(|all| all.take(8).collect()).unwrap_or_default()));
+    // Without a server, Windows can think about it for very long.
+    match std::thread::Builder::new().stack_size(256 * 1024).spawn(work) {
+        Ok(_) => receive.recv_timeout(Duration::from_secs(8)).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
 
 fn question(name: &str) -> Option<Vec<u8>> {

@@ -500,8 +500,10 @@ commands.
 - **Connecting.** `RoomAct::Link` has a pairing link, a code, or an address and a code. `exchange` trades the code for a key that may only read chats
   and give commands (`orchestration:read`, `orchestration:operate`), good for 30 days. It is kept in `plugin/computers.json`, only for the person's own
   account, and never reaches the page. Every address has to pass `near.rs`.
+  Closed networks also use other addresses and names that only their name server knows. Those are refused once, with the reason, and the next click on
+  Connect for the same place confirms them (`Remote::is_sure`, `Link::is_confirmed`). Only then is a name server asked, and only for that name.
 - **Finding it again.** With SSH, T3 Code reaches a computer through a port on 127.0.0.1 that is another one after each start. `process::ports_of` lists the
-  ports of `ssh` and `wslrelay`. Before the key goes anywhere, that place has to give the right environment id without it.
+  ports of `ssh` and `wslrelay`. If nobody is there, all other ports of this computer are asked too, at most once a minute. Before the key goes anywhere, that place has to give the right environment id without it.
 - **Reading.** One thread per computer (`Reader`) reads the list of chats once and then listens: `orchestration.subscribeShell` is what T3 Code's own
   windows use, and the reading key is enough for it. `take_in` keeps the list up to date, and one whole chat is read only when its entry changed, or every
   5 seconds while it works. Without news (another version, or they end within 10 seconds) it asks for the list every 1 to 5 seconds, and tries the news again after
