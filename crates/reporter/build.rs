@@ -9,7 +9,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(has_page)");
     let Some(page) = std::env::var_os("CLASSROOM_PAGE").filter(|p| !p.is_empty()) else { return };
     let out = std::env::var_os("OUT_DIR").expect("cargo sets it");
-    for name in ["index.html.gz", "room.css.gz", "room.js.gz", "room.wasm.gz"] {
+    for name in ["index.html.gz", "room.css.gz", "room.js.gz", "room.wasm.gz", "font.woff2.gz"] {
         let file = Path::new(&page).join(name);
         println!("cargo::rerun-if-changed={}", file.display());
         if let Err(e) = std::fs::copy(&file, Path::new(&out).join(name)) {

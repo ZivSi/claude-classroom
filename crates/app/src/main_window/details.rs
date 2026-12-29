@@ -174,7 +174,7 @@ fn words_to_send(count: usize, can_send: bool) -> String {
 /// Above the button for several.
 const TOGETHER: &str = "Claude gets all of them in one message.";
 /// There while all are in view and none is picked, so that the buttons below stay in place.
-const NOTHING: [&str; 2] = ["Nothing is picked", "Pick what Claude should do."];
+const NOTHING: [&str; 2] = ["Pick a boost", "Claude gets what you pick as one message."];
 
 /// Two lines for what a boost is good for, and two for where it comes from.
 const BOOST_WORDS: f64 = 68.0;

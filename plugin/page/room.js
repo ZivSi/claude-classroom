@@ -8,7 +8,7 @@ const written = new TextEncoder(), read = new TextDecoder();
 
 // What the program asks the browser for.
 
-const FAMILY = ['"Segoe UI", system-ui, sans-serif', '"Cascadia Mono", Consolas, ui-monospace, Menlo, "DejaVu Sans Mono", monospace'];
+const FAMILY = ['Classroom, "Segoe UI", system-ui, sans-serif', '"Cascadia Mono", Consolas, ui-monospace, Menlo, "DejaVu Sans Mono", monospace'];
 let paper = null;
 function letters(font, size, width = 1, height = 1) {
   paper ||= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -82,6 +82,8 @@ async function start() {
   try {
     program ||= await WebAssembly.compileStreaming(fetch('room.wasm'));
     room = (await WebAssembly.instantiate(program, imports)).exports;
+    // The room measures its words at once. Without this font they look different, and nothing else is wrong.
+    await document.fonts.load('16px Classroom').catch(() => {});
     room.begin();
     if (hasLesson()) lesson.hidePopover(); // The new one knows nothing of the teacher there.
   } catch (problem) {
@@ -328,6 +330,9 @@ function showHeader(news) {
   // Gray means off. Not `disabled`, which would take the keyboard away from it for good.
   $('next').setAttribute('aria-disabled', header.next !== 'go');
   $('next').title = header.next === 'go' ? 'To the next Claude who needs you' : 'It turns green when it is time to go on';
+  $('waiting').hidden = !header.waiting;
+  $('waiting').textContent = header.waiting || '';
+  $('waiting').title = 'So many wait for you';
   $('monitoring').setAttribute('aria-pressed', !!header.monitoring);
   $('summary').textContent = header.summary || '';
   // Its words are in the picture, where a screen reader does not see them.
@@ -931,7 +936,7 @@ function boostBox(key, boosts) {
   fold.setAttribute('aria-expanded', !isFolded);
   top.append(fold);
   if (!isFolded) {
-    const [name, why] = !picked.length ? ['Nothing is picked', 'Pick what Claude should do.']
+    const [name, why] = !picked.length ? ['Pick a boost', 'Claude gets what you pick as one message.']
       : picked.length > 1 ? [`${picked.length} together`, 'Claude gets all of them in one message.'] : [picked[0].name, picked[0].why];
     box.append(make('b', '', name), make('p', 'about', why));
   }

@@ -104,6 +104,8 @@ fn no_website_stands_in_the_program() {
 #[test]
 fn the_page_loads_only_its_own_files() {
     for (name, text) in sources().into_iter().filter(|(name, _)| name.contains("plugin/page/")) {
+        // Its own font lies beside it, and is the only one.
+        let text = text.replacen("url(font.woff2)", "", 1);
         for word in ["\"//", "'//", "`//", "=//", "(//", "url(", "@import", "import(", "http-equiv", "srcset"] {
             assert!(!text.contains(word), "{name}: {word}");
         }

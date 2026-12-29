@@ -141,6 +141,8 @@ struct Header {
     suggestions: bool,
     serious: bool,
     next: NextStep,
+    /// How many need the person or were stopped.
+    waiting: usize,
     /// What the teacher says, for screen readers.
     advice: String,
 }
@@ -469,7 +471,7 @@ impl Page {
         let next = self.next_step(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), dim: night::is_dim(), empty,
-            monitoring: self.monitoring, suggestions: self.suggests, serious: self.serious, next, advice: self.scene.lesson().or(self.scene.teacher.as_deref()).unwrap_or_default().to_owned(),
+            monitoring: self.monitoring, suggestions: self.suggests, serious: self.serious, next, waiting: counts[1].0 + counts[2].0, advice: self.scene.lesson().or(self.scene.teacher.as_deref()).unwrap_or_default().to_owned(),
         };
         if header != self.header {
             self.header.clone_from(&header);

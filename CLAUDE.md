@@ -74,7 +74,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The task stands right below the name on the card: a short name from Claude itself, not the prompt, which is only there without one or under "More".
 - The card of a character shows the .md files it has read, but only under "More". The card of one of its agents shows them at once. Clicking a file shows it as
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
-- "Advanced monitoring" is a switch beside Timeline and Settings, with a brain chip as its picture. On: the card says how it goes in a few words,
+- "Advanced monitoring" is a switch in the header. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?".
@@ -86,6 +86,11 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - `docs/GUIDE.md` is brought up to date in the same commit as each change that a user can notice, from the code as it is: simple words, real names
   of buttons, at most 16,000 characters, because it goes along with each question. If nobody can notice the change, the commit message has the line
   "Guide: no change needed". A Stop hook (`.claude/settings.json`, `scripts/guide-stop.sh`) and `scripts/hooks/commit-msg` ask for that.
+- The user drew the header too: round pills, "1 Next step", "2 Suggestions" and "3 Advanced monitoring" with their switches after the name, and at the right
+  Timeline with a clock, a gear for Settings, "Whole room" and the "?". The red number on "Next step" says how many wait. The numbers 1 to 3 are only there
+  while monitoring is on.
+- The font of the page is Inter Display (`plugin/page/font.woff2`, license in `docs/font-license.txt`), as in that picture. It is in the page, because Windows
+  does not have it. Only Latin letters, 400 to 700; others come from Segoe UI. The notes on the Windows desktop have the font of Windows.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
   message: they are chips, and an outline says which are picked, no check boxes. All are in view until "Show less" folds them away. "Wrap up" and

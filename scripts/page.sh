@@ -15,9 +15,9 @@ sed -E '/^ *\/\/ /d; /^\/\*\*.*\*\/$/d; /^\/\*\*/,/\*\/$/d; s/^ +//; /^$/d' plug
 sed -E 's/\/\*[^*]*\*\///g; s/^ +//; /^$/d' plugin/page/room.css > "$out/room.css"
 if command -v node >/dev/null; then node --check "$out/room.js"; fi
 cp "$target/wasm32-unknown-unknown/web/classroom_web.wasm" "$out/room.wasm"
-size=$(cat "$out"/index.html "$out"/room.* | wc -c)
+size=$(cat "$out"/index.html "$out"/font.woff2 "$out"/room.* | wc -c)
 # The helper has only these in it, and sends them as they are. No names or times, so the same page is always the same file.
-for file in "$out"/index.html "$out"/room.{css,js,wasm}; do gzip -9nc "$file" > "$file.gz"; done
+for file in "$out"/index.html "$out"/font.woff2 "$out"/room.{css,js,wasm}; do gzip -9nc "$file" > "$file.gz"; done
 echo "Page: $size bytes, $(cat "$out"/*.gz | wc -c) compressed"
 # It has to stay light.
 if [ "$size" -gt 1100000 ]; then echo "Too large" >&2; exit 1; fi

@@ -62,10 +62,10 @@ The arrow keys work once you have clicked into the room, and not while you type.
 ## The buttons at the top
 
 - **Timeline**: who worked how long in the last 1, 4 or 12 hours. Blue is work, orange is time it waited for you. Click a row to go there.
-- **Settings**: the look of the characters, and more. See below.
+- **Settings** (the gear): the look of the characters, and more. See below.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
-- **Next step**: only there while advanced monitoring is on.
+- **Next step**: only there while advanced monitoring is on. Its red number: so many wait for you.
 - **Whole room**: shows the whole room again.
 - The violet **?**: ask questions about this program. A new Claude reads this guide and answers.
 - **How can I improve?** (behind the violet ?): the Teacher comes to the front and says what could go better in how you lead your Claudes: what it saw in your last day, what to try, and sometimes a better prompt. **Next tip** goes on. No tip comes twice. The first are measured, the others come from a Claude.

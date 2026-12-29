@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 pub struct File {
     /// As in the address: "/" is the page itself.
     pub path: &'static str,
-    /// Of this kind: text/html; charset=utf-8, text/javascript; charset=utf-8, text/css; charset=utf-8, application/wasm, image/png.
+    /// Of this kind: text/html; charset=utf-8, text/javascript; charset=utf-8, text/css; charset=utf-8, application/wasm, font/woff2, image/png.
     pub kind: &'static str,
     pub content: &'static [u8],
     /// Every browser understands it, so there is no second copy for others.
@@ -19,6 +19,7 @@ pub const FILES: &[File] = &[
     File { path: "/room.css", kind: "text/css; charset=utf-8", content: include_bytes!(concat!(env!("OUT_DIR"), "/room.css.gz")), is_gzip: true },
     File { path: "/room.js", kind: "text/javascript; charset=utf-8", content: include_bytes!(concat!(env!("OUT_DIR"), "/room.js.gz")), is_gzip: true },
     File { path: "/room.wasm", kind: "application/wasm", content: include_bytes!(concat!(env!("OUT_DIR"), "/room.wasm.gz")), is_gzip: true },
+    File { path: "/font.woff2", kind: "font/woff2", content: include_bytes!(concat!(env!("OUT_DIR"), "/font.woff2.gz")), is_gzip: true },
 ];
 #[cfg(not(has_page))]
 pub const FILES: &[File] = &[File { path: "/", kind: "text/html; charset=utf-8", content: include_bytes!("placeholder.html"), is_gzip: false }];

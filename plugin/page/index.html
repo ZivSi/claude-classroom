@@ -14,21 +14,16 @@
 <header>
   <h1>Claude Classroom</h1>
   <div id="tools">
-    <button id="next" title="To the next Claude who needs you" hidden><span class="long">Next step</span><span class="short">Next</span></button>
+    <button id="next" title="To the next Claude who needs you" hidden><i class="nr">1</i><span class="long">Next step</span><span class="short">Next</span><b id="waiting" hidden></b></button>
     <span id="ideas" hidden>
-      <button id="suggestions" class="switch" title="Suggestions" aria-label="Suggestions" aria-pressed="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17C9 14.5 5.5 13.5 5.5 9.5 5.5 5.8 8.4 3 12 3S18.5 5.8 18.5 9.5C18.5 13.5 15 14.5 15 17ZM9.8 20.4H14.2"/></svg>
-        <span class="long">Suggestions</span></button>
+      <button id="suggestions" class="switch" title="Suggestions" aria-label="Suggestions" aria-pressed="false"><i class="nr">2</i><span class="long">Suggestions</span><span class="short">Tips</span></button>
       <button class="ask" popovertarget="about" title="What are suggestions?" aria-label="What are suggestions?">?</button>
     </span>
-    <button id="monitoring" class="switch" title="Advanced monitoring" aria-label="Advanced monitoring" aria-pressed="false">
-      <svg class="chip" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.2" y="2.2" width="19.6" height="19.6" rx="4.5"/><path d="M8 .2V2.2M8 23.8V21.8M.2 8H2.2M23.8 8H21.8M16 .2V2.2M16 23.8V21.8M.2 16H2.2M23.8 16H21.8"/>
-        <path class="brain" d="M12 5.95C11.55 4.16 8.86 3.94 8.08 5.84 6.06 5.95 5.17 7.97 6.06 9.54 4.16 10.54 4.16 13.23 5.84 14.24 5.28 16.37 6.85 18.05 8.64 17.82 9.31 19.84 11.66 19.84 12 18.05V5.95M9.65 8.86C9.09 9.98 7.86 10.32 6.29 9.65M9.54 14.91C9.09 13.79 7.74 13.34 6.06 14.13"/>
-        <path class="brain" d="M12 5.95C12.45 4.16 15.14 3.94 15.92 5.84 17.94 5.95 18.83 7.97 17.94 9.54 19.84 10.54 19.84 13.23 18.16 14.24 18.72 16.37 17.15 18.05 15.36 17.82 14.69 19.84 12.34 19.84 12 18.05V5.95M14.35 8.86C14.91 9.98 16.14 10.32 17.71 9.65M14.46 14.91C14.91 13.79 16.26 13.34 17.94 14.13"/></svg>
-      <span class="long">Advanced monitoring</span><span class="short">Monitor</span></button>
-    <button id="timeline">Timeline</button>
-    <button id="themes">Settings</button>
-    <span id="ends"><button id="whole" title="Show the whole room. Or double-click on the floor" disabled><span class="long">Whole room</span><span class="short">Room</span></button>
+    <button id="monitoring" class="switch" title="Advanced monitoring" aria-label="Advanced monitoring" aria-pressed="false"><i class="nr">3</i><span class="long">Advanced monitoring</span><span class="short">Monitor</span></button>
+    <span id="ends">
+      <button id="timeline" title="Timeline" aria-label="Timeline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3A9 9 0 1 0 12.01 3ZM12 7.4V12.4L15.2 14"/></svg><span class="long">Timeline</span></button>
+      <button id="themes" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.2 5.1 10.4 2.6 13.6 2.6 13.8 5.1 15.6 5.9 17.5 4.3 19.7 6.5 18.1 8.5 18.9 10.2 21.4 10.4 21.4 13.6 18.9 13.8 18.1 15.5 19.7 17.5 17.5 19.7 15.6 18.1 13.8 18.9 13.6 21.4 10.4 21.4 10.2 18.9 8.5 18.1 6.5 19.7 4.3 17.5 5.9 15.5 5.1 13.8 2.6 13.6 2.6 10.4 5.1 10.2 5.9 8.4 4.3 6.5 6.5 4.3 8.4 5.9Z"/><path d="M12 8.9A3.1 3.1 0 1 0 12.01 8.9Z"/></svg></button>
+      <button id="whole" title="Show the whole room. Or double-click on the floor" disabled><span class="long">Whole room</span><span class="short">Room</span></button>
       <button id="help" popovertarget="guide" title="Ask about the classroom" aria-label="Ask about the classroom">?</button></span>
   </div>
   <p id="summary"></p>
