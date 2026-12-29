@@ -2,6 +2,7 @@
 //! number per row can remember which pixels an edge goes through. Everything between two of them is filled at once.
 
 use crate::geom::between;
+use std::ops::Range;
 
 pub const TILE: usize = 64;
 /// One more for an edge that ends exactly at the right side, and one that keeps the compiler from checking.
@@ -25,15 +26,20 @@ impl Clip {
     pub fn and(self, o: Clip) -> Clip {
         Clip { x0: self.x0.max(o.x0), y0: self.y0.max(o.y0), x1: self.x1.min(o.x1), y1: self.y1.min(o.y1) }
     }
+    /// The smallest one with both in it.
+    pub fn with(self, o: Clip) -> Clip {
+        Clip { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
+    }
 }
 
-/// Edges are cut at `top` and `bottom`, and those that do not touch the rows from `first` to `last` or are right of `right` are left out.
+/// Edges are cut at `top` and `bottom`, and only what is in the rows from `first` to `last` and not right of `right` is noted.
 struct Ends {
     top: f32,
     bottom: f32,
     first: f32,
     last: f32,
     right: f32,
+    rows: Range<usize>,
 }
 
 pub struct Raster {
@@ -49,7 +55,14 @@ impl Raster {
 
     /// Adds closed figures. `left` and `top` is where the tile is. Only the pixels in `needed`, a part of `clip`, are right afterwards.
     pub fn add(&mut self, points: &[P], left: f32, top: f32, clip: Clip, needed: Clip) {
-        let ends = Ends { top: clip.y0 as f32, bottom: clip.y1 as f32, first: needed.y0 as f32, last: needed.y1 as f32, right: needed.x1 as f32 };
+        let ends = Ends {
+            top: clip.y0 as f32,
+            bottom: clip.y1 as f32,
+            first: needed.y0 as f32,
+            last: needed.y1 as f32,
+            right: needed.x1 as f32,
+            rows: needed.y0..needed.y1.min(TILE),
+        };
         let mut points = points.iter();
         while let Some(&first) = points.next() {
             if first[0].is_nan() {
@@ -82,10 +95,10 @@ impl Raster {
         }
         let (y0, y1) = (a[1].max(ends.top), b[1].min(ends.bottom));
         if a[0] <= 0.0 && b[0] <= 0.0 {
-            return self.upright(0.0, y0, y1, down);
+            return self.upright(0.0, y0, y1, down, &ends.rows);
         }
         if (a[0] - b[0]).abs() < 1e-5 {
-            return self.upright(a[0], y0, y1, down);
+            return self.upright(a[0], y0, y1, down, &ends.rows);
         }
         let slope = (b[0] - a[0]) / (b[1] - a[1]);
         let x_at = |y: f32| {
@@ -95,23 +108,23 @@ impl Raster {
         };
         let (x0, x1) = (x_at(y0), x_at(y1));
         if x0.min(x1) >= 0.0 && x0.max(x1) <= RIGHT {
-            return self.slanted(x0, y0, x1, y1, slope, down);
+            return self.slanted(x0, y0, x1, y1, slope, down, &ends.rows);
         }
         // Left of the tile it counts like its left side, right of it not at all.
         let (at_left, at_right) = (a[1] - a[0] / slope, a[1] + (RIGHT - a[0]) / slope);
         let (enter, leave) = if slope > 0.0 { (at_left, at_right) } else { (at_right, at_left) };
         let (enter, leave) = (between(enter, y0, y1), between(leave, y0, y1));
         if slope > 0.0 {
-            self.upright(0.0, y0, enter, down);
+            self.upright(0.0, y0, enter, down, &ends.rows);
         } else {
-            self.upright(0.0, leave, y1, down);
+            self.upright(0.0, leave, y1, down, &ends.rows);
         }
         if enter < leave {
-            self.slanted(x_at(enter).clamp(0.0, RIGHT), enter, x_at(leave).clamp(0.0, RIGHT), leave, slope, down);
+            self.slanted(x_at(enter).clamp(0.0, RIGHT), enter, x_at(leave).clamp(0.0, RIGHT), leave, slope, down, &ends.rows);
         }
     }
 
-    fn upright(&mut self, x: f32, y0: f32, y1: f32, down: f32) {
+    fn upright(&mut self, x: f32, y0: f32, y1: f32, down: f32, rows: &Range<usize>) {
         if y0 >= y1 {
             return;
         }
@@ -119,7 +132,7 @@ impl Raster {
         let cell = whole(x).min(TILE);
         let part = x - cell as f32;
         let bit = if cell < TILE { 3u64 << cell } else { 0 };
-        for row in whole(y0)..above(y1).min(TILE) {
+        for row in whole(y0).max(rows.start)..above(y1).min(rows.end) {
             let height = (y1.min(row as f32 + 1.0) - y0.max(row as f32)) * down;
             self.touched[row] |= bit;
             let cells = &mut self.cells[row];
@@ -128,16 +141,21 @@ impl Raster {
         }
     }
 
-    fn slanted(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, slope: f32, down: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn slanted(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, slope: f32, down: f32, rows: &Range<usize>) {
         let mut x = x0;
         let last = above(y1).min(TILE);
-        for row in whole(y0)..last {
+        for row in whole(y0)..last.min(rows.end) {
             let from = y0.max(row as f32);
             let to = y1.min(row as f32 + 1.0);
             let next = if row + 1 == last { x1 } else { (x + (to - from) * slope).clamp(0.0, TILE as f32) };
             let cover = (to - from) * down;
             let (l, r) = if x < next { (x, next) } else { (next, x) };
             x = next;
+            // Each row begins where the one before ended, to the last bit.
+            if row < rows.start {
+                continue;
+            }
             let first = whole(l).min(TILE);
             let end = above(r).max(first + 1).min(TILE + 1);
             let cells = &mut self.cells[row];
@@ -169,7 +187,7 @@ impl Raster {
         }
     }
 
-    /// Hands out what is covered, from 1 to 255, and is empty afterwards.
+    /// Hands out what is covered in this part, from 1 to 255, and is empty afterwards. The part must have all rows that were needed.
     #[inline]
     pub fn sweep(&mut self, clip: Clip, mut span: impl FnMut(usize, usize, usize, u32)) {
         for row in clip.y0..clip.y1 {
@@ -182,6 +200,10 @@ impl Raster {
             let limit = clip.x1;
             while bits != 0 {
                 let next = bits.trailing_zeros() as usize;
+                if next >= limit {
+                    cells[next..].fill(0.0);
+                    break;
+                }
                 if next > x {
                     let alpha = alpha(sum);
                     let (from, to) = (x.max(clip.x0), next.min(limit));

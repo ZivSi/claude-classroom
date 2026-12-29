@@ -127,6 +127,36 @@ fn changes_give_the_whole_picture() {
     }
 }
 
+/// Somebody moves in front of what stands still, for a long time. Now and then something below changes, or somebody rests for a while.
+#[test]
+fn what_stays_below_is_not_mixed_up() {
+    let mut dice = Dice(11);
+    let world = World::new(&mut dice);
+    for (w, h, frames) in [(330, 250, 260), (1500, 1100, 12)] {
+        let (mut kept, mut fresh) = (Surface::new(), Surface::new());
+        let mut things: Vec<Thing> = (0..30).map(|_| thing(&mut dice)).collect();
+        let mut buffer = vec![0x123456; w * h];
+        for frame in 0..frames {
+            // The last ones are above all others.
+            for (moving, one) in things.iter_mut().enumerate().skip(27) {
+                if frame / 40 % 3 != moving % 3 {
+                    one.a = Point::new(150.0 + (frame as f64 / 9.0 + moving as f64).sin() * 120.0, 120.0 + frame as f64 % 50.0);
+                }
+            }
+            if frame % 23 == 22 {
+                let at = dice.to(27);
+                things[at] = thing(&mut dice);
+            }
+            world.draw(kept.begin(w as u32, h as u32, 1.25), &things);
+            world.draw(fresh.begin(w as u32, h as u32, 1.25), &things);
+            kept.finish(&mut buffer, true);
+            let mut whole = vec![0xABCDEF; w * h];
+            fresh.finish(&mut whole, false);
+            assert!(buffer == whole, "frame {frame}, by {}", difference(&buffer, &whole));
+        }
+    }
+}
+
 fn paint(w: u32, h: u32, scale: f64, draw: impl Fn(&mut Canvas)) -> Vec<u32> {
     let mut surface = Surface::new();
     let mut buffer = vec![0; (w * h) as usize];
