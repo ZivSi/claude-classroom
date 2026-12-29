@@ -377,7 +377,13 @@ impl Page {
         let words = match &self.shown {
             _ if self.offers => Some(Productive::OFFER.to_owned()),
             Shown::Session(key, _) => {
-                self.find(key).map(|s| if invites && !s.is_just_done(now) { Productive::GO_ON.to_owned() } else { mode.advice(s, now) })
+                let words = |s: &Arc<Session>| match self.answered.contains_key(s.key()) {
+                    _ if invites && !s.is_just_done(now) => Productive::GO_ON.to_owned(),
+                    // It has the message, but nothing has changed yet.
+                    true if s.status_at(now) == SessionStatus::Working => Productive::SENT.to_owned(),
+                    _ => mode.advice(s, now),
+                };
+                self.find(key).map(words)
             }
             _ => Some(mode.nobody(&self.look.tables, now).to_owned()),
         };
@@ -1076,6 +1082,8 @@ mod tests {
         page.command(br#"{"do":"answered","key":"a"}"#);
         assert_eq!(json!(true), boosts(&mut page, "a")["sent"]);
         assert!(page.header.next == NextStep::Go);
+        assert!(page.set_state(json!({ "monitoring": true, "tables": [one("a", Some("t"))] }).to_string().as_bytes()));
+        assert_eq!(Some(Productive::SENT), page.scene.teacher.as_deref(), "nobody else needs the person, and this one has its message");
     }
 
     #[test]

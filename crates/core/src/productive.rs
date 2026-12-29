@@ -95,6 +95,9 @@ impl Productive {
     /// What the teacher says while the next step invites.
     pub const GO_ON: &str = "All good here. Click me.";
 
+    /// What the teacher says about somebody who has just got a message, when nobody else needs the person.
+    pub const SENT: &str = "Sent. Now let it work.";
+
     /// What the teacher says while it offers that.
     pub const OFFER: &str = "Click here for a motivation boost.";
 
