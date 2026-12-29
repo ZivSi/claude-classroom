@@ -103,6 +103,12 @@ function fit() {
   });
 }
 
+/** For news and clicks: in the very next picture. A timer can be late, on a slow computer by a whole picture. */
+function drawSoon() {
+  clearTimeout(timer);
+  timer = 0;
+  ask();
+}
 /** Draws after so many milliseconds. */
 function drawIn(ms) {
   clearTimeout(timer);
@@ -218,12 +224,12 @@ async function cheer() {
 
 const CURSORS = ['', 'pointer', 'move', 'ew-resize'];
 let button = -1, finger = 0; // The one that is down, and whose: a second finger does nothing
-function mouse(run) {
+function mouse(run, then = () => drawIn(15)) {
   safely(() => {
     run();
     canvas.style.cursor = CURSORS[room.cursor()];
     listen();
-    if (room.is_stale()) drawIn(15);
+    if (room.is_stale()) then();
   });
 }
 canvas.addEventListener('pointerdown', e => {
@@ -231,14 +237,14 @@ canvas.addEventListener('pointerdown', e => {
   [button, finger] = [e.button, e.pointerId];
   canvas.setPointerCapture(e.pointerId);
   document.activeElement?.blur();
-  mouse(() => room.pressed(e.offsetX, e.offsetY, button === 2, e.ctrlKey));
+  mouse(() => room.pressed(e.offsetX, e.offsetY, button === 2, e.ctrlKey), drawSoon);
 });
 canvas.addEventListener('pointermove', e => { if (button < 0 || e.pointerId === finger) mouse(() => room.moved(e.offsetX, e.offsetY)); });
 canvas.addEventListener('pointerup', e => {
   if (button < 0 || e.pointerId !== finger) return;
   const right = button === 2;
   button = -1;
-  mouse(() => room.released(e.offsetX, e.offsetY, right));
+  mouse(() => room.released(e.offsetX, e.offsetY, right), drawSoon);
 });
 canvas.addEventListener('lostpointercapture', e => {
   if (e.pointerId !== finger) return;
@@ -266,7 +272,7 @@ function command(message) {
   safely(() => {
     tell('command', JSON.stringify(message));
     listen();
-    if (room.is_stale()) drawIn(15);
+    if (room.is_stale()) drawSoon();
   });
 }
 function control(words, message, name) {
@@ -1267,7 +1273,7 @@ function take(text) {
   clearTimeout(silence);
   silence = 0;
   if (first) showHeader();
-  drawIn(15);
+  drawSoon();
 }
 function connect() {
   if (asleep) return;
