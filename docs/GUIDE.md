@@ -74,7 +74,7 @@ The arrow keys work once you have clicked into the room, and not while you type.
 
 Click a character to see its card. From top to bottom:
 
-- **Open in T3 Code**: opens its chat. Orange, and red when it needs you. It is missing for a session that was not started in T3 Code: look for its own window.
+- **Open in T3 Code**: opens its chat. Red when it needs you. It is missing for a session that was not started in T3 Code: look for its own window.
 - Its name, status and what it does now.
 - **Task**: a short name in Claude's own words, or your prompt. **More** shows both.
 - What it needs from you. Answer right there.
@@ -107,8 +107,8 @@ Switch it on, and:
 
 - The room gets a bit darker, and the Claude who needs you most stands in a **spotlight**. The one in the light waves.
 - The **Teacher** at the top left, with round glasses and a stick, says in a few words what is wrong and what to do.
-- The card says how it goes: green tick for good, blue dots for calm, orange exclamation mark for trouble. The row of small marks is its last steps, and a cross is one that went wrong.
-- The card lists its **steps**, in at most three words each: green is done, blue is now, empty is still to come, dashed is only a guess. "?" says why, and how long it took. "Claude's plan" is its own list. "What Claude did" is what was seen, when it wrote no list. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
+- The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, and a cross is one that went wrong.
+- The card lists its **steps**, in at most three words each: green is done, blue is now, dashed is still to come, "maybe" is only a guess. "?" says why, and how long it took. "Claude's plan" is its own list. "What Claude did" is what was seen, when it wrote no list. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
 
 Fixed rules work all that out, without a model.
 
@@ -122,7 +122,7 @@ Claude itself says what it needs from you, such as a file or a decision. If it a
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card shows the one that fits best, and "Show more" has the rest. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
+Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card has picked the one that fits best. "Show less" folds them away. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
 
 ### Motivation boost
 

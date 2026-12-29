@@ -75,7 +75,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The card of a character shows the .md files it has read, but only under "More". The card of one of its agents shows them at once. Clicking a file shows it as
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
 - "Advanced monitoring" is a switch beside Timeline and Settings, with a brain chip as its picture. On: the card says how it goes in a few words,
-  then the tip, then the steps that Claude has done and intends to do, in at most three words each, connected, with a "?" for why and how long. At most 8 are in view, the present one among
+  then the tip, then the steps that Claude has done and intends to do, in at most three words each, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?".
 - The violet "?" is the last button on the right, after "Whole room". It is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
@@ -88,8 +88,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   "Guide: no change needed". A Stop hook (`.claude/settings.json`, `scripts/guide-stop.sh`) and `scripts/hooks/commit-msg` ask for that.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
-  message: they are chips, and an outline says which are picked, no check boxes. "Fan out agents" has its own colour. "Wrap up" and
-  "Only needed tests" (`checks.rs`) have one too, but are only there while they fit. They must never push a Claude to skip a check that is needed. Whoever has finished gets none.
+  message: they are chips, and an outline says which are picked, no check boxes. All are in view until "Show less" folds them away. "Wrap up" and
+  "Only needed tests" (`checks.rs`) are only there while they fit. They must never push a Claude to skip a check that is needed. Whoever has finished gets none.
 - "Claude wrote" is only for the middle of the work. Whoever has finished has "Why Claude thinks he is done" instead, below the steps: the sentences of
   its last message about what it has finished, what is left or stopped it, and how it checked, or else what its steps show (`proof.rs`). Nobody is asked for it.
 - While nobody needs the person and it has no other advice, the teacher offers "Click here for a motivation boost." A click makes it tell, large,
@@ -107,11 +107,13 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   Only "Allow" and "Deny" for this one time, never "always". No shortcut and no focus on them. Only for the request that the card shows. Plans stay
   in T3 Code.
 - "By the way" on the card asks a Claude from T3 Code something on the side. A forked side chat answers, on that card, and its work goes on (`Aside`).
-- On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" and then the "?" are always
+- On the card, "Open in T3 Code" stands beside the name: a blue link, and a red button when Claude needs the person. "Whole room" and then the "?" are always
   the last buttons. While the box below shows what Claude wants, the line with its status says only "Needs you".
-- The parts of the card are told apart by soft fill colours, never by lines or borders: how it goes, what Claude wrote and its plan, then the
-  task, the files, "More" and the buttons. The task is important and stands out in amber. "New tokens" are one bar with two parts, and the old chat that is read again is only a small line below: it made people think that so much was used. The app
-  and the page look the same. The user loves its colours.
+- The user drew the card (the info window) themself: one white sheet 420 wide, thin lines between its parts, small gray capitals as titles, blue for
+  what can be done (`#card.session` in `room.css`). Keep to it. Only the task (amber) and "Claude wrote" (blue) stand on a colour, in bold, and a small
+  rocket is beside "Boost this Claude". It takes the place of the earlier soft colours, only there: other
+  cards still tell their parts apart by colour. "New tokens" are one bar with two parts, and the old chat that is read again is only a small line
+  below: it made people think that so much was used. The old app still has its earlier card.
 - There is no switch of its own for going to people. With monitoring on, the program goes to the one who needs the person most, who is in a spotlight,
   while the rest of the room is a bit darker (`spotlight.rs`). They wave to the camera once when the light comes, and again and again only if
   they need the person or an error has stopped them. "Next step", the

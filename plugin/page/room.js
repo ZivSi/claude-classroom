@@ -420,6 +420,7 @@ function showCard(news) {
   const chosen = same && news ? chosenWords() : null;
   card = news;
   cardBox.hidden = !news;
+  cardBox.className = /^(session|doc)$/.test(news?.kind) ? 'session' : '';
   cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
   // The line for the answer is the same one as before.
   if (active !== cardBox && cardBox.contains(active)) active.focus({ preventScroll: true });
@@ -458,16 +459,13 @@ function title(words) {
 // T3 Code can take seconds, so the button itself says that the click has counted.
 const OPEN = 'Open in T3 Code', OPENING = 'Opening…';
 function sessionCard(c) {
-  const key = c.key, all = [], head = make('div', 'head');
-  // The way to its chat comes first.
-  if (!c.hasLink) head.append(title(c.name));
-  else {
-    const open = control(going?.key === key ? OPENING : OPEN, { do: 'open', key }, c.urgent ? 'open urgent' : 'open'), line = make('div', 'line title');
+  const key = c.key, all = [], head = make('div', 'head'), top = title(c.name);
+  if (c.hasLink) {
+    const open = control(going?.key === key ? OPENING : OPEN, { do: 'open', key }, c.urgent ? 'open urgent' : 'open');
     open.dataset.name = 'open';
-    line.append(open, control('Close', { do: 'close' }));
-    all.push(line);
-    head.append(make('h3', '', c.name));
+    top.lastChild.before(open);
   }
+  head.append(top);
   all.push(head);
   if (c.naming) {
     const form = make('form', 'naming'), input = make('input'), line = make('div', 'line');
@@ -484,10 +482,15 @@ function sessionCard(c) {
     form.append(input, line);
     head.append(form);
   }
-  const status = make('p', 'status', c.status);
-  status.style.color = c.color;
+  // Its status stands out, and what it does right now is quiet.
+  const [words, ...doing] = c.status.split('  ·  '), status = make('p', 'status'), dot = make('i', 'dot');
+  if (c.urgent || words === 'Working') dot.classList.add('beats');
+  // News make the card anew, and the pulse goes on where it was.
+  dot.style.setProperty('--begun', -(Date.now() % 1600) + 'ms');
+  status.style.setProperty('--own', c.color);
+  status.append(dot, make('b', '', words), make('span', '', doing.join(' · ')));
   head.append(status);
-  if (c.leader) head.append(make('p', '', 'Agent of ' + c.leader));
+  if (c.leader) head.append(make('p', 'agent', 'Agent of ' + c.leader));
   if (c.task) {
     const task = make('div', 'part task-part');
     task.append(make('h4', '', 'Task'), make('p', 'text', c.task.name || c.task.words));
@@ -504,13 +507,13 @@ function sessionCard(c) {
   if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
     const said = make('div', 'said');
-    said.append(make('b', '', 'Claude wrote'), make('p', 'text', c.said));
+    said.append(make('h4', '', 'Claude wrote'), make('p', 'text', c.said));
     all.push(said);
   }
   if (c.way) all.push(wayBox(key, c.way));
   if (c.works) {
-    const works = make('div', 'said works');
-    works.append(make('b', '', 'Why Claude thinks he is done'), make('p', 'text', c.works));
+    const works = make('div', 'works');
+    works.append(make('h4', '', 'Why Claude thinks he is done'), make('p', 'text', c.works));
     all.push(works);
   }
   for (const [name, value] of c.rows) {
@@ -589,19 +592,14 @@ function tokenBox({ new: fresh, parts, again }) {
   return box;
 }
 
-/** How it goes: a sign, a few words, one short line, the latest steps as marks, and what Claude asks for. */
+/** How it goes: a few words, one short line, the latest steps as marks, and what Claude asks for. */
 function howBox(key, how) {
-  const box = make('div', 'how'), words = make('div'), head = make('b', '', how.head), marks = make('span', 'marks');
+  const box = make('div', 'how ' + how.sign), marks = make('span', 'marks');
   box.setAttribute('aria-label', 'How it goes');
-  box.style.background = how.back;
-  head.style.color = how.color;
-  const sign = make('i', 'sign ' + how.sign);
-  sign.style.background = how.color;
   marks.setAttribute('role', 'img');
   marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(ok => !ok).length} went wrong`);
   for (const ok of how.steps) marks.append(make('i', ok ? '' : 'wrong'));
-  words.append(head, make('p', '', how.hint), marks);
-  box.append(sign, words);
+  box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
   if (how.tip) {
     const tip = make('p', 'tip');
     tip.append(make('b', '', 'TIP from Claude'), how.tip);
@@ -876,14 +874,29 @@ function turned(boosts, picked, id) {
   return now.includes(id) ? now.filter(i => i !== id) : [...now, id];
 }
 
-/** Messages that make this Claude work better: the one that fits, and the others behind a button. Several can be picked, and go out as one.
-    Nothing goes out without a click. */
+/** Messages that make this Claude work better, with the one that fits picked. Several can be picked, and go out as one. Nothing goes out without a
+    click. Whoever folds them away has them folded on each card. */
+let isFolded = false;
+/** A small rocket on its way up: flame, fins, body and window, each with a colour of its own. */
+const ROCKET = [['#F59E0B', 'M8.2 14.2C5.6 14.8 4.6 17 4.4 19.6 7 19.4 9.2 18.4 9.8 15.8Z'],
+  ['#DC2626', 'M9.2 9.2 5.4 9.6 3 13.2 7.6 13.4ZM14.8 14.8 14.4 18.6 10.8 21 10.6 16.4Z'],
+  ['#2563EB', 'M21 3C15 2.8 10.6 5.6 7.4 12.6L11.4 16.6C18.4 13.4 21.2 9 21 3Z'], ['#FFF', 'M15.2 6.7A2.1 2.1 0 1 0 15.21 6.7Z']];
+function rocket() {
+  const draw = (tag, more) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const name in more) e.setAttribute(name, more[name]);
+    return e;
+  };
+  const picture = draw('svg', { viewBox: '0 0 24 24', class: 'rocket', 'aria-hidden': true });
+  picture.append(...ROCKET.map(([fill, d]) => draw('path', { fill, d })));
+  return picture;
+}
 const boosting = new Map(); // What is chosen, sent or went wrong, by the key of the session
 function boostBox(key, boosts) {
   if (!boosting.has(key)) {
     // What is on its way, or did not arrive, is still told when the person comes back.
     for (const [other, { busy, wrong }] of boosting) if (!busy && !wrong) boosting.delete(other);
-    boosting.set(key, { picked: null, all: false, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` });
+    boosting.set(key, { picked: null, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` });
   }
   const mine = boosting.get(key), box = make('div', 'boost');
   // The card can have been made anew since then.
@@ -898,10 +911,10 @@ function boostBox(key, boosts) {
   };
   const picked = chosen(boosts, mine.picked), text = picked.map(b => b.text).join(boosts.between);
   const line = make('div', 'line'), top = make('div', 'top');
-  top.append(make('h4', '', 'Boost this Claude'));
+  top.append(rocket(), make('h4', '', 'Boost this Claude'));
   box.append(top);
   if (boosts.sent) {
-    Object.assign(mine, { picked: null, all: false, said: '' });
+    Object.assign(mine, { picked: null, said: '' });
     box.append(make('small', '', 'Sent to Claude'));
     return box;
   }
@@ -912,12 +925,17 @@ function boostBox(key, boosts) {
     b.onclick = e => { if (e.detail < 2) click(); };
     return b;
   };
-  if (picked.length || mine.all) {
+  // No action, so it looks like none, and it stands beside the title: there it never moves.
+  const fold = button('unfold', isFolded ? 'Show more' : 'Show less', () => { isFolded = !isFolded; set({}); });
+  fold.dataset.name = 'ways';
+  fold.setAttribute('aria-expanded', !isFolded);
+  top.append(fold);
+  if (!isFolded) {
     const [name, why] = !picked.length ? ['Nothing is picked', 'Pick what Claude should do.']
       : picked.length > 1 ? [`${picked.length} together`, 'Claude gets all of them in one message.'] : [picked[0].name, picked[0].why];
     box.append(make('b', '', name), make('p', 'about', why));
   }
-  if (picked.length) {
+  if (picked.length && !isFolded) {
     const some = picked.length > 1 ? picked.length + ' ' : '';
     const send = button('main', boosts.canSend ? `Send ${some}to Claude` : `Copy ${some}for Claude`, async () => {
       if (mine.busy) return;
@@ -936,26 +954,16 @@ function boostBox(key, boosts) {
     send.setAttribute('aria-disabled', mine.busy);
     line.append(send);
   }
-  // What is picked is always in view, and so is one with a colour of its own.
-  const shown = boosts.all.filter(b => mine.all || picked.includes(b) || b.color);
-  const hidden = boosts.all.length - shown.length;
-  // No action, so it looks like none, and it stands beside the title: there it never moves, whatever it opens below.
-  const more = button('unfold', mine.all ? 'Show less' : `Show ${hidden} more`, () => set({ all: !mine.all }));
-  more.dataset.name = 'ways';
-  more.setAttribute('aria-expanded', mine.all);
-  // With each of them picked, all are in view anyway.
-  if (mine.all || hidden) top.append(more);
   const list = make('div', 'ways');
-  for (const b of shown) {
+  for (const b of boosts.all) {
     // With the news of this moment, and not of when it was drawn.
     const pick = button('', b.name, () => { if (!mine.busy) set({ picked: turned(mine.boosts, mine.picked, b.id), said: '', wrong: false }); });
     pick.title = b.why;
-    if (b.color) pick.style.setProperty('--own', b.color);
     pick.setAttribute('aria-pressed', picked.includes(b));
     list.append(pick);
   }
   if (line.firstChild) box.append(line);
-  box.append(list);
+  if (!isFolded) box.append(list);
   // Below the buttons, so that none of them moves.
   if (mine.said) {
     const said = make('small', mine.wrong ? 'wrong' : '', mine.said);
@@ -994,10 +1002,10 @@ const SIGNS = { done: 'Done', now: 'Now', next: 'Next', guess: 'A guess' };
 let asked = { key: '', steps: new Set(), folds: new Set() }; // What the person has opened on this card
 function wayBox(key, way) {
   if (asked.key !== key) asked = { key, steps: new Set(), folds: new Set() };
-  if (!way.steps.length) return make('p', 'part none', 'No steps yet.');
+  if (!way.steps.length) return make('p', 'none', 'No steps yet.');
   const box = make('div', 'way'), list = make('ol'), lines = [], running = [], times = {};
   box.append(make('h4', '', way.own ? "Claude's plan" : 'What Claude did'));
-  if (!way.own) box.append(make('small', '', 'It has not written a list.'));
+  if (!way.own) box.append(make('p', 'quiet', 'It has not written a list.'));
   way.steps.forEach(step => {
     // The same words can come again.
     const nth = times[step.words] = (times[step.words] || 0) + 1;
@@ -1030,22 +1038,17 @@ function foldLine(which, steps) {
     cover();
   };
   show();
-  line.append(make('i', 'node'), button);
+  line.append(button);
   return line;
 }
 
-/** One step: a sign on the line to its neighbours, its words, its time, and why behind the question mark. */
+/** One step: a sign, its words, its time, and why behind the question mark. */
 function stepLine(step, name, runs, running) {
   const line = make('li', 'step ' + step.state), sign = make('i', 'node'), time = make('span', 'time');
   const ask = make('button', 'ask', '?'), why = make('p', 'why');
   const isNow = step.state === 'now';
   sign.setAttribute('role', 'img');
   sign.setAttribute('aria-label', isNow && !runs ? 'Stopped here' : SIGNS[step.state]);
-  if (isNow && runs) {
-    line.classList.add('runs');
-    // News make the card anew, and the pulse goes on where it was.
-    sign.style.setProperty('--begun', -(Date.now() % 2000) + 'ms');
-  }
   const show = () => {
     const took = step.since === null ? step.took : Math.max(0, Date.now() - step.since), words = took === null ? '' : spent(took);
     let long = 'Not started yet.';
@@ -1090,7 +1093,10 @@ function docCard(c) {
   setTimeout(() => { if (!box.firstChild) box.textContent = 'One moment…'; }, 400);
   reading = { box, n: undefined, loadedAt: Infinity };
   load(c);
-  return [title(c.name), control('Back', { do: 'closeDoc' }), box];
+  const head = make('div', 'head'), top = title(c.name);
+  top.lastChild.before(control('Back', { do: 'closeDoc' }, 'open'));
+  head.append(top);
+  return [head, box];
 }
 
 /** Gets the text of a file by its place among those that the session has read. If the place changes about now, it may have been that of another one. */

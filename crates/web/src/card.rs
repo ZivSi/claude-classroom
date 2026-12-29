@@ -158,8 +158,6 @@ pub struct How {
     answer: bool,
     /// It was answered here.
     answered: bool,
-    color: String,
-    back: String,
 }
 
 /// Its steps, from the first to the last.
@@ -214,10 +212,9 @@ fn hex(c: Color) -> String {
 
 fn how(s: &Session, now: Time) -> Option<How> {
     s.insight(now).map(|i| {
-        let (color, back) = label::mood(i.mood);
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
         How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(),
-            answer: s.takes_answer(now), answered: false, color: hex(color), back: hex(back) }
+            answer: s.takes_answer(now), answered: false }
     })
 }
 
