@@ -356,7 +356,7 @@ mod tests {
         let text = question(r#"{"question":" What is a\u200b ghost?\u0007 ","before":[{"q":"q1","a":"a1"},{"q":"q2","a":"a2"},{"q":"q3","a":"a3"},{"q":"q4","a":"a4"}]}"#).text(false).unwrap();
         assert!(text.starts_with(RULES) && text.contains(GUIDE) && text.ends_with("Your answer: a4\n\nQuestion: What is a ghost?\n"), "{text}");
         assert!(!text.contains("q1") && text.contains("Earlier question: q2\nYour answer: a2\n"));
-        assert!(!text.contains("Remove Claude"));
+        assert!(!text.contains(SERIOUS));
         let serious = question(r#"{"question":"Why?"}"#).text(true).unwrap();
         assert!(serious.contains("called \"Remove Claude\"") && serious.ends_with("\nQuestion: Why?\n"));
         let of = |words: String| Question { question: words, before: Vec::new() }.text(false);

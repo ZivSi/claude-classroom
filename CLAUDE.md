@@ -28,7 +28,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 
 - One big shared table per account, with that account's sessions seated around it. Email addresses are in the way: above a table stands only the
   part before the @, and nothing if it is the only table.
-- Flat 2D isometric drawing in the style of a pink classroom with toy robots. Keep the robots original.
+- Flat 2D isometric drawing in the style of a light blue classroom with toy robots. Keep the robots original.
 - Sessions run on other computers, so status arrives over the network.
 - Robots are spread out, with speech bubbles that show their current action (find, cd).
 - A big bubble with a beating animation surrounds a robot when action is needed.
@@ -43,7 +43,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   on it. Never before, also not when the session is closed or lost (`Session::waits_to_be_seen`).
 - In T3 Code's list, our thread shows only its icon and name: no buttons to settle, snooze or delete it, no computer, no AI. The row with the
   address above our page is hidden as well (`plugin_t3.css`). T3 Code's menu of the right mouse button cannot be changed; `Keeper` takes that back.
-- Those who walk have tiny legs and rock from side to side (`stride.rs`).
+- Those who walk have tiny legs and rock from side to side (`stride.rs`), and walk upright in serious mode.
 - White game controllers with blue light lie around the sofa and on an armrest (`gamepad.rs`). Only the controllers: no console, no screen, no logo.
   Whoever walks into one kicks it, and it slides, spins and bounces until friction stops it. While all lie still, that costs nothing.
 - "Send to sofa" also settles the chat in T3 Code, and un-settling it there brings the Claude back to its table. The first time, the teacher
@@ -156,7 +156,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - No budget on the tables: it was there and the user had it removed.
 - At most one energy can on a whole table, the black one with the green claw mark, beside whoever has been there longest with a context
   that is a quarter full. The user wants it clean: no heaps of cans. Dust and cobwebs collect where nothing happens for days.
-- It gets dark in the evening, with lamps. By day the pink look stays exactly as it was.
+- It gets dark in the evening, with lamps. By day the light blue look stays exactly as it was.
 - Permission questions can be answered in the app, but only for a computer that was installed with `--allow-answers`. Always show
   the whole command, and never make this the default.
 - The timeline, in the app and in T3 Code, shows the faces and names of the characters, how long each worked, and one bar split into worked and
