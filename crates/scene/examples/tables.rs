@@ -97,7 +97,7 @@ impl Album {
         let c = surface.begin(width, height, self.scale);
         c.with_transform(Matrix::translate(-b.x.floor(), -b.y.floor()), |c: &mut Canvas| {
             let area = b.inflate(10.0);
-            c.fill_rect(Color::hex("#FFD9E1"), area);
+            c.fill_rect(Color::hex("#CFE6FA"), area);
             t.draw_shadow(c, camera);
             let mut parts = Vec::new();
             t.parts(&mut parts);

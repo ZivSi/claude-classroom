@@ -177,7 +177,7 @@ fn darken(c: &mut Canvas, window: Rect, middle: Point, reach: f64, [light, soft,
 /// A light in the window itself, and everything else dark. Whoever is behind it is only faintly there, so that they do not get mixed up
 /// with the one in the light. `level`: from 0 to 1.
 pub fn draw_alone(c: &mut Canvas, window: Rect, middle: Point, size: f64, level: f64) {
-    let dark = |part: f64| Color::hex("#1E0A18").with_alpha((level * part * 175.0) as u8);
+    let dark = |part: f64| Color::hex("#0A1424").with_alpha((level * part * 175.0) as u8);
     darken(c, window, middle, REACH * size, [night::floor().with_alpha((level * 215.0) as u8), dark(0.5), dark(1.0)]);
     c.with_transform(Matrix::scale(size, size) * Matrix::translate(middle.x, middle.y), |c| c.with_opacity(level, draw_beam));
 }

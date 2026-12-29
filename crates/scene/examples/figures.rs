@@ -56,7 +56,7 @@ impl Sheet {
             if images {
                 Picture::begin(scale, true);
             }
-            c.fill_rect(Color::hex("#FFD9E1"), Rect::new(0.0, 0.0, WIDE, high));
+            c.fill_rect(Color::hex("#CFE6FA"), Rect::new(0.0, 0.0, WIDE, high));
             for ((x, y), (w, h, draw)) in places.iter().zip(&self.cells) {
                 c.with_clip(Rect::new(*x, *y, *w, *h), |c| at(c, *x, *y, draw));
             }

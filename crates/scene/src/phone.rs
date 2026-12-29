@@ -202,7 +202,7 @@ pub(crate) fn draw(c: &mut Canvas, at: Point, pose: &Pose, time: f64) {
                 for (i, arc) in arcs.iter().enumerate() {
                     // They leave one after the other.
                     let strength = 0.3 + 0.7 * (time * 9.0 - i as f64 * 1.3).sin().max(0.0);
-                    c.with_opacity(strength, |c| c.geometry(Brush::None, Some(paint::round_pen(Color::hex("#B0186A"), 3.4)), arc));
+                    c.with_opacity(strength, |c| c.geometry(Brush::None, Some(paint::round_pen(Color::hex("#1668B8"), 3.4)), arc));
                 }
             })
         });

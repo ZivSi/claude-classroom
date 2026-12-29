@@ -4,12 +4,12 @@ use crate::iso::{p3, Camera, Sprite};
 use classroom_gfx::{Brush, Canvas, Color, Matrix, Picture, Point, Rect};
 use std::cell::Cell;
 
-const DARKNESS: f64 = 0.55;
+const DARKNESS: f64 = 0.6;
 /// How much darker the room is around a spotlight, by day and at night.
 const DIMMED: (f64, f64) = (0.3, 0.15);
-const DARK: Color = Color::hex("#221650");
+const DARK: Color = Color::hex("#141A4A");
 /// The floor by day.
-pub(crate) const DAY: Color = Color::hex("#FFD9E1");
+pub(crate) const DAY: Color = Color::hex("#CFE6FA");
 
 thread_local! {
     static LEVEL: Cell<f64> = const { Cell::new(0.0) };
@@ -48,11 +48,11 @@ pub fn is_dark() -> bool {
 }
 
 pub fn title() -> Color {
-    if is_dark() { Color::hex("#FFF3F7") } else { Color::hex("#5A1440") }
+    if is_dark() { Color::hex("#FFFFFF") } else { Color::hex("#123A66") }
 }
 
 pub fn subtitle() -> Color {
-    if is_dark() { Color::hex("#F1CFE0") } else if is_dim() { title() } else { Color::hex("#94456F") }
+    if is_dark() { Color::hex("#EAF2FF") } else if is_dim() { title() } else { Color::hex("#2F5A88") }
 }
 
 /// The floor as it looks now.
@@ -89,8 +89,8 @@ fn shine() -> Picture {
 
 fn build() -> Sprite {
     let mut s = Sprite::new();
-    s.slab(-9.0, -8.0, 3.0, 18.0, 16.0, 3.0, 7.0, Color::hex("#8A5A77"));
-    s.bar(p3(0.0, 0.0, 3.0), p3(0.0, 0.0, 34.0), 3.0, Color::hex("#8A5A77"));
+    s.slab(-9.0, -8.0, 3.0, 18.0, 16.0, 3.0, 7.0, Color::hex("#5A7390"));
+    s.bar(p3(0.0, 0.0, 3.0), p3(0.0, 0.0, 34.0), 3.0, Color::hex("#5A7390"));
     s.slab(-15.0, -14.0, 47.0, 30.0, 28.0, 15.0, 13.0, Color::hex("#FFE3A3"));
     s
 }

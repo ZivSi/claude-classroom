@@ -761,7 +761,7 @@ fn offer(session: &Session) -> Offer {
 }
 
 pub fn preview(theme: usize, width: u32, height: u32, scale: f64) -> Vec<u32> {
-    picture(width, height, scale, Color::hex("#FFE9EE"), |c| {
+    picture(width, height, scale, Color::hex("#E3F1FD"), |c| {
         if let Some(theme) = FigureTheme::ALL.get(theme) {
             FigurePreview::new(*theme).draw(c);
         }

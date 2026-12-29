@@ -153,7 +153,7 @@ pub fn lying(at: P3, turn: f64) -> Sprite {
     let mut s = Sprite::new();
     // What it lies on is darker around it.
     let larger: Vec<_> = BODY.iter().map(|(x, y)| (x * 1.12, y * 1.15 + 1.0)).collect();
-    s.mark(shape(&larger, 0.0), up, Color::hex("#38402050"));
+    s.mark(shape(&larger, 0.0), up, Color::hex("#38203550"));
     // In thin layers, because a solid cannot be hollow between the hands. The edges are round.
     for i in 0..=LAYERS {
         let high = i as f64 / LAYERS as f64;
