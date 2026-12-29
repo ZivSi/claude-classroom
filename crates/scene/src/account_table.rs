@@ -1107,4 +1107,39 @@ mod tests {
         assert_eq!((bare.y, line.h - TITLE_HEIGHT), (t.plate_area(camera).y, t.plate_area(camera).h));
         assert_eq!(bare, t.final_bounds(camera));
     }
+
+    /// The person found the labels of neighbours too close. With long names, in the whole room as one sees it first, no label is closer than that to
+    /// another one or to the bubble of somebody else, also not across a table or between two of them.
+    #[test]
+    fn labels_have_air_around_them() {
+        const AIR: f64 = 14.0;
+        let camera = Camera::new(0.0);
+        for (count, tables) in [(1, 1), (4, 1), (8, 1), (16, 1), (30, 1), (8, 3), (16, 3), (30, 3), (30, 6)] {
+            for round in 0..8 {
+                let share = |t: usize| count / tables + usize::from(t < count % tables);
+                let all: Vec<AccountTable> = (0..tables).map(|t| table(&format!("{round}-{t}"), share(t), round % 2 * 3)).collect();
+                let layout = crate::floor_plan::choose(&all, None, Size::new(1232.0, 680.0), 1.25);
+                let (mut labels, mut bubbles) = (Vec::new(), Vec::new());
+                for (which, floor) in crate::floor_plan::make(&all, None, layout) {
+                    let crate::floor_plan::Which::Table(i) = which else { continue };
+                    let (t, shift) = (&all[i], camera.project(floor) - camera.project(all[i].center()));
+                    let goals = t.label_goals(camera, NOW);
+                    for s in &t.seats {
+                        let at = t.label_center(camera, s, NOW) + goals.iter().find(|g| g.0 == s.number).map_or(Point::default(), |g| g.1);
+                        labels.push(((i, s.number), label::shown(at + shift, &s.session, s.session.status_at(NOW))));
+                        if s.has_bubble(NOW) {
+                            bubbles.push(((i, s.number), bubble::area(t.bubble_tip(camera, s) + shift, s.words(NOW), s.asks())));
+                        }
+                    }
+                }
+                assert_eq!(count, labels.len());
+                let gap = |a: &Rect, b: &Rect| (a.x.max(b.x) - a.right().min(b.right())).max(a.y.max(b.y) - a.bottom().min(b.bottom()));
+                for (who, a) in &labels {
+                    for (other, b) in labels.iter().chain(&bubbles).filter(|b| b.0 != *who) {
+                        assert!(gap(a, b) >= AIR, "{count} at {tables}, round {round}: {who:?} and {other:?} are {} apart", gap(a, b));
+                    }
+                }
+            }
+        }
+    }
 }

@@ -4,6 +4,7 @@
 
 use crate::account_table::Seat;
 use crate::iso::{p3, Camera, Sprite, P3};
+use crate::table_shape::PITCH;
 use crate::{paint, spotlight};
 use crate::walk::smooth;
 use classroom_core::{SessionStatus, Time};
@@ -249,8 +250,11 @@ fn random_below(count: usize) -> usize {
     ((random() * count as f64) as usize).min(count.saturating_sub(1))
 }
 
+/// How far apart along the table two can sit who toss something: from one place to the next, also at a bend, but no further.
+const NEAR: f64 = PITCH * 1.3;
+
 fn is_near(a: &Seat, b: &Seat) -> bool {
-    a.wing == b.wing && Camera::new(-a.turn.angle()).rotate(a.position - b.position).x.abs() < 200.0
+    a.wing == b.wing && Camera::new(-a.turn.angle()).rotate(a.position - b.position).x.abs() < NEAR
 }
 
 pub fn draw_thing(c: &mut Canvas, camera: Camera, moment: &Moment) {
