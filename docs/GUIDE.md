@@ -200,7 +200,7 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 - **An answer or boost was not sent:** the page says why. Try again, or write in the chat.
 - **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
 - **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings. A Claude Code whose settings name a server of its own is not asked.
-- **More help:** click "Copy failure log" in Settings and give it to a Claude. It is `failures.txt` in `.claude-classroom/bin` in your home folder, beside the program. `claude-reporter plugin status` also helps.
+- **More help:** click "Copy failure log" in Settings and give it to a Claude. It is `failures.txt` in `.claude-classroom/bin` in your home folder, beside the program.
 
 ## Limits
 

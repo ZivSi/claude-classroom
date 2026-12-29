@@ -346,7 +346,7 @@ impl SessionStore {
     /// The chats of a T3 Code with somebody who is in the room, also on the sofa.
     pub fn chats_of(&self, environment: &str) -> Vec<String> {
         let room = self.room();
-        let all = room.sessions.values().chain(room.completed.values()).filter(|s| !s.hidden && s.t3_environment.as_deref() == Some(environment));
+        let all = room.sessions.values().chain(room.completed.values()).filter(|s| (!s.hidden || s.sent_off) && s.t3_environment.as_deref() == Some(environment));
         all.filter_map(|s| s.t3_thread.clone()).collect()
     }
 

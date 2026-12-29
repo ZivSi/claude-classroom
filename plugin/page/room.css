@@ -79,7 +79,7 @@ button.switch[aria-pressed=true]::after { background: radial-gradient(circle at 
 #suggestions[aria-pressed=true]::after { background-color: #B7791F }
 header button.ask { width: 26px; height: 26px; padding: 0; line-height: 26px }
 #about { inset: auto; top: 104px; right: 28px; width: min(380px, 100% - 40px); border: 0; border-radius: 18px; padding: 20px 22px; color: var(--ink); background: #FFF;
-  box-shadow: 0 8px 30px #A0205F44 }
+  max-height: calc(100% - 116px); overflow: auto; box-shadow: 0 8px 30px #A0205F44 }
 #about > * + * { margin-top: 10px }
 /* Beside the card. */
 @media (min-width: 820px) { #about { right: 404px } }
@@ -129,7 +129,7 @@ dl.part { background: #EDF1F6 }
 #guide > #improve:hover { background: #FFCB33 }
 #lesson { inset: 50% auto auto calc(50% - 125px); transform: translateY(-50%); width: 470px; max-height: calc(100% - 40px); overflow: auto; border: 0; border-radius: 18px;
   padding: 22px 24px; color: var(--ink); background: #FFF; box-shadow: 0 10px 34px #0005 }
-@media (max-width: 819px) { #lesson { inset: auto 12px 12px; transform: none; width: auto; max-width: 520px; margin: 0 auto; max-height: calc(100% - 250px) } }
+@media (max-width: 819px) { #lesson { inset: auto 12px 12px; transform: none; width: auto; max-width: 520px; margin: 0 auto; max-height: max(100% - 250px, min(72%, 100% - 24px)) } }
 #lesson > * + * { margin-top: 14px }
 #lesson .title h3 { font-size: 15px; color: #C2255C }
 #tip { display: grid; gap: 10px; min-height: 190px; align-content: start; overflow-wrap: anywhere }
@@ -343,7 +343,7 @@ label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; c
 .link [aria-disabled=true] { opacity: .5; cursor: default }
 .link .wrong, .computers .wrong { color: #B3261E }
 .reminder .why { flex-basis: 100%; padding: 6px 0 0 27px; color: var(--muted) }
-label.switch input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
+label.switch input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
 .choice { display: flex; flex-wrap: wrap; gap: 10px }
 .choice button { padding: 3px 5px; border: 3px solid transparent; font-size: 13px }
 /* The pictures have the colour of the button in them. */

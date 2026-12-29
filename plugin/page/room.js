@@ -83,6 +83,7 @@ async function start() {
     program ||= await WebAssembly.compileStreaming(fetch('room.wasm'));
     room = (await WebAssembly.instantiate(program, imports)).exports;
     room.begin();
+    if (hasLesson()) lesson.hidePopover(); // The new one knows nothing of the teacher there.
   } catch (problem) {
     console.error(problem);
     failed(problem);
@@ -414,7 +415,7 @@ function showCard(news) {
   }
   clearTimeout(counting);
   const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
-  const active = document.activeElement, focused = same && !old && cardBox.contains(active) ? nameOf(active) : '';
+  const active = document.activeElement, focused = same && active !== old && cardBox.contains(active) ? nameOf(active) : '';
   const chosen = same && news ? chosenWords() : null;
   card = news;
   cardBox.hidden = !news;
@@ -424,9 +425,10 @@ function showCard(news) {
   const input = cardBox.querySelector('.naming input');
   if (input) {
     if (old) input.value = old.value;
-    input.focus({ preventScroll: true });
-    if (old) input.setSelectionRange(old.selectionStart, old.selectionEnd);
-    else input.select();
+    if (!old || active === old) input.focus({ preventScroll: true });
+    // Whoever writes somewhere else on the card stays there.
+    if (!old) input.select();
+    else if (active === old) input.setSelectionRange(old.selectionStart, old.selectionEnd);
   }
   focusAgain(focused);
   if (chosen) chooseAgain(chosen);
@@ -441,7 +443,7 @@ function cover() {
   const covered = card || box === guide ? (isNarrow ? innerHeight - box.offsetTop + 12 : box.offsetWidth + 48) : 0;
   document.body.style.setProperty('--note', (isNarrow && covered || 16) + 'px');
   safely(() => {
-    room.covered(isNarrow ? 0 : covered, isNarrow ? covered : 0, header.monitoring ? $('tools').parentNode.getBoundingClientRect().bottom + 6 : 0);
+    room.covered(isNarrow ? 0 : covered, isNarrow ? covered : 0, $('tools').parentNode.getBoundingClientRect().bottom + 6);
     if (room.is_stale()) drawIn(15);
   });
 }
@@ -619,6 +621,7 @@ const replies = new Map();
 /** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
 const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 const isWriting = () => thinks || lesson.matches(':popover-open') || isAsking() && $('question').value
+  || cardBox.contains(linking) && linking.querySelector('input').value
   || [...boosting.values()].some(({ busy }) => busy)
   || [...replies.values()].some(({ input }) => input.value && cardBox.contains(input))
   || [...waits.values()].some(({ box, inputs, isBusy }) => cardBox.contains(box) && (isBusy || inputs.some(input => input.value)));
@@ -1318,6 +1321,7 @@ async function nextTip(isFirst) {
     one.append(make('b', '', head), words);
     return one;
   };
+  lesson.scrollTop = 0;
   box.replaceChildren(make('h2', '', tip.title), part('', 'What I saw', tip.seen), part('try', 'Try this', tip.do), ...tip.say ? [part('say', 'Write it like this', tip.say)] : []);
 }
 $('improve').onclick = () => {

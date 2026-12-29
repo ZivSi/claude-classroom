@@ -413,6 +413,9 @@ struct Chat {
     last: Time,
     /// It has a character.
     is_shown: bool,
+    /// The agents that work, with their names, and when the room heard that last.
+    agents: Vec<(String, String)>,
+    agents_at: Time,
     is_away: bool,
     /// The other AI that has the chat instead of Claude. The person can give it back.
     other: Value,
@@ -699,6 +702,15 @@ impl Reader {
             chat.last = time::now();
             room.apply(&SessionReport { sent_at: chat.last, ..about(link, id) });
         }
+        // An agent is only told at its start and at its end, and the room gives up those who say nothing for half an hour.
+        for chat in self.chats.iter_mut().filter(|(_, c)| c.is_shown && !c.is_away && !c.agents.is_empty() && time::now() - c.agents_at > STILL_THERE) {
+            let (id, chat) = chat;
+            chat.agents_at = time::now();
+            chat.last = chat.agents_at.max(chat.last + 1);
+            for (agent, name) in &chat.agents {
+                room.apply(&SessionReport { sent_at: chat.last, agent: Some(agent.clone()), agent_name: Some(name.clone()), ..about(link, id) });
+            }
+        }
         Ok(busy)
     }
 
@@ -749,7 +761,7 @@ impl Reader {
         if chat.failed.is_some_and(|at| at.elapsed() < LEAVE_ALONE) {
             return Err("One chat cannot be read.".into());
         }
-        let answer = api.get(&bounded(id), if chat.mark.is_empty() { "" } else { &chat.answer }).and_then(|answer| match answer.status {
+        let answer = api.get(&bounded(id), if chat.mark == mark { &chat.answer } else { "" }).and_then(|answer| match answer.status {
             304 => Ok(None),
             _ => Ok(Some((answer.mark.clone(), read(answer)?))),
         });
@@ -778,6 +790,7 @@ impl Reader {
             room.apply(&hidden(link, id, false, false));
         }
         let mut events = events(thread, projection);
+        chat.agents = open_agents(&events);
         events.iter_mut().for_each(|e| e.at = (e.at + self.clock).min(time::now()));
         put_in_order(&mut events);
         if is_new {
@@ -829,6 +842,13 @@ impl Reader {
         }
         Ok(())
     }
+}
+
+/// Those who have begun and not ended.
+fn open_agents(events: &[Event]) -> Vec<(String, String)> {
+    let of = |name: &'static str| events.iter().filter(move |e| e.kind == Kind::Agent && e.hook["hook_event_name"] == name);
+    let is_open = |e: &&Event| !of("SubagentStop").any(|end| end.hook["agent_id"] == e.hook["agent_id"]);
+    of("SubagentStart").filter(is_open).map(|e| (string(&e.hook, "agent_id").into(), string(&e.hook, "agent_type").into())).collect()
 }
 
 fn wait_for_answer(api: &T3Api, thread: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
@@ -1012,7 +1032,8 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
         let started = moment(item, "startedAt").or(moment(item, "updatedAt")).unwrap_or_default();
         let ended = moment(item, "completedAt").or(moment(item, "updatedAt")).unwrap_or(started).max(started);
         let mut add = |end: bool, kind: Kind, hook: Value| all.push(Event { name: format!("{id}{}", if end { ">" } else { "<" }), at: if end { ended } else { started }, hook: with_id(hook), kind });
-        let is_open = is_running(item);
+        // T3 Code leaves such a card open when the person has gone on without it.
+        let is_open = is_running(item) && !(kind == "link_request" && thread["pendingRuntimeRequest"].is_null());
         // What Claude asks counts only while it waits for the answer.
         let mut asks = |first: Value, answered: Value| if is_open { add(false, Kind::Asks, first) } else { add(true, Kind::Answered, answered) };
         match kind {
@@ -1168,6 +1189,10 @@ fn end_of_turn(thread: &Value, projection: &Value, said: &str, agents: Vec<Value
         return None;
     }
     let of_run = list(projection, "runs").iter().find(|r| r["id"] == run);
+    // The list can be a moment older than the chat, where the next turn has begun already. One that is only queued does not count.
+    if list(projection, "runs").iter().any(|r| r["id"] != run && is_busy(string(r, "status")) && r["status"] != "queued") {
+        return None;
+    }
     let at = moment(thread, "latestRunCompletedAt").or(of_run.and_then(|r| moment(r, "completedAt"))).or(moment(thread, "updatedAt"))?;
     let status = of_run.map_or(status, |r| string(r, "status"));
     let (hook, kind) = match status {
@@ -1288,7 +1313,11 @@ mod tests {
         let (ill, date) = (says.ill.filter(|(part, _)| path.contains(part)).map(|(_, ill)| ill), written(time::now() - says.behind));
         drop(says);
         let (answer, to) = (answer.to_string(), &mut reader.get_ref());
-        let head = |length: usize| format!("HTTP/1.1 {status} x\r\nDate: {date}\r\nContent-Length: {length}\r\n\r\n");
+        // As T3 Code does: the mark is a hash of the whole answer.
+        let mark = format!("W/\"tbs-{}\"", fingerprint::of(&answer, 32));
+        let is_known = path.contains("/threads/") && status == 200 && head.contains(&format!("If-None-Match: {mark}\r\n"));
+        let (status, answer) = if is_known { (304, String::new()) } else { (status, answer) };
+        let head = |length: usize| format!("HTTP/1.1 {status} x\r\nDate: {date}\r\nETag: {mark}\r\nContent-Length: {length}\r\n\r\n");
         let slowly = |mut to: &std::net::TcpStream, text: &str, times: usize| (0..times).all(|_| to.write_all(text.as_bytes()).is_ok_and(|()| {
             std::thread::sleep(Duration::from_millis(100));
             true
@@ -2165,5 +2194,122 @@ mod tests {
         assert!(state(&room).computers.is_empty());
         assert_eq!(Some(NOT_SAVED), room.act(RoomAct::Link { text: there.link() }));
         room.stop();
+    }
+
+    #[test]
+    fn a_turn_that_ended_between_list_and_chat_is_over() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        // The list still says that it works when the chat itself is over already.
+        let mut shell = thread("t", "running");
+        shell["itemCount"] = 4.into();
+        let whole = chat("t", "completed", vec![prompt()]);
+        set(&there, vec![(shell, whole.clone())]);
+        look(&room, &mut reader).unwrap();
+        for _ in 0..3 {
+            let mut done = thread("t", "completed");
+            done["itemCount"] = 4.into();
+            set(&there, vec![(done, whole.clone())]);
+            look(&room, &mut reader).unwrap();
+        }
+        assert_eq!(SessionStatus::Finished, only(&room).status);
+    }
+
+    #[test]
+    fn a_new_prompt_between_list_and_chat_is_work() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let mut whole = chat("t", "completed", vec![prompt()]);
+        whole["visibleTurnItems"].as_array_mut().unwrap().push(json!({ "item": { "id": "i2", "threadId": "t", "type": "user_message", "status": "completed", "text": "Now fix the login page", "startedAt": ago(0), "completedAt": ago(0) } }));
+        whole["runs"].as_array_mut().unwrap().push(json!({ "id": "r2", "status": "running" }));
+        // The list is a moment older than the chat.
+        set(&there, vec![(thread("t", "completed"), whole.clone())]);
+        look(&room, &mut reader).unwrap();
+        let mut shell = thread("t", "running");
+        shell["latestRunId"] = "r2".into();
+        for _ in 0..3 {
+            set(&there, vec![(shell.clone(), whole.clone())]);
+            look(&room, &mut reader).unwrap();
+        }
+        assert_eq!((SessionStatus::Working, "Now fix the login page"), (only(&room).status, &*only(&room).task));
+    }
+
+    #[test]
+    fn who_is_archived_leaves_the_sofa() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        lock(&there.says).tells = true;
+        let whole = chat("t", "completed", vec![prompt()]);
+        set(&there, vec![(thread("t", "completed"), whole.clone())]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(None, room.act(RoomAct::Dismiss { key: only(&room).key().to_owned() }));
+        let mut settled = thread("t", "completed");
+        settled["settledOverride"] = "settled".into();
+        set(&there, vec![(settled, whole)]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(1, state(&room).sofa.len());
+        // Archived or deleted there: no longer in the list.
+        set(&there, vec![]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(0, state(&room).sofa.len());
+    }
+
+    /// Its clock is a minute behind, and the helper starts again.
+    #[test]
+    fn a_start_of_the_helper_does_not_wake_the_sofa() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        (lock(&there.says).tells, lock(&there.says).behind) = (true, 60 * SECOND);
+        let mut shell = thread("t", "completed");
+        shell["latestRunCompletedAt"] = ago(70).into();
+        let whole = chat("t", "completed", turn("a", "Write", 80));
+        set(&there, vec![(shell.clone(), whole.clone())]);
+        while time::now() % SECOND > 100 { std::thread::sleep(Duration::from_millis(5)); }
+        look(&room, &mut reader).unwrap();
+        room.act(RoomAct::Dismiss { key: only(&room).key().to_owned() });
+        assert_eq!(1, state(&room).sofa.len());
+        room.save(true).unwrap();
+        while time::now() % SECOND < 800 { std::thread::sleep(Duration::from_millis(5)); }
+        let again = self::room(&temp);
+        look(&again, &mut Reader::new("env-far")).unwrap();
+        assert_eq!((0, 1), (state(&again).tables.len(), state(&again).sofa.len()));
+    }
+
+    #[test]
+    fn a_link_card_that_the_person_passed_by_is_over() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let card = json!({ "id": "l1", "type": "link_request", "status": "waiting", "startedAt": ago(20), "completedAt": null, "updatedAt": ago(20) });
+        let mut shell = thread("t", "completed");
+        shell["pendingRuntimeRequest"] = json!({ "id": "l1", "kind": "user_input" });
+        set(&there, vec![(shell, chat("t", "completed", vec![prompt(), card.clone()]))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::NeedsYou, only(&room).status);
+        let next = json!({ "id": "i2", "type": "user_message", "status": "completed", "text": "Forget it, fix the page", "startedAt": ago(5), "completedAt": ago(5) });
+        let mut shell = thread("t", "completed");
+        shell["itemCount"] = 9.into();
+        set(&there, vec![(shell, chat("t", "completed", vec![prompt(), card, next]))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(SessionStatus::Finished, only(&room).status);
+    }
+
+    #[test]
+    fn an_agent_that_works_for_long_is_still_there() {
+        for (status, minutes) in [("completed", 29), ("completed", 31), ("running", 31)] {
+            let (there, temp) = (There::new(), TempDir::new());
+            let (room, mut reader) = connected(&there, &temp);
+            let agent = json!({ "id": "a1", "type": "subagent", "origin": "provider_native", "status": "running", "title": "Check the levels", "startedAt": ago(minutes * 60), "completedAt": null, "updatedAt": ago(5) });
+            let mut start = prompt();
+            start["startedAt"] = ago(minutes * 60 + 5).into();
+            let mut shell = thread("t", status);
+            shell["runningSubagentCount"] = 1.into();
+            if status == "completed" { shell["latestRunCompletedAt"] = ago(minutes * 60 - 5).into(); }
+            set(&there, vec![(shell, chat("t", status, vec![start, agent]))]);
+            look(&room, &mut reader).unwrap();
+            assert_eq!(1, only(&room).crew_at(time::now()).len(), "{status} {minutes}");
+            assert_eq!(SessionStatus::Working, only(&room).status_at(time::now()), "{status} {minutes}");
+        }
     }
 }
