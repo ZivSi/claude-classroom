@@ -66,7 +66,7 @@ fn nobody_gets_stuck_or_lost_in_long_days() {
                         view.teacher = (dice.below(2) == 0).then(|| "Look at this one.".into());
                     }
                     13 => view.resize([Size::new(500.0, 1000.0), Size::new(1500.0, 375.0), Size::new(150.0, 100.0), Size::new(1250.0, 800.0)][dice.below(4)], 0.4),
-                    14 if dice.below(4) == 0 => view.set_characters(FigureTheme::ALL[dice.below(6)]),
+                    14 if dice.below(4) == 0 => view.set_characters(FigureTheme::ALL[dice.below(9)]),
                     14 if dice.below(4) == 0 => view.skip_ahead(),
                     15 => {
                         let turns = dice.below(2) == 0;

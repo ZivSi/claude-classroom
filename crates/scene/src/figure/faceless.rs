@@ -1,0 +1,365 @@
+//! Cubes, Orbs and Slabs: sober themes without a face and without limbs. Each floats a little above its place, and one glowing line shows how it is.
+//! Whatever others hold in a hand floats beside them.
+
+use super::{raise, raised_side, beside, wondering, Face, Figure, Look, Picks, AHEAD, SEAT_HEIGHT};
+use crate::computer::{share, Shared};
+use crate::iso::{p3, Camera, Outline, Sprite, P3};
+use crate::typing;
+use crate::walk::smooth;
+use crate::{laboratory, notebook, paint, phone, whiteboard};
+use classroom_core::SessionStatus;
+use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, PathBuilder, Point};
+use std::cell::RefCell;
+use std::f64::consts::{FRAC_PI_2, TAU};
+use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Cube,
+    Orb,
+    Slab,
+}
+
+/// Colour of the line, tint of the body, and where the line is.
+pub(crate) const CHOICES: [u32; 3] = [7, 4, 3];
+/// None is like the red, orange or green that say how somebody is.
+const LINES: [Color; 7] = [
+    Color::hex("#3D6BFF"), Color::hex("#38B6FF"), Color::hex("#2FE0DC"), Color::hex("#8A5CFF"), Color::hex("#D070FF"), Color::hex("#EDF3FF"), Color::hex("#F2DC9A"),
+];
+const TINTS: [Color; 4] = [Color::hex("#D5D8E0"), Color::hex("#E2DDD6"), Color::hex("#C3CEDC"), Color::hex("#D2C9DD")];
+const GLOSS: Color = Color::hex("#0C0E14");
+const OFF: Color = Color::hex("#8A90A0");
+
+/// Height of the lower end above the floor for whoever is at a table, and for whoever glides over the floor.
+pub(crate) const BASE: f64 = 76.0;
+const GLIDES: f64 = 26.0;
+/// Of an orb: its radius, and the height of its middle.
+const RADIUS: f64 = 30.0;
+const MIDDLE: f64 = BASE + 35.0;
+
+pub(crate) struct Block {
+    kind: Kind,
+    body: Rc<Body>,
+    line: Color,
+    style: usize,
+}
+
+/// Those of one tint share it, whatever the colour of their line.
+struct Body {
+    is: (Kind, usize, usize),
+    shape: Sprite,
+    /// With fewer edges, while the room turns or is small. All shapes have to be made anew then.
+    coarse: Sprite,
+}
+
+impl Body {
+    fn draw(&self, c: &mut Canvas, camera: Camera) {
+        if Sprite::is_coarse() { &self.coarse } else { &self.shape }.draw(c, camera);
+    }
+}
+
+thread_local! {
+    static BODIES: Shared<Body> = const { RefCell::new(Vec::new()) };
+    /// The near half of the ring of an orb. It looks the same from every side.
+    static RING: Geometry = {
+        let mut path = PathBuilder::new();
+        path.begin(on_ring(-1.0), false);
+        for i in -11..=12 {
+            path.line_to(on_ring(f64::from(i) / 12.0));
+        }
+        path.end(false).build()
+    };
+}
+
+pub(crate) fn build(kind: Kind, picks: Picks) -> Look {
+    let (line, tint, style) = (LINES[picks[0] % 7], picks[1] % 4, picks[2] % 3);
+    let is = (kind, tint, style);
+    let body = BODIES.with(|known| share(known, |b| b.is == is, || Body { is, shape: shape(kind, TINTS[tint], style, 4), coarse: shape(kind, TINTS[tint], style, 2) }));
+    Look::new(line, TINTS[tint], Face::Block(Block { kind, body, line, style }))
+}
+
+/// `steps`: how finely a quarter of a round edge is made.
+fn shape(kind: Kind, tint: Color, style: usize, steps: u32) -> Sprite {
+    let mut s = Sprite::new();
+    match kind {
+        Kind::Cube => {
+            rounded(&mut s, [62.0, 56.0, 62.0], 13.0, 7.0, steps, tint);
+            front(&mut s, [-24.5, BASE + 6.5, 49.0, 49.0], 28.0, 9.0);
+        }
+        Kind::Slab => {
+            rounded(&mut s, [46.0, 20.0, 78.0], 10.0, 5.0, steps, tint);
+            // Only a dark strip at one side
+            front(&mut s, [slab_x(style) - 5.0, BASE + 9.0, 10.0, 60.0], 10.0, 5.0);
+        }
+        Kind::Orb => {
+            let ring = |up: f64| -> Vec<P3> {
+                let (sin, cos) = (up * FRAC_PI_2).sin_cos();
+                (0..steps * 7).map(|i| (f64::from(i) / f64::from(steps * 7) * TAU).sin_cos()).map(|(y, x)| p3(x * cos * RADIUS, y * cos * RADIUS, MIDDLE + sin * RADIUS)).collect()
+            };
+            let half = |way: f64| (0..steps * 2).map(|i| ring(way * f64::from(i) / f64::from(steps * 2))).chain([ring(way * 0.98)]).collect::<Vec<_>>();
+            s.loft(half(-1.0), Color::hex("#23262F"));
+            s.loft(half(1.0), tint).bias(50.0);
+        }
+    }
+    s
+}
+
+/// Where the line of a slab is.
+fn slab_x(style: usize) -> f64 {
+    if style == 1 { 12.0 } else { -12.0 }
+}
+
+/// A block with soft edges all around. `upright`: how round it is seen from the front, `edge`: how round the other edges are.
+fn rounded(s: &mut Sprite, [width, depth, height]: [f64; 3], upright: f64, edge: f64, steps: u32, color: Color) {
+    let ring = |y: f64, inset: f64| -> Vec<P3> {
+        let (w, h, r) = (width / 2.0 - inset, height / 2.0 - inset, upright - inset);
+        let corners = [(w - r, h - r), (r - w, h - r), (r - w, r - h), (w - r, r - h)];
+        let around = (0..4).flat_map(|corner| (0..=steps).map(move |i| (corner, (corner as f64 + f64::from(i) / f64::from(steps)) * FRAC_PI_2)));
+        around.map(|(corner, a)| p3(corners[corner].0 + a.cos() * r, y, BASE + height / 2.0 + corners[corner].1 + a.sin() * r)).collect()
+    };
+    for way in [-1.0, 1.0] {
+        let bend = (0..=steps).map(|i| (f64::from(i) / f64::from(steps) * FRAC_PI_2).sin_cos());
+        s.loft(std::iter::once(ring(0.0, 0.0)).chain(bend.map(|(sin, cos)| ring(way * (depth / 2.0 - edge * (1.0 - sin)), edge * (1.0 - cos)))).collect(), color);
+    }
+}
+
+/// The black glossy part of the front, on the last part.
+fn front(s: &mut Sprite, [x, z, w, h]: [f64; 4], y: f64, r: f64) {
+    s.panel(x, y, z, w, h, r, GLOSS);
+    // Light on it, from the upper left
+    let shine = Brush::linear(&[(0.0, Color::hex("#50FFFFFF")), (0.55, Color::hex("#12FFFFFF")), (1.0, Color::hex("#00FFFFFF"))], Point::new(0.0, 0.0), Point::new(0.7, 1.0));
+    s.mark(Outline::upright(x + 1.5, y, z + 1.5, w - 3.0, h - 3.0, r - 1.5), AHEAD, shine);
+}
+
+/// The place on a ring that is nearest to the viewer, as an angle.
+const NEAREST: f64 = 0.555;
+
+/// On the near side of the ring of an orb, from its left end at -1 to its right end at 1.
+fn on_ring(part: f64) -> Point {
+    let a = part * FRAC_PI_2 - NEAREST;
+    Camera::new(0.0).project(p3(a.sin() * RADIUS, a.cos() * RADIUS, MIDDLE))
+}
+
+/// How the line glows.
+struct Light {
+    color: Color,
+    /// From 0, which is off, to 1.
+    strength: f64,
+    width: f64,
+    /// How much of its length can be seen.
+    long: f64,
+    /// It looks around, or runs from one end to the other: from -1 to 1.
+    aside: f64,
+    /// It is at work: only a part of the line is bright, and runs to and fro.
+    runs: bool,
+}
+
+impl Block {
+    fn light(&self, status: SessionStatus, t: f64, greets: f64) -> Light {
+        let wave = |speed: f64| 0.5 + 0.5 * (t * speed).sin();
+        let light = Light { color: self.line, strength: 0.9, width: 1.0, long: 1.0, aside: 0.0, runs: false };
+        let light = match status {
+            SessionStatus::Working => Light { strength: 0.85 + 0.15 * wave(2.6), aside: (t * 1.7).sin(), long: 0.5, runs: true, ..light },
+            SessionStatus::NeedsYou => Light { color: paint::shade(self.line, 0.35), strength: 0.75 + 0.25 * wave(5.0), width: 1.45 + 0.35 * wave(5.0), ..light },
+            SessionStatus::Finished => Light { aside: wondering(t).x, ..light },
+            // It flickers now and then.
+            SessionStatus::Failed => Light { color: Color::hex("#FF2B3F"), strength: if (t * 11.0).sin() * (t * 4.3).sin() > 0.5 { 0.45 } else { 1.0 }, width: 1.25, ..light },
+            SessionStatus::Gone => Light { color: OFF, strength: 0.4, width: 0.7, long: 0.4, ..light },
+            _ => Light { strength: 0.42, width: 0.75, long: 0.4, ..light },
+        };
+        Light { width: light.width + greets * 0.8, strength: light.strength + (1.0 - light.strength) * greets, long: light.long + (1.0 - light.long) * greets, ..light }
+    }
+
+    fn draw(&self, c: &mut Canvas, camera: Camera, light: &Light) {
+        let (to_us, half) = (camera.facing(AHEAD) > 0.03, 0.5 * light.long);
+        if self.kind == Kind::Orb {
+            self.body.draw(c, camera);
+            RING.with(|ring| {
+                for (width, strength) in [(9.0, 0.12), (3.4, 0.5)] {
+                    c.geometry(Brush::None, Some(paint::round_pen(see_through(light.color, strength * light.strength), width * light.width)), ring);
+                }
+            });
+            // The brightest part of it is in front.
+            let ahead = camera.rotate(AHEAD);
+            let part = (ahead.x.atan2(ahead.y) + NEAREST + light.aside * if light.runs { 0.8 } else { 0.4 }) / FRAC_PI_2;
+            let part = part - 4.0 * (part / 4.0).round_ties_even();
+            let long = 0.3 * light.long;
+            if part.abs() < 1.0 {
+                let ends = [part - long, part, part + long].map(|p| on_ring(p.clamp(-1.0, 1.0)));
+                glow(c, &ends, light, 4.6);
+            }
+            return;
+        }
+        if !to_us {
+            // Only a glow at the edge of the front, which is on the far side
+            let (w, h, y) = if self.kind == Kind::Cube { (30.5, 62.0, 20.0) } else { (22.5, 78.0, 5.0) };
+            let side = if camera.facing(p3(1.0, 0.0, 0.0)) > 0.0 { w } else { -w };
+            let corner = |x: f64, z: f64| camera.project(p3(x, y, BASE + z));
+            let edge = [corner(-side * 0.55, h), corner(side * 0.6, h), corner(side * 0.9, h - 3.0), corner(side, h - 12.0), corner(side, 14.0)];
+            for (width, strength) in [(17.0, 0.1), (11.0, 0.16), (6.0, 0.35)] {
+                let pen = paint::round_pen(see_through(light.color, strength * light.strength), width);
+                edge.windows(2).for_each(|p| c.line(pen, p[0], p[1]));
+            }
+        }
+        self.body.draw(c, camera);
+        if !to_us {
+            return;
+        }
+        let at = |x: f64, y: f64, z: f64| camera.project(p3(x, y, BASE + z));
+        if self.kind == Kind::Cube {
+            let (long, z) = ([33.0, 26.0, 33.0][self.style] * half, [31.0, 31.0, 23.0][self.style]);
+            let x = light.track(c, &|x| at(x, 28.0, z), long, 4.0);
+            glow(c, &[at(x - long, 28.0, z), at(x + long, 28.0, z)], light, 4.0);
+        } else {
+            let (x, long) = (slab_x(self.style), if self.style == 2 { 36.0 } else { 48.0 } * half);
+            let z = 39.0 + light.track(c, &|z| at(x, 10.0, 39.0 + z), long, 3.6);
+            glow(c, &[at(x, 10.0, z - long), at(x, 10.0, z + long)], light, 3.6);
+        }
+    }
+}
+
+impl Light {
+    /// Draws the faint part, and says where the middle of the bright one is. `half`: half of its length.
+    fn track(&self, c: &mut Canvas, on: &dyn Fn(f64) -> Point, half: f64, width: f64) -> f64 {
+        if !self.runs {
+            return self.aside * 4.0;
+        }
+        let end = half / self.long;
+        c.line(paint::round_pen(see_through(self.color, 0.35), width * 0.8), on(-end), on(end));
+        self.aside * (end - half)
+    }
+}
+
+fn see_through(color: Color, strength: f64) -> Color {
+    // Few steps, so that a slow pulse does not change every picture.
+    color.with_alpha(((strength * 32.0).round().clamp(0.0, 32.0) * 7.97) as u8)
+}
+
+/// A line of light: wide and faint, then narrow and bright.
+fn glow(c: &mut Canvas, along: &[Point], light: &Light, width: f64) {
+    let width = width * light.width;
+    let white = paint::shade(light.color, 0.65);
+    let core = if light.strength > 0.5 { 0.9 } else { 0.0 };
+    for (color, more, strength) in [(light.color, 3.4, 0.15), (light.color, 2.0, 0.3), (light.color, 1.0, 1.0), (white, 0.36, core)] {
+        if strength > 0.0 {
+            let pen = paint::round_pen(see_through(color, strength * light.strength), width * more);
+            along.windows(2).for_each(|p| c.line(pen, p[0], p[1]));
+        }
+    }
+}
+
+/// The nearest height that is whole pixels on screen, in steps that are not too small. The body stays sharp, and most pictures do not have to
+/// paint it again.
+fn on_pixel(c: &Canvas, high: f64) -> f64 {
+    let scale = c.transform().m22.abs();
+    if scale <= 0.01 {
+        return high;
+    }
+    let step = (scale * 0.4).ceil() / scale;
+    (high / step).round_ties_even() * step
+}
+
+fn shadow(c: &mut Canvas, high: f64, size: f64) {
+    let size = size * (1.0 - high * 0.012);
+    c.ellipse(Color::hex("#22203050"), None, Point::new(0.0, 0.0), 33.0 * size, 15.0 * size);
+    c.ellipse(Color::hex("#2A203050"), None, Point::new(0.0, 0.0), 23.0 * size, 10.0 * size);
+}
+
+impl Figure {
+    /// It has no limbs and no face, and floats.
+    pub fn floats(&self) -> bool {
+        matches!(self.look.face, Face::Block(_))
+    }
+
+    /// How high it is above its usual place.
+    fn hover(&self, status: SessionStatus, time: f64) -> f64 {
+        let t = time + self.phase;
+        // Each at its own pace
+        let calm = (t * (0.95 + self.phase * 3.7 % 0.4)).sin();
+        match status {
+            SessionStatus::NeedsYou => 5.0 + (t * 2.2).sin() * 2.5,
+            SessionStatus::Failed => -11.0,
+            SessionStatus::Finished | SessionStatus::Working => calm * 2.2,
+            _ => -7.0 + calm * 1.2,
+        }
+    }
+
+    /// The body and its light. `high`: how high it is above its usual place.
+    pub(super) fn draw_block(&self, c: &mut Canvas, block: &Block, camera: Camera, (face, greets): (SessionStatus, f64), time: f64, high: f64) {
+        let mut light = block.light(face, time + self.phase, greets.max(self.wave(face, time)));
+        let pose = self.phone.get().unwrap_or_default();
+        if pose.talks {
+            light.width += 0.5 + 0.5 * (time * 9.0).sin();
+        }
+        light.aside += pose.shake;
+        c.with_transform(Matrix::translate(0.0, pose.nod * 5.0 - high), |c| block.draw(c, camera, &light));
+    }
+
+    pub(super) fn draw_block_at_table(&self, c: &mut Canvas, block: &Block, camera: Camera, status: SessionStatus, time: f64) {
+        let greeting = self.greeting();
+        let mut high = self.hover(status, time);
+        if let Some(now) = self.typing(status, time) {
+            high -= now.bend * 3.0;
+            if !self.has_mouse.get() && self.reach.get().is_none() {
+                // It hits the table instead of slamming its computer there.
+                let hit = typing::at(time + self.phase);
+                high += (hit.lift * 15.0 - (hit.jump - 1.0).max(0.0) * 1.6) * (1.0 - greeting.0) * (1.0 - self.kit());
+            }
+        }
+        let high = on_pixel(c, high);
+        let seat = camera.project(p3(0.0, 0.0, SEAT_HEIGHT + 2.0));
+        c.with_transform(Matrix::translate(seat.x, seat.y), |c| shadow(c, high, 1.0));
+        let own = self.turned(camera).unwrap_or(camera);
+        self.draw_block(c, block, own, (self.face(status), greeting.1), time, high);
+        if let Some(pose) = self.phone.get().filter(|p| p.up > 0.5) {
+            phone::draw(c, floating_phone(camera, pose.up), &pose, time);
+        }
+    }
+
+    /// What it works with moves by itself.
+    pub(super) fn draw_block_things(&self, c: &mut Canvas, camera: Camera, time: f64) {
+        if !self.has_mouse.get() {
+            laboratory::draw(c, camera, &self.lab);
+            notebook::draw(c, camera, &self.notebook);
+        }
+        if self.notebook.level() > 0.5 && self.turned(camera).is_none() {
+            let (side, thinks) = (raised_side(camera), self.notebook.thinks());
+            let rest = p3(side * 16.0, 53.0, 88.0);
+            // While it thinks, the pencil hangs in the air above the page.
+            let up = p3(0.0, 0.0, thinks * (15.0 + (time * 1.7).sin() * 2.0));
+            notebook::draw_pencil(c, camera.project(rest + self.notebook.hand(true, side, rest) + up), 0.0, self.notebook.level() * 2.0 - 1.0);
+        }
+        if let Some(pose) = self.phone.get().filter(|p| p.up <= 0.5) {
+            phone::draw(c, floating_phone(camera, pose.up), &pose, time);
+        }
+    }
+
+    /// Glides over the floor. `legs`: 0 as at a table, 1 near the floor.
+    pub(super) fn draw_block_gliding(&self, c: &mut Canvas, block: &Block, camera: Camera, time: f64, legs: f64, looks: bool) {
+        let up = if looks { self.greeting().1.max(0.6) } else { 0.0 };
+        let high = self.hover(SessionStatus::Working, time) * legs - (BASE - GLIDES) * smooth(legs);
+        // The pen writes by itself.
+        let pen = |c: &mut Canvas| if let Some(goal) = self.reach.get() { whiteboard::draw_floating_pen(c, camera, goal) };
+        // The board is ahead, so the pen is behind the body if its back is to be seen.
+        let behind = camera.facing(AHEAD) < 0.0;
+        if behind {
+            pen(c);
+        }
+        self.draw_block(c, block, camera, (if looks { SessionStatus::NeedsYou } else { SessionStatus::Working }, up), time, high);
+        if !behind {
+            pen(c);
+        }
+    }
+
+    /// Lies still on the sofa, with a dim light. The origin is `BASE` below its lower end.
+    pub(super) fn draw_block_resting(&self, c: &mut Canvas, block: &Block, camera: Camera, time: f64) {
+        let greeting = self.greeting();
+        c.with_transform(Matrix::translate(0.0, -BASE), |c| shadow(c, 0.0, 1.0));
+        self.draw_block(c, block, self.turned(camera).unwrap_or(camera), (self.face(SessionStatus::Idle), greeting.1), time, greeting.1 * 6.0);
+    }
+}
+
+/// From the table up beside the body.
+fn floating_phone(camera: Camera, up: f64) -> Point {
+    camera.project(raise(p3(raised_side(camera) * 42.0, 60.0, 84.0), beside(camera, 62.0) + p3(0.0, 0.0, 108.0), up))
+}

@@ -112,7 +112,7 @@ static FACES: [[i8; 7]; 8] = [
 /// Its number in the list.
 fn number(face: &Face) -> usize {
     match face {
-        Face::Robot(Kind::Cube) => 0,
+        Face::Robot(Kind::Cube) | Face::Block(_) => 0, // A block wears nothing.
         Face::Robot(Kind::Helmet) => 1,
         Face::Robot(Kind::Tin) => 2,
         Face::Goof => 3,

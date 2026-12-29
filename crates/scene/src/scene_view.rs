@@ -237,7 +237,7 @@ impl SceneView {
             pixels: 1.0,
             insets: [24.0, 96.0, 24.0, 24.0],
             has_teacher: false,
-            cast: Cast::new(FigureTheme::Robots),
+            cast: Cast::new(FigureTheme::default()),
             tables: Vec::new(),
             sofa: None,
             walks: Vec::new(),

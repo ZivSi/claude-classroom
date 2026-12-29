@@ -4,7 +4,7 @@
 //! stands on the side of the tables, so that nobody has to get up for it.
 //! This object lives as long as there is anybody in the room, unlike the tables.
 
-use crate::figure::Figure;
+use crate::figure::{faceless, Figure};
 use crate::iso::{p3, Camera, Outline, Sprite, P3};
 use crate::place::{Place, Scene};
 use crate::walk::{half_turn, smooth};
@@ -584,10 +584,21 @@ impl Lounge {
         // Seen from the end, they look shorter.
         let stretch = along.length().clamp(0.7, 1.1);
         let feet = camera.project(spot.at);
+        if guest.figure.floats() {
+            let at = feet + landing(camera, spot, true).1;
+            c.with_transform(Matrix::scale(SIZE, SIZE) * Matrix::translate(at.x, at.y), |c| {
+                spotlight::mark(c, &guest.session, 0.0);
+                guest.figure.greet(&guest.session);
+                guest.figure.draw_resting(c, camera, time);
+                let dust = dust_on(&guest.session, now);
+                c.with_transform(Matrix::translate(0.0, -132.0), |c| dust::draw(c, dust, 34.0, 12.0));
+            });
+            return;
+        }
         let since = guest.since_landing(time);
         let breath = 1.0 + (time * 1.3 + spot.at.x).sin() * 0.018;
         let bounce = 1.0 + (-since * 5.0).exp() * (since * 22.0).sin() * 0.12;
-        let lying = Matrix::scale(SIZE * breath * bounce, SIZE * stretch) * Matrix::rotate(landing(camera, spot).0) * Matrix::translate(feet.x, feet.y);
+        let lying = Matrix::scale(SIZE * breath * bounce, SIZE * stretch) * Matrix::rotate(landing(camera, spot, false).0) * Matrix::translate(feet.x, feet.y);
         c.with_transform(lying, |c| {
             spotlight::mark(c, &guest.session, 0.0);
             c.rect(Color::hex("#FFF6FA"), None, Rect::new(-42.0, -160.0, 84.0, 58.0), 20.0, 20.0); // Pillow
@@ -630,7 +641,7 @@ impl Lounge {
                 c.line(seam, Point::new(16.0, -34.0), Point::new(26.0, 0.0));
             }
             let Some(guest) = guest else { return };
-            let (tilt, shift) = landing(camera, spot);
+            let (tilt, shift) = landing(camera, spot, guest.figure.floats());
             let breath = 1.0 + (time * 1.3 + spot.at.x).sin() * 0.015;
             let sitting = Matrix::scale(SIZE, SIZE * breath) * Matrix::rotate(tilt) * Matrix::translate(shift.x, shift.y);
             c.with_opacity(clear, |c| {
@@ -644,7 +655,7 @@ impl Lounge {
                 // The front of the bag, into which they have sunk, and their feet on it
                 c.geometry(front, None, &model.lip);
                 c.with_transform(Matrix::translate(-4.0, -10.0), |c| dust::draw(c, dust, 36.0, 11.0));
-                for side in [-1.0, 1.0] {
+                for side in [-1.0, 1.0].into_iter().filter(|_| !guest.figure.floats()) {
                     c.ellipse(guest.figure.sole(), None, Point::new(3.0 + side * 10.0, -7.0 + side * -1.5), 7.0, 8.0);
                 }
             });
@@ -791,14 +802,14 @@ impl Hop {
     fn draw(&self, c: &mut Canvas, camera: Camera, guest: &Guest, time: f64) {
         let k = ((time - self.start) / HOP_TIME).clamp(0.0, 1.0);
         let pose = |spot: usize| {
-            let (tilt, shift) = landing(camera, &SPOTS[spot]);
+            let (tilt, shift) = landing(camera, &SPOTS[spot], guest.figure.floats());
             (tilt, camera.project(SPOTS[spot].at) + shift)
         };
         let ((up, from), (down, to)) = (pose(self.from), pose(self.to));
         let tilt = if k < 0.5 { up * (1.0 - smooth(k * 2.0)) } else { down * smooth(k * 2.0 - 1.0) };
-        let at = from + (to - from) * smooth(k) - Point::new(0.0, 60.0 * 4.0 * k * (1.0 - k));
+        let at = from + (to - from) * smooth(k) - Point::new(0.0, if guest.figure.floats() { 12.0 } else { 60.0 } * 4.0 * k * (1.0 - k));
         c.with_transform(Matrix::scale(SIZE, SIZE) * Matrix::rotate(tilt) * Matrix::translate(at.x, at.y), |c| {
-            let legs = (k * PI).sin();
+            let legs = if guest.figure.floats() { 0.0 } else { (k * PI).sin() };
             spotlight::mark(c, &guest.session, stride::DROP * legs);
             guest.figure.draw_walking(c, camera, 0.0, 0.0, time, legs, false)
         });
@@ -860,7 +871,12 @@ fn dust_on(s: &Session, now: Time) -> f64 {
 }
 
 /// How someone upright has to be tipped to lie on the sofa or to lean back in a beanbag, and moved.
-pub fn landing(camera: Camera, spot: &Spot) -> (f64, Point) {
+/// `floats`: it settles down upright.
+pub fn landing(camera: Camera, spot: &Spot, floats: bool) -> (f64, Point) {
+    if floats {
+        let (to, low) = spot.head.map_or((Point::new(4.0, 17.0), 46.0), |head| (camera.project(head * 42.0), 0.0));
+        return (0.0, to + Point::new(0.0, (faceless::BASE - low) * SIZE));
+    }
     let Some(head) = spot.head else { return (-0.14, Point::new(4.0, 17.0)) };
     let along = camera.project(head);
     (half_turn(along.y.atan2(along.x) + PI / 2.0), Point::default())

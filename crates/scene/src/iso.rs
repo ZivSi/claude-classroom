@@ -277,12 +277,12 @@ impl Sprite {
         COARSE.with(|c| c.set(coarse));
     }
 
-    fn coarse() -> bool {
+    pub(crate) fn is_coarse() -> bool {
         COARSE.with(|c| c.get())
     }
 
     pub fn draw(&self, c: &mut Canvas, camera: Camera) {
-        self.baked.draw(c, (camera, Sprite::coarse()), || self.bake(camera));
+        self.baked.draw(c, (camera, Sprite::is_coarse()), || self.bake(camera));
     }
 
     /// Another model that is always drawn right after this one.
@@ -466,7 +466,7 @@ fn bake_solid(camera: Camera, outline: &[P3], depth: P3, color: Color, to: &Pict
         return;
     }
     let center = middle(outline);
-    let coarse = Sprite::coarse();
+    let coarse = Sprite::is_coarse();
     // The direction in which the strip between two points looks: away from the middle.
     let outwards = |a: P3, b: P3| {
         let normal = (b - a).cross(depth).unit();
@@ -508,7 +508,7 @@ fn bake_solid(camera: Camera, outline: &[P3], depth: P3, color: Color, to: &Pict
 
 /// The rings of a cushion, from below.
 fn cushion([x, y, top, w, d, height, upright, upper]: [f64; 8]) -> Vec<Vec<P3>> {
-    let steps = if Sprite::coarse() { 2 } else if upper <= 5.0 { 3 } else { 6 };
+    let steps = if Sprite::is_coarse() { 2 } else if upper <= 5.0 { 3 } else { 6 };
     let ring = |z: f64, inset: f64| {
         let r = (upright - inset).max(0.0);
         let (left, right, back, front) = (x + inset + r, x + w - inset - r, y + inset + r, y + d - inset - r);

@@ -189,7 +189,7 @@ impl Together {
                 if time - at.unwrap_or(time) < PAUSE {
                     continue;
                 }
-                let Some(winner) = seat_of(key).filter(|s| is_free(s) && !waves(s)) else { continue };
+                let Some(winner) = seat_of(key).filter(|s| is_free(s) && !waves(s) && !s.figure.floats()) else { continue };
                 // Only from the same side: nobody climbs over the table.
                 let is_beside = |s: &&Seat| s.number != winner.number && s.turn == winner.turn && is_near(s, winner);
                 let friends = seats.clone().filter(is_beside).filter(|s| is_free(s) && !waves(s));

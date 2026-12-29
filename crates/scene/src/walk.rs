@@ -326,11 +326,11 @@ impl Walk {
         let foot = camera.project(at);
         let jump = self.jump(time);
         if jump > 0.0 {
-            let (tilt, shift) = lounge::landing(camera, &lounge::SPOTS[self.spot]);
+            let (tilt, shift) = lounge::landing(camera, &lounge::SPOTS[self.spot], self.figure.floats());
             let goal = camera.project(goal) + shift;
             let k = smooth(jump);
             let over = foot + (goal - foot) * k;
-            let place = over - Point::new(0.0, 70.0 * 4.0 * jump * (1.0 - jump));
+            let place = over - Point::new(0.0, if self.figure.floats() { 12.0 } else { 70.0 } * 4.0 * jump * (1.0 - jump));
             shadow(c, over, size, 0.6);
             c.with_transform(Matrix::scale(size, size) * Matrix::rotate(tilt * k) * Matrix::translate(place.x, place.y), |c| {
                 spotlight::mark(c, &self.session, stride::DROP * (1.0 - k));

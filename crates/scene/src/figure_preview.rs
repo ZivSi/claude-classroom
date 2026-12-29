@@ -28,6 +28,9 @@ impl FigurePreview {
     pub fn draw_face(&self, c: &mut Canvas) {
         // Where the head is in the picture of `draw`: left, top and size.
         let (x, y, size) = match self.theme {
+            FigureTheme::Cubes => (17.0, 8.0, 78.0),
+            FigureTheme::Orbs => (21.0, 12.0, 70.0),
+            FigureTheme::Slabs => (15.0, 0.0, 82.0),
             FigureTheme::Robots => (10.0, 0.0, 88.0),
             FigureTheme::Smirks => (24.0, 12.0, 64.0),
             FigureTheme::Goofs => (8.0, 18.0, 94.0),

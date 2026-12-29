@@ -74,7 +74,7 @@ impl Album {
         let all: Vec<Arc<Session>> = all.into_iter().map(Arc::new).collect();
         let kept: HashSet<String> = kept.iter().map(|k| k.to_string()).collect();
         let figure = &mut |s: &Session, agent: &str| {
-            let theme = FigureTheme::ALL[*s.key().as_bytes().last().expect("a key") as usize % 6];
+            let theme = FigureTheme::ALL[*s.key().as_bytes().last().expect("a key") as usize % FigureTheme::ALL.len()];
             let name = format!("{}{agent}", s.key());
             self.figures.entry(name.clone()).or_insert_with(|| Rc::new(Figure::create(theme, &name))).clone()
         };

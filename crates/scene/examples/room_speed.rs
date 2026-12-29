@@ -1,11 +1,15 @@
-//! Measures how long a picture of the room takes, for the scene and for the painting: `cargo run --release --example room_speed -- [threads] [people]`
+//! Measures how long a picture of the room takes, for the scene and for the painting: `cargo run --release --example room_speed -- [threads] [people] [theme]`. Also a room in which everybody
+//! rests or has finished, and nobody works.
 
 mod common;
 
+use classroom_core::{Session, SessionStatus};
 use classroom_gfx::Point;
+use classroom_scene::figure::FigureTheme;
 use common::Screen;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 const FRAMES: usize = 60;
 
@@ -44,14 +48,18 @@ fn measure(name: &str, screen: &mut Screen, ms: i64, mut before: impl FnMut(&mut
 fn main() {
     let threads = std::env::args().nth(1).and_then(|a| a.parse().ok());
     let only: Option<usize> = std::env::args().nth(2).and_then(|a| a.parse().ok());
-    println!("Milliseconds for scene + painting (slowest picture), and how much of the window changed, and allocations");
+    let theme = std::env::args().nth(3).and_then(|t| FigureTheme::parse(&t)).unwrap_or_default();
+    println!("{}: milliseconds for scene + painting (slowest picture), and how much of the window changed, and allocations", theme.name());
     for (width, height, scale) in [(1280, 800, 1.0), (1920, 1080, 1.0), (3840, 2160, 2.0)] {
         for count in [8, 30, 60] {
             if only.is_some_and(|n| n != count) {
                 continue;
             }
             print!("{width:4} x {height:4}, {count:2} people");
-            let mut screen = Screen::new(&common::crowd(count), width, height, scale);
+            let people = common::crowd(count);
+            let mut screen = Screen::new(&people, width, height, scale);
+            screen.view.set_characters(theme);
+            screen.view.set_sessions(&people.tables, &people.sofa, &people.kept);
             if let Some(threads) = threads {
                 screen.surface.set_threads(threads);
             }
@@ -111,6 +119,18 @@ fn main() {
             }
             screen.view.pointer_pressed(middle, true, false);
             measure("turn", &mut screen, 16, |s, i| s.view.pointer_moved(middle + Point::new(10.0 + i as f64 * 7.0, 0.0)));
+            for (name, status) in [("idle", SessionStatus::Idle), ("finished", SessionStatus::Finished)] {
+                let calm: Vec<_> = people.tables.iter().map(|s| Arc::new(Session { status, agents: Vec::new(), ..(**s).clone() })).collect();
+                let mut screen = Screen::new(&people, width, height, scale);
+                screen.view.set_characters(theme);
+                screen.view.set_sessions(&calm, &people.sofa, &people.kept);
+                for _ in 0..80 {
+                    screen.frame(200);
+                }
+                let each = screen.view.next_frame().map_or(0, |n| n.as_millis() as i64);
+                measure(name, &mut screen, each, |_, _| {});
+                print!(" every {each} ms");
+            }
             println!();
         }
     }

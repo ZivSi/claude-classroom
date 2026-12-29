@@ -1,5 +1,7 @@
 //! Everyone who sits at a table.
 
+pub(crate) mod faceless;
+
 use crate::failure;
 use crate::laboratory::{self, Lab};
 use crate::typing::{self, Typing};
@@ -20,6 +22,9 @@ use std::rc::{Rc, Weak};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FigureTheme {
     #[default]
+    Cubes,
+    Orbs,
+    Slabs,
     Robots,
     Smirks,
     Goofs,
@@ -29,12 +34,17 @@ pub enum FigureTheme {
 }
 
 impl FigureTheme {
-    pub const ALL: [FigureTheme; 6] =
-        [FigureTheme::Robots, FigureTheme::Smirks, FigureTheme::Goofs, FigureTheme::Ninjas, FigureTheme::Pips, FigureTheme::Claude];
+    pub const ALL: [FigureTheme; 9] = [
+        FigureTheme::Cubes, FigureTheme::Orbs, FigureTheme::Slabs, FigureTheme::Robots, FigureTheme::Smirks, FigureTheme::Goofs, FigureTheme::Ninjas,
+        FigureTheme::Pips, FigureTheme::Claude,
+    ];
 
     /// As in the settings.
     pub fn name(self) -> &'static str {
         match self {
+            FigureTheme::Cubes => "Cubes",
+            FigureTheme::Orbs => "Orbs",
+            FigureTheme::Slabs => "Slabs",
             FigureTheme::Robots => "Robots",
             FigureTheme::Smirks => "Smirks",
             FigureTheme::Goofs => "Goofs",
@@ -53,6 +63,7 @@ impl FigureTheme {
     /// How many choices there are for each part of its look, in the order in which they are made.
     fn choices(self) -> &'static [u32] {
         match self {
+            FigureTheme::Cubes | FigureTheme::Orbs | FigureTheme::Slabs => &faceless::CHOICES,
             FigureTheme::Robots => &robot::CHOICES,
             FigureTheme::Smirks => &smirk::CHOICES,
             FigureTheme::Goofs => &goofs::CHOICES,
@@ -107,7 +118,9 @@ pub(crate) enum Face {
     /// The big one, and the tiny one on the table.
     Pip(Box<[Drop; 2]>),
     Claude,
-    /// The same with glasses.
+    /// None at all, only a line of light.
+    Block(faceless::Block),
+    /// The same as Claude with glasses.
     Teacher,
 }
 
@@ -169,6 +182,9 @@ impl Figure {
                 return known;
             }
             let new = Rc::new(match theme {
+                FigureTheme::Cubes => faceless::build(faceless::Kind::Cube, picks),
+                FigureTheme::Orbs => faceless::build(faceless::Kind::Orb, picks),
+                FigureTheme::Slabs => faceless::build(faceless::Kind::Slab, picks),
                 FigureTheme::Robots => robot::build(picks),
                 FigureTheme::Smirks => smirk::build(picks),
                 FigureTheme::Goofs => goofs::build(picks),
@@ -210,7 +226,7 @@ impl Figure {
     /// What it does at its computer, or none if it does not work.
     pub(crate) fn typing(&self, status: SessionStatus, time: f64) -> Option<Typing> {
         let now = (status == SessionStatus::Working).then(|| typing::at(time + self.phase))?;
-        let now = if self.has_mouse.get() || self.reach.get().is_some() { now.calm() } else { now };
+        let now = if self.has_mouse.get() || self.reach.get().is_some() || self.floats() { now.calm() } else { now };
         // The computer goes down before the hand comes up. Nobody types who is on the phone, and in the laboratory there are no keys.
         let up = self.phone.get().map_or(0.0, |p| p.up);
         let keys = (1.0 - up) * (1.0 - self.kit());
@@ -279,6 +295,9 @@ impl Figure {
     pub fn draw_resting(&self, c: &mut Canvas, camera: Camera, time: f64) {
         self.lab.leave();
         self.notebook.leave();
+        if let Face::Block(block) = &self.look.face {
+            return self.draw_block_resting(c, block, camera, time);
+        }
         let up = self.greeting().1;
         let camera = self.turned(camera).unwrap_or(camera);
         if up > 0.0 {
@@ -294,6 +313,9 @@ impl Figure {
 
     /// Draws everything except what lies on the table (see draw_hands).
     pub fn draw_at_table(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
+        if let Face::Block(block) = &self.look.face {
+            return self.draw_block_at_table(c, block, camera, status, time);
+        }
         if let Some(camera) = self.turned(camera) {
             let (side, up) = (raised_side(camera), self.greeting().1);
             self.draw_arm(c, camera, &self.waving_arm(camera, side, up, time), true, true);
@@ -420,6 +442,9 @@ impl Figure {
 
     /// `face`: the status that its face shows.
     fn draw_with_face(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, face: SessionStatus, time: f64) {
+        if let Face::Block(block) = &self.look.face {
+            return self.draw_block(c, block, camera, (face, 0.0), time, 0.0);
+        }
         let typing = self.typing(status, time);
         // Whoever types bends over the keys, the head more than the body.
         let lean = typing.map_or_else(|| Point::new(0.0, bob(status, time + self.phase)), |now| camera.project(p3(0.0, 6.0, -3.0) * now.bend));
@@ -456,12 +481,15 @@ impl Figure {
             Face::Ninja => ninja::draw_face(c, &face),
             Face::Claude => critters::draw_face(c, &face),
             Face::Teacher => critters::draw_teacher(c, &face),
-            Face::Pip(_) | Face::Smirk(_) => {}
+            Face::Pip(_) | Face::Smirk(_) | Face::Block(_) => {}
         }
     }
 
     /// What lies on the table, drawn after it.
     pub fn draw_hands(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
+        if self.floats() {
+            return self.draw_block_things(c, camera, time);
+        }
         let hidden = self.turned(camera).is_some() || camera.facing(AHEAD) < -0.5 && self.kit() <= 0.0; // By the body
         // The laboratory. A team has its shared screen there, and only the coat and the glasses show that somebody tests.
         let lab = |c: &mut Canvas, before: bool| {
@@ -513,6 +541,9 @@ impl Figure {
     pub fn draw_walking(&self, c: &mut Canvas, camera: Camera, distance: f64, swing: f64, time: f64, legs: f64, looks: bool) {
         self.lab.leave();
         self.notebook.leave();
+        if let Face::Block(block) = &self.look.face {
+            return self.draw_block_gliding(c, block, camera, time, legs, looks);
+        }
         let up = if looks { self.greeting().1 } else { 0.0 };
         let wave = (up, spotlight::sway(time) * up);
         let face = if looks { SessionStatus::NeedsYou } else { SessionStatus::Finished };

@@ -401,6 +401,13 @@ pub(crate) fn draw_pen(c: &mut Canvas, camera: Camera, shoulder: P3, goal: P3, s
     c.ellipse(hand, None, held, 6.5, 6.2);
 }
 
+/// The same pen without anybody who holds it.
+pub(crate) fn draw_floating_pen(c: &mut Canvas, camera: Camera, goal: P3) {
+    let (tip, end) = (camera.project(goal), camera.project(goal) + Point::new(13.0, -26.0));
+    c.line(paint::round_pen(Color::hex("#5B5470"), 6.5), end, tip);
+    c.line(paint::round_pen(PENS[0], 4.4), tip + (end - tip) * 0.12, tip);
+}
+
 /// Where the board itself stands, a number in `floor_plan::Layout`.
 pub(crate) type Side = u8;
 
