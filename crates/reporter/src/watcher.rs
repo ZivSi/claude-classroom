@@ -10,7 +10,7 @@ use crate::reporter_config::ReporterConfig;
 use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -291,6 +291,12 @@ impl Watcher {
         }
         // Each config folder can belong to another app, and one that is off must not silence the others.
         let mut silent = BTreeSet::new();
+        // Dozens of sessions share one or two config folders.
+        let mut removed = BTreeMap::new();
+        let mut is_removed = |dir: &str| match removed.get(dir) {
+            Some(known) => *known,
+            None => *removed.entry(dir.to_owned()).or_insert(ReporterConfig::is_removed_from(dir)),
+        };
         for file in files.flatten() {
             let path = file.path();
             match path.extension().and_then(|e| e.to_str()) {
@@ -299,13 +305,13 @@ impl Watcher {
                 Some("json") => {
                     // On Windows, this date comes with the list of the files.
                     let changed = file.metadata().and_then(|m| m.modified()).ok();
-                    if !beat && self.is_as_before(&path, changed) {
+                    if !beat && self.is_as_before(&path, changed, &mut is_removed) {
                         any = true;
                         continue;
                     }
                     self.known().remove(&path);
                     // One bad file must not end the watch over the others.
-                    any |= self.look_at(&path, changed, beat, send, &mut silent).unwrap_or_else(|e| {
+                    any |= self.look_at(&path, changed, beat, send, &mut silent, &mut is_removed).unwrap_or_else(|e| {
                         log(format!("watcher: {e}"));
                         delete_if_old(&path, 24 * AN_HOUR);
                         true
@@ -322,22 +328,22 @@ impl Watcher {
     }
 
     /// Nothing was written about it since the last look, and it is still open.
-    fn is_as_before(&self, path: &Path, changed: Option<SystemTime>) -> bool {
-        let is_same = |k: &&Known| Some(k.changed) == changed && process::is_alive(k.process) && !ReporterConfig::is_removed_from(&k.config_dir);
-        self.known().get(path).filter(is_same).is_some()
+    fn is_as_before(&self, path: &Path, changed: Option<SystemTime>, is_removed: &mut dyn FnMut(&str) -> bool) -> bool {
+        let known = self.known();
+        known.get(path).is_some_and(|k| Some(k.changed) == changed && process::is_alive(k.process) && !is_removed(&k.config_dir))
     }
 
     /// Returns false if this one needs no watching any more.
     fn look_at(
         &self, path: &Path, changed: Option<SystemTime>, beat: bool, send: &mut dyn FnMut(&SessionReport, &str) -> io::Result<Reply>,
-        silent: &mut BTreeSet<String>,
+        silent: &mut BTreeSet<String>, is_removed: &mut dyn FnMut(&str) -> bool,
     ) -> io::Result<bool> {
         let Some(mut session) = read(path) else { return Ok(!delete_if_old(path, A_MINUTE)) };
         if session.done {
             delete_if_old(path, A_MINUTE);
             return Ok(false);
         }
-        if ReporterConfig::is_removed_from(&session.config_dir) {
+        if is_removed(&session.config_dir) {
             let _ = std::fs::remove_file(path);
             return Ok(false);
         }

@@ -11,7 +11,6 @@ use crate::process;
 use crate::local_files;
 use crate::reporter_config::ReporterConfig;
 use crate::restart::Restarts;
-use crate::t3_api;
 use crate::t3_threads::Threads;
 use crate::watcher::{version_of, Reply, Watcher, BEAT_EVERY, LOOK_EVERY};
 use crate::{log, Program, Res, Undelivered};
@@ -190,9 +189,8 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> Option<JoinHa
             }
         };
         while !room.is_stopping() {
-            let in_place = keeper.tend(&url).and(keeper.guard(&url));
-            log_once(in_place.and(keeper.keep_tab(&url, room.viewers())).and(keeper.name(&room.title())));
-            let runs = t3_api::home().is_some_and(|home| t3_api::last_start(&home).is_some());
+            let (result, runs) = keeper.tend(&url, || room.viewers(), || room.title());
+            log_once(result);
             let next = Instant::now() + if runs { TEND } else { TEND_WITHOUT_T3 };
             // Whoever needs the person is not shown a second later.
             while room.wait_for_name(next) {

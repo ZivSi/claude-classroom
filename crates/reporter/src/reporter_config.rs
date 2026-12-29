@@ -42,7 +42,7 @@ impl ReporterConfig {
 
     /// Whether it was removed. A whole folder that is missing can be on a drive that is away for a moment.
     pub fn is_removed_from(config_dir: &str) -> bool {
-        Path::new(config_dir).is_dir() && !Self::path_in(config_dir).exists()
+        !Self::path_in(config_dir).exists() && Path::new(config_dir).is_dir()
     }
 
     pub fn load(config_dir: &str) -> io::Result<Self> {

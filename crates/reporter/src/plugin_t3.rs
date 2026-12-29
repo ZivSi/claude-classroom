@@ -347,8 +347,12 @@ const MAX_FAILURES: u32 = 5;
 const MAX_SILENCE: u32 = 15;
 
 impl Keeper {
-    pub fn tend(&mut self, url: &str) -> Result<(), String> {
-        here().map_or(Ok(()), |place| self.tend_at(&place, url))
+    /// All of its work, in this order, and whether T3 Code runs. Asked every second, so it finds its place only once.
+    pub fn tend(&mut self, url: &str, viewers: impl Fn() -> usize, title: impl Fn() -> String) -> (Result<(), String>, bool) {
+        let Ok(place) = here() else { return (Ok(()), false) };
+        let in_place = self.tend_at(&place, url).and(self.guard(&place, url));
+        let all = in_place.and(self.keep_tab(&place, url, viewers())).and(self.name_at(&place, &title()));
+        (all, t3_api::last_start(&place.t3_home).is_some())
     }
 
     /// Gives our thread this name, once T3 Code has it.
@@ -358,12 +362,12 @@ impl Keeper {
 
     /// Whoever closes the tab with its little X would have an empty panel until T3 Code starts again. So when nobody looks any more,
     /// this makes sure that the tab is there.
-    pub fn keep_tab(&mut self, url: &str, viewers: usize) -> Result<(), String> {
+    fn keep_tab(&mut self, place: &Place, url: &str, viewers: usize) -> Result<(), String> {
         self.was_open |= viewers > 0;
         if viewers > 0 || !self.was_open {
             return Ok(());
         }
-        here().map_or(Ok(()), |place| self.keep_tab_at(&place, url))
+        self.keep_tab_at(place, url)
     }
 
     fn keep_tab_at(&mut self, place: &Place, url: &str) -> Result<(), String> {
@@ -389,11 +393,11 @@ impl Keeper {
 
     /// Puts our thread back if it was settled, archived, snoozed, unpinned or deleted, or if another one is above it. Looks into T3 Code's database, and
     /// only after that has changed.
-    pub fn guard(&mut self, url: &str) -> Result<(), String> {
-        here().map_or(Ok(()), |place| self.guard_at(&place, url, |id| {
+    fn guard(&mut self, place: &Place, url: &str) -> Result<(), String> {
+        self.guard_at(place, url, |id| {
             let is_gone = || t3_threads::is_gone(&place.t3_home, id).then(|| (r#"{"deletedAt":"before"}"#.into(), Vec::new()));
             t3_threads::look_closely(&place.t3_home, id).or_else(is_gone)
-        }))
+        })
     }
 
     fn guard_at(&mut self, place: &Place, url: &str, look: impl Fn(&str) -> Option<(String, Vec<String>)>) -> Result<(), String> {
@@ -1446,8 +1450,8 @@ mod tests {
         keeper.name_at(&place, &title(50, 0, 0)).unwrap();
         assert_eq!(Some(title(50, 0, 0)), name(&keeper), "the newest one, once it is time");
         // The tab is only looked for when somebody has seen it and nobody does now. Without an answer, that is tried again later.
-        assert!(!keeper.was_open && keeper.keep_tab(URL, 0).is_ok() && !keeper.was_open);
-        keeper.keep_tab(URL, 1).unwrap();
+        assert!(!keeper.was_open && keeper.keep_tab(&place, URL, 0).is_ok() && !keeper.was_open);
+        keeper.keep_tab(&place, URL, 1).unwrap();
         keeper.leave_until = None;
         keeper.keep_tab_at(&place, URL).unwrap();
         assert!(keeper.was_open && keeper.leave_until.is_some());
