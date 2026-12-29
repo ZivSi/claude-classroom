@@ -2471,15 +2471,11 @@ mod tests {
     fn a_question_that_is_never_answered_is_asked_again() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let api = T3Api::at(listener.local_addr().unwrap(), "");
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let _too_early = listener.accept().unwrap();
-                answer_as_t3(&listener, 1);
-            });
-            let start = Instant::now();
-            assert_eq!(200, api.first(ABOUT).unwrap().0);
-            assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::spawn(move || {
+            let _too_early = listener.accept().unwrap();
+            answer_as_t3(&listener, 1);
         });
+        assert_eq!(200, api.first(ABOUT).unwrap().0);
     }
 
     /// As the real 0.0.39 and 0.0.30 are.

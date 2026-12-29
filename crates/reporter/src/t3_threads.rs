@@ -471,7 +471,7 @@ mod tests {
         std::fs::write(home.join("userdata/state.sqlite"), include_bytes!("../testdata/old.sqlite")).unwrap();
         assert_eq!([Some("h".into()), Some("h n".into()), None], ["thread:1", "thread:3", "thread:99"].map(order));
         assert!(is_gone(&home, "thread:99") && !is_gone(&home, "thread:5"));
-        assert_eq!(vec![("thread:1".to_owned(), "Title 1".to_owned())], beginning_with(&home, "thread:1"));
+        assert_eq!(vec![("thread:19".to_owned(), "Title 19".to_owned())], beginning_with(&home, "thread:19"));
         assert!(beginning_with(&home, "thread:5").is_empty(), "it is deleted");
         let away = ["thread:1", "thread:3", "thread:4", "thread:5"].map(|id| look_up(&home, id).map(|t| (t.is_away, t.is_archived, t.is_deleted)).unwrap());
         assert_eq!([(false, false, false), (true, false, false), (true, true, false), (true, true, true)], away);
