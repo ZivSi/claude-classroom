@@ -101,6 +101,29 @@ fn another_port_is_taken_when_a_program_has_ours() {
     assert!(!home.has_ours());
 }
 
+/// It waited for the helper to end, as one does after an update or when two hooks run at once, and was there when all was gone.
+#[cfg(unix)]
+#[test]
+fn a_watcher_that_comes_too_late_does_not_bring_the_folder_back() {
+    let home = Home::new("late");
+    home.plugin(&["install", "--no-autostart"]);
+    let bin = home.0.join(".claude-classroom/bin/claude-reporter");
+    let mut late = home.in_here(Command::new(bin).args(["watch", "--after-update"])).spawn().unwrap();
+    // So slow that it is surely the last one.
+    let signal = |name: &str| assert!(Command::new("sh").args(["-c", &format!("kill -{name} {}", late.id())]).status().unwrap().success());
+    std::thread::sleep(Duration::from_millis(300));
+    signal("STOP");
+    assert_eq!(0, home.plugin(&["uninstall", "--leave-t3"]));
+    assert!(!home.has_ours());
+    signal("CONT");
+    let start = Instant::now();
+    while late.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20), "it has nothing to do");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!home.has_ours());
+}
+
 #[test]
 fn it_can_be_removed_after_t3_code() {
     let home = Home::new("gone");
@@ -189,7 +212,14 @@ fn a_plain_watcher_becomes_the_helper_when_there_is_none_any_more() {
     // The one of before still runs, or so it seems.
     let lock = std::fs::File::create(home.0.join(".claude-classroom/plugin/helper.lock")).unwrap();
     lock.try_lock().unwrap();
-    let mut watcher = Command::new(&bin).arg("watch").env("HOME", &home.0).spawn().unwrap();
+    // Another test that starts a program right now has our copy still open for a moment.
+    let start = Instant::now();
+    let mut watcher = loop {
+        match Command::new(&bin).arg("watch").env("HOME", &home.0).spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && start.elapsed() < Duration::from_secs(5) => std::thread::yield_now(),
+            result => break result.unwrap(),
+        }
+    };
     std::thread::sleep(Duration::from_secs(4));
     assert!(watcher.try_wait().unwrap().is_none(), "it watches the session");
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
@@ -212,7 +242,8 @@ fn a_hook_starts_the_helper_although_it_can_write_nothing() {
     let sessions = std::fs::read_dir(home.0.join(".claude-classroom/sessions")).unwrap().next().unwrap().unwrap().path();
     // A folder stands where the file of the session belongs.
     std::fs::create_dir(sessions.join("E8BC163C82EEE18733288C7D.json")).unwrap();
-    // The helper is killed.
+    // The helper is killed. An installation of another test would take its port right then.
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let bin = home.0.join(".claude-classroom/bin/claude-reporter");
     for process in std::fs::read_dir("/proc").unwrap().flatten() {
         let line = std::fs::read(process.path().join("cmdline")).unwrap_or_default();

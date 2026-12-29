@@ -210,6 +210,9 @@ impl Watcher {
     pub fn claim(&self, patience: Duration) -> Option<File> {
         let start = Instant::now();
         loop {
+            if process::is_removed(&self.state_dir) {
+                return None;
+            }
             match self.try_lock() {
                 None if start.elapsed() < patience => sleep(Duration::from_millis(200)),
                 result => return result,

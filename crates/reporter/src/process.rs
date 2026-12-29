@@ -24,6 +24,16 @@ pub fn program_in(state_dir: &Path) -> PathBuf {
     state_dir.join("bin").join(if cfg!(windows) { "claude-reporter.exe" } else { "claude-reporter" })
 }
 
+/// Whether the installation that this process belongs to has been removed since it started, folder and all: an update only replaces the file.
+/// Whoever is late then must not write anything any more, or the folder that the person has removed comes back.
+pub fn is_removed(state_dir: &Path) -> bool {
+    program().is_ok_and(|program| was_in(&program, state_dir))
+}
+
+fn was_in(program: &Path, state_dir: &Path) -> bool {
+    program_in(state_dir) == *program && program.parent().is_some_and(|bin| !bin.exists())
+}
+
 /// Whether a name can be the one of Claude Code. Its process can carry only its version as name.
 fn is_claude(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -506,6 +516,18 @@ pub fn started_for_test(id: i32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_program_whose_folder_is_gone_was_removed() {
+        let temp = crate::testing::TempDir::new();
+        let dir = PathBuf::from(temp.path("state"));
+        let program = program_in(&dir);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        assert!(!was_in(&program, &dir), "an update has the file away for a moment");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(was_in(&program, &dir));
+        assert!(!was_in(Path::new("/elsewhere/claude-reporter"), &dir));
+    }
 
     #[test]
     fn claude_code_is_recognized() {

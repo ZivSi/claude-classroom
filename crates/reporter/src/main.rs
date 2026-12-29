@@ -808,6 +808,9 @@ fn eprint_line(text: &str) {
 }
 
 fn log(state_dir: &Path, message: &str) {
+    if process::is_removed(state_dir) {
+        return;
+    }
     let _ = std::fs::create_dir_all(state_dir);
     let path = state_dir.join("reporter.log");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
