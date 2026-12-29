@@ -107,7 +107,7 @@ fn main() -> std::io::Result<()> {
     let mut pixels = vec![0; (width * height) as usize];
     let mut surface = Surface::new();
     let c = surface.begin(width, height, scale);
-    c.fill_rect(Color::hex("#FFD9E1"), Rect::new(0.0, 0.0, 9999.0, 9999.0));
+    c.fill_rect(Color::hex("#CFE6FA"), Rect::new(0.0, 0.0, 9999.0, 9999.0));
     for (row, theme) in themes.into_iter().enumerate() {
         for (i, turn) in turns.iter().enumerate() {
             let (figure, camera) = (Figure::create(theme, &format!("session-{i}")), Camera::new(*turn));

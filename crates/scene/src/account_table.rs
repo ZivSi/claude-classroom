@@ -23,8 +23,8 @@ const LINE_HEIGHT: f64 = 30.0;
 const TITLE_HEIGHT: f64 = 32.0;
 const DRINKS_X: f64 = -58.0;
 const WOOD: Color = Color::hex("#F0BC80");
-const METAL: Color = Color::hex("#B9798F");
-const FOOT: Color = Color::hex("#43202F");
+const METAL: Color = Color::hex("#7F97B3");
+const FOOT: Color = Color::hex("#22324A");
 const AHEAD: P3 = p3(0.0, 1.0, 0.0);
 
 pub struct Seat {
@@ -310,7 +310,7 @@ impl AccountTable {
         for i in 0..7 {
             let grow = 34.0 - i as f64 * 9.0;
             let outline: Vec<P3> = self.shape.around(grow - 30.0, 70.0 + grow, 50.0 + grow, 45.0 + grow, 60.0).iter().map(|p| p3(p.x, p.y, 0.0)).collect();
-            shadow.mark(outline, p3(0.0, 0.0, 1.0), Color::hex("#17E8408F"));
+            shadow.mark(outline, p3(0.0, 0.0, 1.0), Color::hex("#174A92E0"));
         }
         self.state.furniture = Some(Furniture { lengths: wings.iter().map(|w| w.length).collect(), shadow, parts: wings.iter().map(build_part).collect() });
     }
@@ -926,7 +926,7 @@ fn build_part(w: &Wing) -> Sprite {
         let outline = Outline::round(&corners, |i| if Some(i) == joint || (!first && (i == 1 || i == 2)) { 0.0 } else { radius });
         top.solid(outline.iter().map(|p| w.at(p.x, p.y, z)).collect::<Vec<_>>(), p3(0.0, 0.0, -thickness), color);
     };
-    slab(6.0, TOP_Z - 5.0, 14.0, 12.0, Color::hex("#E79BB4"));
+    slab(6.0, TOP_Z - 5.0, 14.0, 12.0, Color::hex("#8FBBE4"));
     slab(0.0, TOP_Z, 6.0, 18.0, WOOD);
     let pen = paint::pen(Color::hex("#30B8743A"), 1.2);
     for i in 1..9 {

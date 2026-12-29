@@ -21,7 +21,7 @@ pub(crate) fn words(session: &Session, now: Time) -> &str {
 }
 const HEIGHT: f64 = 32.0;
 const MAX_TEXT: f64 = 142.0;
-const INK: Color = Color::hex("#3A0F2B");
+const INK: Color = Color::hex("#10243F");
 
 /// What a session was started for, shown while the mouse is on it. `matrix`: from where `tip` is to the window.
 /// It stays inside `room`, and away from the `taken` parts of the window.
@@ -46,8 +46,8 @@ fn into(area: Rect, room: Rect, taken: &[Rect]) -> Point {
 }
 
 fn draw_mission_box(c: &mut Canvas, tip: Point, area: Rect, text: &Text) {
-    let fill = Color::hex("#5A1440");
-    c.rect(Color::hex("#30A0205F"), None, area.translate(Point::new(0.0, 3.0)), 14.0, 14.0);
+    let fill = Color::hex("#16355C");
+    c.rect(Color::hex("#301F4F8F"), None, area.translate(Point::new(0.0, 3.0)), 14.0, 14.0);
     c.rect(fill, None, area, 14.0, 14.0);
     c.with_transform(Matrix::translate(tip.x, tip.y), |c| c.polygon(fill, None, &[Point::new(-8.0, -10.0), Point::new(8.0, -10.0), Point::new(0.0, 0.0)]));
     c.text(text, Point::new(area.x + 14.0, area.center().y - text.height() / 2.0));

@@ -537,8 +537,9 @@ function sessionCard(c) {
   if (canAsk && (c.aside || askingWhom === key)) all.push(asideBox(key, c.aside));
   const line = make('div', 'part line foot');
   if (c.more !== null) {
-    const more = control(c.more ? 'Less' : 'More', { do: 'more' });
+    const more = control(c.more ? 'Less' : 'More', { do: 'more' }, 'unfold');
     more.dataset.name = 'more';
+    more.setAttribute('aria-expanded', c.more);
     line.append(more);
   }
   if (canAsk && askingWhom !== key) {
@@ -895,8 +896,9 @@ function boostBox(key, boosts) {
     cover();
   };
   const picked = chosen(boosts, mine.picked), text = picked.map(b => b.text).join(boosts.between);
-  const line = make('div', 'line');
-  box.append(make('h4', '', 'Boost this Claude'));
+  const line = make('div', 'line'), top = make('div', 'top');
+  top.append(make('h4', '', 'Boost this Claude'));
+  box.append(top);
   if (boosts.sent) {
     Object.assign(mine, { picked: null, all: false, said: '' });
     box.append(make('small', '', 'Sent to Claude'));
@@ -936,11 +938,12 @@ function boostBox(key, boosts) {
   // What is picked is always in view, and so is one with a colour of its own.
   const shown = boosts.all.filter(b => mine.all || picked.includes(b) || b.color);
   const hidden = boosts.all.length - shown.length;
-  const more = button('', mine.all ? 'Fewer ways' : hidden === 1 ? '1 more way' : `${hidden} more ways`, () => set({ all: !mine.all }));
+  // No action, so it looks like none, and it stands beside the title: there it never moves, whatever it opens below.
+  const more = button('unfold', mine.all ? 'Show less' : `Show ${hidden} more`, () => set({ all: !mine.all }));
   more.dataset.name = 'ways';
   more.setAttribute('aria-expanded', mine.all);
   // With each of them picked, all are in view anyway.
-  if (mine.all || hidden) line.append(more);
+  if (mine.all || hidden) top.append(more);
   const list = make('div', 'ways');
   for (const b of shown) {
     // With the news of this moment, and not of when it was drawn.
@@ -950,7 +953,8 @@ function boostBox(key, boosts) {
     pick.setAttribute('aria-pressed', picked.includes(b));
     list.append(pick);
   }
-  box.append(line, list);
+  if (line.firstChild) box.append(line);
+  box.append(list);
   // Below the buttons, so that none of them moves.
   if (mine.said) {
     const said = make('small', mine.wrong ? 'wrong' : '', mine.said);
@@ -1010,7 +1014,7 @@ function wayBox(key, way) {
 
 /** One line for the steps above or below those in view. A click shows them, and another one folds them again. */
 function foldLine(which, steps) {
-  const line = make('li', 'step fold ' + which), button = make('button');
+  const line = make('li', 'step fold ' + which), button = make('button', 'unfold');
   const show = () => {
     const isOpen = asked.folds.has(which);
     button.textContent = `${isOpen ? 'Hide ' : ''}${steps.length} ${which} steps`;

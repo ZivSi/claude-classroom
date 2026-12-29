@@ -57,8 +57,8 @@ impl Picture {
     }
 
     pub fn draw(&self, c: &mut Canvas, hovered: Option<&Place>, now: Time) {
-        const INK: Color = Color::hex("#3B0A2A");
-        const QUIET: Color = Color::hex("#6B5B68");
+        const INK: Color = Color::hex("#10243F");
+        const QUIET: Color = Color::hex("#566577");
         let whole = Rect::new(0.0, 0.0, WIDTH, self.height());
         c.fill_rect(Color::WHITE, whole);
         for (n, note) in self.notes.iter().enumerate() {
@@ -68,7 +68,7 @@ impl Picture {
                 c.fill_rect(light, row);
             }
             if row.y > 0.0 {
-                c.fill_rect(Color::hex("#EADDE4"), Rect::new(0.0, row.y, WIDTH, 1.0));
+                c.fill_rect(Color::hex("#DCE6F0"), Rect::new(0.0, row.y, WIDTH, 1.0));
             }
             c.fill_rect(strong, Rect::new(0.0, row.y, 6.0, ROW));
             c.with_transform(Matrix::translate(18.0, row.y + (ROW - FigurePreview::FACE) / 2.0), |c| FigurePreview::of(self.theme, &note.key).draw_face(c));
@@ -93,6 +93,6 @@ impl Picture {
             let color = if hovered == Some(&Place::More) { INK } else { QUIET };
             c.text(&Text::new(&words, 13.0, color, Weight::SemiBold, WIDTH - LEFT), Point::new(LEFT, 8.0));
         }
-        c.rect(Color::TRANSPARENT, Some(Pen::new(Color::hex("#D9C6D0"), 1.0)), Rect::new(0.5, 0.5, WIDTH - 1.0, self.height() - 1.0), 0.0, 0.0);
+        c.rect(Color::TRANSPARENT, Some(Pen::new(Color::hex("#BFD0E1"), 1.0)), Rect::new(0.5, 0.5, WIDTH - 1.0, self.height() - 1.0), 0.0, 0.0);
     }
 }

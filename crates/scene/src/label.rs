@@ -80,9 +80,9 @@ pub fn describe(status: SessionStatus) -> (&'static str, Color) {
         SessionStatus::NeedsYou => ("Needs you", Color::hex("#C2410C")),
         SessionStatus::Failed => ("Stopped", crate::failure::RED),
         SessionStatus::Finished => ("Finished", Color::hex("#15803D")),
-        SessionStatus::Quiet => ("No signal", Color::hex("#6B5B68")),
-        SessionStatus::Gone => ("Gone", Color::hex("#6B5B68")),
-        _ => ("Idle", Color::hex("#6B5B68")),
+        SessionStatus::Quiet => ("No signal", Color::hex("#566577")),
+        SessionStatus::Gone => ("Gone", Color::hex("#566577")),
+        _ => ("Idle", Color::hex("#566577")),
     }
 }
 
@@ -112,7 +112,7 @@ pub fn draw_steps(c: &mut Canvas, at: Point, steps: &[bool]) {
     for (i, went_well) in steps.iter().enumerate() {
         let near = |x: f64, y: f64| at + Point::new(i as f64 * STEP + x, y);
         if *went_well {
-            c.ellipse(Color::hex("#9A7088"), None, near(0.0, 0.0), 3.0, 3.0);
+            c.ellipse(Color::hex("#6F88A3"), None, near(0.0, 0.0), 3.0, 3.0);
         } else {
             c.line(pen, near(-3.0, -3.0), near(3.0, 3.0));
             c.line(pen, near(-3.0, 3.0), near(3.0, -3.0));
@@ -140,9 +140,9 @@ pub fn close_area(center: Point, session: &Session, status: SessionStatus) -> Re
 /// Shows which label is selected, or under the mouse.
 pub(crate) fn edge(selected: bool, hovered: bool) -> Option<Pen> {
     if selected {
-        Some(paint::pen(Color::hex("#5A1440"), 2.5))
+        Some(paint::pen(Color::hex("#123A66"), 2.5))
     } else if hovered {
-        Some(paint::pen(Color::hex("#D9709F"), 2.0))
+        Some(paint::pen(Color::hex("#4E9BDD"), 2.0))
     } else {
         None
     }
@@ -171,18 +171,18 @@ pub fn draw(c: &mut Canvas, center: Point, session: &Session, now: Time, time: f
     let area = shown(center, session, status);
     let ink = |normal: Color| if attention { WHITE } else { normal };
 
-    c.rect(Color::hex("#22A0205F"), None, area.translate(Point::new(0.0, 3.0)), 14.0, 14.0);
+    c.rect(Color::hex("#221F4F8F"), None, area.translate(Point::new(0.0, 3.0)), 14.0, 14.0);
     c.rect(if attention { color } else { WHITE }, edge(selected, hovered), area, 14.0, 14.0);
 
     let is_done = status == SessionStatus::Finished;
     for (i, line) in lines(session, status).iter().enumerate() {
         let (x, room) = place(i, is_done, gone);
-        let name = Text::new(line, SIZE, ink(Color::hex("#3A0F2B")), Weight::SemiBold, room);
+        let name = Text::new(line, SIZE, ink(Color::hex("#10243F")), Weight::SemiBold, room);
         c.text(&name, area.top_left() + Point::new(x, 6.5 + LINE * i as f64));
     }
     if gone {
         let x = close_area(center, session, status).center();
-        let pen = paint::round_pen(ink(Color::hex("#5A1440")), 2.2);
+        let pen = paint::round_pen(ink(Color::hex("#123A66")), 2.2);
         c.line(pen, x + Point::new(-4.0, -4.0), x + Point::new(4.0, 4.0));
         c.line(pen, x + Point::new(-4.0, 4.0), x + Point::new(4.0, -4.0));
     }

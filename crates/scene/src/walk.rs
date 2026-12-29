@@ -352,8 +352,8 @@ impl Walk {
 
 fn shadow(c: &mut Canvas, at: Point, size: f64, strength: f64) {
     c.with_opacity(strength, |c| {
-        c.ellipse(Color::hex("#30E8408F"), None, at, 34.0 * size, 15.0 * size);
-        c.ellipse(Color::hex("#30C02070"), None, at, 25.0 * size, 11.0 * size);
+        c.ellipse(Color::hex("#302F78D0"), None, at, 34.0 * size, 15.0 * size);
+        c.ellipse(Color::hex("#301B5AA8"), None, at, 25.0 * size, 11.0 * size);
     });
 }
 

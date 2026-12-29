@@ -6,7 +6,7 @@ use classroom_gfx::{Canvas, Color, Pen, Point, Rect, Size, Text, Weight};
 
 pub const RED: Color = Color::hex("#D3142C");
 const DARK: Color = Color::hex("#8E0C1F");
-const ACCENT: Color = Color::hex("#C2255C");
+const ACCENT: Color = Color::hex("#0B66B8");
 /// How the sign turns, in radians per second.
 const SPIN: f64 = 2.2;
 
@@ -35,7 +35,7 @@ pub(crate) fn draw_bolt(c: &mut Canvas, at: Point, size: f64, narrow: f64, up: f
     const BOLT: [(f64, f64); 6] = [(0.35, 1.0), (-0.62, -0.12), (-0.08, -0.12), (-0.35, -1.0), (0.62, 0.16), (0.08, 0.16)];
     // It flickers now and then.
     let color = if (t * 11.0).sin() * (t * 4.3).sin() > 0.5 { Color::hex("#FFFBE0") } else { Color::hex("#FFD21F") };
-    let pen = paint::pen(Color::hex("#3A0F2B"), 1.6).round_join();
+    let pen = paint::pen(Color::hex("#10243F"), 1.6).round_join();
     c.polygon(color, Some(pen), &BOLT.map(|p| at + Point::new(p.0 * size * narrow, p.1 * size * up)));
 }
 
@@ -60,7 +60,7 @@ const EDGE: f64 = 16.0;
 impl Card {
     /// `tip`: above the head and the sign. `room`: where the card may be.
     pub fn new(tip: Point, error: &str, offer: &Offer, room: Rect) -> Card {
-        let ink = Color::hex("#3A0F2B");
+        let ink = Color::hex("#10243F");
         let wide = WIDTH - 2.0 * EDGE;
         let mut lines = Vec::new();
         let mut y = EDGE - 3.0;
@@ -73,7 +73,7 @@ impl Card {
         // The whole text is in the details.
         add(Text::wrapped(&text::clean(error, 170), 13.5, ink, Weight::Medium, wide), 8.0);
         if !offer.hint.is_empty() {
-            add(Text::wrapped(&text::clean(&offer.hint, 170), 12.5, Color::hex("#8A5A78"), Weight::Medium, wide), 8.0);
+            add(Text::wrapped(&text::clean(&offer.hint, 170), 12.5, Color::hex("#4F6784"), Weight::Medium, wide), 8.0);
         }
         let label = (!offer.button.is_empty()).then(|| Text::new(offer.button, 14.0, WHITE, Weight::Bold, wide - 32.0));
         let button = label.as_ref().map(|label| Rect::new(EDGE, y + 2.0, label.width() + 32.0, 34.0));
@@ -107,7 +107,7 @@ impl Card {
 
     pub fn draw(&self, c: &mut Canvas, over_button: bool) {
         let pen = paint::pen(RED, 2.0).round_join();
-        c.rect(Color::hex("#30A0205F"), None, self.area.translate(Point::new(0.0, 4.0)), 14.0, 14.0);
+        c.rect(Color::hex("#301F4F8F"), None, self.area.translate(Point::new(0.0, 4.0)), 14.0, 14.0);
         c.rect(WHITE, Some(pen), self.area, 14.0, 14.0);
         let (x, y) = (self.tip.x, self.area.bottom());
         // Only if it stands right above the head.
@@ -117,7 +117,7 @@ impl Card {
             c.line(pen, Point::new(x, y + 9.0), Point::new(x + 8.0, y));
         }
         if let Some(button) = self.button {
-            c.rect(if over_button { Color::hex("#A81C4D") } else { ACCENT }, None, button, 10.0, 10.0);
+            c.rect(if over_button { Color::hex("#09559A") } else { ACCENT }, None, button, 10.0, 10.0);
         }
         for (text, at) in &self.lines {
             c.text(text, *at);

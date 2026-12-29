@@ -14,10 +14,10 @@ pub const fn round_pen(color: Color, width: f64) -> Pen {
     Pen::new(color, width).round_cap()
 }
 
-/// Lighter above zero, darker below. Dark sides lean towards the pink of the room.
+/// Lighter above zero, darker below. Dark sides lean towards the blue of the room.
 pub fn shade(c: Color, amount: f64) -> Color {
     let amount = (amount.clamp(-1.0, 1.0) * 100.0).round_ties_even() / 100.0;
-    let target = if amount >= 0.0 { WHITE } else { Color::hex("#550840") };
+    let target = if amount >= 0.0 { WHITE } else { Color::hex("#0A2350") };
     let k = amount.abs();
     let mix = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * k).round_ties_even() as u8;
     Color { a: c.a, r: mix(c.r, target.r), g: mix(c.g, target.g), b: mix(c.b, target.b) }

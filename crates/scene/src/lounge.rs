@@ -86,7 +86,7 @@ pub static SPOTS: [Spot; PLACES] = [
     long(false, 2.0),
     side(false, 0.0),
     side(false, 1.0),
-    bean(false, 41.0, 240.0, "#EC6F9F"),
+    bean(false, 41.0, 240.0, "#6DBE8B"),
     bean(false, 172.0, 252.0, "#F0B23E"),
     bean(false, 40.0, 364.0, "#8E6BD8"),
     bean(false, 151.0, 405.0, "#4F9BE0"),
@@ -96,7 +96,7 @@ pub static SPOTS: [Spot; PLACES] = [
     side(true, 0.0),
     side(true, 1.0),
     bean(true, 41.0, 240.0, "#4F9BE0"),
-    bean(true, 172.0, 252.0, "#EC6F9F"),
+    bean(true, 172.0, 252.0, "#45B5C0"),
     bean(true, 40.0, 364.0, "#F0B23E"),
     bean(true, 151.0, 405.0, "#6DBE8B"),
     bean(true, 252.0, 473.0, "#8E6BD8"),
@@ -590,7 +590,7 @@ impl Lounge {
         let lying = Matrix::scale(SIZE * breath * bounce, SIZE * stretch) * Matrix::rotate(landing(camera, spot).0) * Matrix::translate(feet.x, feet.y);
         c.with_transform(lying, |c| {
             spotlight::mark(c, &guest.session, 0.0);
-            c.rect(Color::hex("#FFF6FA"), None, Rect::new(-42.0, -160.0, 84.0, 58.0), 20.0, 20.0); // Pillow
+            c.rect(Color::hex("#F4FAFF"), None, Rect::new(-42.0, -160.0, 84.0, 58.0), 20.0, 20.0); // Pillow
             guest.figure.greet(&guest.session);
             guest.figure.draw_resting(c, Camera::new(0.0), time);
             c.with_opacity(((since - 0.5) * 1.6).clamp(0.0, 1.0), |c| {
@@ -618,7 +618,7 @@ impl Lounge {
         let is_full = guest.is_some() && clear == 1.0;
         let (bag, front) = &model.cloth[place - beans(is_second(place) as usize).start];
         c.with_transform(Matrix::translate(foot.x, foot.y), |c| {
-            c.ellipse(Color::hex("#40D8307F"), None, Point::new(3.0, 2.0), 52.0, 21.0);
+            c.ellipse(Color::hex("#404A92E0"), None, Point::new(3.0, 2.0), 52.0, 21.0);
             c.with_transform(Matrix::scale(1.0 + press, 1.0 - press), |c| {
                 c.geometry(bag, None, if is_full { &model.full } else { &model.empty })
             });
@@ -880,9 +880,9 @@ fn tag_area(camera: Camera, spot: &Spot) -> Rect {
 }
 
 pub fn draw_tag(c: &mut Canvas, area: Rect, s: &Session, now: Time, selected: bool, hovered: bool) {
-    c.rect(Color::hex("#22A0205F"), None, area.translate(Point::new(0.0, 2.0)), 11.0, 11.0);
+    c.rect(Color::hex("#221F4F8F"), None, area.translate(Point::new(0.0, 2.0)), 11.0, 11.0);
     c.rect(Color::WHITE, label::edge(selected, hovered), area, 11.0, 11.0);
-    c.text(&Text::new(s.name(), 12.5, Color::hex("#3A0F2B"), Weight::SemiBold, area.w - 14.0), area.top_left() + Point::new(8.0, 3.0));
+    c.text(&Text::new(s.name(), 12.5, Color::hex("#10243F"), Weight::SemiBold, area.w - 14.0), area.top_left() + Point::new(8.0, 3.0));
     c.text(&Text::new(&day(s, now), 11.0, Color::hex("#15803D"), Weight::SemiBold, area.w - 14.0), area.top_left() + Point::new(8.0, 18.5));
 }
 
@@ -903,10 +903,10 @@ fn pads() -> [Vec<Pad>; 2] {
 fn build(corner: usize) -> Model {
     let main = CLOTH[corner];
     let mut shadow = Sprite::new();
-    // Not the #E8408F of the tables, which would come out one step different on the screen here.
+    // Not the #4A92E0 of the tables, which would come out one step different on the screen here.
     for i in 0..7 {
         let grow = 26.0 - i as f64 * 7.0;
-        shadow.mark(Outline::flat(4.0 - grow, 4.0 - grow, 0.0, LONG + 6.0 + grow * 2.0, END + 6.0 + grow * 2.0, 50.0), p3(0.0, 0.0, 1.0), Color::hex("#12F0388A"));
+        shadow.mark(Outline::flat(4.0 - grow, 4.0 - grow, 0.0, LONG + 6.0 + grow * 2.0, END + 6.0 + grow * 2.0, 50.0), p3(0.0, 0.0, 1.0), Color::hex("#12468EE4"));
     }
     let (dark, light) = (paint::shade(main, -0.18), paint::shade(main, 0.12));
 

@@ -313,7 +313,7 @@ fn shadow() -> Sprite {
     let mut s = Sprite::new();
     for i in 0..4 {
         let grow = 26.0 - f64::from(i) * 9.0;
-        s.mark(Outline::flat(-grow, -14.0 - grow, 0.0, WIDTH + 2.0 * grow, 34.0 + 2.0 * grow, 30.0), p3(0.0, 0.0, 1.0), Color::hex("#17E8408F"));
+        s.mark(Outline::flat(-grow, -14.0 - grow, 0.0, WIDTH + 2.0 * grow, 34.0 + 2.0 * grow, 30.0), p3(0.0, 0.0, 1.0), Color::hex("#174A92E0"));
     }
     s
 }
