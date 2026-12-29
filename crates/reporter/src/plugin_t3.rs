@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fs::File;
 use std::io;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -72,7 +73,7 @@ const DEFAULT_THEME_AT: &str = "defaultThemeSetAt";
 const THEME_NAME: &str = "T3 Code + Classroom";
 const ROOM_FILE: &str = "t3-room.json";
 /// A command with this id was refused before.
-const REJECTED: &str = "was previously rejected";
+const REJECTED: &str = "previously rejected";
 const NO_PROJECT: &str = "T3 Code did not make the project.";
 const NOT_KEPT: &str = "T3 Code did not keep the thread.";
 const THEME_CSS: &str = include_str!("plugin_t3.css");
@@ -97,7 +98,7 @@ struct Room {
 /// Then something is wrong there, and no more are made until the next installation: or there would be more and more of them.
 const MOST_LOST: u32 = 3;
 
-#[derive(PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Shown {
     InList,
     /// The desktop app does not run.
@@ -112,10 +113,20 @@ pub struct Place {
     state_dir: PathBuf,
 }
 
-/// Shows the page in T3 Code. Doing it again only changes the address. The answer is for the person.
+/// Shows the page in T3 Code. Doing it again only changes the address. The answer is for the person, and never says that the entry is there or will
+/// come if something is in its way.
 pub fn place(url: &str) -> Result<String, String> {
-    here()?.place(url)
+    let Ok(place) = here() else {
+        // `Keeper` does the rest as soon as T3 Code is there.
+        let place = Place { t3_home: local_files::t3_home(), state_dir: state_dir() };
+        place.want()?;
+        return Err("T3 Code was not found on this computer. Install it and open it once, then \"Classroom\" appears there by itself.".into());
+    };
+    place.place(url).map_err(|why| place.with_version(&why))
 }
+
+/// What the person can do as long as the entry cannot be in the list.
+const MEANWHILE: &str = "It is tried again and again by itself. Until then, click \"Classroom\" in the details of any thread in T3 Code, or open the page above in a browser.";
 
 pub const NOT_OPEN: &str = "T3 Code is not open.";
 
@@ -265,7 +276,7 @@ impl Tabs {
         if is_home(&place.state_dir, thread) {
             return Ok(Vec::new());
         }
-        let list = |api: &T3Api| api.call("preview.list", Json::Object(vec![("threadId".into(), Json::string(thread))]));
+        let list = |api: &T3Api| call(api, "preview.list", Json::Object(vec![("threadId".into(), Json::string(thread))]));
         let tabs = self.0.with(&place.t3_home, list)?.unwrap_or_default();
         Ok(tabs_where(&tabs, |port, _| Some(port) == port_of(url)).1)
     }
@@ -281,7 +292,7 @@ impl Tabs {
         }
         // One that is closed already is fine for T3 Code.
         let which = |tab: &str| Json::Object(vec![("threadId".into(), Json::string(thread)), ("tabId".into(), Json::string(tab))]);
-        self.0.with(&place.t3_home, |api| tabs.iter().try_for_each(|tab| api.call("preview.close", which(tab)).map(drop))).map(drop)
+        self.0.with(&place.t3_home, |api| tabs.iter().try_for_each(|tab| call(api, "preview.close", which(tab)).map(drop))).map(drop)
     }
 }
 
@@ -311,9 +322,47 @@ pub fn forget(state_dir: &Path) {
     let _ = std::fs::remove_file(place.room_file());
 }
 
+fn state_dir() -> PathBuf {
+    local_files::home().join(".claude-classroom")
+}
+
 fn here() -> Result<Place, String> {
     let t3_home = t3_api::home().ok_or("T3 Code was not found on this computer. Install it and open it once.")?;
-    Ok(Place { t3_home, state_dir: local_files::home().join(".claude-classroom") })
+    Ok(Place { t3_home, state_dir: state_dir() })
+}
+
+/// The server of T3 Code on this computer, without a key, and its version. None if nobody answers, or somebody else.
+fn about(t3_home: &Path) -> Option<(T3Api, String)> {
+    let runtime = std::fs::read(t3_home.join("userdata").join("server-runtime.json")).ok()?;
+    let port = serde_json::from_slice::<serde_json::Value>(&runtime).ok()?["port"].as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port != 0)?;
+    let api = T3Api::at((Ipv4Addr::LOCALHOST, port).into(), "");
+    let (200, text) = api.http("GET", ABOUT, "").ok()? else { return None };
+    let about = Json::parse(&text).ok()?;
+    let ours = std::fs::read_to_string(t3_home.join("userdata").join("environment-id")).unwrap_or_default();
+    let is_ours = !ours.trim().is_empty() && about.text("environmentId").as_deref() == Some(ours.trim());
+    let version = about.text("serverVersion").map(|version| classroom_core::text::clean(&version, 40)).unwrap_or_default();
+    is_ours.then_some((api, version))
+}
+
+const ABOUT: &str = "/.well-known/t3/environment";
+
+/// Custom CSS in themes came between 0.1.9 and 0.1.12. True if it is not clear.
+fn has_css(version: &str) -> bool {
+    let mut numbers = version.split(['.', '-', '+']).map(|part| part.parse::<u32>().ok());
+    let version = (numbers.next().flatten(), numbers.next().flatten(), numbers.next().flatten());
+    let (Some(major), Some(minor), Some(patch)) = version else { return true };
+    (major, minor, patch) > (0, 1, 9)
+}
+
+/// As it stands here, because `Server` has the commands for both protocols.
+fn call(api: &T3Api, method: &str, payload: Json) -> Result<String, String> {
+    api.call(method, payload)
+}
+
+/// A server of T3 Code, and how it wants to be spoken to. Before version 0.1 (protocol 1) it had the same commands, but some of them at other places.
+struct Server<'a> {
+    api: &'a T3Api,
+    is_old: bool,
 }
 
 /// For the helper: call `tend` every second or two, on a thread that may wait. It costs next to nothing until T3 Code starts.
@@ -339,7 +388,12 @@ pub struct Keeper {
     app: Option<ProcessId>,
     /// It has just been started, and nobody has asked for that yet.
     has_started: bool,
+    /// The problems that were told already.
+    told: Vec<String>,
 }
+
+/// More different ones are not told.
+const MOST_TOLD: usize = 20;
 
 /// T3 Code's key is good for five minutes.
 const KEEP_KEY: Duration = Duration::from_secs(240);
@@ -372,7 +426,17 @@ impl Keeper {
         let Ok(place) = here() else { return (Ok(()), false) };
         let in_place = self.tend_at(&place, url).and(self.guard(&place, url));
         let all = in_place.and(self.keep_tab(&place, url, viewers())).and(self.name_at(&place, &title()));
-        (all, t3_api::last_start(&place.t3_home).is_some())
+        (self.tell_once(&place, all), t3_api::last_start(&place.t3_home).is_some())
+    }
+
+    /// Each problem comes once, with the version of T3 Code, also if others come in between.
+    fn tell_once(&mut self, place: &Place, result: Result<(), String>) -> Result<(), String> {
+        let Err(why) = result else { return Ok(()) };
+        if self.told.contains(&why) || self.told.len() >= MOST_TOLD {
+            return Ok(());
+        }
+        self.told.push(why.clone());
+        Err(place.with_version(&why))
     }
 
     /// Whether T3 Code has just been started, and has our thread. Says so once.
@@ -382,7 +446,9 @@ impl Keeper {
 
     /// Gives our thread this name, once T3 Code has it.
     pub fn name(&mut self, title: &str) -> Result<(), String> {
-        here().map_or(Ok(()), |place| self.name_at(&place, title))
+        let Ok(place) = here() else { return Ok(()) };
+        let result = self.name_at(&place, title);
+        self.tell_once(&place, result)
     }
 
     /// Whoever closes the tab with its little X would have an empty panel until T3 Code starts again. So when nobody looks any more,
@@ -497,7 +563,7 @@ impl Keeper {
                 return Err(format!("T3 Code could not show the thread ({status})."));
             }
             if title_in(&thread).is_some_and(|now| now != title && is_our_title(&now)) {
-                api.command(&room, RENAME, vec![("title", Json::string(title))])?;
+                Server::of(api)?.command(&room, RENAME, vec![("title", Json::string(title))])?;
             }
             Ok(())
         });
@@ -517,7 +583,7 @@ impl Keeper {
         }
         let Some(_turn) = place.take_turn() else { return Ok(()) };
         self.key = Key::default(); // The port and the key of the start before.
-        let result = place.show(url);
+        let mut result = place.show(url);
         // A server that has just started may need a moment.
         let patience = match result {
             Ok(Shown::InList | Shown::Gone) => 0,
@@ -526,12 +592,15 @@ impl Keeper {
         };
         self.failures += 1;
         if self.failures >= patience {
+            if result == Ok(Shown::Later) {
+                result = place.why_silent().map_or(Ok(Shown::Later), Err);
+            }
             // What is known about the name, and the key, are from before this start.
             let was_open = !matches!(result, Ok(Shown::InList | Shown::Gone));
             let app = t3_api::app(&place.t3_home);
             let has_started = matches!(result, Ok(Shown::InList)) && self.is_new(app, start);
             let app = app.or(self.app);
-            *self = Keeper { seen: start, names_until: self.names_until, put_back: self.put_back, was_open, app, has_started, ..Keeper::default() };
+            *self = Keeper { seen: start, names_until: self.names_until, put_back: self.put_back, was_open, app, has_started, told: std::mem::take(&mut self.told), ..Keeper::default() };
         }
         result.map(drop)
     }
@@ -558,8 +627,7 @@ impl Place {
     fn place(&self, url: &str) -> Result<String, String> {
         check(url)?;
         self.change_settings(|settings| put_action(settings, url))?;
-        // Also if it is there: the file can be damaged.
-        self.remember(&self.room().map_or_else(|| Room { id: new_id(), ..Room::default() }, |room| Room { lost: 0, ..room }))?;
+        self.want()?;
         self.publish_theme();
         // The icon of an earlier version. A new thread gets its own later.
         if let Some(folder) = self.room().map(|room| self.folder(&room)).filter(|f| f.is_dir()) {
@@ -567,16 +635,58 @@ impl Place {
         }
         let first = if self.has_look() == Ok(true) {
             "The first time, click \"Open the classroom\" there."
+        } else if !self.can_have_look() {
+            "The first time, open the right panel there and maximize it."
         } else {
             "The first time, open the right panel there and maximize it.\nOr run this, and it fills the window by itself. It replaces the theme that \
              T3 Code has now: claude-reporter plugin look on"
         };
         let next = match self.show(url) {
             Ok(Shown::InList) => format!("Click \"Classroom\" at the top of the list in T3 Code. {first}"),
-            Ok(Shown::Later) => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {first}"),
-            Ok(Shown::Gone) | Err(_) => "Click \"Classroom\" in the details of any thread in T3 Code.".into(),
+            Ok(Shown::Later) => match self.why_silent() {
+                Some(why) => return Err(format!("{why} {MEANWHILE}")),
+                None => format!("Open T3 Code's desktop app and click \"Classroom\" at the top of the list. {first}"),
+            },
+            Ok(Shown::Gone) => return Err(format!("{NOT_KEPT} {MEANWHILE}")),
+            Err(why) => return Err(format!("{why} {MEANWHILE}")),
         };
         Ok(next)
+    }
+
+    /// From now on, our thread is to be there.
+    fn want(&self) -> Result<(), String> {
+        // Also if it is there: the file can be damaged.
+        self.remember(&self.room().map_or_else(|| Room { id: new_id(), ..Room::default() }, |room| Room { lost: 0, ..room }))
+    }
+
+    /// Why nobody gives us a key although T3 Code is there. None: it is not open, or has not finished its start, and that is no problem.
+    fn why_silent(&self) -> Option<String> {
+        let settings = std::fs::read(self.t3_home.join("userdata").join("desktop-settings.json")).unwrap_or_default();
+        let settings = serde_json::from_slice::<serde_json::Value>(&settings).unwrap_or_default();
+        if t3_api::last_start(&self.t3_home).is_none() {
+            let is_far = t3_api::uses_wsl(&self.t3_home) && settings["wslOnly"] == true;
+            return is_far.then(|| "T3 Code runs only in WSL here, where the classroom cannot add its entry.".into());
+        }
+        let (api, _) = about(&self.t3_home)?;
+        let (status, session) = api.http("GET", "/api/auth/session", "").ok()?;
+        let session = Json::parse(&session).unwrap_or(Json::Null);
+        let ways = session.get("auth").and_then(|auth| auth.list("bootstrapMethods")).unwrap_or_default();
+        match status {
+            200 if ways.contains(&Json::string("desktop-bootstrap")) => None,
+            200 => Some("Only the server of T3 Code runs, and not its desktop app. The entry can only be in the app.".into()),
+            _ => Some(format!("T3 Code did not say how it can be asked ({status}).")),
+        }
+    }
+
+    /// For whoever has to find out what is wrong.
+    fn with_version(&self, why: &str) -> String {
+        let version = about(&self.t3_home).map(|(_, version)| version).filter(|version| !version.is_empty());
+        format!("{why} (T3 Code {})", version.as_deref().unwrap_or("does not answer, so its version is not known"))
+    }
+
+    /// False only if this T3 Code runs, and has no themes with CSS.
+    fn can_have_look(&self) -> bool {
+        about(&self.t3_home).is_none_or(|(_, version)| has_css(&version))
     }
 
     fn unplace(&self) -> Result<String, String> {
@@ -589,7 +699,8 @@ impl Place {
         let Some(room) = self.room() else { return Ok("Claude Classroom is no longer in T3 Code.".into()) };
         if room.is_begun {
             let Ok(Some(api)) = T3Api::connect(&self.t3_home) else { return Err(BY_HAND.into()) };
-            let thread = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
+            let api = Server::of(&api)?;
+            let thread = api.thread(&room.id)?;
             if !matches!(thread.0, 200 | 404) {
                 return Err(BY_HAND.into());
             }
@@ -606,7 +717,7 @@ impl Place {
                 let only_unused = ("onlyIfUnused", Json::Bool(true));
                 api.command(&room, "thread.delete", vec![only_unused]).map_err(|why| format!("{BY_HAND} {why}"))?;
             }
-            let (status, projects) = api.http("GET", "/api/projects", "")?;
+            let (status, projects) = api.projects()?;
             if status != 200 {
                 return Err(BY_HAND.into());
             }
@@ -640,6 +751,7 @@ impl Place {
 
     fn show_with(&self, api: &T3Api, url: &str) -> Result<Shown, String> {
         let Some(mut room) = self.room() else { return Ok(Shown::Gone) };
+        let api = &Server::of(api)?;
         let mut standing = if room.is_made { self.standing(api, &room)? } else { None };
         if room.is_made && standing.is_none() {
             room = self.renew(api, &room)?;
@@ -648,6 +760,8 @@ impl Place {
             (room.is_begun, room.is_made) = (true, false);
             self.remember(&room)?;
             self.publish_theme(); // It holds the id.
+            // T3 Code may have come only after the installation.
+            let _ = self.change_settings(|settings| put_action(settings, url));
             if let Err(why) = self.make(api, &room) {
                 return Err(self.start_over(api, &room, &why)?);
             }
@@ -662,15 +776,15 @@ impl Place {
         }
         self.put_back(api, &room, &standing)?;
         let in_thread = || ("threadId".into(), Json::string(&room.id));
-        let tabs = api.call("preview.list", Json::Object(vec![in_thread()]))?;
+        let tabs = call(api.api, "preview.list", Json::Object(vec![in_thread()]))?;
         let (any, old) = tabs_in(&tabs, url);
         if !any {
             // Without a "runtime", the desktop app loads the page only when somebody looks at it.
-            api.call("preview.open", Json::Object(vec![in_thread(), ("url".into(), Json::string(url))]))?;
+            call(api.api, "preview.open", Json::Object(vec![in_thread(), ("url".into(), Json::string(url))]))?;
         }
         // Only now, because T3 Code closes the panel with its last tab.
         for tab in old {
-            api.call("preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
+            call(api.api, "preview.close", Json::Object(vec![in_thread(), ("tabId".into(), Json::string(&tab))]))?;
         }
         Ok(Shown::InList)
     }
@@ -694,10 +808,10 @@ impl Place {
     }
 
     /// None if it was deleted. An address that T3 Code does not know (any more) is an error: or each start would make another thread.
-    fn standing(&self, api: &T3Api, room: &Room) -> Result<Option<Standing>, String> {
-        let (status, answer) = api.http("GET", &format!("/api/orchestration/threads/{}", room.id), "")?;
+    fn standing(&self, api: &Server, room: &Room) -> Result<Option<Standing>, String> {
+        let (status, answer) = api.thread(&room.id)?;
         let json = Json::parse(&answer).unwrap_or(Json::Null);
-        match (status, json.get("projection").and_then(|p| p.get("thread"))) {
+        match (status, thread_in(&json)) {
             (200, Some(thread)) => Ok(Some(Standing::of(thread)).filter(|standing| !standing.is_deleted)),
             (404, _) if answer.contains("thread_not_found") => Ok(None),
             _ => Err(format!("T3 Code could not show the thread ({status}).")),
@@ -705,12 +819,12 @@ impl Place {
     }
 
     /// Room for a new thread, because the person has deleted the old one. T3 Code takes no id twice, so this one gets its own project, too.
-    fn renew(&self, api: &T3Api, old: &Room) -> Result<Room, String> {
+    fn renew(&self, api: &Server, old: &Room) -> Result<Room, String> {
         if old.lost >= MOST_LOST {
             return Err(NOT_KEPT.into());
         }
         // Refused if there are threads of the person in it. Then it stays, with its folder. It can also have been deleted together with the thread.
-        if api.project(old, "project.delete", Vec::new())? || is_without(&api.http("GET", "/api/projects", "")?, &old.id) {
+        if api.project(old, "project.delete", Vec::new())? || is_without(&api.projects()?, &old.id) {
             self.remove_folder(old);
         }
         let room = Room { id: new_id(), lost: old.lost + 1, name: old.name.clone(), ..Room::default() };
@@ -720,7 +834,7 @@ impl Place {
 
     /// T3 Code never does again what it has once refused, and makes no project twice. So the next try needs another id, but only if that one has
     /// no thread. Returns what went wrong.
-    fn start_over(&self, api: &T3Api, room: &Room, why: &str) -> Result<String, String> {
+    fn start_over(&self, api: &Server, room: &Room, why: &str) -> Result<String, String> {
         if room.lost < MOST_LOST && (why.contains(REJECTED) || why == NO_PROJECT) && self.standing(api, room)?.is_none() {
             self.renew(api, room)?;
         }
@@ -728,7 +842,7 @@ impl Place {
     }
 
     /// Nothing here starts Claude.
-    fn put_back(&self, api: &T3Api, room: &Room, now: &Standing) -> Result<(), String> {
+    fn put_back(&self, api: &Server, room: &Room, now: &Standing) -> Result<(), String> {
         let others = t3_threads::look_closely(&self.t3_home, &room.id).map(|(_, others)| others).unwrap_or_default();
         if now.is_archived {
             // Refused if somebody was faster, such as the person with "Undo". If it is still there, the next one says so.
@@ -747,12 +861,12 @@ impl Place {
     }
 
     /// Every command here has a fixed id, and T3 Code carries out each id only once. So this can stop anywhere and be done again.
-    fn make(&self, api: &T3Api, room: &Room) -> Result<(), String> {
+    fn make(&self, api: &Server, room: &Room) -> Result<(), String> {
         let folder = self.folder(room);
         std::fs::create_dir_all(&folder).and_then(|()| write_file(&folder.join("favicon.svg"), ICON, false)).map_err(|e| e.to_string())?;
         // Refused if it exists already. A thread without its project would be a mess, so look.
         api.project(room, "project.create", vec![("title", Json::string("Claude Classroom")), ("workspaceRoot", Json::string(&folder.to_string_lossy()))])?;
-        let projects = api.http("GET", "/api/projects", "")?;
+        let projects = api.projects()?;
         if !has_project(&projects.1, &room.id) {
             return Err(if is_without(&projects, &room.id) { NO_PROJECT } else { "T3 Code could not show its projects." }.into());
         }
@@ -792,6 +906,9 @@ impl Place {
     }
 
     fn has_look(&self) -> Result<bool, String> {
+        if !self.can_have_look() {
+            return Err("This version of T3 Code cannot change its look for the classroom. Click \"Classroom\" in its list, then open the right panel and maximize it.".into());
+        }
         let path = self.settings_file();
         Ok(understand(&path, &read(&path)?)?.text(DEFAULT_THEME).as_deref() == Some(THEME))
     }
@@ -806,8 +923,7 @@ impl Place {
         if self.has_look()? == on {
             return Ok(());
         }
-        let now = time::utc(time::now());
-        let at = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", now.year, now.month, now.day, now.hour, now.minute, now.second, now.ms);
+        let at = iso(time::now());
         self.change_settings(|settings| {
             // No theme, but a time: that is T3 Code's own look.
             let changed = set(settings, DEFAULT_THEME, Json::string(if on { THEME } else { "" }));
@@ -869,18 +985,53 @@ impl Place {
     }
 }
 
-impl T3Api {
+impl Server<'_> {
+    fn of(api: &T3Api) -> Result<Server<'_>, String> {
+        let (status, about) = api.http("GET", ABOUT, "")?;
+        let about = Json::parse(&about).unwrap_or(Json::Null);
+        if status != 200 {
+            return Err(format!("T3 Code did not say its version ({status})."));
+        }
+        // It says so itself, and those from before that do not say anything.
+        Ok(Server { api, is_old: about.integer("orchestrationProtocolVersion").is_none_or(|version| version < 2) })
+    }
+
+    fn thread(&self, id: &str) -> Result<(u16, String), String> {
+        self.api.http("GET", &format!("/api/orchestration/threads/{id}"), "")
+    }
+
+    fn projects(&self) -> Result<(u16, String), String> {
+        self.api.http("GET", if self.is_old { "/api/orchestration/shell" } else { "/api/projects" }, "")
+    }
+
     fn command(&self, room: &Room, kind: &str, more: Vec<(&'static str, Json)>) -> Result<(), String> {
         let mut members = vec![("threadId".into(), Json::string(&room.id))];
         members.extend(more.into_iter().map(|(name, value)| (Cow::from(name), value)));
-        self.call("orchestration.dispatchCommand", with_id(room, kind, members)).map(drop)
+        let mut command = with_id(room, kind, members);
+        if self.is_old {
+            make_old(&mut command);
+        }
+        call(self.api, "orchestration.dispatchCommand", command).map(drop)
     }
 
     /// Whether T3 Code did it.
     fn project(&self, room: &Room, kind: &str, more: Vec<(&'static str, Json)>) -> Result<bool, String> {
         let mut members = vec![("projectId".into(), Json::string(&room.id))];
         members.extend(more.into_iter().map(|(name, value)| (Cow::from(name), value)));
-        let answer = self.http("POST", "/api/projects/mutate", &with_id(room, kind, members).compact())?;
+        let mut command = with_id(room, kind, members);
+        if self.is_old {
+            // It has no archive for projects.
+            if kind == "project.update" {
+                return Ok(false);
+            }
+            make_old(&mut command);
+            return match call(self.api, "orchestration.dispatchCommand", command) {
+                Ok(_) => Ok(true),
+                Err(why) if why.starts_with(t3_api::NO_ANSWER) || why.starts_with(t3_api::NOT_REACHED) => Err(why),
+                Err(_) => Ok(false),
+            };
+        }
+        let answer = self.api.http("POST", "/api/projects/mutate", &command.compact())?;
         Ok((200..300).contains(&answer.0))
     }
 }
@@ -892,6 +1043,26 @@ fn with_id<'a>(room: &Room, kind: &str, mut members: Vec<(Cow<'a, str>, Json<'a>
     let attempt = if is_once { kind.to_owned() } else { new_id() };
     members.push(("commandId".into(), Json::string(&format!("{}-{attempt}", room.id))));
     Json::Object(members)
+}
+
+/// The same command as protocol 1 had it.
+fn make_old(command: &mut Json) {
+    let is_new = matches!(command.text("type").as_deref(), Some("project.create" | "thread.create"));
+    let Json::Object(members) = command else { return };
+    members.retain(|(name, _)| !["createdBy", "creationSource", "titleRenamed", "onlyIfUnused"].contains(&&**name));
+    for (name, value) in members.iter_mut() {
+        if name == "type" && *value == Json::string(RENAME) {
+            *value = Json::string("thread.meta.update");
+        }
+    }
+    if is_new {
+        members.push(("createdAt".into(), Json::string(&iso(time::now()))));
+    }
+}
+
+fn iso(time: time::Time) -> String {
+    let now = time::utc(time);
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", now.year, now.month, now.day, now.hour, now.minute, now.second, now.ms)
 }
 
 /// T3 Code fills in the colours that are missing here with its own. These are those that it paints differently from its own list.
@@ -922,10 +1093,15 @@ fn check(url: &str) -> Result<(), String> {
     if fits && rest.is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())) { Ok(()) } else { Err("This is not an address on this computer.".into()) }
 }
 
+/// The thread in what T3 Code says about it. Protocol 1 had it one level higher.
+fn thread_in<'a, 'b>(snapshot: &'a Json<'b>) -> Option<&'a Json<'b>> {
+    snapshot.get("projection").unwrap_or(snapshot).get("thread")
+}
+
 /// None if it was deleted, too.
 fn title_in(snapshot: &str) -> Option<String> {
     let snapshot = Json::parse(snapshot).ok()?;
-    let thread = snapshot.get("projection")?.get("thread")?;
+    let thread = thread_in(&snapshot)?;
     if matches!(thread.get("deletedAt"), Some(Json::Text(_))) {
         return None;
     }
@@ -994,8 +1170,11 @@ fn pause_after(times: u32) -> Duration {
 /// Also true if this is not clear: then nothing is deleted.
 fn has_messages(snapshot: &str) -> bool {
     let snapshot = Json::parse(snapshot).unwrap_or(Json::Null);
-    let lists = ["messages", "runs"].map(|name| snapshot.get("projection").and_then(|p| p.list(name)));
-    lists.iter().any(|list| list.is_none_or(|l| !l.is_empty()))
+    let is_used = |list: Option<&[Json]>| list.is_none_or(|l| !l.is_empty());
+    match (snapshot.get("projection"), thread_in(&snapshot)) {
+        (None, Some(thread)) => is_used(thread.list("messages")) || !matches!(thread.get("latestTurn"), Some(Json::Null)),
+        (all, _) => ["messages", "runs"].into_iter().any(|name| is_used(all.and_then(|p| p.list(name)))),
+    }
 }
 
 fn has_project(answer: &str, id: &str) -> bool {
@@ -1643,6 +1822,8 @@ mod tests {
         is_strange: bool,
         /// The person has started a thread of their own in our project.
         has_more: bool,
+        /// It speaks protocol 1, as before version 0.1.
+        is_old: bool,
         /// The lock of the installation, and whether it was held whenever something was made or deleted.
         lock: PathBuf,
         was_locked: Vec<bool>,
@@ -1688,6 +1869,20 @@ mod tests {
             assert!(!self.ids.contains(&id), "T3 Code does no command twice");
             self.ids.push(id);
             self.done.push(kind.trim_start_matches("thread.").into());
+            if self.is_old {
+                assert!(["createdBy", "creationSource", "titleRenamed", "onlyIfUnused"].iter().all(|name| payload[name].is_null()));
+                assert_eq!(kind.ends_with(".create"), payload["createdAt"].as_str().is_some_and(|at| time::parse(at).is_some()));
+                match kind {
+                    "project.create" => self.projects.push(payload["projectId"].as_str().unwrap().into()),
+                    "project.delete" if self.has_more => return Err("Project is not empty."),
+                    "project.delete" => self.projects.clear(),
+                    "thread.meta.update" => self.thread["title"] = payload["title"].clone(),
+                    _ => {}
+                }
+                if kind.starts_with("project.") || kind == "thread.meta.update" {
+                    return Ok("{}".into());
+                }
+            }
             let is_archived = !self.thread["archivedAt"].is_null() && kind != "thread.create";
             if self.refuses || is_archived != (kind == "thread.unarchive") {
                 self.refused.push(payload["commandId"].to_string());
@@ -1730,6 +1925,9 @@ mod tests {
                     let mut body = vec![0; size.unwrap_or(0)];
                     stream.read_exact(&mut body).unwrap();
                     let mut me = me.lock().unwrap();
+                    if me.is_old {
+                        assert!(!head.contains(" /api/projects"), "protocol 1 has no such thing");
+                    }
                     if head.starts_with("POST /api/projects/mutate") {
                         let act: serde_json::Value = serde_json::from_slice(&body).unwrap();
                         let (id, kind) = (act["projectId"].as_str().unwrap().to_owned(), act["type"].as_str().unwrap());
@@ -1764,10 +1962,17 @@ mod tests {
                     }
                     let thread = me.thread.clone();
                     let projects: Vec<_> = me.projects.iter().map(|id| serde_json::json!({ "id": id })).collect();
-                    let about = serde_json::json!({
+                    let mut about = serde_json::json!({
                         "environmentId": "e", "orchestrationProtocolVersion": 2, "auth": {"bootstrapMethods": ["desktop-bootstrap"]},
                         "projection": {"thread": thread, "messages": [], "runs": []}, "projects": projects,
                     });
+                    if me.is_old {
+                        about["orchestrationProtocolVersion"] = 1.into();
+                        about["serverVersion"] = "0.0.45".into();
+                        about["thread"] = about["projection"]["thread"].take();
+                        (about["thread"]["messages"], about["thread"]["latestTurn"]) = (serde_json::json!([]), serde_json::Value::Null);
+                        about.as_object_mut().unwrap().remove("projection");
+                    }
                     write!(stream, "HTTP/1.0 200 OK\r\n\r\n{about}").unwrap();
                     continue;
                 }
@@ -2085,6 +2290,78 @@ mod tests {
         tabs.0 .0.as_mut().unwrap().1 = Instant::now().checked_sub(KEEP_KEY).unwrap();
         assert_eq!(Ok(Vec::new()), tabs.covers_at(&place, URL, "t"));
         assert!(!again.lock().unwrap().has_tab);
+    }
+
+    /// Tried with a real 0.0.45, too: `plugin/t3/README.md`.
+    #[cfg(unix)]
+    #[test]
+    fn a_t3_code_from_before_protocol_2_gets_the_same_thread() {
+        let (_temp, place) = rig(None);
+        place.want().unwrap();
+        let t3 = FakeT3::start(&place, serde_json::Value::Null);
+        t3.lock().unwrap().is_old = true;
+        let (api, version) = about(&place.t3_home).unwrap();
+        assert_eq!("0.0.45", version);
+        let done = || std::mem::take(&mut t3.lock().unwrap().done).join(" ");
+        assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
+        assert_eq!("project.create create auto-settle.set pin open", done());
+        assert!(settings(&place).contains(ACTION), "T3 Code may have come after the installation");
+        let room = place.room().unwrap();
+        assert!(room.is_made && t3.lock().unwrap().projects == vec![room.id.clone()]);
+        assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
+        assert_eq!("", done());
+        Server::of(&api).unwrap().command(&room, RENAME, vec![("title", Json::string("Classroom · 1 stopped"))]).unwrap();
+        assert_eq!("meta.update", done());
+        assert_eq!("Classroom · 1 stopped", t3.lock().unwrap().thread["title"]);
+        // Deleted by the person, once with a thread of their own beside it.
+        for has_more in [true, false] {
+            delete(&t3);
+            t3.lock().unwrap().has_more = has_more;
+            assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
+            assert_eq!("project.delete project.create create auto-settle.set pin open", done());
+        }
+        // Its themes have no CSS, so theirs is not replaced for nothing.
+        assert!(place.has_look().is_err() && place.set_look(true).is_err());
+        let (_, answer) = Server::of(&api).unwrap().thread("x").unwrap();
+        assert!(!has_messages(&answer) && title_in(&answer).is_some());
+        for used in [r#"{"thread":{"messages":[{}],"latestTurn":null}}"#, r#"{"thread":{"messages":[],"latestTurn":{}}}"#, r#"{"thread":{}}"#, "{}", ""] {
+            assert!(has_messages(used), "{used}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nobody_hears_that_it_worked_if_it_did_not() {
+        let (_temp, place) = rig(None);
+        assert_eq!(None, place.why_silent(), "T3 Code is only closed");
+        std::fs::write(place.t3_home.join("userdata/desktop-settings.json"), r#"{"wslOnly":true}"#).unwrap();
+        assert!(place.place(URL).unwrap_err().contains("WSL"));
+        std::fs::remove_file(place.t3_home.join("userdata/desktop-settings.json")).unwrap();
+        assert!(place.place(URL).unwrap().starts_with("Open T3 Code"));
+        // It refuses.
+        let t3 = FakeT3::start(&place, serde_json::Value::Null);
+        t3.lock().unwrap().refuses = true;
+        let why = place.place(URL).unwrap_err();
+        assert!(why.contains("No.") && why.ends_with(MEANWHILE), "{why}");
+        assert!(settings(&place).contains(ACTION) && place.theme_file().is_file() && place.room().is_some(), "all else stays usable");
+        assert!(place.with_version(&why).ends_with("(T3 Code does not answer, so its version is not known)"), "it does not say its version");
+        // Only its server is there.
+        let listener = opened(&place.t3_home);
+        std::thread::scope(|s| {
+            s.spawn(move || answer_as_t3(&listener, 2));
+            assert!(place.why_silent().unwrap().contains("not its desktop app"));
+        });
+        // Each reason only once, also in turns.
+        let mut keeper = Keeper::default();
+        let mut tell = |why: &str| keeper.tell_once(&place, Err(why.into())).is_err();
+        assert_eq!([true, true, false, false], ["a", "b", "a", "b"].map(&mut tell));
+        assert!((0..100).filter(|n| tell(&n.to_string())).count() < MOST_TOLD);
+    }
+
+    #[test]
+    fn knows_which_versions_have_themes_with_css() {
+        let known = ["0.0.45", "0.1.0", "0.1.9", "0.1.9-nightly.20261111.4515", "0.1.12", "0.2.0", "1.0.0", "", "new"].map(has_css);
+        assert_eq!([false, false, false, false, true, true, true, true, true], known);
     }
 
     #[test]

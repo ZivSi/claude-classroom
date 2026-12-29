@@ -119,6 +119,26 @@ impl Database {
         Some(columns.into_iter().zip(row).collect())
     }
 
+    /// These columns of all rows of a table. None if it is not there, has no such column, or changed meanwhile.
+    pub fn each<const N: usize>(&self, table: &str, names: [&str; N], visit: &mut dyn FnMut([Value; N])) -> Option<()> {
+        let (mut root, mut columns) = (None, Vec::new());
+        self.each_row(1, 0, &mut |row| {
+            if let [Value::Text(kind), Value::Text(name), _, Value::Int(page), Value::Text(sql)] = &row[..] {
+                if kind == "table" && name == table {
+                    (root, columns) = (u32::try_from(*page).ok(), columns_of(sql));
+                }
+            }
+        })?;
+        let places = names.map(|name| columns.iter().position(|column| column == name));
+        if places.contains(&None) {
+            return None;
+        }
+        // A row from before a column was added ends without it.
+        let mut take = |mut row: Vec<Value>| visit(places.map(|at| at.and_then(|at| row.get_mut(at)).map_or(Value::Null, |v| std::mem::replace(v, Value::Null))));
+        self.each_row(root?, 0, &mut take)?;
+        self.log.as_ref().is_none_or(Log::is_same).then_some(())
+    }
+
     /// These parts of all entries of an index. Each part goes by some words that only its column has.
     pub fn entries<const N: usize>(&self, index: &str, parts: [&str; N]) -> Option<Vec<[Value; N]>> {
         let (mut root, mut columns) = (None, Vec::new());
