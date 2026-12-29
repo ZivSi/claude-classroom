@@ -3,6 +3,9 @@
 
 mod life;
 mod mouse;
+mod quiet;
+#[cfg(test)]
+mod quiet_days;
 mod walking;
 #[cfg(test)]
 mod days;
@@ -109,7 +112,7 @@ struct Focus {
 }
 
 pub struct SceneView {
-    /// Serious mode: no sofa, no high fives, no waving, and a normal walk.
+    /// Serious mode: no sofa, no high fives, no waving, and a normal walk (`quiet.rs`). Can change at any time.
     pub serious: bool,
     pub selected_key: Option<String>,
     /// What the person can do for whoever is selected. While it is there, the teacher says it, and whoever is selected is in a spotlight.
@@ -123,6 +126,11 @@ pub struct SceneView {
     /// Whether it gets dark in the evening.
     pub has_evenings: bool,
 
+    /// The room is like that already, and how far those in it are, from 0 to 1.
+    is_serious: bool,
+    calm: f64,
+    /// Those of the last `set_sessions`, for when serious mode begins or ends.
+    given: (Sessions, Sessions, Sessions),
     started: Instant,
     /// Stands still for tests: milliseconds since the start, and the time of day.
     fixed_time: Option<(i64, Time)>,
@@ -134,7 +142,7 @@ pub struct SceneView {
     has_teacher: bool,
     cast: Cast,
     tables: Vec<AccountTable>,
-    /// In the room as soon as there is anybody.
+    /// In the room as soon as there is anybody, but never in serious mode.
     sofa: Option<Lounge>,
     walks: Vec<Walk>,
     phone: Phone,
@@ -231,6 +239,9 @@ impl SceneView {
             table_order: Vec::new(),
             ghosts_stay_for: None,
             has_evenings: true,
+            is_serious: false,
+            calm: 0.0,
+            given: Default::default(),
             started: Instant::now(),
             fixed_time: None,
             size: Size::default(),
@@ -375,6 +386,12 @@ impl SceneView {
             return;
         }
         self.waiting = None;
+        self.given = (sessions.to_vec(), resting.to_vec(), kept.to_vec());
+        let changes = self.change_mode();
+        // Whoever rests is not in the room in serious mode, and whoever goes there leaves it.
+        let leaving = if self.is_serious { self.leavers(sessions, resting) } else { Vec::new() };
+        let going: Sessions = leaving.iter().map(|l| l.0.clone()).collect();
+        let (resting, kept) = if self.is_serious { (&[][..], &going[..]) } else { (resting, kept) };
         // Where everybody was until now
         let exits: Vec<(&str, P3, P3)> = resting.iter().take(lounge::PLACES).filter_map(|s| self.exit(s.key())).collect();
         let sat = |s: &Session| self.sofa.as_ref().and_then(|sofa| sofa.spot_of(s.key()));
@@ -384,7 +401,7 @@ impl SceneView {
         if !self.has_opened {
             self.tables.iter_mut().for_each(AccountTable::settle);
         }
-        if sessions.is_empty() && resting.is_empty() {
+        if self.is_serious || sessions.is_empty() && resting.is_empty() {
             self.sofa = None;
         } else {
             self.sofa.get_or_insert_with(Lounge::new);
@@ -394,13 +411,14 @@ impl SceneView {
 
         let (now, time) = (self.now(), self.seconds());
         // At the start, everybody is where they belong.
-        let calm = !self.has_opened || self.size.w <= 0.0;
+        let calm = !self.has_opened || self.size.w <= 0.0 || changes && !self.is_serious;
         let jumping: Vec<&str> = self.walks.iter().filter(|w| w.is_jumping(time)).map(|w| w.session.key()).collect();
         let newcomers = self.sofa.as_mut().map_or(Vec::new(), |sofa| sofa.invite(resting, time, calm, &jumping, &mut |s, agent| self.cast.figure(s, agent)));
         self.follow_seats(time);
         self.send_to_sofa(newcomers, &exits, calm, time);
+        self.send_out(leaving, time);
         self.call_back(sessions, &spots, now, time);
-        let here: Vec<&Arc<Session>> = sessions.iter().chain(resting.iter().take(lounge::PLACES)).collect();
+        let here: Vec<&Arc<Session>> = sessions.iter().chain(resting.iter().take(lounge::PLACES)).chain(&going).collect();
         self.walks.retain(|w| here.iter().any(|s| s.key() == w.session.key()));
         // They can have a new name.
         for walk in &mut self.walks {
@@ -443,12 +461,12 @@ impl SceneView {
         }
         let titles = titles(&self.tables.iter().map(|t| &*t.name).collect::<Vec<_>>());
         for (table, title) in self.tables.iter_mut().zip(titles) {
-            table.title = title;
+            (table.title, table.has_sofa) = (title, !self.is_serious);
         }
     }
 
     /// The key of whoever comes after this one, or before: along one side of each table, back along its other side, and then along the sofa. After
-    /// the last comes the first, and so it is without anybody. A search without sorting, which would take thousands of bytes in the page.
+    /// the last comes the first, and so it is without anybody. In serious mode there is no sofa. A search without sorting, which would take thousands of bytes in the page.
     pub fn neighbour(&self, of: &str, sofa: &[Arc<Session>], forward: bool) -> Option<String> {
         const SIDE: i64 = 1 << 20;
         let mut all: Vec<(i64, &str)> = Vec::new();
@@ -460,7 +478,7 @@ impl SceneView {
             }
             start += 2 * SIDE;
         }
-        for session in sofa.iter().take(lounge::PLACES) {
+        for session in sofa.iter().take(if self.serious { 0 } else { lounge::PLACES }) {
             start += 1;
             all.push((start, session.key()));
         }
@@ -531,6 +549,7 @@ impl SceneView {
     }
 
     pub fn draw(&mut self, c: &mut Canvas) {
+        self.catch_up();
         // Whoever walks, moves over on the sofa or glides away with the room can leave the mouse behind. Once more when they are there.
         let moves = self.is_anybody_moving();
         if std::mem::replace(&mut self.was_moving, moves) || moves {
@@ -541,6 +560,7 @@ impl SceneView {
         c.fill_rect(night::DAY, window);
         let (time, now) = (self.seconds(), self.now());
         self.update_teacher();
+        self.calm_down();
         self.update_frame();
         self.keep_place();
         self.follow_selected();
@@ -583,7 +603,7 @@ impl SceneView {
         } else {
             200 // They only breathe.
         };
-        if self.lesson.is_some() || self.adviser.is_lively() || self.spotlight.is_moving() {
+        if self.is_calming() || self.lesson.is_some() || self.adviser.is_lively() || self.spotlight.is_moving() {
             self.interval = self.interval.min(50);
         } else if self.adviser.is_here() {
             self.interval = self.interval.min(100); // It blinks.
@@ -622,14 +642,15 @@ impl SceneView {
         // After a long time without pictures, they still fade.
         let seconds = 0.05f64.min((now - self.drawn_at) as f64 / 1000.0).max(0.0);
         (self.drawn_at, self.passed) = (now, seconds);
-        let chosen = self.selected_key.as_deref().filter(|_| self.teacher.is_some());
+        let chosen = self.shown_key().filter(|_| self.teacher.is_some());
         // Whoever needs nobody only waves hello.
         let needs = |s: &Session| {
             let is_it = chosen == Some(s.key()) || s.agents.iter().any(|a| Some(&*a.id) == chosen);
             is_it && matches!(s.status_at(time::now()), SessionStatus::NeedsYou | SessionStatus::Failed)
         };
         let needs_person = chosen.is_some() && self.tables.iter().any(|t| t.seats().iter().any(|seat| needs(&seat.session)));
-        self.spotlight.update(chosen, needs_person, seconds);
+        let chosen = chosen.map(str::to_owned);
+        self.spotlight.update(chosen.as_deref(), needs_person, seconds);
         self.adviser.update(self.teacher.as_deref(), seconds, now as f64 / 1000.0);
         self.lesson.take_if(|l| !l.update(seconds, now as f64 / 1000.0));
     }
@@ -682,7 +703,7 @@ impl SceneView {
                     let (key, tag) = (Some(walk.session.key()), self.walker_tag(at));
                     let top = view.apply(tag.top_left()).y;
                     let hidden = self.strip_end().map_or(0.0, |end| self.adviser.presence() * (1.0 - place::below(top, end)));
-                    c.with_opacity(1.0 - hidden, |c| {
+                    c.with_opacity((1.0 - hidden) * walk.shown(time), |c| {
                         c.with_transform(view, |c| lounge::draw_tag(c, tag, &walk.session, now, key == selected, key == hovered))
                     });
                 }
@@ -811,7 +832,8 @@ impl SceneView {
 
     fn find_session(&self, key: &str) -> Option<&Arc<Session>> {
         let mut seated = self.tables.iter().flat_map(|t| t.seats()).map(|s| &s.session);
-        seated.find(|s| s.key() == key).or_else(|| self.sofa.as_ref()?.guest(key))
+        let leaves = || self.walks.iter().filter(|w| w.leaves).map(|w| &w.session).find(|s| s.key() == key);
+        seated.find(|s| s.key() == key).or_else(|| self.sofa.as_ref()?.guest(key)).or_else(leaves)
     }
 
     /// From a place's own screen coordinates to those of the room. The floor turns as one solid piece: the distances between
@@ -884,6 +906,7 @@ impl SceneView {
         if self.is_arranged(Layout { board: layout.board, board_size: layout.board_size, ..old }) {
             // Only the whiteboard has another place. The others stay where they are, and the view glides.
             self.make_plan();
+            self.leave_missing_board();
             (self.glides, self.reroute) = (true, true);
             return;
         }
@@ -957,10 +980,11 @@ impl SceneView {
 
     /// Comes close to whoever is selected, and shows the whole room again when nobody is.
     fn follow_selected(&mut self) {
-        if self.focus.key != self.selected_key {
-            let came = self.focus.came;
-            self.focus = Focus { key: self.selected_key.clone(), glides: self.selected_key.is_some(), came, ..Focus::default() };
-            if came && self.selected_key.is_none() {
+        if self.focus.key.as_deref() != self.shown_key() {
+            let (came, key) = (self.focus.came, self.shown_key().map(str::to_owned));
+            let is_nobody = key.is_none();
+            self.focus = Focus { key, glides: !is_nobody, came, ..Focus::default() };
+            if came && is_nobody {
                 self.focus = Focus { goes_back: true, ..Focus::default() };
                 self.zoom_goal = 1.0;
                 if self.zoom == 1.0 {
@@ -1112,7 +1136,7 @@ impl SceneView {
 
     /// Whether something changed since the last picture, so that it should not wait for `next_frame`.
     pub fn needs_draw(&self) -> bool {
-        self.is_stale || !self.adviser.says(self.teacher.as_deref())
+        self.is_stale || self.serious != self.is_serious || !self.adviser.says(self.teacher.as_deref())
     }
 
     /// When the window is minimised, nobody needs images of anything.

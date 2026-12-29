@@ -35,6 +35,7 @@ pub mod whiteboard;
 mod goofs;
 mod ninja;
 mod smirk;
+pub mod serious;
 mod sorting;
 mod pips;
 pub mod place;

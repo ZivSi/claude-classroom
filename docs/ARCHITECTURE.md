@@ -340,11 +340,13 @@ Everything is code, with no image files.
   the sofa behind or beside the tables, wherever everything stays largest.
 - `drinks.rs`: a mug beside whoever has a young conversation, and one can for the whole table. `TableState::give_can` says whose it is.
 - `walk.rs`: the way from a seat to the sofa: stand up, walk, jump. `path_finder.rs` finds a way around the furniture, and
-  `stride.rs` is the waddle on tiny legs. A walk that is held has a clock that stands still.
+  `stride.rs` is the waddle on tiny legs, and the upright walk of serious mode. A walk that is held has a clock that stands still.
   `Errand`: somebody on the way to the whiteboard or back.
 - `scene_view.rs`: arranges tables to be as large as possible, handles the mouse, and says when the next picture is due: 30 per
   second while someone walks, 20 while someone is busy, otherwise 8. `scene_view/walking.rs` has those on the way to the sofa and back,
   `scene_view/mouse.rs` the mouse, and `cast.rs` who plays whom.
+- `serious.rs` and `scene_view/quiet.rs`: serious mode. No sofa, no waving, no high fives. Whoever has finished and is missing in the next
+  `set_sessions` walks out of the room. `SceneView::serious` can change at any time: the next picture arranges the room anew.
 
 Everyone is modelled looking along +Y, and is turned by the angle of their seat. A table can reach in front of one thing and
 behind another, so `Place::parts` gives each straight piece and each row of chairs separately, with the floor it covers. `draw_order.rs`

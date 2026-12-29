@@ -136,6 +136,8 @@ pub struct AccountTable {
     pub name: String,
     /// What stands above it: nothing for the only table, and otherwise a short name, so that no email address is in the way.
     pub title: String,
+    /// In serious mode there is none, and nothing says who rests there.
+    pub has_sofa: bool,
     state: TableState,
     total: usize,
     shape: TableShape,
@@ -179,7 +181,7 @@ impl AccountTable {
         }
         state.give_can(here().map(|s| &**s));
         let shape = TableShape::new(&state.account_id, state.columns, |seat| state.room_of(seat, false));
-        let mut table = AccountTable { title: name.clone(), name, state, total: sessions.len(), shape, final_shape: OnceCell::new(), seats, moment_at: Cell::new(f64::NAN) };
+        let mut table = AccountTable { title: name.clone(), name, has_sofa: true, state, total: sessions.len(), shape, final_shape: OnceCell::new(), seats, moment_at: Cell::new(f64::NAN) };
         table.arrange();
         table
     }
@@ -763,9 +765,10 @@ impl Place for AccountTable {
         let natural = Text::new(&self.title, 25.0, night::title(), Weight::Bold, f64::INFINITY).width();
         let size = (25.0 * (bounds.w - 4.0) / natural.max(1.0)).clamp(15.0, 25.0);
         let waiting = self.seats.iter().filter(|s| s.session.status_at(now) == SessionStatus::NeedsYou).count();
-        let mut summary = format!("{} session{}", self.total, if self.total == 1 { "" } else { "s" });
-        if self.total > self.seats.len() {
-            summary += &format!("  ·  {} on the sofa", self.total - self.seats.len());
+        let total = if self.has_sofa { self.total } else { self.seats.len() };
+        let mut summary = format!("{total} session{}", if total == 1 { "" } else { "s" });
+        if total > self.seats.len() {
+            summary += &format!("  ·  {} on the sofa", total - self.seats.len());
         }
         if waiting > 0 {
             summary += &format!("  ·  {waiting} need{} you", if waiting == 1 { "s" } else { "" });

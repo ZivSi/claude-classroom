@@ -229,7 +229,8 @@ impl SceneView {
     /// from the sofa only stops for a moment.
     fn look_at_walker(&mut self, at: Point) {
         let (Some(i), time) = (self.hit_walker(at), self.seconds()) else { return };
-        let only_looks = self.walks[i].back && self.walks[i].errand == Errand::None;
+        // Whoever leaves the room has no card any more.
+        let only_looks = self.walks[i].leaves || self.walks[i].back && self.walks[i].errand == Errand::None;
         if only_looks { self.walks[i].look_up(time) } else { self.walks[i].hold_still(time) }
         self.is_stale = true;
     }

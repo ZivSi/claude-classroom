@@ -60,6 +60,7 @@ pub fn choose(all: &[AccountTable], sofa: Option<&Lounge>, space: Size, max_scal
     let side = sofa.map(|s| s.final_bounds(straight).size());
     let mut best = Layout::default();
     let mut largest = f64::MIN;
+    let mut best_without = None;
     for per_row in 1..=sizes.len() {
         let tables = measure(sizes.chunks(per_row));
         for sofa_behind in [false, true] {
@@ -80,8 +81,16 @@ pub fn choose(all: &[AccountTable], sofa: Option<&Lounge>, space: Size, max_scal
                 }
             }
         }
+        // Without a sofa, the tables of a small window do not have to leave room for a whiteboard that nobody could read.
+        let scale = max_scale.min((space.w / tables.w).min(space.h / tables.h));
+        if sofa.is_none() && largest < 0.0 && best_without.is_none_or(|b: (f64, usize)| scale > b.0) {
+            best_without = Some((scale, per_row));
+        }
     }
-    best
+    match best_without {
+        Some((_, per_row)) if largest < 0.0 => Layout { per_row, board: whiteboard::NOWHERE, ..Layout::default() },
+        _ => best,
+    }
 }
 
 fn rect(at: Point, size: Size) -> Rect {

@@ -85,7 +85,13 @@ impl SceneView {
             let mut path = path_finder::find(walk.position(time).0, self.in_room(table, behind), &self.furniture());
             path.push(self.in_room(table, chair));
             // Whoever needs the person hurries.
-            self.walks.push(walk.back_from_board(path, time, if is_calm { 170.0 } else { 360.0 }));
+            let speed = match (is_calm, self.is_serious) {
+                (true, false) => 170.0,
+                (false, false) => 360.0,
+                (true, true) => 105.0,
+                (false, true) => 170.0,
+            };
+            self.walks.push(walk.back_from_board(path, time, speed));
         }
         self.mark_walkers();
     }

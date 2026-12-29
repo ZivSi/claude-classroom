@@ -1,6 +1,6 @@
 //! A spotlight on whoever is in view while the monitoring is on: the rest of the room is a bit darker, and they wave to the camera.
 
-use crate::night;
+use crate::{night, serious};
 use crate::walk::smooth;
 use classroom_core::Session;
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, Point, Rect};
@@ -56,7 +56,10 @@ impl Spotlight {
         for light in &mut self.lights {
             light.level = (light.level + step(Some(light.key.as_str()) == chosen)).clamp(0.0, 1.0);
             // Nobody turns around to wave in the middle of a toss. The wave comes after it.
-            if !is_busy || greets(light.age) > 0.0 {
+            if serious::level() >= 1.0 {
+                // Whoever has not waved yet does so when serious mode is over.
+                light.age = 0.0;
+            } else if !is_busy || greets(light.age) > 0.0 {
                 let next = FIRST + (((light.age - FIRST) / EVERY).floor().max(0.0) + 1.0) * EVERY;
                 // It stops just before the next wave, which comes at once when they need the person after all.
                 light.age = if needs_person { light.age + seconds } else { (light.age + seconds).min(next - 1e-6) };
@@ -67,7 +70,7 @@ impl Spotlight {
         night::set_dim(smooth(self.dim));
         LEVELS.with_borrow_mut(|all| {
             all.clear();
-            all.extend(self.lights.iter().map(|l| (l.key.clone(), smooth(l.level), greets(l.age) * l.level)));
+            all.extend(self.lights.iter().map(|l| (l.key.clone(), smooth(l.level), greets(l.age) * l.level * (1.0 - serious::level()))));
         });
         LIT.with_borrow_mut(Vec::clear);
         if chosen.is_some() {
