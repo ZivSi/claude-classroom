@@ -96,6 +96,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   program that costs tokens by itself, so keep it short.
 - Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
+- With T3 Code, a permission or question is answered right on the card (`plugin/asked.rs`). Always the whole command or change, else no "Allow".
+  Only "Allow" and "Deny" for this one time, never "always". No shortcut and no focus on them. Only for the request that the card shows. Plans stay
+  in T3 Code.
 - "By the way" on the card asks a Claude from T3 Code something on the side. A forked side chat answers, on that card, and its work goes on (`Aside`).
 - On the card, "Open in T3 Code" comes first, above the name: dark orange, and red when Claude needs the person. "Whole room" is always the last button,
   and the "?" stands beside it.

@@ -18,7 +18,7 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | State | Look | Meaning |
 | --- | --- | --- |
 | Working | blue | Claude thinks or uses a tool |
-| Needs you | orange label, big orange bubble that beats | It asks something, wants a permission, or has a plan to read. Answer in its chat |
+| Needs you | orange label, big orange bubble that beats | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
 | Stopped | red label, lightning in the eyes, a red warning sign that spins above | An error or a usage limit stopped it. Point at it to read the error |
 | Finished | green tick, it waves now and then | Its task is done, and you have not sent it to the sofa yet |
 | Settled | on the sofa | You have seen it. Its chat is settled |
@@ -79,6 +79,7 @@ Click a character to see its card. From top to bottom:
 
 - **Open in T3 Code**: opens its chat. Orange, and red when it needs you. It is missing for a session that was not started in T3 Code: look for its own window.
 - Its name, status and what it does now.
+- What it needs from you. Answer right there.
 - With advanced monitoring: how it goes, a tip and boosts.
 - **Claude wrote**: its latest words while it works.
 - With advanced monitoring: its steps.
@@ -88,7 +89,7 @@ Click a character to see its card. From top to bottom:
 - **By the way**: ask it something on the side while it goes on working. A side chat that knows the same answers, on the card. This uses tokens.
 - **Send to sofa** or **Remove from sofa**.
 
-You answer questions and permissions in the chat in T3 Code, not on the card.
+**Allow** and **Deny** count for this one time, and you see the whole command or change first. For plans, and file changes on another computer, use **Open in T3 Code**. To a question, pick an answer or write your own, then press **Send to Claude**.
 
 ### Names
 

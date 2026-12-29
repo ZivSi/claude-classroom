@@ -853,14 +853,14 @@ fn wait_for_answer(api: &T3Api, thread: &str, is_wanted: &dyn Fn() -> bool) -> R
 }
 
 /// One chat, without what is long and not needed.
-fn bounded(thread: &str) -> String {
+pub fn bounded(thread: &str) -> String {
     format!("/api/orchestration/threads/{}/bounded?compactTurnItems=1&compactItemBodies=1", escaped(thread))
 }
 
 /// How `look` says that the key is no longer good.
 const ENDED: &str = "Its link has ended.";
 
-fn ask(api: &T3Api, path: &str) -> Result<Value, String> {
+pub fn ask(api: &T3Api, path: &str) -> Result<Value, String> {
     read(api.get(path, "")?).map(|(value, _)| value)
 }
 

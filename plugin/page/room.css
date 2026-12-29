@@ -106,7 +106,7 @@ main p { font-size: 15px; color: var(--muted) }
 .title > button:last-child { margin-left: auto }
 .title h3 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.25; padding-top: 4px }
 /* What belongs to the name is closer to it than anything else. */
-.head { width: 100%; display: grid; gap: 3px }
+.head { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px }
 #card .head > h3 { padding: 0; font-size: 20px; line-height: 1.25 }
 .naming { padding: 6px 0 }
 /* The parts below: each has its own soft colour, without lines or edges, and never one like that of its neighbours. */
@@ -204,6 +204,29 @@ input, textarea { width: 100%; font: 14px/20px Inter, "Segoe UI", system-ui, san
 .about { display: grid; gap: 5px; align-content: start; min-height: 73px }
 .boost .wrong { color: #B3261E }
 .ways { display: flex; flex-wrap: wrap; gap: 0 7px }
+/* What Claude waits for. */
+.asks { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 14px; border-radius: 10px; background: #FFE6D3 }
+.asks:empty, .asks small:empty { display: none }
+/* The box below shows the whole command. */
+.head:has(+ .asks .whole) .status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0 }
+#card .asks h4 { font-size: 15px; line-height: 20px; color: #8F3A00 }
+.asks p { font-size: 13.5px; line-height: 19px; white-space: pre-wrap }
+#card .asks .question { font-size: 15px; line-height: 21px; font-weight: 600 }
+.asks h4:not(:first-child) { margin-top: 10px }
+.asks small { white-space: pre-line }
+.asks .line { margin-top: 6px }
+/* Everything that it would do. A long text scrolls, and nothing of it is cut off. */
+.whole { max-height: 210px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 8px 10px; border-radius: 8px;
+  background: #FFF; white-space: pre-wrap; font: 12.5px/18px "Cascadia Mono", Consolas, ui-monospace, Menlo, "DejaVu Sans Mono", monospace; user-select: text }
+.whole.old_string { background: #FFD9D4 }
+.whole:is(.new_string, .content) { background: #DDF3E2 }
+.asks .ways { gap: 7px }
+.asks .ways button { padding: 6px 13px; background: #FFF; text-align: left; overflow-wrap: anywhere; max-width: 100% }
+.asks .ways button:hover { background: #FFF9 }
+.asks input { background: #FFF; border-color: #0000; padding: 7px 12px; font-size: 13px }
+.asks button:not(.main, .ways button) { background: #FFF }
+.asks [aria-disabled=true], .asks .main.waits { opacity: .5; cursor: default }
+.asks .wrong { color: #B3261E }
 .way { background: #F3ECFC }
 :is(.way, .docs) button:not([aria-expanded=true]) { background: #FFF }
 :is(.way, .docs) button:not([aria-expanded=true]):hover { background: #FFF9 }

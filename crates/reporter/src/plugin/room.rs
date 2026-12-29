@@ -1,11 +1,12 @@
 //! Who is in the room, for everybody who looks at the page.
 
+use super::asked::{self, Asked, Way};
 use super::remote::Remote;
 use super::settings::{folder, Settings};
 use crate::guide::{Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
-use classroom_core::room_state::{hash_without_beats, RoomAct, RoomState};
+use classroom_core::room_state::{hash_without_beats, Reply, RoomAct, RoomState};
 use crate::t3_api::T3Api;
 use classroom_core::links::{self, Opened};
 use classroom_core::{duration, local_doc, text, time, Share, SystemClock, Time, Timeline, HOUR, SECOND};
@@ -90,6 +91,8 @@ pub struct Room {
     ask: fn(&Path, &str, &str, &str) -> Result<(), String>,
     /// Answers questions about the program itself.
     pub guide: Desk,
+    /// What they wait for in T3 Code.
+    asked: Asked,
     /// The person knows what the sofa means for a chat.
     knows_sofa: AtomicBool,
     /// One at a time: they share a key of T3 Code.
@@ -226,7 +229,8 @@ impl Room {
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(),
-            open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(), knows_sofa,
+            open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
+            asked: Asked::default(), knows_sofa,
         }
     }
 
@@ -293,6 +297,7 @@ impl Room {
             }
             RoomAct::Say { key, text, id } => return self.say(&key, &text, &id, false),
             RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, true),
+            RoomAct::Respond { key, request, allow, answers } => return self.respond(&key, &request, allow, &answers),
             RoomAct::Link { text } => {
                 let result = self.remote.link(&text);
                 self.follow_computers();
@@ -511,6 +516,47 @@ impl Room {
                 // Its words can repeat what the person wrote, and that is nobody else's business.
                 log(self.state_dir(), &format!("plugin: {}", problem.replace(words, "...")));
                 Some(if problem.starts_with(t3_api::NO_ANSWER) { NOT_SURE } else { NOT_SENT })
+            }
+        }
+    }
+
+    /// The thread of a session in T3 Code, and the way to it.
+    fn way(&self, session: &Session) -> Option<Result<(String, Way), String>> {
+        let far = self.far(session);
+        let thread = session.t3_thread.clone().filter(|_| session.t3_link().is_some() && (far.is_some() || self.is_here(session)))?;
+        let folders = || Settings::load(self.state_dir()).map_or(Vec::new(), |s| s.folders.iter().map(PathBuf::from).collect());
+        let way = far.map_or_else(|| Ok(Way::Here { session: session.session_id.clone(), folders: folders() }), |api| api.map(Way::There));
+        Some(way.map(|way| (thread, way)))
+    }
+
+    /// What a session waits for, as JSON for its card. None: nothing, or not in T3 Code. Only asked for while that card is open.
+    pub fn asks(&self, key: &str) -> Result<Option<String>, &'static str> {
+        let Some(way) = self.find(key).and_then(|session| self.way(&session)) else { return Ok(None) };
+        way.and_then(|(thread, way)| self.asked.show(key, &thread, &way)).map_err(|problem| {
+            log(self.state_dir(), &format!("plugin: {problem}"));
+            asked::NOT_NOW
+        })
+    }
+
+    /// The person answered on the card.
+    fn respond(&self, key: &str, request: &str, allow: Option<bool>, answers: &[Reply]) -> Option<&'static str> {
+        let Some(session) = self.find(key) else { return Some(GONE) };
+        let note = |problem: &str| log(self.state_dir(), &format!("plugin: {problem}"));
+        let (thread, way) = match self.way(&session)? {
+            Ok(way) => way,
+            Err(problem) => {
+                note(&problem);
+                return Some(asked::UNSURE);
+            }
+        };
+        match self.asked.answer(key, &thread, &way, request, (allow, answers), &note) {
+            Err(words) => Some(words),
+            Ok(done) => {
+                // It goes on at once: Claude Code itself only tells when the tool has finished.
+                self.store.answered_there(key, done.others, done.at);
+                self.is_urgent.store(true, Ordering::Relaxed);
+                self.show_notes();
+                done.words
             }
         }
     }
