@@ -31,6 +31,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Flat 2D isometric drawing in the style of a light blue classroom with toy robots. Keep the robots original.
 - Sessions run on other computers, so status arrives over the network.
 - Robots are spread out, with speech bubbles that show their current action (find, cd).
+- The default characters are Cubes; with Orbs and Slabs they are the sober ones: no face, no arms, no legs, they float (`figure/`). Nothing may give them limbs.
 - A big bubble with a beating animation surrounds a robot when action is needed.
 - Cubes are the default theme, and Orbs and Slabs are of the same kind (`figure/faceless.rs`): no face, arms, hands, legs or feet, anywhere. They float,
   and one glowing line shows how they are. What others hold floats beside them. Whoever once chose a theme keeps it.

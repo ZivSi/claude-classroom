@@ -19,8 +19,8 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | --- | --- | --- |
 | Working | blue | Claude thinks or uses a tool |
 | Needs you | orange label, big orange bubble that beats | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
-| Stopped | red label, lightning in the eyes, a red warning sign that spins above | An error or a usage limit stopped it. Point at it to read the error |
-| Finished | green tick, it waves now and then | Its task is done, and you have not sent it to the sofa yet |
+| Stopped | red label, a red line or lightning in the eyes, a red warning sign above | An error or a usage limit stopped it. Point at it to read the error |
+| Finished | green tick, it waves or glows now and then | Its task is done, and you have not sent it to the sofa yet |
 | Settled | on the sofa | You have seen it. Its chat is settled |
 | Idle | gray | Open, but nothing runs, or you interrupted it |
 | No signal | gray | It was working, but was silent for 15 minutes. It may hang |
@@ -130,7 +130,7 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 
 ## Settings
 
-- The characters: Robots, Smirks, Goofs, Ninjas, Pips or Claude. This changes only the look.
+- The characters: Cubes (at first), Orbs, Slabs, Robots, Smirks, Goofs, Ninjas, Pips or Claude.
 - **Start T3 Code in the classroom**: T3 Code shows the classroom each time you open it. Switch it off to start with a new chat.
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays on the screen until you answer. Click it to go to that Claude in the classroom. Its × puts it away until the next question.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
@@ -153,7 +153,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 ## What is only for fun, and what has a meaning
 
-- **Laboratory**: while a Claude runs tests, its computer is replaced by test tubes. It wears a white coat and square glasses, and "testing..." stands above it. It lasts a little longer than the test.
+- **Laboratory**: while a Claude runs tests, its computer is replaced by test tubes. "testing..." stands above it. It lasts a little longer than the test.
 - **Notebook**: a Claude in plan mode writes with a pencil in a paper notebook, and scratches its head.
 - **Phone calls**: now and then two Claudes call each other. They do not really talk.
 - **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on meanwhile.
