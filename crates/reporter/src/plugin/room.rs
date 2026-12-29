@@ -12,6 +12,8 @@ use classroom_core::{duration, local_doc, text, time, Share, SystemClock, Time, 
 use classroom_core::{Look, Session, SessionReport, SessionStatus, SessionStore};
 use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
+use serde_json::value::RawValue;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,11 @@ use std::time::{Duration, Instant};
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// Many hooks can run at the same moment. A page gets their news together, so late at most.
+const GATHER: Duration = Duration::from_millis(40);
+/// Also when all of it is urgent. No screen shows more pictures than this in a second.
+const AT_LEAST: Duration = Duration::from_millis(5);
 
 /// Wakes those who wait for news.
 #[derive(Default)]
@@ -40,6 +47,8 @@ struct Bells {
     heard: bool,
     /// Somebody waits, has finished or goes on, so the entry in T3 Code can need another name.
     named: bool,
+    /// Goes up with news that no page may hear later than it can: somebody waits, has finished or goes on, or the person did something.
+    urgent: u64,
     /// Pages that are open.
     viewers: usize,
     /// The folder with the sessions that the helper watches. Empty: it is not known, or the helper is about to end.
@@ -57,6 +66,50 @@ struct Told {
     /// What they would see.
     looks: u64,
     text: Arc<str>,
+    written: Written,
+}
+
+/// The sessions as JSON, by their places in memory. Mostly one of them has changed, so only that one is written again.
+#[derive(Default)]
+struct Written(HashMap<usize, Text>);
+
+struct Text {
+    /// Kept, so that no other session can come to the same place in memory, and nobody changes this one.
+    _of: Arc<Session>,
+    json: Box<RawValue>,
+    /// Without its heartbeat.
+    looks: u64,
+}
+
+impl Written {
+    /// Those who left are forgotten.
+    fn update(&mut self, look: &Look) {
+        let mut before = std::mem::take(&mut self.0);
+        for session in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
+            let place = Arc::as_ptr(session) as usize;
+            let text = before.remove(&place).unwrap_or_else(|| {
+                let json = serde_json::value::to_raw_value(&**session).unwrap_or_default();
+                let mut hasher = DefaultHasher::new();
+                hash_without_beats(json.get(), &mut hasher);
+                Text { _of: session.clone(), json, looks: hasher.finish() }
+            });
+            self.0.insert(place, text);
+        }
+    }
+
+    /// The whole room as JSON, and a number for all that the page shows. Another heartbeat alone does not change it, but what time does to a
+    /// session does: it is lost, or has become quiet, or an agent has been silent for too long.
+    fn room(&mut self, look: &Look, state: &RoomState<&Session>, now: Time) -> (Arc<str>, u64) {
+        self.update(look);
+        let of = |session: &Session| self.0.get(&(std::ptr::from_ref(session) as usize));
+        let mut hasher = DefaultHasher::new();
+        for s in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
+            (s.status_at(now) as u8, s.gone_since(now).is_some(), s.crew(now).count()).hash(&mut hasher);
+        }
+        serde_json::to_string(&state.with(|s| of(s).map(|text| text.looks))).unwrap_or_default().hash(&mut hasher);
+        let json = serde_json::to_string(&state.with(|s| of(s).map(|text| &*text.json))).unwrap_or_default();
+        (json.into(), hasher.finish())
+    }
 }
 
 pub struct Room {
@@ -207,7 +260,10 @@ impl Room {
         let (ring, urgent) = (bell.clone(), is_urgent.clone());
         store.on_status_changed(Box::new(move |_| {
             urgent.store(true, Ordering::Relaxed);
-            lock(&ring.state).named = true;
+            let mut state = lock(&ring.state);
+            state.named = true;
+            state.urgent += 1;
+            drop(state);
             ring.rung.notify_all();
         }));
         let theme = std::fs::read_to_string(folder.join("theme")).map(|t| text::clean(&t, MAX_THEME)).unwrap_or_default();
@@ -242,6 +298,7 @@ impl Room {
             self.ring(|state| {
                 state.heard = true;
                 state.named |= report.ended;
+                state.urgent += u64::from(report.ended);
             });
             self.show_notes();
         }
@@ -283,6 +340,18 @@ impl Room {
 
     /// What the person should know about it, if there is anything.
     pub fn act(&self, act: RoomAct) -> Option<&'static str> {
+        // Before, so that no page is in the middle of a pause when the news comes. After, for what came so late that one began again.
+        self.hurry();
+        let words = self.do_act(act);
+        self.hurry();
+        words
+    }
+
+    fn hurry(&self) {
+        self.ring(|state| state.urgent += 1);
+    }
+
+    fn do_act(&self, act: RoomAct) -> Option<&'static str> {
         let mut to_settle = None;
         match act {
             RoomAct::Open { key } => return self.open(&key, Covers::Now),
@@ -325,7 +394,10 @@ impl Room {
             RoomAct::Suggestions { on } => self.switch(&self.no_suggestions, NO_SUGGESTIONS, !on),
         }
         self.show_notes();
-        self.ring(|state| state.named = true);
+        self.ring(|state| {
+            state.named = true;
+            state.urgent += 1;
+        });
         // What a person did is never done again by itself.
         self.is_urgent.store(true, Ordering::Relaxed);
         let _ = self.save(false); // Tried again soon.
@@ -588,8 +660,8 @@ impl Room {
             state.knows_sofa = self.knows_sofa.load(Ordering::Relaxed);
             state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
-            told.text = serde_json::to_string(&state).unwrap_or_default().into();
-            let looks = looks(&look, &told.text, time::now());
+            let looks;
+            (told.text, looks) = told.written.room(&look, &state, time::now());
             if told.number == 0 || told.looks != looks {
                 told.looks = looks;
                 told.number += 1;
@@ -672,7 +744,7 @@ impl Room {
         state.nudged = true;
         drop(state);
         self.bell.rung.notify_all();
-        Some(Viewer { room: self, seen: 0 })
+        Some(Viewer { room: self, seen: 0, hurried: 0 })
     }
 
     /// Waits until then. True if the entry in T3 Code can need another name before that.
@@ -692,24 +764,30 @@ impl Room {
     }
 }
 
-/// A number for all that the page shows. Another heartbeat alone does not change it, but what time does to a session does: it is lost, or has
-/// become quiet, or an agent has been silent for too long.
-fn looks(look: &Look, text: &str, now: Time) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    for s in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
-        (s.status_at(now) as u8, s.gone_since(now).is_some(), s.crew(now).count()).hash(&mut hasher);
-    }
-    hash_without_beats(text, &mut hasher);
-    hasher.finish()
-}
-
 /// An open page.
 pub struct Viewer<'a> {
     room: &'a Room,
     seen: u64,
+    /// What was urgent is in what this page gets now.
+    hurried: u64,
 }
 
 impl Viewer<'_> {
+    /// The latest, for this page.
+    pub fn latest(&mut self) -> (u64, Arc<str>) {
+        self.hurried = lock(&self.room.bell.state).urgent; // First: what comes right after that ends the next pause.
+        self.room.latest()
+    }
+
+    /// A pause after a message: what comes now is told together. Something urgent ends it.
+    pub fn pause(&self) {
+        std::thread::sleep(AT_LEAST);
+        let bell = &self.room.bell;
+        let hurried = self.hurried;
+        let state = lock(&bell.state);
+        drop(bell.rung.wait_timeout_while(state, GATHER - AT_LEAST, |s| s.urgent == hurried && !s.stopping));
+    }
+
     /// Waits for a change in the room, but not for longer than it may take until time itself changes something.
     pub fn wait(&mut self) {
         let bell = &self.room.bell;
@@ -728,7 +806,7 @@ impl Drop for Viewer<'_> {
         state.viewers = state.viewers.saturating_sub(1);
         if state.viewers == 0 {
             // Not kept for nobody. The number stays: it never means two different texts.
-            (told.text, told.made) = (Arc::default(), None);
+            (told.text, told.made, told.written) = (Arc::default(), None, Written::default());
         }
     }
 }
@@ -969,13 +1047,66 @@ mod tests {
         let one = |beat: Option<Time>| Session { session_id: "a".into(), status: SessionStatus::Working, first_seen: start, last_seen: start, last_sent_at: start, last_beat: beat, ..Default::default() };
         let at = |s: Session, now| {
             let look = Look { tables: vec![Arc::new(s)], ..Default::default() };
-            looks(&look, &serde_json::to_string(&RoomState::new(&look, Vec::new(), String::new())).unwrap(), now)
+            Written::default().room(&look, &RoomState::new(&look, Vec::new(), String::new()), now).1
         };
         let (minute, hour) = (classroom_core::MINUTE, classroom_core::HOUR);
         assert_eq!(at(one(Some(start)), start), at(one(Some(start + minute)), start + minute), "one more heartbeat");
         assert_ne!(at(one(Some(start)), start), at(one(Some(start)), start + hour), "lost");
         assert_ne!(at(one(None), start), at(one(None), start + hour), "quiet");
         assert_eq!(at(one(None), start), at(one(None), start + minute));
+    }
+
+    #[test]
+    fn only_steps_wait_for_the_end_of_a_pause() {
+        let temp = TempDir::new();
+        let room = Room::load(Path::new(&temp.path("")), Weak::new());
+        room.apply(&report("a", SessionStatus::Working));
+        let mut viewer = room.enter().unwrap();
+        // The shortest of some: this computer can be busy.
+        let mut pause = |news: &dyn Fn()| {
+            (0..5).map(|_| {
+                viewer.latest();
+                news();
+                let start = Instant::now();
+                viewer.pause();
+                start.elapsed()
+            }).min().unwrap()
+        };
+        let step = || room.apply(&SessionReport { activity: Some(format!("{:?}", time::now())), ..report("a", SessionStatus::Working) });
+        assert!(pause(&|| {}) >= GATHER && pause(&step) >= GATHER);
+        let asks = std::cell::Cell::new(false);
+        let turn = || {
+            asks.set(!asks.get());
+            room.apply(&report("a", if asks.get() { SessionStatus::NeedsYou } else { SessionStatus::Working }));
+        };
+        let click = || { room.act(RoomAct::Rename { key: "a".into(), name: "Bo".into() }); };
+        for (what, news) in [("status", &turn as &dyn Fn()), ("click", &click)] {
+            let time = pause(news);
+            assert!((AT_LEAST..GATHER).contains(&time), "{what}: {time:?}");
+        }
+    }
+
+    #[test]
+    fn only_who_has_changed_is_written_again() {
+        let one = |id: &str| Arc::new(Session { session_id: id.into(), nickname: format!("I am {id}"), ..Default::default() });
+        let mut look = Look { tables: vec![one("a"), one("b")], sofa: vec![one("c")], ..Default::default() };
+        let mut written = Written::default();
+        let mut check = |look: &Look| {
+            let state = RoomState::new(look, vec!["me".into()], "Smirks".into());
+            let before: Vec<_> = written.0.values().map(|text| text.json.get().as_ptr()).collect();
+            let (text, looks) = written.room(look, &state, time::now());
+            assert_eq!(serde_json::to_string(&state).unwrap(), *text);
+            (looks, written.0.len(), written.0.values().filter(|text| !before.contains(&text.json.get().as_ptr())).count())
+        };
+        let (first, all, new) = check(&look);
+        assert_eq!((3, 3), (all, new));
+        assert_eq!((first, 3, 0), check(&look));
+        // The text that is kept still holds the old one, so this is a new session elsewhere in memory.
+        Arc::make_mut(&mut look.tables[1]).activity = "Next".into();
+        let (second, all, new) = check(&look);
+        assert!(first != second && (all, new) == (3, 1));
+        look.sofa.clear();
+        assert_eq!(2, check(&look).1, "nobody is kept who left");
     }
 
     #[test]

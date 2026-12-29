@@ -30,8 +30,6 @@ const MAX_ASK: usize = 96 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(3);
 const BODY_TIME: Duration = Duration::from_secs(3);
 const ANSWER_TIME: Duration = Duration::from_secs(10);
-/// The first change is told at once. What follows so soon after a message is one message.
-const GATHER: Duration = Duration::from_millis(40);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(15);
 /// Memory is only touched when it is needed, so this costs next to nothing.
 const STACK: usize = 256 * 1024;
@@ -285,7 +283,7 @@ impl Shared {
         let mut noted = None;
         let mut spoke = Instant::now();
         while !self.room.is_stopping() && !has_hung_up(stream) {
-            let (number, text) = self.room.latest();
+            let (number, text) = viewer.latest();
             let trouble = Some(self.room.trouble());
             let told = trouble == noted && number != sent;
             let result = if trouble != noted {
@@ -308,7 +306,7 @@ impl Shared {
             }
             spoke = Instant::now();
             if told {
-                sleep(GATHER);
+                viewer.pause(); // The first change is told at once. What follows so soon after a message is one message.
             }
         }
         Ok(())

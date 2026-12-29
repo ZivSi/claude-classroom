@@ -107,6 +107,26 @@ impl<'a> RoomState<&'a Session> {
     }
 }
 
+impl<S> RoomState<S> {
+    /// The same room, with something else in the place of each session.
+    pub fn with<'a, T>(&'a self, mut other: impl FnMut(&'a S) -> T) -> RoomState<T> {
+        RoomState {
+            tables: self.tables.iter().map(&mut other).collect(),
+            sofa: self.sofa.iter().map(&mut other).collect(),
+            kept: self.kept.clone(),
+            helpers: self.helpers.iter().map(&mut other).collect(),
+            order: self.order.clone(),
+            names: self.names.clone(),
+            theme: self.theme.clone(),
+            notes: self.notes,
+            monitoring: self.monitoring,
+            no_suggestions: self.no_suggestions,
+            knows_sofa: self.knows_sofa,
+            computers: self.computers.clone(),
+        }
+    }
+}
+
 impl RoomState {
     pub fn look(&self) -> Look {
         let named = |all: &[Session]| -> Vec<Arc<Session>> {
