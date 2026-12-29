@@ -138,9 +138,9 @@ fn what_stays_below_is_not_mixed_up() {
         let mut buffer = vec![0x123456; w * h];
         for frame in 0..frames {
             // The last ones are above all others.
-            for moving in 27..30 {
+            for (moving, one) in things.iter_mut().enumerate().skip(27) {
                 if frame / 40 % 3 != moving % 3 {
-                    things[moving].a = Point::new(150.0 + (frame as f64 / 9.0 + moving as f64).sin() * 120.0, 120.0 + frame as f64 % 50.0);
+                    one.a = Point::new(150.0 + (frame as f64 / 9.0 + moving as f64).sin() * 120.0, 120.0 + frame as f64 % 50.0);
                 }
             }
             if frame % 23 == 22 {

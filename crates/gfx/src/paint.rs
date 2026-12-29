@@ -83,7 +83,7 @@ impl Painter {
                     let ([x0, y0], [x1, y1]) = (frame.points[start], frame.points[start + 1]);
                     let shade = frame.shade(op);
                     let place = [x0 - left as f32, y0 - top as f32, x1 - left as f32, y1 - top as f32];
-                    rectangle(&mut self.tile, clip, inner, place, op.color, shade, left, top);
+                    rectangle(&mut self.tile, (clip, inner), place, op.color, shade, left, top);
                 }
                 Kind::Glyphs => {
                     for g in &frame.glyphs[start..end] {
@@ -239,7 +239,7 @@ impl Shade {
 }
 
 /// `clip`: where the colours begin. `needed`: the part of it that is painted.
-fn rectangle(tile: &mut [Row], clip: Clip, needed: Clip, [x0, y0, x1, y1]: [f32; 4], color: u32, shade: Option<&Shade>, left: i32, top: i32) {
+fn rectangle(tile: &mut [Row], (clip, needed): (Clip, Clip), [x0, y0, x1, y1]: [f32; 4], color: u32, shade: Option<&Shade>, left: i32, top: i32) {
     /// How much of the pixel at `at` lies between the two.
     fn share(at: usize, from: f32, to: f32) -> f32 {
         (to.min(at as f32 + 1.0) - from.max(at as f32)).clamp(0.0, 1.0)
