@@ -22,6 +22,7 @@ fn room(count: usize, action: &str, testers: usize, teams: bool) -> People {
         status: SessionStatus::Working,
         folder: format!("/code/project-{i}"),
         action: action(i).into(),
+        plan_mode: action(i) == "planning",
         testing_until: if classroom_core::is_test(action(i)) { now + time::DAY } else { time::MIN },
         first_seen: now + i as i64,
         last_seen: now,
@@ -112,8 +113,10 @@ fn main() -> std::io::Result<()> {
             let (figure, camera) = (Figure::create(theme, &format!("session-{i}")), Camera::new(*turn));
             // The seats are 1.4 acts apart.
             let time = 100.0 * 8.0 - 1.4 * 8.0 * i as f64 + 8.0 * (i % 4) as f64 + numbers("at").first().copied().unwrap_or(3.4);
-            figure.dress(true, camera, time - 1.0, i); // It takes a moment
-            figure.dress(true, camera, time, i);
+            // It takes a moment
+            for time in [time - 1.0, time] {
+                if word("doing").is_some_and(|d| d == "planning") { figure.plan(true, camera, time, i) } else { figure.dress(true, camera, time, i) }
+            }
             c.with_transform(Matrix::translate(wide * i as f64 + 80.0, high * row as f64 + 185.0), |c| {
                 // As in the room: the table with all that is on it comes before those who look away from the viewer.
                 let ahead = camera.facing(classroom_scene::iso::p3(0.0, 1.0, 0.0)) > 0.0;

@@ -3,6 +3,7 @@
 
 mod action_name;
 mod asks;
+mod checks;
 mod files;
 mod fingerprint;
 mod guide;

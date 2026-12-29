@@ -169,6 +169,7 @@ impl Together {
         // Whoever has subagents is busy with them, and whoever tests has the hands full.
         let is_free = |s: &Seat| !s.has_crew
             && !s.is_testing(now)
+            && !s.session.is_planning(now)
             && s.figure.phone.get().is_none()
             && matches!(s.session.status_at(now), SessionStatus::Working | SessionStatus::Finished);
 

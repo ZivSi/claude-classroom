@@ -29,6 +29,7 @@ pub mod path_finder;
 mod gamepad;
 mod handwriting;
 mod pastime;
+mod notebook;
 mod phone;
 pub mod whiteboard;
 mod goofs;
