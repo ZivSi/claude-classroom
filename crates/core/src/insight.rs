@@ -254,6 +254,12 @@ fn count(n: u32, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
+/// What keeps a working session from getting on, in a few words.
+pub fn insight_words(s: &Session, now: Time) -> Option<String> {
+    let insight = s.insight(now).filter(|i| i.mood == Mood::Stuck && s.status_at(now) == SessionStatus::Working)?;
+    Some(insight.head)
+}
+
 impl Session {
     /// How it goes right now, or None if there is nothing to tell.
     pub fn insight(&self, now: Time) -> Option<Insight> {

@@ -408,6 +408,10 @@ those in a text field or on the card of the "?".
 
 The "?" opens a card of its own (`#guide`, a popover), which is no part of the program's cards: news never make it anew, so nothing that is written there
 gets lost. The last answers and the draft are in `sessionStorage`, for when the page loads itself again.
+`POST /tip` gives the next tip for "How can I improve?" or 204, and `POST /learn` has a Claude look for new ones and says how many wait. `plugin/day.rs` keeps the
+last 24 hours in `day.json`: each prompt with its work, waits and problems, and the last 60 tips. A tip of Claude counts only with the number of a real prompt, and
+not if most of its words are in an earlier one. It is asked in the same way as a question, but with the model of `TEACH`.
+
 `POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:
 
 - `--print` with everything through the pipe: our rules, `docs/GUIDE.md` (`include_str!`), what was asked before, and the question. Nothing of it is in the arguments.

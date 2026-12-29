@@ -117,6 +117,8 @@ pub fn place(url: &str) -> Result<String, String> {
     here()?.place(url)
 }
 
+pub const NOT_OPEN: &str = "T3 Code is not open.";
+
 /// Takes everything away that `place` made. The answer is for the person.
 pub fn unplace() -> Result<String, String> {
     here()?.unplace()
@@ -156,7 +158,7 @@ pub fn say(thread: &str, words: &str, mark: &str) -> Result<(), String> {
 }
 
 fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    say_to(&T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?, thread, words, mark)
+    say_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
 }
 
 /// The same on any computer.
@@ -166,7 +168,7 @@ pub fn say_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), 
 
 /// What `/btw` in T3 Code does: a side chat that knows all that the thread knows, while that one goes on with its work.
 pub fn ask(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    ask_to(&T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?, thread, words, mark)
+    ask_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
 }
 
 pub fn ask_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), String> {
@@ -215,13 +217,13 @@ fn dispatch<'a>(api: &T3Api, thread: &str, words: &str, mark: &str, command: imp
 }
 
 /// A new chat with a question about the program. That Claude may do nothing without being allowed, and nobody allows it anything.
-pub fn start_question(api: &T3Api, thread: &str, project: &str, instance: &str, text: &str) -> Result<(), String> {
+pub fn start_question(api: &T3Api, thread: &str, project: &str, instance: &str, (text, model): (&str, &str)) -> Result<(), String> {
     let members = [("type", "thread.create"), ("threadId", thread), ("projectId", project), ("title", "Question about the classroom"), ("runtimeMode", "approval-required"),
         ("interactionMode", "default"), ("createdBy", "user"), ("creationSource", "web")];
     let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
     members.push(("commandId".into(), Json::string(&format!("{thread}-create"))));
     members.extend(["branch", "worktreePath"].map(|name| (name.into(), Json::Null)));
-    members.push(("modelSelection".into(), Json::Object(vec![("instanceId".into(), Json::string(instance)), ("model".into(), Json::string("haiku"))])));
+    members.push(("modelSelection".into(), Json::Object(vec![("instanceId".into(), Json::string(instance)), ("model".into(), Json::string(model))])));
     api.call("orchestration.dispatchCommand", Json::Object(members))?;
     api.call("orchestration.dispatchCommand", message(thread, text, thread)).map(drop)
 }
@@ -233,7 +235,7 @@ pub fn delete_question(api: &T3Api, thread: &str) -> Result<(), String> {
 
 /// What "Settle" in T3 Code does. It refuses while the thread works or waits for an answer.
 pub fn settle(t3_home: &Path, thread: &str) -> Result<(), String> {
-    settle_to(&T3Api::connect(t3_home)?.ok_or("T3 Code is not open.")?, thread)
+    settle_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread)
 }
 
 pub fn settle_to(api: &T3Api, thread: &str) -> Result<(), String> {
@@ -1286,7 +1288,7 @@ mod tests {
         let (_temp, place) = rig(None);
         let home = &place.t3_home;
         let say = |words: &str, mark: &str| say_at(home, "t", words, mark);
-        assert_eq!(Err("T3 Code is not open.".into()), say("x", "1"));
+        assert_eq!(Err(NOT_OPEN.into()), say("x", "1"));
         let server = open_chat(home, &["break", "refuse", "break", "take", "take"]);
         assert!(say("one", "1").unwrap_err().starts_with(t3_api::NO_ANSWER));
         assert_eq!(Ok(()), say("one", "1"), "it was there already");
@@ -1302,7 +1304,7 @@ mod tests {
     fn a_side_question_goes_into_one_side_chat_and_never_into_the_thread() {
         let (_temp, place) = rig(None);
         let ask = || ask(&place.t3_home, "t-1", "Which port?", "7");
-        assert_eq!(Err("T3 Code is not open.".into()), ask());
+        assert_eq!(Err(NOT_OPEN.into()), ask());
         // The side chat is refused, then made without an answer, and the same with its message.
         let server = open_chat(&place.t3_home, &["refuse", "break", "refuse", "break"]);
         assert_eq!(Err("orchestration.dispatchCommand: Failed to dispatch.".into()), ask());
@@ -1328,7 +1330,7 @@ mod tests {
     fn a_thread_is_settled_as_in_t3_code() {
         let (_temp, place) = rig(None);
         let settle = || settle(&place.t3_home, "t-1");
-        assert_eq!(Err("T3 Code is not open.".into()), settle());
+        assert_eq!(Err(NOT_OPEN.into()), settle());
         let server = open_chat(&place.t3_home, &["refuse", "take"]);
         assert_eq!(Err("orchestration.dispatchCommand: Failed to dispatch.".into()), settle(), "it works");
         assert_eq!(Ok(()), settle(), "it has finished, and what was refused before does not count");

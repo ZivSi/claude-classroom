@@ -5,7 +5,7 @@
 
 use super::room::{lock, Room};
 use crate::files::{read_patiently, write_file};
-use crate::guide::{readable, Problem, MAX_ANSWER};
+use crate::guide::{readable, Job, Problem, MAX_ANSWER};
 use crate::json::Json;
 use crate::t3_api::{self, About, Answer, News, Silent, T3Api};
 use crate::{fingerprint, hook_translator, hub_link, local_files, log, plugin_t3, process};
@@ -361,7 +361,7 @@ impl Remote {
     }
 
     /// A question about the program itself, for a Claude there. Its chat is gone again afterwards. None: nobody there can be asked.
-    pub fn answer(&self, text: &str, is_wanted: &dyn Fn() -> bool) -> Option<Result<String, Problem>> {
+    pub fn answer(&self, text: &str, job: &Job, is_wanted: &dyn Fn() -> bool) -> Option<Result<String, Problem>> {
         let links: Vec<Link> = lock(&self.links).all.iter().filter(|(_, state)| *state == State::Connected).map(|(link, _)| link.clone()).collect();
         links.iter().find_map(|link| {
             let (api, _) = self.reach(link).ok()?;
@@ -370,7 +370,7 @@ impl Remote {
             let is_claude = |thread: &&Value| ["claude", "opus", "sonnet", "haiku", "fable"].iter().any(|name| string(&thread["modelSelection"], "model").starts_with(name));
             let last = list(&shell, "threads").iter().filter(is_claude).max_by_key(|thread| moment(thread, "updatedAt"))?;
             let thread = format!("{QUESTION}{}", plugin_t3::new_id());
-            let started = plugin_t3::start_question(&api, &thread, string(last, "projectId"), string(&last["modelSelection"], "instanceId"), text);
+            let started = plugin_t3::start_question(&api, &thread, string(last, "projectId"), string(&last["modelSelection"], "instanceId"), (text, job.model));
             let answer = started.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &thread, is_wanted));
             let _ = plugin_t3::delete_question(&api, &thread);
             Some(answer)
@@ -2111,7 +2111,7 @@ mod tests {
         // Without a line, the person hears that nothing was sent.
         lock(&there.says).environment = "somebody-else".into();
         assert!(room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(),
-            id: "x".into() }).is_some_and(|words| words.contains("did not take it")));
+            id: "x".into() }).is_some_and(|words| words.contains("Nothing was sent")));
     }
 
     /// Its clock is five hours behind, and somebody sets it while we are connected.

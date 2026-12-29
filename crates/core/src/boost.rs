@@ -157,6 +157,11 @@ pub const ABOUT_SUGGESTIONS: [&str; 3] = [
 ];
 pub const SHOWN: [&Boost; 2] = [&TEST, &RETHINK];
 
+/// The name of each and what it is good for, for the teacher.
+pub fn boost_ways() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ALL.iter().map(|boost| (boost.name, boost.why))
+}
+
 /// As much of a prompt as the reporters tell about.
 const TOLD: usize = 300;
 

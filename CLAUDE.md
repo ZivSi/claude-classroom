@@ -77,6 +77,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?".
 - The violet "?" is the last button on the right, after "Whole room". It is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
   answers on a card (`guide.rs`). Only a click on "Ask" starts it. It has no tools, none of the person's settings or hooks, and is no character in the room.
+- "How can I improve?" in that window: the teacher comes to the front beside a board (`day.rs`, `Lesson::with_board`). One tip at a time: what it saw, with a real
+  example from the last day, what to try, and a better prompt if that was the problem. The first tips are measured and come at once, the others from a Claude
+  without tools (`TEACH`). No tip comes twice, also after a restart. It may name what went badly, but stays friendly. Only a click starts it.
 - `docs/GUIDE.md` is brought up to date in the same commit as each change that a user can notice, from the code as it is: simple words, real names
   of buttons, at most 16,000 characters, because it goes along with each question. If nobody can notice the change, the commit message has the line
   "Guide: no change needed". A Stop hook (`.claude/settings.json`, `scripts/guide-stop.sh`) and `scripts/hooks/commit-msg` ask for that.

@@ -39,10 +39,17 @@
 <p id="who" role="status"></p>
 <section id="guide" popover aria-label="Ask about the classroom">
   <div class="title"><h3>Ask about the classroom</h3><button popovertarget="guide" popovertargetaction="hide">Close</button></div>
+  <button id="improve">How can I improve?</button>
   <div id="answers" class="text" role="log" aria-label="Questions and answers" tabindex="0"></div>
   <div id="examples" class="ways"><button>What does the sofa do?</button><button>What do the signs mean?</button><button>What costs tokens?</button></div>
   <form id="asking"><textarea id="question" rows="2" maxlength="2000" placeholder="Ask how something works…" aria-label="Your question"></textarea>
     <div class="line"><button class="main">Ask</button><small>A new Claude reads the guide and answers. That uses some tokens.</small></div></form>
+</section>
+<section id="lesson" popover aria-label="How can I improve?">
+  <div class="title"><h3>How can I improve?</h3><button popovertarget="lesson" popovertargetaction="hide">Close</button></div>
+  <div id="tip" role="status"></div>
+  <div class="line"><button id="next-tip" class="main">Next tip</button></div>
+  <small id="learning"></small>
 </section>
 <div id="about" popover>
   <h3>Suggestions</h3>

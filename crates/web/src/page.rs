@@ -30,6 +30,8 @@ pub enum Command {
     Close,
     /// The person has read what the teacher explains.
     EndLesson,
+    /// The teacher stands beside the board of the page, which has these words.
+    Lesson { name: String },
     /// What the helper found for the motivation boost.
     Cheer { name: String },
     Select { key: String },
@@ -82,6 +84,7 @@ impl TryFrom<Said> for Command {
         Ok(match &*r#do {
             "close" => Command::Close,
             "endLesson" => Command::EndLesson,
+            "lesson" => Command::Lesson { name: name? },
             "cheer" => Command::Cheer { name: name? },
             "select" => Command::Select { key: key? },
             "more" => Command::More,
@@ -609,6 +612,10 @@ impl Page {
         match command {
             Command::Close => self.select(Shown::Nothing),
             Command::EndLesson => drop(self.scene.end_lesson()),
+            Command::Lesson { name } => {
+                self.scene.teach_beside(&classroom_core::text::clean(&name, 200));
+                self.refresh();
+            }
             Command::Cheer { name } => {
                 self.scene.teach(&classroom_core::text::clean(&name, 200));
                 self.refresh();

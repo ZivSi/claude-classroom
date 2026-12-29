@@ -164,7 +164,7 @@ fn strange_requests_are_refused() {
         (411, format!("POST /do HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n").into()),
         (400, format!("POST /do HTTP/1.1\r\n{host}Content-Length: -1\r\n\r\n").into()),
         (400, format!("POST /do HTTP/1.1\r\n{host}Content-Length: 1\r\nContent-Length: 2\r\n\r\nab").into()),
-        (413, format!("POST /do HTTP/1.1\r\n{host}Content-Length: 20000\r\n\r\n").into()),
+        (413, format!("POST /do HTTP/1.1\r\n{host}Content-Length: 200000\r\n\r\n").into()),
         (413, format!("POST /report HTTP/1.1\r\n{host}Content-Length: 99999999999999999999999\r\n\r\n").into()),
         (431, format!("GET / HTTP/1.1\r\n{host}X: {}\r\n\r\n", "x".repeat(40_000)).into()),
         (404, format!("POST /other HTTP/1.1\r\n{host}\r\n").into()),
@@ -254,11 +254,34 @@ fn a_page_that_comes_back_hears_that_a_problem_is_over() {
 }
 
 #[test]
+fn the_teacher_has_a_measured_tip_at_once_and_then_those_of_a_claude() {
+    use crate::guide::{Problem, Way};
+    let way: Way = |_, text, job, _| {
+        if job.model != "sonnet" || !text.contains("was told") || !text.contains("\"fix it\"") {
+            return Err(Problem::SignedOut);
+        }
+        Ok(r#"[{"turn":1,"title":"Name the file","seen":"You said only: fix it.","do":"Say which file it is about.","say":"Fix the total in cart.ts."}]"#.into())
+    };
+    let rig = Rig::with(|room| room.guide.ways = vec![way]);
+    let post = |path: &str| rig.raw(format!("POST {path} HTTP/1.1\r\nHost: localhost:{}\r\n{}Content-Length: 0\r\n\r\n", rig.port, rig.key()).as_bytes());
+    assert!(post("/tip").starts_with("HTTP/1.1 204 ") && post("/learn").ends_with("\r\n\r\n0"), "nothing has happened yet");
+    rig.room.apply(&classroom_core::SessionReport { session_id: "a".into(), sent_at: classroom_core::time::now(), task: Some("fix it".into()),
+        status: Some(classroom_core::SessionStatus::Working), ..Default::default() });
+    rig.room.note_time(false).unwrap();
+    assert!(post("/learn").ends_with("\r\n\r\n1") && post("/learn").ends_with("\r\n\r\n1"), "what waits is not asked for again");
+    let tip = post("/tip");
+    assert!(tip.starts_with("HTTP/1.1 200 ") && tip.contains("\"say\":\"Fix the total in cart.ts.\""), "{tip}");
+    assert!(post("/tip").starts_with("HTTP/1.1 204 ") && post("/learn").ends_with("\r\n\r\n0"), "the same one does not come twice");
+    assert_eq!([404, 404], ["/tip", "/learn"].map(|path| rig.get(path, &rig.key())));
+    assert_eq!([401, 401], ["/tip", "/learn"].map(|path| rig.post(path, "", b"")));
+}
+
+#[test]
 fn a_question_about_the_program_is_answered_and_nobody_answers_for_a_closed_page() {
     use crate::guide::{Problem, Way};
     use std::sync::atomic::{AtomicBool, Ordering};
     static HAS_LEFT: AtomicBool = AtomicBool::new(false);
-    let way: Way = |_, text, is_wanted| {
+    let way: Way = |_, text, _, is_wanted| {
         if text.ends_with("Question: wait\n") {
             while is_wanted() {
                 std::thread::sleep(Duration::from_millis(20));

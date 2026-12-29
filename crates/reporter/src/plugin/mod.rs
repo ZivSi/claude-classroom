@@ -3,6 +3,7 @@
 
 mod asked;
 mod autostart;
+mod day;
 mod helper;
 mod page;
 mod remote;

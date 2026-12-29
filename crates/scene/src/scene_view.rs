@@ -595,6 +595,11 @@ impl SceneView {
         (self.lesson, self.is_stale) = (Some(Lesson::new(words)), true);
     }
 
+    /// The teacher comes to the front, and the page shows a board beside it until it ends the lesson.
+    pub fn teach_beside(&mut self, words: &str) {
+        (self.lesson, self.is_stale) = (Some(Lesson::with_board(words)), true);
+    }
+
     /// What it explains right now.
     pub fn lesson(&self) -> Option<&str> {
         self.lesson.as_ref().filter(|l| l.is_open()).map(Lesson::words)

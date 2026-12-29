@@ -24,7 +24,7 @@ const MAX_STRANGERS: usize = 32;
 const MAX_BUSY: usize = 32;
 /// The browser sends the cookies of all other programs on this computer along.
 const MAX_HEAD: usize = 32 * 1024;
-const MAX_ACT: usize = 16 * 1024;
+const MAX_ACT: usize = 128 * 1024; // Four long answers, in letters of several bytes.
 /// A question about the program, with the last answers.
 const MAX_ASK: usize = 96 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(3);
@@ -250,6 +250,22 @@ impl Shared {
                 let is_wanted = || !has_hung_up(stream) && !self.room.is_stopping();
                 let (status, words) = match self.room.answer(&question, &is_wanted) {
                     Ok(answer) => (200, answer),
+                    Err(problem) => (503, problem.to_owned()),
+                };
+                send(stream, status, "Content-Type: text/plain; charset=utf-8\r\n", words.as_bytes());
+                Ok(())
+            }
+            (false, "/tip") => {
+                match self.room.next_tip() {
+                    Some(tip) => send(stream, 200, "Content-Type: application/json\r\n", tip.as_bytes()),
+                    None => send(stream, 204, "", b""),
+                }
+                Ok(())
+            }
+            // Asks a Claude, so it takes many seconds as well. Whoever closes the page finds the tips later.
+            (false, "/learn") => {
+                let (status, words) = match self.room.learn(&|| !self.room.is_stopping()) {
+                    Ok(count) => (200, count.to_string()),
                     Err(problem) => (503, problem.to_owned()),
                 };
                 send(stream, status, "Content-Type: text/plain; charset=utf-8\r\n", words.as_bytes());

@@ -30,6 +30,16 @@ const RULES: &str = "You are the help of the program Claude Classroom. Below is 
     guide only. If the guide does not say it, say that you do not know it, and never guess. Use simple, short words and at most about 120 words. Begin with \
     the answer itself. Use the names of buttons as the guide has them, in bold. Plain Markdown is fine, but no links and no headings. Answer in the \
     language of the question. Do not speak of \"the guide\" unless something is missing in it.";
+/// Who is asked, and for what.
+pub struct Job {
+    pub model: &'static str,
+    role: &'static str,
+}
+
+pub const HELP: Job = Job { model: "haiku", role: ROLE };
+/// It has to understand a whole day, and the person said that it may cost more.
+pub const TEACH: Job = Job { model: "sonnet", role: "You look at how somebody works with Claude Code and give them short, useful tips. You have no tools." };
+
 /// Without quotes, percent signs or line breaks: on Windows, Claude Code can be a script, and those can change on their way into it.
 const ROLE: &str = "You explain the program Claude Classroom to the person who uses it. You have no tools. Answer briefly, in simple words.";
 
@@ -107,11 +117,11 @@ impl Problem {
     }
 }
 
-/// One way to ask a Claude: (our folder, `Question::text`, whether somebody still waits for the answer).
-pub type Way = fn(&Path, &str, &dyn Fn() -> bool) -> Result<String, Problem>;
+/// One way to ask a Claude: (our folder, what it is asked, its job, whether somebody still waits for the answer).
+pub type Way = fn(&Path, &str, &Job, &dyn Fn() -> bool) -> Result<String, Problem>;
 
 /// The same with the Claudes of T3 Code on another computer: often, this one has no Claude Code. None: no computer is connected.
-pub type Elsewhere<'a> = &'a dyn Fn(&str, &dyn Fn() -> bool) -> Option<Result<String, Problem>>;
+pub type Elsewhere<'a> = &'a dyn Fn(&str, &Job, &dyn Fn() -> bool) -> Option<Result<String, Problem>>;
 
 /// Takes one question at a time.
 pub struct Desk {
@@ -146,14 +156,17 @@ impl Desk {
 
     /// The answer as Markdown, or what the person should know.
     pub fn answer(&self, state_dir: &Path, question: &Question, elsewhere: Elsewhere, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
-        let text = question.text().ok_or("Write a question of up to 2,000 letters.")?;
+        self.ask(state_dir, &question.text().ok_or("Write a question of up to 2,000 letters.")?, &HELP, elsewhere, is_wanted)
+    }
+
+    pub fn ask(&self, state_dir: &Path, text: &str, job: &Job, elsewhere: Elsewhere, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
         if self.is_busy.swap(true, Ordering::Acquire) {
             return Err("Claude still answers another question. Ask again in a moment.");
         }
         let _turn = Turn(&self.is_busy);
         let mut problem = Problem::NoClaude;
         for way in &self.ways {
-            match way(state_dir, &text, is_wanted) {
+            match way(state_dir, text, job, is_wanted) {
                 Ok(answer) => return Ok(answer),
                 Err(why) => problem = why,
             }
@@ -162,7 +175,7 @@ impl Desk {
             }
         }
         if problem.is_about_this_way() {
-            match elsewhere(&text, is_wanted) {
+            match elsewhere(text, job, is_wanted) {
                 Some(Ok(answer)) => return Ok(answer),
                 Some(Err(why)) => problem = why,
                 None => {}
@@ -177,21 +190,19 @@ impl Desk {
 
 /// An option of Claude Code with its value, and whether it has to be there. An older version may not know the others.
 type Choice = (&'static str, Option<&'static str>, bool);
-const CHOICES: [Choice; 9] = [
+const CHOICES: [Choice; 7] = [
     ("--print", None, true),
     ("--output-format", Some("json"), true),
-    ("--model", Some("haiku"), true),
     // Without these two, it could touch something, or our own hooks would show it in the room.
     ("--tools", Some(""), true),
     ("--setting-sources", Some(""), true),
     ("--strict-mcp-config", None, false),
     ("--no-session-persistence", None, false),
     ("--disable-slash-commands", None, false),
-    ("--system-prompt", Some(ROLE), false),
 ];
 
 /// With the Claude Code of this computer.
-fn ask_here(state_dir: &Path, text: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+fn ask_here(state_dir: &Path, text: &str, job: &Job, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
     let claude = find_claude().ok_or(Problem::NoClaude)?;
     let mut folders = folders_of(state_dir);
     if folders.is_empty() {
@@ -201,7 +212,7 @@ fn ask_here(state_dir: &Path, text: &str, is_wanted: &dyn Fn() -> bool) -> Resul
     let mut result = Err(Problem::SignedOut);
     // T3 Code can have accounts of its own, and only one of them may be signed in.
     for folder in &folders {
-        result = ask_with(&claude, folder, state_dir, text, end, is_wanted);
+        result = ask_with(&claude, folder, state_dir, (text, job), end, is_wanted);
         if !matches!(result, Err(Problem::SignedOut | Problem::OwnServer)) {
             break;
         }
@@ -209,11 +220,12 @@ fn ask_here(state_dir: &Path, text: &str, is_wanted: &dyn Fn() -> bool) -> Resul
     result
 }
 
-fn ask_with(claude: &Path, config: &str, state_dir: &Path, text: &str, end: Instant, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+fn ask_with(claude: &Path, config: &str, state_dir: &Path, (text, job): (&str, &Job), end: Instant, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
     if has_own_key(config) {
         return Err(Problem::OwnServer);
     }
     let mut choices = CHOICES.to_vec();
+    choices.extend([("--model", Some(job.model), true), ("--system-prompt", Some(job.role), false)]);
     loop {
         let (said, errors) = run(claude, config, &choices, state_dir, text, end, is_wanted)?;
         // It says so at once, before it asks anybody.
@@ -356,22 +368,22 @@ mod tests {
     #[test]
     fn the_ways_are_tried_one_after_the_other_and_one_question_at_a_time() {
         let ask = question(r#"{"question":"Why?"}"#);
-        let yes: Way = |_, text, _| Ok(text[text.len() - 15..].to_owned());
-        let nobody: Way = |_, _, _| Err(Problem::NoClaude);
-        let left: Way = |_, _, _| Err(Problem::Left);
+        let yes: Way = |_, text, _, _| Ok(text[text.len() - 15..].to_owned());
+        let nobody: Way = |_, _, _, _| Err(Problem::NoClaude);
+        let left: Way = |_, _, _, _| Err(Problem::Left);
         let desk = |ways: &[Way]| Desk { ways: ways.to_vec(), ..Desk::default() };
         let here = Path::new("/nowhere");
-        assert_eq!(Ok("Question: Why?\n".into()), desk(&[nobody, yes]).answer(here, &ask, &|_, _| None, &|| true));
-        assert_eq!(Err(Problem::NoClaude.words()), desk(&[nobody]).answer(here, &ask, &|_, _| None, &|| true));
-        assert_eq!(Err(Problem::Left.words()), desk(&[left, yes]).answer(here, &ask, &|_, _| None, &|| true));
+        assert_eq!(Ok("Question: Why?\n".into()), desk(&[nobody, yes]).answer(here, &ask, &|_, _, _| None, &|| true));
+        assert_eq!(Err(Problem::NoClaude.words()), desk(&[nobody]).answer(here, &ask, &|_, _, _| None, &|| true));
+        assert_eq!(Err(Problem::Left.words()), desk(&[left, yes]).answer(here, &ask, &|_, _, _| None, &|| true));
         let busy = Desk { ways: vec![yes], is_busy: AtomicBool::new(true) };
         // A computer far away is asked last, and not when nobody waits any more.
-        let far = |text: &str, _: &dyn Fn() -> bool| Some(Ok(format!("far {}", text.len() > 100)));
+        let far = |text: &str, _: &Job, _: &dyn Fn() -> bool| Some(Ok(format!("far {}", text.len() > 100)));
         assert_eq!(Ok("far true".into()), desk(&[nobody]).answer(here, &ask, &far, &|| true));
         assert_eq!(Ok("Question: Why?\n".into()), desk(&[yes]).answer(here, &ask, &far, &|| true));
         assert!(desk(&[left]).answer(here, &ask, &far, &|| true).is_err());
-        assert_eq!(Err(Problem::UsedUp.words()), desk(&[nobody]).answer(here, &ask, &|_, _| Some(Err(Problem::UsedUp)), &|| true));
-        assert!(busy.answer(here, &ask, &|_, _| None, &|| true).unwrap_err().contains("another question"));
+        assert_eq!(Err(Problem::UsedUp.words()), desk(&[nobody]).answer(here, &ask, &|_, _, _| Some(Err(Problem::UsedUp)), &|| true));
+        assert!(busy.answer(here, &ask, &|_, _, _| None, &|| true).unwrap_err().contains("another question"));
     }
 
     #[cfg(unix)]
@@ -386,7 +398,7 @@ mod tests {
             std::fs::create_dir_all(temp.path("plugin")).unwrap();
             std::fs::write(&claude, format!("#!/bin/sh\nout='{}'\n{script}\n", temp.path(""))).unwrap();
             std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-            ask_with(Path::new(&claude), &temp.path("config"), Path::new(&temp.path("")), "Why `rm x` $HOME?", Instant::now() + patience, is_wanted)
+            ask_with(Path::new(&claude), &temp.path("config"), Path::new(&temp.path("")), ("Why `rm x` $HOME?", &HELP), Instant::now() + patience, is_wanted)
         }
         const LONG: Duration = Duration::from_secs(20);
 

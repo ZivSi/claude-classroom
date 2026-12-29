@@ -598,7 +598,8 @@ function howBox(key, how) {
 const replies = new Map();
 /** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
 const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
-const isWriting = () => thinks || isAsking() && $('question').value
+const isWriting = () => thinks || lesson.matches(':popover-open') || isAsking() && $('question').value
+  || [...boosting.values()].some(({ busy }) => busy)
   || [...replies.values()].some(({ input }) => input.value && cardBox.contains(input))
   || [...waits.values()].some(({ box, inputs, isBusy }) => cardBox.contains(box) && (isBusy || inputs.some(input => input.value)));
 function clean(input) {
@@ -644,6 +645,7 @@ function replyBox(key, tip, aside) {
     button.disabled = input.readOnly = true;
     const tip = mine.tip;
     const problem = await sendTo(key, input.value, id, aside ? 'ask' : 'say');
+    tellIfGone(box, problem);
     button.disabled = input.readOnly = false;
     words.hidden = false;
     words.textContent = problem || (aside ? 'Asked. The answer comes here.' : 'Sent to Claude');
@@ -730,6 +732,7 @@ function askParts(key, mine, news) {
     button.textContent = 'Sending…';
     const problem = await answerAsk({ act: 'respond', key, request: news.id, ...more });
     mine.isBusy = false;
+    tellIfGone(mine.box, problem);
     button.textContent = words;
     for (const b of buttons) b.removeAttribute('aria-disabled');
     mine.problem = problem;
@@ -894,6 +897,7 @@ function boostBox(key, boosts) {
       if (mine.busy) return;
       set({ busy: true, said: '', wrong: false });
       const problem = boosts.canSend ? await sendTo(key, text, mine.mark + picked.map(b => b.id)) : await copy(text);
+      tellIfGone(mine.box, problem);
       if (!problem && boosts.canSend) {
         Object.assign(mine, { mark: `${Date.now()} ${Math.random()}`, picked: null });
         command({ do: 'answered', key });
@@ -931,6 +935,11 @@ function boostBox(key, boosts) {
     box.append(said);
   }
   return box;
+}
+
+/** Whoever has gone on to another Claude also hears that something did not arrive. */
+function tellIfGone(box, problem) {
+  if (problem && !cardBox.contains(box)) say('Your message did not arrive. ' + problem);
 }
 
 /** Puts words into the chat of a session. The answer is what went wrong, or empty. T3 Code takes the same `id` only once. */
@@ -1223,6 +1232,76 @@ try {
   $('question').value ||= talk.find(one => !one.a && !one.wrong)?.q || '';
   talk = talk.filter(one => one.a || one.wrong);
 } catch { /* Nothing yet. */ }
+
+/**
+ * "How can I improve?": the teacher comes to the front with one tip after the other, each with an example from the last day. The first ones are
+ * measured and come at once. Meanwhile, one Claude looks at the day for better ones. The helper remembers what was said, so none comes twice.
+ */
+const lesson = $('lesson'), hasLesson = () => lesson.matches(':popover-open');
+let learning = null, found = 0, noClaude = '', isTelling = false;
+const thinking = (kind, words) => {
+  const line = make('p', 'thinking ' + kind, words);
+  line.append(make('i'), make('i'), make('i'));
+  return line;
+};
+function learn() {
+  // Closing the board does not stop it: what it finds is there the next time.
+  return learning ||= (async () => {
+    [found, noClaude] = [0, ''];
+    try {
+      const answer = await fetch('learn', { method: 'POST', signal: AbortSignal.timeout(200000) }), words = await answer.text();
+      if (answer.ok) found = +words; else noClaude = words;
+    } catch { noClaude = 'The classroom does not answer.'; }
+    learning = null;
+    showLearning();
+  })();
+}
+function showLearning() {
+  $('learning').replaceChildren(learning ? thinking('', 'Claude looks at your last day for more') : noClaude || 'Claude reads a summary of your last day for this. That uses some tokens.');
+}
+async function takeTip() {
+  try {
+    const answer = await fetch('tip', { method: 'POST', signal: AbortSignal.timeout(10000) });
+    return answer.status === 200 ? await answer.json() : null;
+  } catch { return null; }
+}
+async function nextTip(isFirst) {
+  if (isTelling) return;
+  isTelling = true;
+  const next = $('next-tip'), box = $('tip');
+  next.setAttribute('aria-disabled', true);
+  let tip = await takeTip();
+  if (isFirst) learn();
+  showLearning();
+  if (!tip) {
+    if (!isFirst && !learning && found) learn();
+    if (learning) {
+      box.replaceChildren(thinking('', 'Let me look at your last day'));
+      showLearning();
+      await learning;
+      tip = await takeTip();
+    }
+  }
+  isTelling = false;
+  next.setAttribute('aria-disabled', false);
+  next.hidden = !tip;
+  if (!tip) return box.replaceChildren(make('h2', '', noClaude ? 'That is all I can see alone' : 'Nothing new right now'), make('p', '', 'Work on, and ask me again later. I never say the same thing twice.'));
+  const part = (kind, head, words) => {
+    const one = make('div', kind);
+    one.append(make('b', '', head), words);
+    return one;
+  };
+  box.replaceChildren(make('h2', '', tip.title), part('', 'What I saw', tip.seen), part('try', 'Try this', tip.do), ...tip.say ? [part('say', 'Write it like this', tip.say)] : []);
+}
+$('improve').onclick = () => {
+  lesson.showPopover(); // Which closes the questions.
+  command({ do: 'lesson', name: 'How can I improve?' });
+  $('tip').replaceChildren(thinking('', 'Let me look at your last day'));
+  $('next-tip').hidden = false;
+  nextTip(true);
+};
+$('next-tip').onclick = () => nextTip();
+lesson.addEventListener('toggle', () => { if (!hasLesson()) command({ do: 'endLesson' }); });
 
 const explains = new Set(); // Which "?" are open
 function themesCard(c) {

@@ -65,13 +65,14 @@ The arrow keys work once you have clicked into the room, and not while you type.
 
 ## The buttons at the top
 
-- **Timeline**: who worked how long in the last 1, 4 or 12 hours. Blue is work, orange is time it waited for you. Click a row to go to that Claude.
+- **Timeline**: who worked how long in the last 1, 4 or 12 hours. Blue is work, orange is time it waited for you. Click a row to go there.
 - **Settings**: the look of the characters, and more. See below.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
 - **Next step**: only there while advanced monitoring is on.
-- **Whole room**: shows the whole room again. It is gray when you see it already.
+- **Whole room**: shows the whole room again.
 - The violet **?**: ask questions about this program. A new Claude reads this guide and answers.
+- **How can I improve?** (behind the violet ?): the Teacher comes to the front and says what could go better in how you lead your Claudes: what it saw in your last day, what to try, and sometimes a better prompt. **Next tip** goes on. No tip comes twice. The first are measured, the others come from a Claude.
 
 ## The card of a Claude
 
@@ -113,19 +114,19 @@ Switch it on, and:
 - The card says how it goes: green tick for good, blue dots for calm, orange exclamation mark for trouble. The row of small marks is its last steps, and a cross is one that went wrong.
 - The card lists its **steps**, in at most three words each: green is done, blue is now, empty is still to come, dashed is only a guess. "?" says why, and how long it took. "Claude's plan" is its own list. "What Claude did" is what was seen, when it wrote no list. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
 
-All of that is worked out by fixed rules on your computer, without a model.
+Fixed rules work all that out, without a model.
 
 ### Next step
 
-It takes you to the next Claude who needs you. **Green and beating**: it is time to go on, so click it. **Gray**: it is off, because nobody else needs you, or the one in view still needs something. It never jumps by itself. When it is green, a click on the Teacher does the same. **Send to sofa** also takes you to the next one.
+It takes you to the next Claude who needs you. **Green and beating**: it is time to go on, so click it. **Gray**: it is off, because nobody else needs you, or the one in view still needs something. When it is green, a click on the Teacher does the same. **Send to sofa** also takes you to the next one.
 
 ### Tip from Claude
 
-Claude itself says what it needs from you, such as a file or a decision. "Nothing, I'm good" is a fine answer. If it asks for something, answer in the line below: that goes into its chat at once, also while it works.
+Claude itself says what it needs from you, such as a file or a decision. If it asks for something, answer in the line below: that goes into its chat at once.
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card shows the one that fits best, and more behind "more ways". Pick some, then press **Send to Claude**. Nothing is sent until you click. They come from Anthropic's guides and research papers. Only a Claude that works gets them. Turn **Suggestions** off to hide them.
+Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card shows the one that fits best, and more behind "more ways". Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them. Turn **Suggestions** off to hide them.
 
 ### Motivation boost
 
@@ -174,18 +175,18 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 ## What costs tokens
 
 - Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
-- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. That is the only thing that uses tokens by itself. Switch it off to save them.
-- What you send yourself: an answer to a tip, a boost, "By the way", and a question behind the violet **?**. Each question there reads this whole guide with a small model, so it costs little.
+- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. That is the only thing that uses tokens by itself. 
+- What you send yourself: an answer to a tip, a boost, "By the way", and a question behind the violet **?**, which a small model answers. **How can I improve?** uses a bigger one.
 
 ## Privacy
 
 - The page and its helper talk only to this computer (127.0.0.1), and to the other computers that you added yourself. No website, no telemetry, no update check.
-- The program itself never asks a model. Only when you press **Ask** behind the **?**, it starts your own Claude Code for that one question. That Claude has no tools, sees none of your files or chats, and is not saved. If the Claude Code of this computer is missing, signed out, too old or at its limit, a Claude on a computer that you connected answers. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted right away. Claude Code sends your question to Claude, as with any chat.
+- The program itself never asks a model. Only when you press **Ask** or **How can I improve?** behind the **?**, it starts your own Claude Code. That Claude has no tools, sees no files, and is not saved. For **How can I improve?** it reads the names, prompts, times and problems of your last day. If the Claude Code of this computer is missing, signed out, too old or at its limit, a Claude on a computer that you connected answers. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted right away. Claude Code sends it to Claude, as with any chat.
 - Your sign-in is never read.
 
 ## Install, update, remove
 
-- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code, click **Classroom** at the top of the list, and once **Open the classroom**. The setup asks whether the classroom may fill the window. Yes is best for most people. Say No if you chose a theme of your own in T3 Code. Windows may warn about an unknown publisher: the program is not signed.
+- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code, click **Classroom** at the top of the list, and once **Open the classroom**. The setup asks whether the classroom may fill the window. Say No if you chose a theme of your own in T3 Code. Windows may warn: the program is not signed.
 - **Mac and Linux:** run `claude-reporter plugin install`, then `claude-reporter plugin look on` for the full window.
 - **Update:** run the new setup, or the install command, again. Names, sofa and settings stay. An open page loads itself again.
 - **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code has to be open. Your chats stay.
@@ -196,7 +197,7 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 - **"Not connected":** wait, it comes back by itself. If not, start T3 Code or a Claude Code session, or restart the computer.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are switched off, remove "disableAllHooks" from its settings.
 - **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make the page smaller with the two arrows at the top right.
-- **An answer or boost was not sent:** open the chat and write there.
+- **An answer or boost was not sent:** the page says why. Try again, or write in the chat.
 - **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
 - **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings. A Claude Code whose settings name a server of its own is not asked.
 - **More help:** `claude-reporter plugin status` says what is wrong. The program is in `.claude-classroom/bin` in your home folder, and `reporter.log` in `.claude-classroom` has the errors.
@@ -207,4 +208,4 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 - The timeline knows only the time in which the classroom ran.
 - .md files can be read only from this computer.
 - Up to 8 other computers.
-- Questions behind the **?** can have up to 2,000 letters, one at a time. It knows this guide and your last three questions there, but not what your Claudes do right now.
+- Questions behind the **?** can have up to 2,000 letters, one at a time. It does not know what your Claudes do right now.

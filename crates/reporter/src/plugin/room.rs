@@ -3,7 +3,8 @@
 use super::asked::{self, Asked, Way};
 use super::remote::Remote;
 use super::settings::{folder, Settings};
-use crate::guide::{Desk, Question};
+use super::day::Day;
+use crate::guide::{self, Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
 use classroom_core::room_state::{hash_without_beats, LookAt, Reply, RoomAct, RoomState};
@@ -133,6 +134,8 @@ pub struct Room {
     no_start: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
+    /// What the teacher knows about the last day, and which tips it has given.
+    day: Mutex<Day>,
     /// What the page says about a problem, and whether it stays there.
     trouble: Mutex<(String, bool)>,
     /// Something happened that is not in the file yet. `is_urgent`: more than the next step of somebody who works.
@@ -158,6 +161,8 @@ pub struct Room {
     look_at: Mutex<Option<LookAt>>,
 }
 
+/// The last day and the tips that were given.
+const DAY: &str = "day.json";
 /// This file is there if the person wants no notes.
 const NO_NOTES: &str = "no-notes";
 /// This file is there once somebody was sent to the sofa.
@@ -223,6 +228,7 @@ impl Drop for Turn {
 /// The line on the page takes less, but several boosts together can be longer.
 const MAX_SAID: usize = classroom_core::Prompt::MAX_TEXT;
 const NOT_SENT: &str = "T3 Code did not take it. Open the chat and write there.";
+const NOT_REACHED: &str = "T3 Code cannot be reached there right now. Nothing was sent. Try again in a moment.";
 const NOT_SURE: &str = "T3 Code does not answer. Send it once more: it cannot arrive twice.";
 const NOT_SETTLED: &str = "It is on the sofa, but T3 Code did not settle its chat. Settle it there.";
 const GONE: &str = "This session is no longer here.";
@@ -255,6 +261,7 @@ impl Room {
         if let Ok(bytes) = read_patiently(&folder.join("timeline.json")) {
             timeline.load(&String::from_utf8_lossy(&bytes), time::now());
         }
+        let day = read_patiently(&folder.join(DAY)).map_or_else(|_| Day::default(), |bytes| Day::load(&String::from_utf8_lossy(&bytes)));
         let ring = bell.clone();
         store.on_changed(Box::new(move || {
             lock(&ring.state).news += 1;
@@ -284,7 +291,7 @@ impl Room {
         let no_start = AtomicBool::new(folder.join(NO_START).exists());
         Room {
             me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start,
-            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
+            store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
@@ -594,7 +601,8 @@ impl Room {
             Err(problem) => {
                 // Its words can repeat what the person wrote, and that is nobody else's business.
                 log(self.state_dir(), &format!("plugin: {}", problem.replace(words, "...")));
-                Some(if problem.starts_with(t3_api::NO_ANSWER) { NOT_SURE } else { NOT_SENT })
+                let is_away = [t3_api::NOT_REACHED, super::remote::NOT_FOUND].iter().any(|line| problem.starts_with(line)) || problem == plugin_t3::NOT_OPEN;
+                Some(if problem.starts_with(t3_api::NO_ANSWER) { NOT_SURE } else if is_away { NOT_REACHED } else { NOT_SENT })
             }
         }
     }
@@ -621,7 +629,9 @@ impl Room {
     fn respond(&self, key: &str, request: &str, allow: Option<bool>, answers: &[Reply]) -> Option<&'static str> {
         let Some(session) = self.find(key) else { return Some(GONE) };
         let note = |problem: &str| log(self.state_dir(), &format!("plugin: {problem}"));
-        let (thread, way) = match self.way(&session)? {
+        // Without a way to its chat, nothing was sent, and the person has to know that.
+        let Some(way) = self.way(&session) else { return Some(NOT_FROM_T3) };
+        let (thread, way) = match way {
             Ok(way) => way,
             Err(problem) => {
                 note(&problem);
@@ -660,7 +670,7 @@ impl Room {
 
     /// A question about the program itself.
     pub fn answer(&self, question: &Question, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
-        self.guide.answer(self.state_dir(), question, &|text, is_wanted| self.remote.answer(text, is_wanted), is_wanted)
+        self.guide.answer(self.state_dir(), question, &|text, job, is_wanted| self.remote.answer(text, job, is_wanted), is_wanted)
     }
 
     pub fn state_dir(&self) -> &Path {
@@ -671,12 +681,48 @@ impl Room {
     pub fn note_time(&self, is_last: bool) -> io::Result<()> {
         let look = self.store.look();
         let (timeline, saved) = &mut *lock(&self.timeline);
-        timeline.note(look.tables.iter().chain(look.sofa.iter().filter(|s| s.ended_at.is_none())), time::now());
+        let everybody = || look.tables.iter().chain(look.sofa.iter().filter(|s| s.ended_at.is_none()));
+        timeline.note(everybody(), time::now());
+        lock(&self.day).note(everybody(), time::now());
         if timeline.is_empty() || !is_last && saved.elapsed() < SAVE_TIMELINE_EVERY {
             return Ok(());
         }
         *saved = Instant::now();
-        write_file(&self.folder.join("timeline.json"), &timeline.save(), false)
+        write_file(&self.folder.join("timeline.json"), &timeline.save(), false)?;
+        self.save_day()
+    }
+
+    fn save_day(&self) -> io::Result<()> {
+        let day = lock(&self.day);
+        write_file(&self.folder.join(DAY), &day.save(), true)
+    }
+
+    fn together(&self) -> (i64, i64) {
+        lock(&self.timeline).0.together(time::now())
+    }
+
+    /// "How can I improve?": the next tip as JSON. None: there is no new one yet.
+    pub fn next_tip(&self) -> Option<String> {
+        let together = self.together();
+        let tip = lock(&self.day).next(together)?;
+        let _ = self.save_day(); // Then it is only known until the helper ends.
+        serde_json::to_string(&tip).ok()
+    }
+
+    /// Lets a new Claude look at the last day. Returns how many new tips wait then.
+    pub fn learn(&self, is_wanted: &dyn Fn() -> bool) -> Result<usize, &'static str> {
+        let together = self.together();
+        let question = {
+            let day = lock(&self.day);
+            match day.has_ready() {
+                0 => day.question(together, time::now()),
+                count => return Ok(count),
+            }
+        };
+        let Some(question) = question else { return Ok(0) };
+        let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
+        let said = self.guide.ask(self.state_dir(), &question, &guide::TEACH, &far, is_wanted)?;
+        Ok(lock(&self.day).learn(&said))
     }
 
     /// Who worked how long in the last hours, for the page. `here`: it is still in the room.
@@ -945,6 +991,7 @@ mod tests {
         let mut room = Room::load(&dir, Weak::new());
         room.say = |thread, words, id| match (thread, words, id) {
             ("t-1", "Use 4242\n<b> x", "7") => Ok(()),
+            ("t-1", "Away", _) => Err(format!("{}: x", t3_api::NOT_REACHED)),
             ("t-1", "Slow", _) => Err(format!("{}: x", t3_api::NO_ANSWER)),
             _ => Err(format!("{thread} {words}")),
         };
@@ -954,7 +1001,10 @@ mod tests {
         room.apply(&SessionReport { session_id: "c".into(), machine: "other".into(), ..mine });
         let say = |key: &str, text: &str| room.act(RoomAct::Say { key: key.into(), text: text.into(), id: "7".into() });
         assert_eq!([None, None, Some(NOT_SENT)], [say("a", " Use\u{200B} 4242\u{202E}\n\u{1b}<b>\tx\u{E0072}\u{E006D} "), say("a", " \n"), say("a", "Else")]);
-        assert_eq!(Some(NOT_SURE), say("a", "Slow"));
+        assert_eq!([Some(NOT_SURE), Some(NOT_REACHED)], [say("a", "Slow"), say("a", "Away")]);
+        // An answer that has no way to its chat was not sent.
+        let allow = |key: &str| room.act(RoomAct::Respond { key: key.into(), request: "r".into(), allow: Some(true), answers: Vec::new() });
+        assert_eq!([Some(NOT_FROM_T3), Some(GONE)], [allow("b"), allow("d")]);
         assert_eq!([Some(NOT_FROM_T3), Some(NOT_FROM_T3), Some(GONE)], [say("b", "x"), say("c", "x"), say("d", "x")]);
     }
 

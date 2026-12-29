@@ -92,7 +92,7 @@ main p { font-size: 15px; color: var(--muted) }
 
 #guide { inset: auto; margin: 0; border: 0; color: inherit }
 #guide:not(:popover-open) { display: none }
-#card:has(~ #guide:popover-open) { visibility: hidden }
+#card:has(~ :is(#guide, #lesson):popover-open) { visibility: hidden }
 #card, #guide { position: absolute; top: 84px; right: 24px; width: 360px; max-height: calc(100% - 108px); overflow: auto; overscroll-behavior: contain; padding: 22px; background: #FFF; border-radius: 18px;
   box-shadow: 0 10px 34px #C0306F40; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; scrollbar-width: thin; scrollbar-color: #D9A9BF transparent }
 @media (max-width: 963px) { #card, #guide { top: 108px; max-height: calc(100% - 132px) } }
@@ -124,6 +124,23 @@ dl.part { background: #EDF1F6 }
 .foot { background: none; padding: 0 }
 #card h4 { font-size: 13px; line-height: 17px; font-weight: 700; color: var(--muted) }
 .part h4 { margin-bottom: 3px }
+/* "How can I improve?": the teacher stands beside this board. `Lesson::draw_beside` knows its places. */
+#guide > #improve { width: 100%; padding: 12px; font-size: 15px; color: #4A2B00; background: #FFD65C }
+#guide > #improve:hover { background: #FFCB33 }
+#lesson { inset: 50% auto auto calc(50% - 125px); transform: translateY(-50%); width: 470px; max-height: calc(100% - 40px); overflow: auto; border: 0; border-radius: 18px;
+  padding: 22px 24px; color: var(--ink); background: #FFF; box-shadow: 0 10px 34px #0005 }
+@media (max-width: 819px) { #lesson { inset: auto 12px 12px; transform: none; width: auto; max-width: 520px; margin: 0 auto; max-height: calc(100% - 250px) } }
+#lesson > * + * { margin-top: 14px }
+#lesson .title h3 { font-size: 15px; color: #C2255C }
+#tip { display: grid; gap: 10px; min-height: 190px; align-content: start; overflow-wrap: anywhere }
+#tip h2 { font-size: 23px }
+#tip div { padding: 11px 14px; border-radius: 10px; background: #FFE9D6; font-size: 15px; line-height: 21px }
+#tip div b { display: block; font-size: 13px; line-height: 18px; color: #8A4100 }
+#tip .try { background: #DDF3E2 }
+#tip .try b { color: #11632F }
+#tip .say { background: #DFE8FF; user-select: text }
+#tip .say b { color: #1B45B0 }
+#next-tip[aria-disabled=true] { opacity: .5; cursor: default }
 /* The questions about the program, and its answers. They scroll, and the line for the next question stays. */
 #guide > #answers { flex: 0 1 auto; min-height: 0; width: 100%; position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
 #answers:empty, #answers:not(:empty) + #examples { display: none }

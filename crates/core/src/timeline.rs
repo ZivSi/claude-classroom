@@ -170,9 +170,8 @@ impl Timeline {
         all
     }
 
-    /// How much more got done in the last day because Claudes worked side by side: all their work, against the time in which any of them worked.
-    /// Only measured, never made up. It is there to cheer: no number that is no gain, such as 1X, and no reproach.
-    pub fn cheer(&self, now: Time) -> String {
+    /// All work of the last day, and the time in which any Claude worked.
+    pub fn together(&self, now: Time) -> (i64, i64) {
         let since = now - Self::KEEP;
         let mut work: Vec<(Time, Time)> = self.spans.iter().filter(|s| s.kind == SpanKind::Working && s.to > since).map(|s| (s.from.max(since), s.to)).collect();
         work.sort_unstable();
@@ -182,6 +181,13 @@ impl Timeline {
             passed += (to - from.max(end)).max(0);
             end = end.max(to);
         }
+        (worked, passed)
+    }
+
+    /// How much more got done in the last day because Claudes worked side by side: all their work, against the time in which any of them worked.
+    /// Only measured, never made up. It is there to cheer: no number that is no gain, such as 1X, and no reproach.
+    pub fn cheer(&self, now: Time) -> String {
+        let (worked, passed) = self.together(now);
         if passed < MINUTE {
             return "A fresh start! Give a Claude a task, and watch your number grow.".into();
         }
