@@ -44,8 +44,28 @@ mod system {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
-    use windows_sys::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
+    use classroom_core::links::function;
+    use core::ffi::c_void;
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PROC_NOT_FOUND, ERROR_SUCCESS, FARPROC};
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
+
+    /// These three as Windows has them, but not in the list of what each hook loads.
+    macro_rules! late {
+        ($(fn $name:ident($($arg:ident: $kind:ty),*);)*) => { $(
+            #[allow(non_snake_case)]
+            unsafe fn $name($($arg: $kind),*) -> u32 {
+                type Function = unsafe extern "system" fn($($kind),*) -> u32;
+                let name = std::ffi::CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes()).unwrap_or_default();
+                let found = std::mem::transmute::<FARPROC, Option<Function>>(function("advapi32.dll", name));
+                found.map_or(ERROR_PROC_NOT_FOUND, |call| call($($arg),*))
+            }
+        )* };
+    }
+    late! {
+        fn RegSetKeyValueW(key: HKEY, place: *const u16, name: *const u16, kind: u32, data: *const c_void, size: u32);
+        fn RegDeleteKeyValueW(key: HKEY, place: *const u16, name: *const u16);
+        fn RegGetValueW(key: HKEY, place: *const u16, name: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, size: *mut u32);
+    }
 
     const PLACE: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const NAME: &str = "ClaudeClassroomPlugin";

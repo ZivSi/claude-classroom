@@ -24,6 +24,16 @@ pub fn program_in(state_dir: &Path) -> PathBuf {
     state_dir.join("bin").join(if cfg!(windows) { "claude-reporter.exe" } else { "claude-reporter" })
 }
 
+/// Whether the installation that this process belongs to has been removed since it started, folder and all: an update only replaces the file.
+/// Whoever is late then must not write anything any more, or the folder that the person has removed comes back.
+pub fn is_removed(state_dir: &Path) -> bool {
+    program().is_ok_and(|program| was_in(&program, state_dir))
+}
+
+fn was_in(program: &Path, state_dir: &Path) -> bool {
+    program_in(state_dir) == *program && program.parent().is_some_and(|bin| !bin.exists())
+}
+
 /// Whether a name can be the one of Claude Code. Its process can carry only its version as name.
 fn is_claude(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -130,8 +140,8 @@ mod unix {
     pub fn claude_process() -> ProcessId {
         // SAFETY: cannot fail.
         let parent = unsafe { libc::getppid() };
-        match started(parent) {
-            Some(start) if names(parent).iter().any(|n| is_claude(n)) => (parent, start),
+        match about(parent) {
+            Some((start, names)) if names.iter().any(|n| is_claude(n)) => (parent, start),
             _ => (0, 0),
         }
     }
@@ -161,15 +171,20 @@ mod linux {
     /// Start time since boot, or None if the process is gone. The clock can be corrected, but not this,
     /// and dead processes that nobody collected still have a number.
     pub fn started(id: i32) -> Option<i64> {
-        let (_, fields) = stat(id)?;
+        start_in(&stat(id)?.1)
+    }
+
+    fn start_in(fields: &[String]) -> Option<i64> {
         if matches!(fields.first()?.as_str(), "Z" | "X") {
             return None;
         }
         fields.get(19)?.parse().ok()
     }
 
-    pub fn names(id: i32) -> Vec<String> {
-        let Some((name, _)) = stat(id) else { return Vec::new() };
+    /// When it started, and its names.
+    pub fn about(id: i32) -> Option<(i64, Vec<String>)> {
+        let (name, fields) = stat(id)?;
+        let start = start_in(&fields)?;
         let mut names = Vec::new();
         if name.len() >= 15 {
             let line = std::fs::read(format!("/proc/{id}/cmdline")).unwrap_or_default();
@@ -179,7 +194,7 @@ mod linux {
             }
         }
         names.push(name);
-        names
+        Some((start, names))
     }
 
     pub fn is_alive((id, start): ProcessId) -> bool {
@@ -232,7 +247,7 @@ mod macos {
         Some(TICKS_BEFORE_1970 + (info.pbi_start_tvsec as i64) * 10_000_000 + (info.pbi_start_tvusec as i64) * 10)
     }
 
-    pub fn names(id: i32) -> Vec<String> {
+    fn names(id: i32) -> Vec<String> {
         fn text(chars: &[libc::c_char]) -> String {
             chars.iter().take_while(|c| **c != 0).map(|c| *c as u8 as char).collect()
         }
@@ -247,6 +262,10 @@ mod macos {
             names.extend([text(&info.pbi_name), text(&info.pbi_comm)]);
         }
         names
+    }
+
+    pub fn about(id: i32) -> Option<(i64, Vec<String>)> {
+        started(id).map(|start| (start, names(id)))
     }
 
     pub fn is_alive((id, start): ProcessId) -> bool {
@@ -497,6 +516,18 @@ pub fn started_for_test(id: i32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_program_whose_folder_is_gone_was_removed() {
+        let temp = crate::testing::TempDir::new();
+        let dir = PathBuf::from(temp.path("state"));
+        let program = program_in(&dir);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        assert!(!was_in(&program, &dir), "an update has the file away for a moment");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(was_in(&program, &dir));
+        assert!(!was_in(Path::new("/elsewhere/claude-reporter"), &dir));
+    }
 
     #[test]
     fn claude_code_is_recognized() {

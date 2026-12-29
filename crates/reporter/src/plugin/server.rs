@@ -30,8 +30,6 @@ const MAX_ASK: usize = 96 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(3);
 const BODY_TIME: Duration = Duration::from_secs(3);
 const ANSWER_TIME: Duration = Duration::from_secs(10);
-/// The first change is told at once. What follows so soon after a message is one message.
-const GATHER: Duration = Duration::from_millis(40);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(15);
 /// Memory is only touched when it is needed, so this costs next to nothing.
 const STACK: usize = 256 * 1024;
@@ -177,8 +175,10 @@ impl Shared {
         };
         // What the hooks send is sealed with a key of its own, which proves more than the secret.
         if !is_get && request.path == REPORT_PATH {
+            let folder = from_query(&request.query, super::FOLDER);
             self.receive(&read_body(stream, request, MAX_BYTES)?)?;
-            send(stream, 204, "", b"");
+            let is_watched = !folder.is_empty() && self.room.watches(&folder);
+            send(stream, if is_watched { 202 } else { 204 }, "", b"");
             return Ok(());
         }
         if !self.knows_secret(&request, is_get) {
@@ -291,7 +291,7 @@ impl Shared {
         let mut noted = None;
         let mut spoke = Instant::now();
         while !self.room.is_stopping() && !has_hung_up(stream) {
-            let (number, text) = self.room.latest();
+            let (number, text) = viewer.latest();
             let trouble = Some(self.room.trouble());
             let told = trouble == noted && number != sent;
             let result = if trouble != noted {
@@ -314,7 +314,7 @@ impl Shared {
             }
             spoke = Instant::now();
             if told {
-                sleep(GATHER);
+                viewer.pause(); // The first change is told at once. What follows so soon after a message is one message.
             }
         }
         Ok(())
@@ -486,6 +486,7 @@ fn write_all(mut stream: &TcpStream, mut bytes: &[u8]) -> io::Result<()> {
 fn head(status: Status, more: &str, length: Option<usize>) -> String {
     let reason = match status {
         200 => "OK",
+        202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",

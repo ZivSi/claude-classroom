@@ -4,13 +4,13 @@
 use super::room::Room;
 use super::server::Server;
 use super::settings::{folder, Settings};
-use super::{add_accounts, autostart, lock_of, trouble};
+use super::{add_accounts, autostart, lock_of, removal, trouble};
 use crate::files::lock_file;
 use crate::plugin_t3::Keeper;
 use crate::process;
+use crate::local_files;
 use crate::reporter_config::ReporterConfig;
 use crate::restart::Restarts;
-use crate::t3_api;
 use crate::t3_threads::Threads;
 use crate::watcher::{version_of, Reply, Watcher, BEAT_EVERY, LOOK_EVERY};
 use crate::{log, Program, Res, Undelivered};
@@ -18,7 +18,7 @@ use classroom_core::{time, SessionReport};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::thread::sleep;
+use std::thread::{sleep, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// So long after the last session and the last open page.
@@ -33,6 +33,8 @@ const LOOK_WHILE_RESTING: Duration = Duration::from_secs(60);
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 /// A hook that looks whether we run holds the lock for a moment.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// It can be waiting for an answer of T3 Code.
+const KEEPER_ENDS_WITHIN: Duration = Duration::from_secs(2);
 /// An app that is off costs time with each attempt.
 const LEAVE_ALONE: Duration = Duration::from_secs(15);
 
@@ -67,6 +69,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     let is_current = || version_of(&file) == version && Settings::load(state_dir).is_some_and(|now| (now.port, &now.secret, &now.key) == (settings.port, &settings.secret, &settings.key));
 
     let room = Arc::new_cyclic(|me| Room::load(state_dir, me.clone()));
+    room.watch(watcher.name());
     let threads = Threads::new(watcher.folder());
     let quiet = Quiet::default();
     let mut last_problem = String::new();
@@ -78,7 +81,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         }
     };
     let mut server = None;
-    let mut keeper = false;
+    let mut keeper = None;
     let mut last_beat = 0;
     let mut busy_at = Instant::now();
     let mut is_first = true;
@@ -93,7 +96,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
             }
         }
         // The page has to answer before T3 Code shows it.
-        if server.is_some() && !keeper {
+        if server.is_some() && keeper.is_none() {
             keeper = keep_in_t3(program, &room, settings.url());
         }
         if checked.is_none_or(|at| at.elapsed() >= or_in_tests(CHECK_EVERY, "CLASSROOM_CHECK_EVERY")) {
@@ -139,7 +142,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         }
         let rests = busy_at.elapsed() >= or_in_tests(REST_AFTER, "CLASSROOM_REST_AFTER");
         // Nothing of another computer could wake us up again.
-        if rests && !autostart::is_set() && room.remote().is_empty() {
+        if rests && !autostart::is_set() && room.remote().is_empty() && room.leave() {
             goes_on = true; // The next hook starts it again.
             break;
         }
@@ -160,16 +163,22 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         log_once(format!("plugin: the sessions could not be saved: {e}"));
     }
     room.guide.finish(Duration::from_secs(5));
+    // A removal goes on when the lock is free. Nothing may put back then what it has taken away.
+    let start = Instant::now();
+    while keeper.as_ref().is_some_and(|keeper: &JoinHandle<()>| !keeper.is_finished()) && start.elapsed() < KEEPER_ENDS_WITHIN {
+        sleep(Duration::from_millis(10));
+    }
+    let is_needed = Settings::exist(state_dir) || removal::is_program_used(state_dir, &local_files::home(), &settings.folders);
     drop((alone, only));
-    // The new version, new settings, or after the plugin was removed the plain watcher, which ends by itself if there is no app.
-    if !goes_on && file.exists() {
+    // The new version, new settings, or after the plugin was removed the plain watcher, if there is an app.
+    if !goes_on && is_needed && file.exists() {
         watcher.hand_over(&file).map_err(|e| e.to_string())?;
     }
     Ok(true)
 }
 
-/// On its own thread, because T3 Code can take its time. False if there is none; then it is tried again.
-fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
+/// On its own thread, because T3 Code can take its time. None if there is none; then it is tried again.
+fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> Option<JoinHandle<()>> {
     let (state_dir, room) = (program.state_dir.clone(), room.clone());
     let work = move || {
         let (mut keeper, mut last_problem) = (Keeper::default(), String::new());
@@ -180,9 +189,8 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
             }
         };
         while !room.is_stopping() {
-            let in_place = keeper.tend(&url).and(keeper.guard(&url));
-            log_once(in_place.and(keeper.keep_tab(&url, room.viewers())).and(keeper.name(&room.title())));
-            let runs = t3_api::home().is_some_and(|home| t3_api::last_start(&home).is_some());
+            let (result, runs) = keeper.tend(&url, || room.viewers(), || room.title());
+            log_once(result);
             let next = Instant::now() + if runs { TEND } else { TEND_WITHOUT_T3 };
             // Whoever needs the person is not shown a second later.
             while room.wait_for_name(next) {
@@ -190,7 +198,7 @@ fn keep_in_t3(program: &Program, room: &Arc<Room>, url: String) -> bool {
             }
         }
     };
-    std::thread::Builder::new().stack_size(512 * 1024).spawn(work).is_ok()
+    std::thread::Builder::new().stack_size(512 * 1024).spawn(work).ok()
 }
 
 fn hidden(session_id: String, archived: bool) -> SessionReport {

@@ -65,6 +65,10 @@ fn ids(link: &str) -> Option<&str> {
     (fine(environment) && fine(thread)).then_some(ids)
 }
 
+/// A function of Windows, only loaded now: otherwise every hook would load its library when it starts.
+#[cfg(windows)]
+pub use system::function;
+
 #[cfg(windows)]
 mod system {
     use super::AS_NODE;
@@ -74,12 +78,14 @@ mod system {
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FARPROC};
     use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
-    use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY_CLASSES_ROOT, KEY_READ};
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, KEY_READ};
     use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     type CoInitializeEx = unsafe extern "system" fn(*const core::ffi::c_void, u32) -> i32;
     type CoUninitialize = unsafe extern "system" fn();
+    type RegOpenKeyExW = unsafe extern "system" fn(HKEY, *const u16, u32, u32, *mut HKEY) -> u32;
+    type RegCloseKey = unsafe extern "system" fn(HKEY) -> u32;
     type ShellExecuteExW = unsafe extern "system" fn(*mut SHELLEXECUTEINFOW) -> i32;
 
     fn wide(text: &str) -> Vec<u16> {
@@ -87,7 +93,7 @@ mod system {
     }
 
     /// A function of Windows, only loaded now: otherwise every hook would load all of these libraries when it starts.
-    fn function(library: &str, name: &core::ffi::CStr) -> FARPROC {
+    pub fn function(library: &str, name: &core::ffi::CStr) -> FARPROC {
         // SAFETY: both names end with a zero. The library is never unloaded, so its functions stay valid.
         unsafe {
             let library = LoadLibraryExW(wide(library).as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -115,11 +121,12 @@ mod system {
     fn is_installed() -> bool {
         let name = wide(r"t3code\shell\open\command");
         let mut key = null_mut();
-        // SAFETY: the name ends with a zero, and an opened key is closed once.
+        // SAFETY: these are the types that Windows documents for these names. The name ends with a zero, and an opened key is closed once.
         unsafe {
-            let found = RegOpenKeyExW(HKEY_CLASSES_ROOT, name.as_ptr(), 0, KEY_READ, &mut key) == ERROR_SUCCESS;
-            if found {
-                RegCloseKey(key);
+            let open = transmute::<FARPROC, Option<RegOpenKeyExW>>(function("advapi32.dll", c"RegOpenKeyExW"));
+            let found = open.is_some_and(|open| open(HKEY_CLASSES_ROOT, name.as_ptr(), 0, KEY_READ, &mut key) == ERROR_SUCCESS);
+            if let (true, Some(close)) = (found, transmute::<FARPROC, Option<RegCloseKey>>(function("advapi32.dll", c"RegCloseKey"))) {
+                close(key);
             }
             found
         }

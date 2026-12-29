@@ -19,7 +19,7 @@ use crate::plugin_t3;
 use crate::restart::Restarts;
 use crate::t3_api;
 use crate::{eprint_line, hook_installer, local_files, log, print_line, process, Program, Res};
-use classroom_core::{time, SessionReport};
+use classroom_core::{envelope::REPORT_PATH, time, SessionReport};
 use settings::{folder, Settings, DEFAULT_PORT};
 use std::ops::Range;
 use std::io;
@@ -78,18 +78,40 @@ pub fn watch(program: &Program, restarts: &Restarts, patience: Duration) -> Res<
 
 /// Tells the helper about a session. False if it does not run right now: then it finds out by itself when it starts.
 pub fn tell(program: &Program, report: &SessionReport) -> bool {
-    let Some(settings) = Settings::load(&program.state_dir) else { return true };
-    // Windows takes two seconds to find out that nobody listens.
-    if cfg!(windows) && !is_running(&program.state_dir) {
-        return false;
-    }
-    send(program, &settings, report)
+    tell_from(program, report, "") != Told::Nobody
 }
 
-fn send(program: &Program, settings: &Settings, report: &SessionReport) -> bool {
-    let helper = ReporterConfig { hub: format!("http://127.0.0.1:{}", settings.port), key: settings.key.clone(), ..alone() };
-    program.send(&helper, report, Duration::from_millis(700)).is_ok()
+/// Who has heard about a session.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Told {
+    Nobody,
+    /// The helper, or nobody needs to hear it because there is no plugin.
+    Helper,
+    /// The helper, and it watches the sessions of this computer and stays.
+    Watcher,
 }
+
+/// Like `tell`. `folder`: the name of the folder that has the files of the sessions here.
+pub fn tell_from(program: &Program, report: &SessionReport, folder: &str) -> Told {
+    let Some(settings) = Settings::load(&program.state_dir) else { return Told::Helper };
+    // Windows takes two seconds to find out that nobody listens.
+    if cfg!(windows) && !is_running(&program.state_dir) {
+        return Told::Nobody;
+    }
+    send(program, &settings, report, folder)
+}
+
+fn send(program: &Program, settings: &Settings, report: &SessionReport, folder: &str) -> Told {
+    let helper = ReporterConfig { hub: format!("http://127.0.0.1:{}", settings.port), key: settings.key.clone(), ..alone() };
+    match program.post(&helper, report, &format!("{REPORT_PATH}?{FOLDER}={folder}"), Duration::from_millis(700)) {
+        Ok(202) => Told::Watcher,
+        Ok(_) => Told::Helper,
+        Err(_) => Told::Nobody,
+    }
+}
+
+/// A report says with it in which folder its hook keeps the session. The helper answers 202 instead of 204 if it watches that one.
+const FOLDER: &str = "folder";
 
 /// Of a config folder without the app.
 fn alone() -> ReporterConfig {
@@ -503,7 +525,7 @@ fn uninstall(program: &Program, dir: &str, leave_t3: bool) -> Res<i32> {
     // It ends when its settings are gone. To hear that at once, it has to be told with their key.
     Settings::remove(state_dir).map_err(|e| e.to_string())?;
     if let Some(settings) = &settings {
-        send(program, settings, &hello()); // It also looks by itself.
+        send(program, settings, &hello(), ""); // It also looks by itself.
     }
     let start = Instant::now();
     while is_running(state_dir) && start.elapsed() < Duration::from_secs(8) {
