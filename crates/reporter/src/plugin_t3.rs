@@ -851,7 +851,11 @@ impl Place {
         let order = |place: String| ("orderKey", Json::string(&place));
         if !now.is_pinned || now.is_resting {
             // This also ends "settled" and "snoozed".
-            api.command(room, "thread.pin", first_place(&others).map(order).into_iter().collect())?;
+            let pinned = api.command(room, "thread.pin", first_place(&others).map(order).into_iter().collect());
+            if api.unless_unknown(pinned)?.is_none() && now.is_resting {
+                // T3 Code had no pins before 0.0.36. Then it is at least in the list.
+                api.unless_unknown(api.command(room, "thread.unsettle", vec![("reason", Json::string("user"))]))?;
+            }
         }
         if let (true, false, Some(place)) = (now.is_pinned, now.is_first(&others), first_place(&others)) {
             // Refused if this T3 Code has no such order. The name and the tab matter more, and `guard` sees whether it worked.
@@ -885,7 +889,8 @@ impl Place {
             ("worktreePath", Json::Null),
         ];
         api.command(room, "thread.create", thread)?;
-        api.command(room, "thread.auto-settle.set", vec![("enabled", Json::Bool(false))])?;
+        // Before 0.0.45, T3 Code can lack this. If it puts the thread away then, `guard` takes it back.
+        api.unless_unknown(api.command(room, "thread.auto-settle.set", vec![("enabled", Json::Bool(false))]))?;
         // An archived project keeps its threads, but T3 Code no longer offers it for new ones. If that fails, it is only less tidy.
         api.project(room, "project.update", vec![("archived", Json::Bool(true))]).map(drop)
     }
@@ -1010,6 +1015,14 @@ impl Server<'_> {
             make_old(&mut command);
         }
         call(self.api, "orchestration.dispatchCommand", command).map(drop)
+    }
+
+    /// An old T3 Code refuses a command that it does not know yet. That is None, and no problem: the thread is there without it.
+    fn unless_unknown(&self, answer: Result<(), String>) -> Result<Option<()>, String> {
+        match answer {
+            Err(why) if self.is_old && !why.starts_with(t3_api::NO_ANSWER) && !why.starts_with(t3_api::NOT_REACHED) => Ok(None),
+            other => other.map(Some),
+        }
     }
 
     /// Whether T3 Code did it.
@@ -1822,6 +1835,8 @@ mod tests {
         has_more: bool,
         /// It speaks protocol 1, as before version 0.1.
         is_old: bool,
+        /// Commands that this version does not know yet.
+        lacks: Vec<&'static str>,
         /// The lock of the installation, and whether it was held whenever something was made or deleted.
         lock: PathBuf,
         was_locked: Vec<bool>,
@@ -1861,6 +1876,9 @@ mod tests {
                 _ => {}
             }
             let (id, kind) = (payload["commandId"].to_string(), payload["type"].as_str().unwrap());
+            if self.lacks.contains(&kind) {
+                return Err("");
+            }
             if self.refused.contains(&id) {
                 return Err("Command x was previously rejected: No.");
             }
@@ -1901,6 +1919,7 @@ mod tests {
                     self.thread = serde_json::json!({ "title": payload["title"], "id": payload["threadId"], "settledOverride": "active" });
                 }
                 "thread.auto-settle.set" => {}
+                "thread.unsettle" if payload["reason"] == "user" => self.thread["settledOverride"] = "active".into(),
                 "thread.delete" => self.thread["deletedAt"] = "2026".into(),
                 "thread.pin.reorder" => self.thread["pinOrderKey"] = payload["orderKey"].clone(),
                 other => panic!("{other}"),
@@ -2329,6 +2348,25 @@ mod tests {
         assert!(!has_messages(&answer) && title_in(&answer).is_some());
         for used in [r#"{"thread":{"messages":[{}],"latestTurn":null}}"#, r#"{"thread":{"messages":[],"latestTurn":{}}}"#, r#"{"thread":{}}"#, "{}", ""] {
             assert!(has_messages(used), "{used}");
+        }
+    }
+
+    /// As the real 0.0.39 and 0.0.30 are.
+    #[cfg(unix)]
+    #[test]
+    fn what_an_even_older_t3_code_does_not_know_is_no_failure() {
+        for lacks in [vec!["thread.auto-settle.set"], vec!["thread.auto-settle.set", "thread.pin", "thread.pin.reorder"]] {
+            let (_temp, place) = rig(None);
+            place.want().unwrap();
+            let t3 = FakeT3::start(&place, serde_json::Value::Null);
+            (t3.lock().unwrap().is_old, t3.lock().unwrap().lacks) = (true, lacks.clone());
+            let api = about(&place.t3_home).unwrap().0.speaking(true);
+            assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
+            assert!(t3.lock().unwrap().has_tab && place.room().unwrap().is_made);
+            // It put the thread away.
+            t3.lock().unwrap().thread["settledOverride"] = "settled".into();
+            assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
+            assert_eq!("active", t3.lock().unwrap().thread["settledOverride"]);
         }
     }
 
