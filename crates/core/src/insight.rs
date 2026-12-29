@@ -27,7 +27,7 @@ pub struct Trail {
     #[serde(deserialize_with = "json::list")]
     files: Vec<(String, u32)>,
     /// The latest call, and how often it came in a row.
-    call: String,
+    pub(crate) call: String,
     in_a_row: u32,
     #[serde(skip_serializing_if = "Checks::is_empty")]
     checks: Checks,

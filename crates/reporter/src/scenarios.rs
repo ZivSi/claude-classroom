@@ -576,3 +576,82 @@ fn whoever_runs_tests_is_known_from_the_hooks() {
     room.go(&e("Stop", ""));
     assert!(!is_testing(&room), "it has finished");
 }
+
+// Reports that overtake each other.
+
+fn crew_room() -> Room {
+    let mut r = Room::after(&[PROMPT.into(), agent("SubagentStart", "x"), agent("SubagentStart", "y"), t("PreToolUse", "a")]);
+    r.wait(SECOND);
+    r.play(&[]);
+    r
+}
+
+fn overtaken(hook: &str, later: &str) -> SessionStatus {
+    let r = crew_room();
+    r.at(later, 80);
+    r.at(hook, 0);
+    r.wait(HOUR);
+    r.store.apply(&SessionReport { beat: true, sent_at: r.clock.now(), happened_at: Some(r.only().last_sent_at), session_id: "s".into(), machine: "PC".into(), ..Default::default() });
+    r.status()
+}
+
+#[test]
+fn a_permission_of_main() {
+    assert_eq!(NeedsYou, overtaken(&t("PermissionRequest", "a"), &ta("PreToolUse", "b", "x")));
+}
+
+#[test]
+fn a_permission_of_main_after_its_own_other_tool() {
+    assert_eq!(NeedsYou, overtaken(&t("PermissionRequest", "a"), &t("PostToolUse", "b")));
+}
+
+#[test]
+fn an_interruption_after_an_agent() {
+    assert_eq!(Idle, overtaken(&e("Interrupt", ""), &agent("SubagentStop", "x")));
+}
+
+#[test]
+fn an_end_after_an_agent() {
+    assert_eq!(Finished, overtaken(&e("Stop", r#""background_tasks":[]"#), &agent("SubagentStop", "x")));
+}
+
+#[test]
+fn an_error_after_an_agent() {
+    assert_eq!(Failed, overtaken(&e("StopFailure", r#""error":"rate_limit""#), &ta("PreToolUse", "b", "x")));
+}
+
+#[test]
+fn news_of_one_agent_hides_the_question_of_another() {
+    let two = r#""background_tasks":[{"id":"x","type":"subagent","status":"running"},{"id":"y","type":"subagent","status":"running"}]"#;
+    let r = Room::after(&[PROMPT.into(), agent("SubagentStart", "x"), agent("SubagentStart", "y"), e("Stop", two), ta("PermissionRequest", "rm", "x"), agent("SubagentStop", "y")]);
+    assert_eq!(NeedsYou, r.status());
+    r.go(&e("UserPromptSubmit", r#""prompt":"<task-notification>\n<summary>Agent y finished</summary>""#));
+    assert_eq!(NeedsYou, r.status());
+}
+
+#[test]
+fn idle_prompt_in_a_workflow() {
+    let r = Room::after(&[PROMPT.into(), e("Stop", r#""background_tasks":[{"id":"w","type":"workflow","status":"running"}]"#)]);
+    r.wait(MINUTE);
+    r.go(&notice("idle_prompt"));
+    assert_eq!(Working, r.status());
+}
+
+#[test]
+fn a_late_prompt_with_an_old_agent() {
+    let r = Room::after(&[PROMPT.into(), agent("SubagentStart", "x"), agent("SubagentStop", "x"), e("Stop", "")]);
+    r.wait(5 * MINUTE);
+    r.at(&t("PreToolUse", "a"), 80);
+    r.at(&e("UserPromptSubmit", r#""prompt":"Now build a new door for the house""#), 0);
+    assert_eq!("Now build a new door for the house", r.only().task);
+}
+
+#[test]
+fn a_goodbye_after_the_restart() {
+    let r = Room::after(&[PROMPT.into(), e("Stop", "")]);
+    r.wait(SECOND);
+    r.at(&e("SessionStart", r#""source":"resume""#), 300);
+    r.at(&e("UserPromptSubmit", r#""prompt":"Next""#), 400);
+    r.at(&e("SessionEnd", r#""reason":"other""#), 0);
+    assert_eq!(Working, r.status());
+}

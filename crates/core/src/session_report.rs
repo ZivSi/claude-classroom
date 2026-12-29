@@ -191,6 +191,15 @@ impl SessionReport {
         !self.ended && self.agent.as_ref().is_none_or(String::is_empty) && (waits || self.status == Some(SessionStatus::Finished) && !self.if_working)
     }
 
+    pub fn is_own(&self) -> bool {
+        self.agent.as_ref().is_none_or(String::is_empty)
+    }
+
+    /// The session itself stopped or asks, and only its agents were quicker to report. `own`: when it last said something itself.
+    pub fn is_overtaken_by_agents(&self, own: Time) -> bool {
+        self.is_own() && !self.if_working && self.sent_at > own && (matches!(self.status, Some(SessionStatus::Finished | SessionStatus::NeedsYou)) || self.status == Some(SessionStatus::Idle) && self.rank > 0)
+    }
+
     /// Whether this was overtaken by a report that is already known.
     pub fn is_late_after(&self, last: Time, last_rank: i32) -> bool {
         let behind = last - self.sent_at;

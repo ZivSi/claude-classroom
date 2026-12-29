@@ -36,6 +36,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(2);
 /// It can be waiting for an answer of T3 Code.
 const KEEPER_ENDS_WITHIN: Duration = Duration::from_secs(2);
+/// Another program, or the classroom of somebody else on this computer, has the port. So long, it can still give it back.
+const PORT_PATIENCE: Duration = Duration::from_secs(60);
 /// An app that is off costs time with each attempt.
 const LEAVE_ALONE: Duration = Duration::from_secs(15);
 
@@ -83,6 +85,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         }
     };
     let mut server = None;
+    let without_port = Instant::now();
     let mut keeper = None;
     let mut last_beat = 0;
     let mut busy_at = Instant::now();
@@ -94,7 +97,15 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
             // The address stays the same, because T3 Code knows it. So this waits until the other program lets go of the port.
             match Server::start(room.clone(), &settings) {
                 Ok(started) => server = Some(started),
-                Err(e) => log_once(format!("plugin: port {} cannot be used: {e}. Close the other program, or run \"claude-reporter plugin install\" again.", settings.port)),
+                Err(e) => {
+                    log_once(format!("plugin: port {} cannot be used: {e}. Another one is taken soon.", settings.port));
+                    if without_port.elapsed() >= or_in_tests(PORT_PATIENCE, "CLASSROOM_PORT_PATIENCE") {
+                        match super::move_to_free_port(state_dir) {
+                            Ok(()) => continue, // The settings are new, so the next helper takes over.
+                            Err(problem) => log_once(format!("plugin: {problem}")),
+                        }
+                    }
+                }
             }
         }
         // The page has to answer before T3 Code shows it.

@@ -706,12 +706,30 @@ impl Room {
             }
         }
         if let Some(old) = old.as_ref().filter(|old| report.is_late_after(old.last_sent_at, old.last_rank)) {
+            // Or by a tool that runs beside the one that asks.
+            let asks = report.is_own() && report.status == Some(SessionStatus::NeedsYou) && old.status == SessionStatus::Working && at > old.task_sent_at
+                && old.last_sent_at - at < 2 * SECOND && report.call.as_ref().is_some_and(|call| *call != old.trail.call);
+            if asks || report.is_overtaken_by_agents(old.own_sent_at) {
+                let mut late = Session::clone(old);
+                late.update(report, at, now);
+                (late.last_sent_at, late.last_rank) = (old.last_sent_at, old.last_rank);
+                let late = Arc::new(late);
+                if late.status != old.status {
+                    *change = Some(StatusChange { session: late.clone(), before: Some(old.status) });
+                }
+                self.sessions.insert(key.into(), late);
+                return true;
+            }
             return self.apply_late(key, old, report, at, change);
         }
-        if report.if_working && old.as_ref().is_none_or(|old| old.status != SessionStatus::Working) {
+        if report.if_working && old.as_ref().is_none_or(|old| old.status != SessionStatus::Working || old.activity == "Waiting for a workflow") {
             return false;
         }
 
+        // Of the Claude Code before this one: the session has a new prompt already.
+        if report.ended && old.as_ref().is_some_and(|old| old.task_sent_at > at && !SessionReport::is_clock_change(at, old.task_sent_at)) {
+            return false;
+        }
         if report.ended {
             self.end(key, old, report, at, now);
             return true;

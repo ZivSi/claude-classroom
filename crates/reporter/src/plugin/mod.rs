@@ -400,6 +400,17 @@ fn free_port(wanted: u16, is_ours: impl Fn() -> bool) -> Res<u16> {
     { PORTS }.find(|port| is_free(*port)).ok_or_else(|| "no free port was found for the page.".into())
 }
 
+/// Takes another port, and tells T3 Code where the page is now.
+fn move_to_free_port(state_dir: &Path) -> Res<()> {
+    let Some(settings) = Settings::load(state_dir) else { return Err("the settings cannot be read".into()) };
+    let settings = Settings { port: free_port(settings.port, || false)?, ..settings };
+    settings.save(state_dir).map_err(|e| e.to_string())?;
+    if plugin_t3::is_placed(state_dir) {
+        plugin_t3::place(&settings.url())?;
+    }
+    Ok(())
+}
+
 /// The new helper answers. One that runs already may first have to end, because of its new program or settings.
 fn wait_for_helper(program: &Program) -> bool {
     // A plain watcher sees by itself that the plugin is there now.

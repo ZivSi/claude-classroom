@@ -49,6 +49,9 @@ impl Home {
         let _turn = (args[0] == "install").then(|| ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner));
         let mut command = Command::new(env!("CARGO_BIN_EXE_claude-reporter"));
         self.in_here(&mut command).arg("plugin").args(args).env("CLASSROOM_CHECK_EVERY", "1").env("CLASSROOM_REST_AFTER", self.1);
+        if self.0.to_string_lossy().contains("-moves-") {
+            command.env("CLASSROOM_PORT_PATIENCE", "1");
+        }
         let output = command.output().unwrap();
         (output.status.code().unwrap(), String::from_utf8_lossy(&output.stdout).into_owned())
     }
@@ -104,6 +107,24 @@ fn another_port_is_taken_when_a_program_has_ours() {
     assert_eq!(settings["secret"], home.settings()["secret"]);
     assert_eq!(0, home.plugin(&["status"]), "it answers there");
     assert_eq!(0, home.plugin(&["uninstall"]));
+    assert!(!home.has_ours());
+}
+
+#[test]
+fn a_helper_that_lost_its_port_takes_another_one_by_itself() {
+    let home = Home::new("moves");
+    assert_eq!(3, home.plugin(&["install"]), "there is no T3 Code");
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut settings = home.settings();
+    settings["port"] = other.local_addr().unwrap().port().into();
+    home.write(".claude-classroom/plugin/settings.json", &settings.to_string());
+    let start = Instant::now();
+    while home.settings()["port"] == settings["port"] || home.plugin(&["status"]) != 0 {
+        assert!(start.elapsed() < Duration::from_secs(20), "it answers nowhere");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(settings["secret"], home.settings()["secret"]);
+    assert_eq!(0, home.plugin(&["uninstall", "--leave-t3"]));
     assert!(!home.has_ours());
 }
 

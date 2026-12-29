@@ -103,6 +103,9 @@ pub struct Session {
     #[serde(with = "time::iso")]
     pub last_sent_at: Time,
     pub last_rank: i32,
+    /// Reporter clock: of the last report with a status that was not from an agent.
+    #[serde(with = "time::iso", skip_serializing_if = "is_never")]
+    pub own_sent_at: Time,
     #[serde(with = "time::iso")]
     pub task_sent_at: Time,
     /// What waits for the person, oldest first.
@@ -194,6 +197,7 @@ impl Default for Session {
             dismissed: false,
             last_sent_at: time::MIN,
             last_rank: 0,
+            own_sent_at: time::MIN,
             task_sent_at: time::MIN,
             questions: Vec::new(),
             agents: Vec::new(),
@@ -619,6 +623,9 @@ impl Session {
         self.last_seen = now;
         self.last_sent_at = at;
         self.last_rank = report.rank;
+        if report.is_own() && report.status.is_some() {
+            self.own_sent_at = at;
+        }
 
         let asked = open.last().filter(|_| still_waiting);
         set(&mut self.activity, asked.map_or(&report.activity, |q| &q.activity), 200);

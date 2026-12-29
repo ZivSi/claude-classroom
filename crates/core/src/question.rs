@@ -73,6 +73,8 @@ impl Question {
             Some(Working) if !call.is_empty() => {
                 open.retain(|q| q.agent != agent || !(q.call == call || q.call.is_empty() || (!report.action_done && at - q.at > TOGETHER)))
             }
+            // The news of one agent answers nothing that another one asks.
+            Some(Working) if report.goes_on => open.retain(|q| q.agent != agent),
             // A prompt, an interruption or a new start.
             _ => open.clear(),
         }

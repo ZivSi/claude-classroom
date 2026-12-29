@@ -38,6 +38,9 @@ struct WatchedSession {
     /// The app did not get a report, so the next heartbeat has to correct what it shows.
     #[serde(default)]
     missed: bool,
+    /// When the session itself last told a status, and not one of its agents.
+    #[serde(default)]
+    own: Time,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     learnt: Option<Learnt>,
 }
@@ -405,6 +408,8 @@ pub fn version_of(program: &Path) -> Option<SystemTime> {
 /// Merges a report into the file of its session, by the same rules as the app.
 fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, delivered: bool, claude: ProcessId) -> io::Result<bool> {
     let mut before = read(path);
+    let own = before.as_ref().map_or(0, |b| b.own);
+    let mut kept = None;
     if let Some(before) = &mut before {
         let old = &mut before.state;
         // Agents can go on for a moment after the end. Only the session itself can come back.
@@ -426,10 +431,13 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
             if before.done {
                 return Ok(false);
             }
-            if add_late(old, report) {
-                write(path, before)?;
+            if old.ended || !report.is_overtaken_by_agents(own) {
+                if add_late(old, report) {
+                    write(path, before)?;
+                }
+                return Ok(true);
             }
-            return Ok(true);
+            kept = Some((old.sent_at, old.rank));
         }
     }
     if (report.ended && delivered && before.is_none()) || (claude.0 == 0 && !report.ended) {
@@ -466,7 +474,9 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     let (said, tip, task_name) = if report.task.is_some() { (None, None, None) } else { (old.said, old.tip, old.task_name) };
     // Why its work is right is only said at the end of a turn.
     let proof = old.proof.filter(|_| report.task.is_none() && report.said.is_none());
-    let report = report.clone();
+    let own = if report.is_own() && report.status.is_some() { report.sent_at } else { own };
+    let mut report = report.clone();
+    (report.sent_at, report.rank) = kept.unwrap_or((report.sent_at, report.rank));
     let state = SessionReport {
         account_id: report.account_id.or(old.account_id),
         account_name: report.account_name.or(old.account_name),
@@ -511,7 +521,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     };
     let done = state.ended && delivered;
     let (process_id, process_started) = claude;
-    write(path, &WatchedSession { state, config_dir: config_dir.into(), process_id, process_started, done, missed, learnt: Some(learnt) })?;
+    write(path, &WatchedSession { state, config_dir: config_dir.into(), process_id, process_started, done, missed, own, learnt: Some(learnt) })?;
     Ok(!done)
 }
 
@@ -829,5 +839,19 @@ mod tests {
             }
         });
         assert_eq!(20, desk.state().state.agents.unwrap().len());
+    }
+
+    #[test]
+    fn an_agent_that_is_quicker_hides_no_end() {
+        for (late, expected) in [(r#""hook_event_name":"Interrupt""#, SessionStatus::Idle), (r#""hook_event_name":"Stop","background_tasks":[]"#, SessionStatus::Finished),
+            (r#""hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"a"}"#, SessionStatus::NeedsYou)] {
+            let desk = Desk::new();
+            let at = time::now() - 9000;
+            desk.note(hook(at, r#""hook_event_name":"UserPromptSubmit","prompt":"go""#));
+            desk.note(hook(at + 10, r#""hook_event_name":"SubagentStart","agent_id":"x""#));
+            desk.note(hook(at + 1080, r#""hook_event_name":"SubagentStop","agent_id":"x""#));
+            desk.note(hook(at + 1000, late));
+            assert_eq!(Some(expected), desk.state().state.status, "{late}");
+        }
     }
 }
