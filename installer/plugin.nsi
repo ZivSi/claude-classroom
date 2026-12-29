@@ -30,7 +30,8 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDE}"
-!define MUI_FINISHPAGE_TITLE "The classroom is in T3 Code"
+Var Title
+!define MUI_FINISHPAGE_TITLE "$Title"
 !define MUI_FINISHPAGE_TEXT_LARGE
 Var Steps
 !define MUI_FINISHPAGE_TEXT "$Steps$\r$\n$\r$\nNew Claude Code sessions appear by themselves."
@@ -41,6 +42,7 @@ Var Steps
 !insertmacro MUI_LANGUAGE "English"
 
 Section
+  StrCpy $Title "The classroom is in T3 Code"
   StrCpy $R8 0
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
     StrCpy $R8 1
@@ -59,10 +61,11 @@ Section
     DetailPrint "Windows did not start $INSTDIR\${REPORTER}. Perhaps a virus scanner blocks it."
   ${EndIf}
   ${If} $0 = 2
+    StrCpy $Title "Almost done: the classroom has not started yet"
     MessageBox MB_OK|MB_ICONINFORMATION "Everything is installed, but the classroom has not started yet. If its page stays empty, restart the computer." /SD IDOK
   ${ElseIf} $0 = 3
     SetDetailsView show
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be added to T3 Code yet. The list in this window says why.$\r$\n$\r$\nIf T3 Code is new on this computer, open it once. Then run this setup again." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom could not be added to T3 Code yet. The list in this window says why.$\r$\n$\r$\nUpdate T3 Code if it is not the newest, and open it once. Then run this setup again." /SD IDOK
   ${ElseIf} $0 != 0
     ; It has put back what it changed. What was installed before is still there, and its uninstaller needs the program.
     ${If} $R8 = 0

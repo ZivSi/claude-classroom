@@ -372,7 +372,7 @@ fn trouble_in(dir: &str) -> Option<String> {
     (!is_connected).then(|| format!("Claude Code has lost the classroom, so nobody new appears. Run the setup again. ({dir})"))
 }
 
-const NO_START: &str = "Windows does not start the classroom by itself. Switch \"claude-classroom-start\" on in the Task Manager, under Startup apps.";
+const NO_START: &str = "Windows does not start the classroom by itself. Switch \"claude-classroom-start\" on in the Task Manager, under Startup apps (Windows 10: Startup).";
 const IN_WSL: &str = "Claude Code sessions in WSL cannot appear in T3 Code's classroom. The normal Claude Classroom app shows them.";
 
 /// What the page tells the person, and whether it stays there.
