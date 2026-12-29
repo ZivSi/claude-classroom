@@ -166,7 +166,7 @@ pub fn last_words(path: &str, tool_use: &str) -> LastWords {
     LastWords { said, has_call }
 }
 
-/// The tool and its input (JSON) of a call that waits. Claude Code writes it down before it asks. `folders`: its config folders.
+/// The tool and its input (JSON) of a call that waits. `folders`: its config folders.
 pub fn tool_input(folders: &[PathBuf], session: &str, call: &str) -> Option<(String, String)> {
     let is_id = |id: &str| !id.is_empty() && id.len() <= 200 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
     if !is_id(session) || !is_id(call) {
@@ -421,7 +421,8 @@ mod tests {
         let find = |session: &str, call: &str| tool_input(&["/missing".into(), folder.clone()], session, call);
         assert_eq!(Some(("Write".into(), r#"{"file_path":"/a","content":"1\n2"}"#.into())), find("s-1", "toolu_1"));
         assert_eq!(Some(("Write".into(), r#"{"command":"ls"}"#.into())), find("s-1", "toolu_3"), "one of its agents");
-        for (session, call) in [("s-1", "toolu_9"), ("s-1", "toolu_2"), ("s-1", "toolu_"), ("s-1", ""), ("s-2", "toolu_1"), ("../s-1", "toolu_1"), ("", "toolu_1")] {
+        for (session, call) in [("s-1", "toolu_9"), ("s-1", "toolu_2"), ("s-1", "toolu_"), ("s-1", ""), ("s-2", "toolu_1"), ("../s-1", "toolu_1"),
+            ("", "toolu_1")] {
             assert_eq!(None, find(session, call), "{session} {call}");
         }
     }

@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// Requests that a page has shown and that are not answered, and those that were answered here.
 const KEEP: usize = 64;
@@ -160,7 +161,8 @@ impl Asked {
     fn with<T>(&self, way: &Way, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<T, String> {
         match way {
             Way::There(api) => work(api),
-            Way::Here { .. } => lock(&self.key).with(&local_files::t3_home(), work)?.ok_or_else(|| format!("{}: it is not open", t3_api::NOT_REACHED)),
+            Way::Here { .. } => lock(&self.key).with(&local_files::t3_home(), work)?
+                .ok_or_else(|| format!("{}: it is not open", t3_api::NOT_REACHED)),
         }
     }
 }
@@ -193,6 +195,16 @@ fn open_requests(projection: &Value) -> Vec<Value> {
     all
 }
 
+/// Claude Code can ask a moment before the call stands in its transcript.
+fn written(folders: &[PathBuf], session: &str, call: &str) -> Option<(String, String)> {
+    (0..10).find_map(|i| {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        local_files::tool_input(folders, session, call)
+    })
+}
+
 /// The oldest request without those that were `answered`, and how many others wait.
 fn oldest(api: &T3Api, thread: &str, way: &Way, answered: &VecDeque<String>) -> Result<Option<(Request, usize)>, String> {
     let whole = |item: &str| {
@@ -200,7 +212,7 @@ fn oldest(api: &T3Api, thread: &str, way: &Way, answered: &VecDeque<String>) -> 
         serde_json::from_str::<Value>(&api.call("orchestration.getTurnItem", which).ok()?).ok()
     };
     let input = |call: &str| match way {
-        Way::Here { session, folders } => local_files::tool_input(folders, session, call),
+        Way::Here { session, folders } => written(folders, session, call),
         Way::There(_) => None,
     };
     let projection = projection(api, thread)?;
@@ -265,7 +277,8 @@ impl Request {
             What::Questions(all) => {
                 let option = |(_, label, about): &(String, String, String)| json!({ "label": label, "about": about });
                 let options = |q: &Question| q.options.iter().map(option).collect::<Vec<_>>();
-                let question = |q: &Question| json!({ "title": q.title, "words": q.words, "many": q.many, "own": q.own, "must": q.must, "options": options(q) });
+                let question = |q: &Question| json!({ "title": q.title, "words": q.words, "many": q.many, "own": q.own, "must": q.must,
+                    "options": options(q) });
                 page["kind"] = "questions".into();
                 page["questions"] = all.iter().map(question).collect();
             }
@@ -378,7 +391,8 @@ mod tests {
     use std::sync::Arc;
 
     fn request(id: &str, call: &str, seconds: i64) -> Value {
-        json!({ "id": id, "status": "pending", "createdAt": time::format(seconds * 1000), "responseCapability": { "type": "live" }, "nativeRequestRef": { "nativeId": call } })
+        json!({ "id": id, "status": "pending", "createdAt": time::format(seconds * 1000), "responseCapability": { "type": "live" },
+            "nativeRequestRef": { "nativeId": call } })
     }
 
     fn chat(requests: Vec<Value>, items: Vec<Value>) -> Value {
@@ -386,7 +400,8 @@ mod tests {
     }
 
     fn approval(kind: &str, prompt: &str) -> Value {
-        json!({ "id": "i-ask", "type": "approval_request", "requestId": "r", "requestKind": kind, "prompt": prompt, "nativeItemRef": { "nativeId": "toolu_1" } })
+        json!({ "id": "i-ask", "type": "approval_request", "requestId": "r", "requestKind": kind, "prompt": prompt,
+            "nativeItemRef": { "nativeId": "toolu_1" } })
     }
 
     fn tool(kind: &str, more: Value) -> Value {
@@ -413,7 +428,8 @@ mod tests {
         let (none, not_here): (Whole, Input) = (&|_| None, &|_| None);
         let run = |input: &str| tool("command_execution", json!({ "input": input, "description": "Push it" }));
         let push = "git push --force\nrm -rf \u{202e}x";
-        assert_eq!(Some(vec![part("command", "git push --force\nrm -rf [U+202E]x"), part("description", "Push it")]), may(approval("command", push), run(push), none, not_here));
+        assert_eq!(Some(vec![part("command", "git push --force\nrm -rf [U+202E]x"), part("description", "Push it")]),
+            may(approval("command", push), run(push), none, not_here));
         assert_eq!(None, may(approval("command", "git push"), run(push), none, not_here), "the question shows less than the tool does");
         let long = "x".repeat(Ask::MAX_TEXT + 1);
         assert_eq!(None, may(approval("command", &long), run(&long), none, not_here));
@@ -429,10 +445,12 @@ mod tests {
         // The tool of a server: only its whole item has all of its input, and not if that was cut as well.
         let server = || tool("dynamic_tool", json!({ "toolName": "mcp__mail__send", "input": { "to": "a..." } }));
         let mail = |id: &str| (id == "i-tool").then(|| json!({ "item": { "input": { "to": "all@example.com", "count": 3 } } }));
-        assert_eq!(Some(vec![part("count", "3"), part("to", "all@example.com")]), may(approval("command", "Send"), server(), &mail, not_here).map(|mut all| { all.sort(); all }));
+        assert_eq!(Some(vec![part("count", "3"), part("to", "all@example.com")]),
+            may(approval("command", "Send"), server(), &mail, not_here).map(|mut all| { all.sort(); all }));
         assert_eq!(None, may(approval("command", "Send"), server(), &|_| Some(json!({ "item": { "input": "{\"to\":\"a" } })), not_here));
         // T3 Code warns, or offers no plain yes and no.
-        for options in [json!([]), json!([{ "decision": "accept", "warning": "This is for all" }, { "decision": "decline" }]), json!([{ "decision": "acceptAlways" }, { "decision": "decline" }])] {
+        for options in [json!([]), json!([{ "decision": "accept", "warning": "This is for all" }, { "decision": "decline" }]),
+            json!([{ "decision": "acceptAlways" }, { "decision": "decline" }])] {
             let mut ask = approval("command", "ls");
             ask["options"] = options;
             assert_eq!(None, may(ask, run("ls"), none, not_here));
@@ -474,16 +492,20 @@ mod tests {
     #[test]
     fn answers_are_what_the_windows_of_t3_code_send() {
         let two = questions(json!([
-            { "id": "Which one?", "header": "Colour", "question": "Which one?", "options": [{ "label": "Red", "description": "Loud" }, { "label": "Blue", "value": "b" }] },
-            { "id": "q2", "question": "Which pages?", "multiSelect": true, "options": [{ "label": "Shop" }, { "label": "Cart" }, { "label": "Help" }] },
+            { "id": "Which one?", "header": "Colour", "question": "Which one?",
+                "options": [{ "label": "Red", "description": "Loud" }, { "label": "Blue", "value": "b" }] },
+            { "id": "q2", "question": "Which pages?", "multiSelect": true,
+                "options": [{ "label": "Shop" }, { "label": "Cart" }, { "label": "Help" }] },
         ]));
         let reply = |picked: &[usize], own: &str| Reply { picked: picked.into(), own: own.into() };
         let said = |replies: &[Reply]| two.answer(None, replies).map(|(name, answer)| format!("{name} {}", answer.compact()));
         assert_eq!(Ok(r#"answers {"Which one?":"b","q2":["Shop","Help"]}"#.into()), said(&[reply(&[1], ""), reply(&[2, 0], "")]));
-        assert_eq!(Ok(r#"answers {"Which one?":"None, \"4\"","q2":"All"}"#.into()), said(&[reply(&[1], " None,\u{200b} \"4\"\u{7}\n"), reply(&[], "All")]), "own words come first");
+        assert_eq!(Ok(r#"answers {"Which one?":"None, \"4\"","q2":"All"}"#.into()),
+            said(&[reply(&[1], " None,\u{200b} \"4\"\u{7}\n"), reply(&[], "All")]), "own words come first");
         assert_eq!(Err(INCOMPLETE), said(&[reply(&[1], " "), reply(&[], "")]));
         let long = "x".repeat(MAX_OWN + 1);
-        for wrong in [vec![reply(&[1], "")], vec![reply(&[2], ""), reply(&[0], "")], vec![reply(&[0, 1], ""), reply(&[0], "")], vec![reply(&[], &long), reply(&[0], "")]] {
+        for wrong in [vec![reply(&[1], "")], vec![reply(&[2], ""), reply(&[0], "")], vec![reply(&[0, 1], ""), reply(&[0], "")],
+            vec![reply(&[], &long), reply(&[0], "")]] {
             assert_eq!(Err(CHANGED), said(&wrong));
         }
         assert_eq!(Err(CHANGED), two.answer(Some(true), &[]).map(|_| ()), "a question cannot be allowed");
@@ -491,7 +513,8 @@ mod tests {
         assert_eq!(Ok(r#"{"b":"yes"}"#.into()), free.answer(None, &[Reply::default(), reply(&[], "yes")]).map(|(_, answer)| answer.compact()));
         let strict = questions(json!([{ "id": "a", "question": "A?", "allowCustomAnswer": false, "options": [{ "label": "x" }] }]));
         assert_eq!(Err(CHANGED), strict.answer(None, &[reply(&[], "mine")]).map(|_| ()));
-        for odd in [json!([{ "id": "a", "question": "A?", "allowCustomAnswer": false }]), json!([{ "id": "a", "question": "x".repeat(MAX_WORDS + 1) }]), json!([{ "question": "A?" }]),
+        for odd in [json!([{ "id": "a", "question": "A?", "allowCustomAnswer": false }]),
+            json!([{ "id": "a", "question": "x".repeat(MAX_WORDS + 1) }]), json!([{ "question": "A?" }]),
             json!([{ "id": "a", "question": "A?", "options": [{ "label": 5 }] }]), json!([{ "id": "a", "question": "A?", "minSelections": 2 }])] {
             assert_eq!(What::Other, questions(odd).what);
         }
@@ -530,7 +553,8 @@ mod tests {
                 }
                 let exit = match what {
                     "break" => continue, // It has the answer, and ends before it says so.
-                    "refuse" => json!({ "_tag": "Failure", "cause": [{ "_tag": "Fail", "error": { "message": format!("Runtime request {} is resolved.", "x".repeat(300)) } }] }),
+                    "refuse" => json!({ "_tag": "Failure", "cause": [{ "_tag": "Fail",
+                        "error": { "message": format!("Runtime request {} is resolved.", "x".repeat(300)) } }] }),
                     _ => json!({ "_tag": "Success" }),
                 };
                 let answer = json!({ "_tag": "Exit", "requestId": "1", "exit": exit }).to_string();
@@ -573,7 +597,8 @@ mod tests {
         assert_eq!(Ok((false, None)), answer("b", false));
         let took = lock(&took);
         assert_eq!(2, took.len());
-        assert_eq!(json!({ "type": "runtime-request.respond", "threadId": "t", "requestId": "a", "commandId": took[0]["commandId"], "decision": "accept" }), took[0]);
+        assert_eq!(json!({ "type": "runtime-request.respond", "threadId": "t", "requestId": "a", "commandId": took[0]["commandId"],
+            "decision": "accept" }), took[0]);
         assert_eq!((json!("b"), json!("decline")), (took[1]["requestId"].clone(), took[1]["decision"].clone()));
     }
 
@@ -586,6 +611,23 @@ mod tests {
             assert_eq!(wanted, asked.answer("k", "t", &way, "a", (Some(true), &[]), &|words| lock(&logged).push_str(words)).map(|done| done.words));
             assert!(lock(&took).is_empty() && !lock(&logged).contains("xxx"));
         }
+    }
+
+    #[test]
+    fn waits_for_a_call_that_is_written_a_moment_later() {
+        let folder = std::env::temp_dir().join(format!("classroom-written-{}", std::process::id()));
+        let project = folder.join("projects/p");
+        std::fs::create_dir_all(&project).unwrap();
+        let file = project.join("s-1.jsonl");
+        std::fs::write(&file, "{}\n").unwrap();
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let call = r#"{"type":"tool_use","id":"toolu_1","name":"Edit","input":{"file_path":"a"}}"#;
+            std::fs::write(&file, format!(r#"{{"type":"assistant","message":{{"content":[{call}]}}}}"#)).unwrap();
+        });
+        assert_eq!(Some(("Edit".into(), r#"{"file_path":"a"}"#.into())), written(std::slice::from_ref(&folder), "s-1", "toolu_1"));
+        late.join().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

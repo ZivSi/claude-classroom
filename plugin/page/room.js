@@ -142,6 +142,8 @@ function wakeUp() {
   if (canSleep || location.search) pages.postMessage('seen');
   asleep = false;
   isBack = true;
+  // Meanwhile it can have been answered somewhere else.
+  for (const mine of waits.values()) mine.mark = '';
   listenForLoss();
   connect();
 }
@@ -402,6 +404,7 @@ function showCard(news) {
   }
   focusAgain(focused);
   if (chosen) chooseAgain(chosen);
+  fitTexts();
   cardBox.scrollTop = top;
   cover();
 }
@@ -456,6 +459,12 @@ function sessionCard(c) {
   status.style.color = c.color;
   head.append(status);
   if (c.leader) head.append(make('p', '', 'Agent of ' + c.leader));
+  if (c.asks) all.push(asksBox(key, c.asks));
+  else if (c.reply !== null) {
+    const box = make('div', 'asks');
+    box.append(make('h4', '', 'Your answer'), c.reply ? make('small', '', SENT) : replyBox(key, c.insight?.tip || ''));
+    all.push(box);
+  }
   if (c.insight) all.push(howBox(key, c.insight));
   if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
@@ -576,7 +585,21 @@ function howBox(key, how) {
 const replies = new Map();
 /** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
 const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
-const isWriting = () => thinks || isAsking() && $('question').value || [...replies.values()].some(({ input }) => input.value && cardBox.contains(input));
+const isWriting = () => thinks || isAsking() && $('question').value
+  || [...replies.values()].some(({ input }) => input.value && cardBox.contains(input))
+  || [...waits.values()].some(({ box, inputs, isBusy }) => cardBox.contains(box) && (isBusy || inputs.some(input => input.value)));
+function clean(input) {
+  const seen = input.value.replace(UNSEEN, '');
+  if (seen === input.value) return;
+  const at = input.value.slice(0, input.selectionStart).replace(UNSEEN, '').length;
+  input.value = seen;
+  input.setSelectionRange(at, at);
+}
+function blurOnEscape(e) {
+  if (e.key !== 'Escape') return;
+  e.stopPropagation(); // Only the choice of letters, or only the writing ends
+  if (!e.isComposing) e.target.blur();
+}
 function replyBox(key, tip, aside) {
   const name = aside ? key + ' aside' : key, old = replies.get(name);
   if (old) {
@@ -600,18 +623,8 @@ function replyBox(key, tip, aside) {
   words.setAttribute('role', 'status');
   words.hidden = true;
   // At once, so that what is sent is what is seen.
-  input.oninput = e => {
-    const seen = input.value.replace(UNSEEN, '');
-    if (e.isComposing || seen === input.value) return;
-    const at = input.value.slice(0, input.selectionStart).replace(UNSEEN, '').length;
-    input.value = seen;
-    input.setSelectionRange(at, at);
-  };
-  input.onkeydown = e => {
-    if (e.key !== 'Escape') return;
-    e.stopPropagation(); // Only the choice of letters, or only the writing ends
-    if (!e.isComposing) input.blur();
-  };
+  input.oninput = e => { if (!e.isComposing) clean(input); };
+  input.onkeydown = blurOnEscape;
   box.onsubmit = async e => {
     e.preventDefault();
     if (!input.value.trim() || button.disabled) return;
@@ -633,6 +646,182 @@ function replyBox(key, tip, aside) {
   };
   box.append(input, button, words);
   return box;
+}
+
+/**
+ * What Claude waits for in T3 Code: may it do this, or questions with choices. The helper knows it, and is asked only while the card is open.
+ * The box of one request stays the same while the card is made anew, with everything that is picked or written.
+ */
+const SENT = 'Sent to Claude';
+const waits = new Map(); // By the key of the session
+const TRY_AGAIN = [500, 1000, 2000, 4000, 8000]; // T3 Code can know of it a moment later than Claude Code
+function asksBox(key, mark) {
+  let mine = waits.get(key);
+  if (!mine) {
+    for (const [other, { isBusy }] of waits) if (!isBusy && waits.size > 20) waits.delete(other);
+    waits.set(key, mine = { box: make('div', 'asks'), id: '', mark: '', number: 0, tries: 0, shownAt: 0, isBusy: false, problem: '', inputs: [] });
+  }
+  // It was answered or asked meanwhile, or the card was closed and is open again.
+  if (mine.mark !== mark || !cardBox.contains(mine.box)) {
+    Object.assign(mine, { mark, tries: 0 });
+    if (!mine.id) mine.box.replaceChildren(make('small', '', 'One moment…'));
+    loadAsks(key, mine);
+  }
+  return mine.box;
+}
+async function loadAsks(key, mine) {
+  const number = ++mine.number;
+  clearTimeout(mine.timer);
+  let news = null, words = '';
+  try {
+    const answer = await fetch('asks?key=' + encodeURIComponent(key), { cache: 'no-store', signal: AbortSignal.timeout(45000) });
+    if (answer.status === 200) news = await answer.json();
+    else if (answer.status === 503) words = await answer.text();
+  } catch { words = 'The classroom does not answer.'; }
+  if (number !== mine.number || mine.isBusy) return;
+  const isLast = !news && mine.tries >= TRY_AGAIN.length;
+  if (news) mine.tries = 0;
+  else if (!isLast) mine.timer = setTimeout(() => { if (cardBox.contains(mine.box) && !asleep) loadAsks(key, mine); }, TRY_AGAIN[mine.tries++]);
+  // The same request stays as it is, with all that is written in it. And who does not answer has not said that it is over.
+  if (news && news.id === mine.id || words && mine.id) return;
+  if (!news && !words && !mine.id && !isLast) return;
+  // Its box goes, and what went wrong is still told.
+  if (mine.id && mine.problem) say(mine.problem);
+  Object.assign(mine, { id: news?.id || '', inputs: [], problem: '' });
+  mine.shownAt = performance.now();
+  mine.box.replaceChildren(...(news ? askParts(key, mine, news) : words ? [make('small', '', words)] : []));
+  fitTexts();
+  cover();
+}
+/** Long texts scroll inside of their box. It says so, and keeps its place on a card that is made anew. */
+function fitTexts() {
+  for (const text of cardBox.querySelectorAll('.whole')) {
+    text.scrollTop = text.dataset.top || 0;
+    text.nextSibling.hidden = text.scrollHeight <= text.clientHeight + 2;
+  }
+}
+const PARTS = { command: '', file_path: 'File', old_string: 'Old text', new_string: 'New text', content: 'Text', replace_all: 'Everywhere' };
+function askParts(key, mine, news) {
+  const said = make('small'), line = make('div', 'line'), all = [];
+  said.setAttribute('role', 'status');
+  /** Sends it once, however often somebody clicks. What was written stays until T3 Code has it. */
+  const send = async (button, more) => {
+    // The box can just have come under the mouse, and that click was meant for what stood there before.
+    if (mine.isBusy || mine.id !== news.id || performance.now() - mine.shownAt < 600) return;
+    mine.isBusy = true;
+    said.className = said.textContent = '';
+    const buttons = line.querySelectorAll('button');
+    for (const b of buttons) b.setAttribute('aria-disabled', true);
+    const words = button.textContent;
+    button.textContent = 'Sending…';
+    const problem = await answerAsk({ act: 'respond', key, request: news.id, ...more });
+    mine.isBusy = false;
+    button.textContent = words;
+    for (const b of buttons) b.removeAttribute('aria-disabled');
+    mine.problem = problem;
+    if (problem) {
+      said.className = 'wrong';
+      said.textContent = problem;
+    } else {
+      Object.assign(mine, { id: '', inputs: [] });
+      mine.box.replaceChildren(make('small', '', SENT));
+    }
+    // The next one, or whether this one still waits.
+    mine.tries = 0;
+    if (problem || news.others) loadAsks(key, mine);
+    cover();
+  };
+  const button = (words, name, more) => {
+    const b = make('button', name, words);
+    b.type = 'button';
+    // So that the keyboard never stands on the button of another request.
+    b.dataset.name = words + ' ' + news.id;
+    b.onclick = e => { if (e.detail < 2) send(b, more()); };
+    return b;
+  };
+  if (news.kind === 'may') {
+    all.push(make('h4', '', news.isWhole ? 'Allow this?' : 'Answer in T3 Code'));
+    if (news.about) all.push(make('b', 'about-tool', news.about));
+    if (news.why) all.push(make('p', '', news.why));
+    for (const [name, words] of news.parts) {
+      // What Claude says about it is no part of what it would do.
+      if (name === 'description') {
+        all.push(make('p', '', words));
+        continue;
+      }
+      const text = make('pre', 'whole ' + name, words), more = make('small', '', 'Scroll in it to see all of it.');
+      text.tabIndex = 0;
+      text.onscroll = () => { text.dataset.top = text.scrollTop; };
+      more.hidden = true;
+      if (PARTS[name] !== '') all.push(make('small', '', PARTS[name] || name));
+      all.push(text, more);
+    }
+    if (news.isWhole) line.append(button('Allow', 'main', () => ({ allow: true })), button('Deny', '', () => ({ allow: false })));
+    else all.push(make('p', '', 'Not all of it is known here, so look at it there first.'));
+  } else if (news.kind === 'questions') {
+    const replies = news.questions.map(() => ({ picked: [], own: '' }));
+    news.questions.forEach((question, i) => all.push(...askQuestion(question, replies[i], mine, () => {
+      const isReady = news.questions.every((q, n) => !q.must || replies[n].picked.length || replies[n].own.trim());
+      go.classList.toggle('waits', !isReady);
+    })));
+    const go = button('Send to Claude', 'main waits', () => ({ answers: replies }));
+    line.append(go);
+  } else all.push(make('p', '', 'Only T3 Code can take the answer to this one. Open it there.'));
+  if (news.others) all.push(make('small', '', news.others === 1 ? '1 more waits after this one.' : `${news.others} more wait after this one.`));
+  if (line.firstChild) all.push(line);
+  all.push(said);
+  return all;
+}
+/** One question: its choices as chips, and a line for own words. As in T3 Code, one takes the place of the other. */
+function askQuestion(question, reply, mine, changed) {
+  const chips = make('div', 'ways'), about = make('small'), input = make('input');
+  const show = () => {
+    [...chips.children].forEach((chip, i) => chip.setAttribute('aria-pressed', reply.picked.includes(i)));
+    about.textContent = reply.picked.map(i => question.options[i].about).filter(Boolean).join('\n') || (question.many ? 'You can pick several.' : '');
+    about.hidden = !about.textContent;
+    changed();
+  };
+  question.options.forEach((option, i) => {
+    const chip = make('button', '', option.label);
+    chip.type = 'button';
+    chip.title = option.about;
+    chip.dataset.name = `chip ${question.words} ${i}`;
+    chip.onclick = () => {
+      if (mine.isBusy) return;
+      const isPicked = reply.picked.includes(i), others = question.many ? reply.picked.filter(n => n !== i) : [];
+      reply.picked = isPicked ? others : [...others, i].sort((a, b) => a - b);
+      reply.own = input.value = '';
+      show();
+    };
+    chips.append(chip);
+  });
+  input.maxLength = 2000;
+  input.placeholder = question.options.length ? 'Or in your own words…' : 'Your answer…';
+  input.setAttribute('aria-label', 'Your own words: ' + question.words);
+  input.dataset.name = 'own ' + question.words;
+  input.oninput = e => {
+    if (!e.isComposing) clean(input);
+    reply.own = input.value;
+    if (reply.own.trim()) reply.picked = [];
+    show();
+  };
+  input.onkeydown = blurOnEscape;
+  if (question.own) mine.inputs.push(input);
+  // Without it, `changed` would come before there is a button.
+  queueMicrotask(show);
+  const all = [make('h4', '', question.title || 'Claude asks'), make('p', 'question', question.words)];
+  if (question.options.length) all.push(chips, about);
+  if (question.own) all.push(input);
+  return all;
+}
+/** What went wrong, or empty. */
+async function answerAsk(act) {
+  try {
+    const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(act) });
+    return answer.ok ? await answer.text() : 'This did not work. Try again.';
+  } catch {
+    return 'The classroom does not answer. Click once more: it cannot count twice.';
+  }
 }
 
 /** What goes out with a click, and what is chosen after a click on one: the same rules as `Boosts::chosen` and `turned` in `core/src/boost.rs`. */
