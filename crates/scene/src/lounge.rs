@@ -1007,3 +1007,19 @@ fn blob(left: f64, top: f64, right: f64, bottom: f64) -> Geometry {
 fn soft(c: Color) -> Brush {
     Brush::linear(&[(0.0, paint::shade(c, 0.2)), (0.5, c), (1.0, paint::shade(c, -0.22))], Point::new(0.2, 0.0), Point::new(0.8, 1.0))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_label_of_those_who_rest_covers_another_one() {
+        let camera = Camera::new(0.0);
+        for (i, a) in SPOTS.iter().enumerate() {
+            for (j, b) in SPOTS.iter().enumerate().take(i) {
+                let (one, two) = (tag_area(camera, a), tag_area(camera, b));
+                assert!(!one.inflate(2.0).intersects(two.inflate(2.0)), "{i} and {j}: {one:?} {two:?}");
+            }
+        }
+    }
+}

@@ -99,12 +99,13 @@ fn a_ghost_leaves_with_its_cross_and_the_sofa_opens_the_list() {
     screen.later(451);
     assert!(matches!(click(&mut screen, cross + Point::new(-30.0, 8.0)), Some(SceneEvent::SessionClicked(Some(s), None)) if s.key() == "demo-ghost"));
     screen.later(451);
-    assert!(matches!(click(&mut screen, Point::new(890.0, 110.0)), Some(SceneEvent::SofaClicked)));
-    screen.view.pointer_moved(Point::new(890.0, 110.0));
+    let sofa = find(&mut screen, |e| matches!(e, SceneEvent::SofaClicked)).expect("it has a name");
+    screen.view.pointer_moved(sofa);
     assert_eq!(SceneCursor::Hand, screen.view.cursor());
+    screen.later(451);
     assert!(matches!(click(&mut screen, FLOOR), Some(SceneEvent::SessionClicked(None, None))));
-    // One of the team, on the left of the table called Work
-    assert!(matches!(click(&mut screen, Point::new(510.0, 620.0)), Some(SceneEvent::SessionClicked(Some(s), Some(_))) if s.key() == "demo-5"));
+    // One of the team, at the table called Work
+    assert!(find(&mut screen, |e| matches!(e, SceneEvent::SessionClicked(Some(s), Some(_)) if s.key() == "demo-5")).is_some());
 }
 
 #[test]
@@ -423,7 +424,7 @@ fn the_card_of_a_stopped_session_can_be_reached_and_clicked() {
     let mut resumed = false;
     for up in 0..400 {
         for aside in [0.0, -60.0, -120.0] {
-            let at = body + Point::new(aside, -up as f64);
+            let at = Point::new((body.x + aside).max(20.0), body.y - up as f64); // Still in the window
             screen.later(451);
             screen.view.pointer_moved(at);
             resumed |= matches!(click(&mut screen, at), Some(SceneEvent::OfferClicked(s)) if s.key() == one.key());

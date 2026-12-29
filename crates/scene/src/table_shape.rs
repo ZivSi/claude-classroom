@@ -6,10 +6,10 @@ use crate::iso::{p3, Camera, Outline, P3};
 use classroom_gfx::{between, Point, Rect};
 use std::f64::consts::{FRAC_PI_2, PI};
 
-pub const PITCH: f64 = 152.0;
+pub const PITCH: f64 = 184.0;
 pub const DEPTH: f64 = 150.0;
 /// Seats on the second side are shifted, so that each figure and its bubble fills a gap in the other row.
-const STAGGER: f64 = 72.0;
+const STAGGER: f64 = 88.0;
 const MARGIN: f64 = 26.0;
 const FIRST_Y: f64 = -34.0;
 const SECOND_Y: f64 = DEPTH + 42.0;
