@@ -11,9 +11,9 @@ use classroom_core::{text, time, Ask, Time};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Requests that a page has shown and that are not answered, and those that were answered here.
 const KEEP: usize = 64;
@@ -98,8 +98,6 @@ pub struct Done {
 pub struct Asked {
     /// T3 Code's key for this computer. One at a time.
     key: Mutex<Key>,
-    /// The same for an old T3 Code, and since when.
-    old_key: Mutex<Option<(T3Api, Instant)>>,
     memory: Mutex<Memory>,
 }
 
@@ -163,26 +161,9 @@ impl Asked {
     fn with<T>(&self, way: &Way, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<T, String> {
         match way {
             Way::There(api) => work(api),
-            Way::Here { .. } => {
-                let done = match lock(&self.key).with(&local_files::t3_home(), &work) {
-                    Err(e) if e == t3_api::OTHER_VERSION => self.with_old(&local_files::t3_home(), work),
-                    other => other,
-                };
-                done?.ok_or_else(|| format!("{}: it is not open", t3_api::NOT_REACHED))
-            }
+            Way::Here { .. } => lock(&self.key).with(&local_files::t3_home(), work)?
+                .ok_or_else(|| format!("{}: it is not open", t3_api::NOT_REACHED)),
         }
-    }
-}
-
-impl Asked {
-    /// Its key holds for five minutes, and getting one takes a second.
-    fn with_old<T>(&self, t3_home: &Path, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<Option<T>, String> {
-        let mut key = lock(&self.old_key);
-        if let Some(Ok(done)) = key.as_ref().filter(|(_, since)| since.elapsed() < Duration::from_secs(240)).map(|(api, _)| work(api)) {
-            return Ok(Some(done));
-        }
-        *key = T3Api::connect_any(t3_home)?.map(|api| (api, Instant::now()));
-        key.as_ref().map(|(api, _)| work(api)).transpose()
     }
 }
 

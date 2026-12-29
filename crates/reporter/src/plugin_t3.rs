@@ -169,7 +169,7 @@ pub fn say(thread: &str, words: &str, mark: &str) -> Result<(), String> {
 }
 
 fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    say_to(&T3Api::connect_any(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
+    say_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
 }
 
 /// The same on any computer.
@@ -179,7 +179,7 @@ pub fn say_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), 
 
 /// What `/btw` in T3 Code does: a side chat that knows all that the thread knows, while that one goes on with its work.
 pub fn ask(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    ask_to(&T3Api::connect_any(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
+    ask_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
 }
 
 pub fn ask_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), String> {
@@ -220,8 +220,7 @@ fn dispatch<'a>(api: &T3Api, thread: &str, words: &str, mark: &str, command: imp
     for attempt in 0..10 {
         let id = format!("classroom-{}", fingerprint::of(&format!("{attempt}\n{mark}\n{thread}\n{words}"), 16).to_lowercase());
         result = api.call("orchestration.dispatchCommand", command(&id)).map(|_| id);
-        // An old T3 Code says it without "was".
-        if !result.as_ref().is_err_and(|why| why.contains("previously rejected")) {
+        if !result.as_ref().is_err_and(|why| why.contains(REJECTED)) {
             break;
         }
     }
@@ -247,7 +246,7 @@ pub fn delete_question(api: &T3Api, thread: &str) -> Result<(), String> {
 
 /// What "Settle" in T3 Code does. It refuses while the thread works or waits for an answer.
 pub fn settle(t3_home: &Path, thread: &str) -> Result<(), String> {
-    settle_to(&T3Api::connect_any(t3_home)?.ok_or(NOT_OPEN)?, thread)
+    settle_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread)
 }
 
 pub fn settle_to(api: &T3Api, thread: &str) -> Result<(), String> {
@@ -357,7 +356,7 @@ fn has_css(version: &str) -> bool {
 
 /// As it stands here, because `Server` has the commands for both protocols.
 fn call(api: &T3Api, method: &str, payload: Json) -> Result<String, String> {
-    api.call(method, payload)
+    api.ask(method, payload)
 }
 
 /// A server of T3 Code, and how it wants to be spoken to. Before version 0.1 (protocol 1) it had the same commands, but some of them at other places.
@@ -564,7 +563,7 @@ impl Keeper {
                 return Err(format!("T3 Code could not show the thread ({status})."));
             }
             if title_in(&thread).is_some_and(|now| now != title && is_our_title(&now)) {
-                Server::of(api)?.command(&room, RENAME, vec![("title", Json::string(title))])?;
+                Server::of(api).command(&room, RENAME, vec![("title", Json::string(title))])?;
             }
             Ok(())
         });
@@ -700,7 +699,7 @@ impl Place {
         let Some(room) = self.room() else { return Ok("Claude Classroom is no longer in T3 Code.".into()) };
         if room.is_begun {
             let Ok(Some(api)) = T3Api::connect(&self.t3_home) else { return Err(BY_HAND.into()) };
-            let api = Server::of(&api)?;
+            let api = Server::of(&api);
             let thread = api.thread(&room.id)?;
             if !matches!(thread.0, 200 | 404) {
                 return Err(BY_HAND.into());
@@ -752,7 +751,7 @@ impl Place {
 
     fn show_with(&self, api: &T3Api, url: &str) -> Result<Shown, String> {
         let Some(mut room) = self.room() else { return Ok(Shown::Gone) };
-        let api = &Server::of(api)?;
+        let api = &Server::of(api);
         let mut standing = if room.is_made { self.standing(api, &room)? } else { None };
         if room.is_made && standing.is_none() {
             room = self.renew(api, &room)?;
@@ -987,18 +986,16 @@ impl Place {
 }
 
 impl Server<'_> {
-    fn of(api: &T3Api) -> Result<Server<'_>, String> {
-        let (status, about) = api.http("GET", ABOUT, "")?;
-        let about = Json::parse(&about).unwrap_or(Json::Null);
-        if status != 200 {
-            return Err(format!("T3 Code did not say its version ({status})."));
-        }
-        // It says so itself, and those from before that do not say anything.
-        Ok(Server { api, is_old: about.integer("orchestrationProtocolVersion").is_none_or(|version| version < 2) })
+    fn of(api: &T3Api) -> Server<'_> {
+        Server { api, is_old: api.is_old() }
     }
 
     fn thread(&self, id: &str) -> Result<(u16, String), String> {
-        self.api.http("GET", &format!("/api/orchestration/threads/{id}"), "")
+        let read = || self.api.http("GET", &format!("/api/orchestration/threads/{id}"), "");
+        let answer = read()?;
+        // An old one says the same about a thread in the archive. Only if it does not come back from there, it is gone.
+        let may_be_archived = self.is_old && answer.0 == 404 && answer.1.contains("thread_not_found");
+        if may_be_archived && self.command(&Room { id: id.into(), ..Room::default() }, "thread.unarchive", Vec::new()).is_ok() { read() } else { Ok(answer) }
     }
 
     fn projects(&self) -> Result<(u16, String), String> {
@@ -1955,7 +1952,7 @@ mod tests {
                         }
                     }
                     // The same answer for one that was deleted just now and for one that it has never seen.
-                    let is_shown = !me.is_strange && me.thread["deletedAt"].is_null();
+                    let is_shown = !me.is_strange && me.thread["deletedAt"].is_null() && !(me.is_old && !me.thread["archivedAt"].is_null());
                     if !is_shown && head.starts_with("GET /api/orchestration/threads/") {
                         let body = r#"{"_tag":"EnvironmentResourceNotFoundError","code":"not_found","reason":"thread_not_found","traceId":"1"}"#;
                         write!(stream, "HTTP/1.0 404 Not Found\r\n\r\n{body}").unwrap();
@@ -2303,6 +2300,7 @@ mod tests {
         t3.lock().unwrap().is_old = true;
         let (api, version) = about(&place.t3_home).unwrap();
         assert_eq!("0.0.45", version);
+        let api = api.speaking(true);
         let done = || std::mem::take(&mut t3.lock().unwrap().done).join(" ");
         assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
         assert_eq!("project.create create auto-settle.set pin open", done());
@@ -2311,7 +2309,7 @@ mod tests {
         assert!(room.is_made && t3.lock().unwrap().projects == vec![room.id.clone()]);
         assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
         assert_eq!("", done());
-        Server::of(&api).unwrap().command(&room, RENAME, vec![("title", Json::string("Classroom · 1 stopped"))]).unwrap();
+        Server::of(&api).command(&room, RENAME, vec![("title", Json::string("Classroom · 1 stopped"))]).unwrap();
         assert_eq!("meta.update", done());
         assert_eq!("Classroom · 1 stopped", t3.lock().unwrap().thread["title"]);
         // Deleted by the person, once with a thread of their own beside it.
@@ -2319,11 +2317,15 @@ mod tests {
             delete(&t3);
             t3.lock().unwrap().has_more = has_more;
             assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
-            assert_eq!("project.delete project.create create auto-settle.set pin open", done());
+            assert_eq!("unarchive project.delete project.create create auto-settle.set pin open", done(), "it could have been in the archive");
         }
+        let room = place.room().unwrap();
+        t3.lock().unwrap().thread["archivedAt"] = "2026".into();
+        assert_eq!(Ok(Shown::InList), place.show_with(&api, URL));
+        assert_eq!(("unarchive".to_owned(), room.id), (done(), place.room().unwrap().id));
         // Its themes have no CSS, so theirs is not replaced for nothing.
         assert!(place.has_look().is_err() && place.set_look(true).is_err());
-        let (_, answer) = Server::of(&api).unwrap().thread("x").unwrap();
+        let (_, answer) = Server::of(&api).thread("x").unwrap();
         assert!(!has_messages(&answer) && title_in(&answer).is_some());
         for used in [r#"{"thread":{"messages":[{}],"latestTurn":null}}"#, r#"{"thread":{"messages":[],"latestTurn":{}}}"#, r#"{"thread":{}}"#, "{}", ""] {
             assert!(has_messages(used), "{used}");

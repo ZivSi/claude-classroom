@@ -13,12 +13,12 @@ use serde_json::Value;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 /// The version of T3 Code's protocol that this was written for: from 0.1.0 on.
 const PROTOCOL: &str = "2";
-/// The one up to 0.0.45, for chats only (`t3_api/old.rs`). With any other one we keep out.
+/// The one up to 0.0.45 (`t3_api/old.rs`). With any other one we keep out.
 const OLD_PROTOCOL: &str = "1";
 const SCOPES: [&str; 3] = ["orchestration:read", "orchestration:operate", "preview:operate"];
 /// How a problem begins when T3 Code has the call, but nobody knows whether it did it.
@@ -86,18 +86,8 @@ pub fn app(home: &Path) -> Option<ProcessId> {
 }
 
 impl T3Api {
-    /// None if T3 Code's desktop app does not run, or speaks another protocol. A server without the app is left alone: its browser
-    /// tabs run in a second, hidden Chromium.
+    /// None if T3 Code's desktop app does not run. A server without the app is left alone: its browser tabs run in a second, hidden Chromium.
     pub fn connect(home: &Path) -> Result<Option<T3Api>, String> {
-        T3Api::connect_with(home, false)
-    }
-
-    /// The same, but also with an old T3 Code. Only for what is done with a given chat: all else is refused there.
-    pub fn connect_any(home: &Path) -> Result<Option<T3Api>, String> {
-        T3Api::connect_with(home, true)
-    }
-
-    fn connect_with(home: &Path, may_be_old: bool) -> Result<Option<T3Api>, String> {
         let Some(port) = port_in(&std::fs::read_to_string(runtime_file(home)).unwrap_or_default()) else { return Ok(None) };
         let mut api = T3Api { patience: (PATIENCE, WHOLE), ..T3Api::at((Ipv4Addr::LOCALHOST, port).into(), "") };
         // The file outlives a crash, and then the port can belong to anybody. So first see who is there, without the token.
@@ -107,7 +97,7 @@ impl T3Api {
         if ours.trim().is_empty() || about.text("environmentId").as_deref() != Some(ours.trim()) {
             return Ok(None);
         }
-        api.is_old = is_old(&about).filter(|is_old| may_be_old || !is_old).ok_or(OTHER_VERSION)?;
+        api.is_old = is_old(&about).ok_or(OTHER_VERSION)?;
         let Ok((200, session)) = api.http("GET", "/api/auth/session", "") else { return Ok(None) };
         let session = Json::parse(&session).unwrap_or(Json::Null);
         let ways = session.get("auth").and_then(|a| a.list("bootstrapMethods")).unwrap_or_default();
@@ -174,6 +164,10 @@ impl T3Api {
         self.send(method, path, JSON, "", body)
     }
 
+    pub fn is_old(&self) -> bool {
+        self.is_old
+    }
+
     fn protocol(&self) -> &'static str {
         if self.is_old { OLD_PROTOCOL } else { PROTOCOL }
     }
@@ -217,7 +211,8 @@ impl T3Api {
         self.ask(method, payload)
     }
 
-    fn ask(&self, method: &str, payload: Json) -> Result<String, String> {
+    /// The same in the words of this very T3 Code: nothing is turned into those of an old one.
+    pub fn ask(&self, method: &str, payload: Json) -> Result<String, String> {
         let mut stream = self.socket((PATIENCE, PATIENCE))?;
         let no_answer = |e: io::Error| format!("{NO_ANSWER}: {method}: {e}");
         stream.get_mut().patience = PATIENCE;
@@ -444,7 +439,8 @@ fn explain(e: io::Error) -> String {
 
 /// Whether it speaks the old protocol. None: it is one that we do not know.
 fn is_old(about: &Json) -> Option<bool> {
-    let version = about.integer("orchestrationProtocolVersion").map(|v| v.to_string())?;
+    // The first ones did not say it.
+    let version = about.get("orchestrationProtocolVersion").map_or_else(|| OLD_PROTOCOL.into(), Json::compact);
     [OLD_PROTOCOL, PROTOCOL].contains(&&*version).then(|| version == OLD_PROTOCOL)
 }
 
@@ -455,11 +451,20 @@ fn port_in(runtime: &str) -> Option<u16> {
 
 /// T3 Code's own command hands out a key for a few minutes. It is never saved.
 fn new_token(home: &Path, is_old: bool) -> Result<String, String> {
-    let program = restart::find("t3", &[home.join("bin")]).ok_or("T3 Code's command \"t3\" was not found. Update T3 Code and open it once.")?;
-    let mut command = restart::quiet(&program);
+    let mut problem = "T3 Code's command \"t3\" was not found. Update T3 Code and open it once.".to_owned();
+    for command in restart::t3_commands(home) {
+        match token_from(command, is_old) {
+            Ok(token) => return Ok(token),
+            Err(why) => problem = why,
+        }
+    }
+    Err(problem)
+}
+
+fn token_from(mut command: Command, is_old: bool) -> Result<String, String> {
     command.args(["auth", "session", "issue", "--ttl", "5m", "--label", "Claude Classroom", "--token-only"]);
     // An old one cannot limit what a key is good for.
-    command.args(SCOPES.iter().filter(|_| !is_old).flat_map(|scope| ["--scope", scope])).env("T3CODE_HOME", home).current_dir(home);
+    command.args(SCOPES.iter().filter(|_| !is_old).flat_map(|scope| ["--scope", scope]));
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("t3 could not be started: {e}"))?;
     let start = Instant::now();
     // The key is short, so it fits into the pipe before anybody reads it.

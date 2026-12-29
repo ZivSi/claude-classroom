@@ -392,7 +392,6 @@ fn find_in(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
 
 /// All ways to run T3 Code's own command, the best first. Its app puts it into its folder, but only since version 0.1. Before that, the app can do
 /// the same itself: it is started as Node with its own server, exactly as that command does it.
-#[allow(dead_code)] // `new_token` in `t3_api.rs` is to use it.
 pub fn t3_commands(home: &Path) -> Vec<Command> {
     let runtime = std::fs::read(home.join("userdata").join("server-runtime.json")).unwrap_or_default();
     let server = serde_json::from_slice::<serde_json::Value>(&runtime).ok().and_then(|r| i32::try_from(r["pid"].as_i64()?).ok());
