@@ -79,7 +79,7 @@ Section
     SetDetailsView show
     MessageBox MB_OK|MB_ICONEXCLAMATION "The classroom is installed, but not in T3 Code yet.$\r$\n$\r$\n$R7" /SD IDOK
   ${ElseIf} $0 = 5
-    MessageBox MB_OK|MB_ICONINFORMATION "The classroom is in T3 Code, but Windows does not start it with the computer. Then its page is empty until Claude Code runs.$\r$\n$\r$\nOpen the Task Manager, click Startup apps (Windows 10: Startup) and enable claude-classroom-start." /SD IDOK
+    MessageBox MB_OK|MB_ICONINFORMATION "The classroom is installed, but Windows does not start it with the computer. Then it is missing or empty in T3 Code until Claude Code runs.$\r$\n$\r$\nOpen the Task Manager, click Startup apps (Windows 10: Startup) and enable claude-classroom-start." /SD IDOK
   ${ElseIf} $0 != 0
     ; It has put back what it changed. What was installed before is still there, and its uninstaller needs the program.
     ${If} $R8 = 0
