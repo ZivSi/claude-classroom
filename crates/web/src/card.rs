@@ -32,6 +32,8 @@ pub struct Themes {
     pub all: [&'static str; 6],
     /// The switch for the note on the screen, on a computer that has notes.
     pub notes: Option<bool>,
+    /// The switch for T3 Code to begin in the classroom.
+    pub start: bool,
     pub computers: Vec<classroom_core::room_state::Computer>,
 }
 

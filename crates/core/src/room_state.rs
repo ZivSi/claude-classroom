@@ -33,6 +33,9 @@ pub struct RoomState<S = Session> {
     pub monitoring: bool,
     /// Without the boosts, which are there otherwise.
     pub no_suggestions: bool,
+    /// T3 Code does not begin in the classroom.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_start: bool,
     /// The person has heard what the sofa means for a chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_sofa: bool,
@@ -81,6 +84,8 @@ pub enum RoomAct {
     Monitoring { on: bool },
     /// The boosts, while advanced monitoring is on.
     Suggestions { on: bool },
+    /// T3 Code begins in the classroom.
+    Start { on: bool },
     /// Another computer, by the pairing link or code that T3 Code has made for it.
     Link { text: String },
     /// `key`: the id of that computer.
@@ -113,6 +118,7 @@ impl<'a> RoomState<&'a Session> {
             notes: None,
             monitoring: false,
             no_suggestions: false,
+            no_start: false,
             knows_sofa: false,
             computers: Vec::new(),
         }
@@ -133,6 +139,7 @@ impl<S> RoomState<S> {
             notes: self.notes,
             monitoring: self.monitoring,
             no_suggestions: self.no_suggestions,
+            no_start: self.no_start,
             knows_sofa: self.knows_sofa,
             computers: self.computers.clone(),
         }

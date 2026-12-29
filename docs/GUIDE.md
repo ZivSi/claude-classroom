@@ -132,8 +132,9 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 
 ## Settings
 
-- The characters: Robots, Smirks, Goofs, Ninjas, Pips or Claude. This changes only the look, at once, for all.
-- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays at the bottom right of the screen until you answer. Click it to open the chat. Its × puts it away until that Claude asks something else.
+- The characters: Robots, Smirks, Goofs, Ninjas, Pips or Claude. This changes only the look.
+- **Start T3 Code in the classroom**: T3 Code shows the classroom each time you open it. Switch it off to start with a new chat.
+- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays at the bottom right of the screen until you answer. Click it to open the chat. Its × puts it away until the next question.
 - **Other computers**: see below.
 
 ## Other computers
@@ -183,11 +184,10 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 
 ## Install, update, remove
 
-- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code and click **Classroom** at the top of the list. The first time, click **Open the classroom**. The setup asks whether the classroom may fill the window. Yes is best for most people. Say No if you chose a theme of your own in T3 Code. Windows may warn about an unknown publisher: the program is not signed.
+- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code, click **Classroom** at the top of the list, and once **Open the classroom**. The setup asks whether the classroom may fill the window. Yes is best for most people. Say No if you chose a theme of your own in T3 Code. Windows may warn about an unknown publisher: the program is not signed.
 - **Mac and Linux:** run `claude-reporter plugin install`, then `claude-reporter plugin look on` for the full window.
 - **Update:** run the new setup, or the install command, again. Names, sofa and settings stay. An open page loads itself again.
 - **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code has to be open. Your chats stay.
-- The old app with its own window gets no more updates.
 
 ## When something does not work
 

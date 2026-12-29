@@ -12,6 +12,7 @@
 use crate::files::{lock_file, write_file};
 use crate::json::{decode, is_name, Json};
 use crate::plugin::PORTS;
+use crate::process::ProcessId;
 use crate::t3_api::{self, T3Api};
 use crate::{fingerprint, local_files, t3_threads};
 use classroom_core::{time, Aside, Session};
@@ -332,6 +333,10 @@ pub struct Keeper {
     key: Key,
     /// The tab has to be checked: somebody has looked at the page since the last time, or it could not be opened yet.
     was_open: bool,
+    /// The app whose start was seen last.
+    app: Option<ProcessId>,
+    /// It has just been started, and nobody has asked for that yet.
+    has_started: bool,
 }
 
 /// T3 Code's key is good for five minutes.
@@ -356,6 +361,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// A computer that has just started can be slower than that, so afterwards `keep_tab` goes on, less often.
 const MAX_FAILURES: u32 = 5;
 const MAX_SILENCE: u32 = 15;
+/// Later the person is busy with something there, and this helper has only started late.
+const HAS_JUST_STARTED: Duration = Duration::from_secs(60);
 
 impl Keeper {
     /// All of its work, in this order, and whether T3 Code runs. Asked every second, so it finds its place only once.
@@ -364,6 +371,11 @@ impl Keeper {
         let in_place = self.tend_at(&place, url).and(self.guard(&place, url));
         let all = in_place.and(self.keep_tab(&place, url, viewers())).and(self.name_at(&place, &title()));
         (all, t3_api::last_start(&place.t3_home).is_some())
+    }
+
+    /// Whether T3 Code has just been started, and has our thread. Says so once.
+    pub fn has_started(&mut self) -> bool {
+        std::mem::take(&mut self.has_started)
     }
 
     /// Gives our thread this name, once T3 Code has it.
@@ -490,6 +502,12 @@ impl Keeper {
         done.map(|done| done.is_some())
     }
 
+    /// Only for a new window, and not when the server behind it was started again: the person reads something there.
+    fn is_new(&self, app: Option<ProcessId>, start: Option<SystemTime>) -> bool {
+        let is_fresh = || start.and_then(|at| at.elapsed().ok()).is_some_and(|age| age < HAS_JUST_STARTED);
+        app.is_some() && app != self.app && is_fresh()
+    }
+
     fn tend_at(&mut self, place: &Place, url: &str) -> Result<(), String> {
         let start = t3_api::last_start(&place.t3_home);
         if start == self.seen || start.is_none() {
@@ -508,7 +526,10 @@ impl Keeper {
         if self.failures >= patience {
             // What is known about the name, and the key, are from before this start.
             let was_open = !matches!(result, Ok(Shown::InList | Shown::Gone));
-            *self = Keeper { seen: start, names_until: self.names_until, put_back: self.put_back, was_open, ..Keeper::default() };
+            let app = t3_api::app(&place.t3_home);
+            let has_started = matches!(result, Ok(Shown::InList)) && self.is_new(app, start);
+            let app = app.or(self.app);
+            *self = Keeper { seen: start, names_until: self.names_until, put_back: self.put_back, was_open, app, has_started, ..Keeper::default() };
         }
         result.map(drop)
     }
@@ -1168,6 +1189,7 @@ pub(crate) use tests::open_chat;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process;
     use crate::testing::TempDir;
 
     const URL: &str = "http://127.0.0.1:48291/?k=0123abcd";
@@ -1370,6 +1392,24 @@ mod tests {
             assert!(place.unplace().is_err());
             assert_eq!(bad, settings(&place));
         }
+    }
+
+    #[test]
+    fn a_new_window_is_told_from_a_server_that_was_started_again() {
+        let (_temp, place) = rig(None);
+        let file = place.t3_home.join("userdata/server-runtime.json");
+        assert_eq!(None, t3_api::app(&place.t3_home));
+        std::fs::write(&file, format!(r#"{{"pid":{},"port":1}}"#, std::process::id())).unwrap();
+        let app = t3_api::app(&place.t3_home);
+        assert!(app.is_some_and(process::is_alive), "whoever runs this test");
+        let (now, before) = (Some(SystemTime::now()), SystemTime::now().checked_sub(HAS_JUST_STARTED));
+        let mut keeper = Keeper::default();
+        assert!(keeper.is_new(app, now));
+        assert!(!keeper.is_new(app, before) && !keeper.is_new(app, None) && !keeper.is_new(None, now));
+        keeper.app = app;
+        assert!(!keeper.is_new(app, now) && keeper.is_new(app.map(|(id, start)| (id, start + 1)), now));
+        keeper.has_started = true;
+        assert!(keeper.has_started() && !keeper.has_started(), "once");
     }
 
     #[test]

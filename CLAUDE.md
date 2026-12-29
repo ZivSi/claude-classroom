@@ -168,6 +168,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   Code. Never take T3 Code's own saved sign-ins for that. This was "super important" to the user.
 - In T3 Code, a click on Classroom has to show the room in the full window, without panels, Maximize or Settings. T3 Code itself allows this only
   through the theme (`plugin/t3/README.md`): one click more the first time. The Windows setup asks before it replaces the person's theme.
+- T3 Code starts in the classroom, and a switch in Settings turns that off. It never takes a person away from a chat later (`Room::begin_at_home`).
 - Do not touch the user's Claude Code status line.
 - Whoever needs the person gets a note on the screen (`crates/note`), in the app and with T3 Code. It stays until that is answered, clicked or put
   away: the user did not want the popups of Windows that leave after 5 seconds. Only "is finished" is still one of those.

@@ -1229,13 +1229,18 @@ function themesCard(c) {
     b.append(picture, name);
     choice.append(b);
   });
-  if (c.notes === null) return [title('Settings'), choice, ...computers(c.computers)];
-  const line = make('label', 'switch'), box = make('input');
-  [box.type, box.checked] = ['checkbox', c.notes];
-  box.dataset.name = 'notes';
-  box.onchange = () => command({ do: 'notes', on: box.checked });
-  line.append(box, 'Keep a reminder on my screen while a Claude needs me');
-  return [title('Settings'), choice, explained(line, 'notes', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.'), ...computers(c.computers)];
+  const turn = (name, isOn, words, why) => {
+    const line = make('label', 'switch'), box = make('input');
+    [box.type, box.checked] = ['checkbox', isOn];
+    box.dataset.name = name;
+    box.onchange = () => command({ do: name, on: box.checked });
+    line.append(box, words);
+    return explained(line, name, why);
+  };
+  const turns = [turn('start', c.start, 'Start T3 Code in the classroom', 'T3 Code shows the classroom each time it starts. Without this, it starts with a new chat.')];
+  // Not every computer has notes.
+  if (c.notes !== null) turns.push(turn('notes', c.notes, 'Keep a reminder on my screen while a Claude needs me', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note.'));
+  return [title('Settings'), choice, ...turns, ...computers(c.computers)];
 }
 
 /** With a "?" that says more. */

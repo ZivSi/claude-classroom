@@ -201,6 +201,12 @@ mod linux {
         started(id) == Some(start)
     }
 
+    /// Who started it, if that one still runs.
+    pub fn parent_of(id: i32) -> Option<ProcessId> {
+        let parent = stat(id)?.1.get(1)?.parse().ok()?;
+        Some((parent, started(parent)?))
+    }
+
     /// In milliseconds since 1970.
     pub fn own_start() -> Option<i64> {
         fn clock(which: libc::clockid_t) -> Option<i64> {
@@ -274,6 +280,12 @@ mod macos {
             Some(now) => now.abs_diff(start) < 20_000_000,
             None => id != 0 && info(id).is_err_and(|exists| exists),
         }
+    }
+
+    /// Who started it, if that one still runs.
+    pub fn parent_of(id: i32) -> Option<ProcessId> {
+        let parent = i32::try_from(info(id).ok()?.pbi_ppid).ok()?;
+        Some((parent, started(parent)?))
     }
 
     /// In milliseconds since 1970.
@@ -495,6 +507,12 @@ mod windows {
             Ok(process) => started(process.0).is_none_or(|now| (now + TICKS_BEFORE_1601).abs_diff(start) < 20_000_000),
             Err(exists) => exists,
         }
+    }
+
+    /// Who started it, if that one still runs.
+    pub fn parent_of(id: i32) -> Option<ProcessId> {
+        let parent = parent(open(id).ok()?.0)?;
+        Some((parent, started(open(parent).ok()?.0)? + TICKS_BEFORE_1601))
     }
 
     /// In milliseconds since 1970.

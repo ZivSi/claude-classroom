@@ -4,6 +4,7 @@
 
 use crate::gunzip::gunzip;
 use crate::json::Json;
+use crate::process::{self, ProcessId};
 use crate::{local_files, restart};
 use classroom_core::{near, time, Time};
 use serde_json::Value;
@@ -65,6 +66,13 @@ fn runtime_file(home: &Path) -> PathBuf {
 /// Changes with each start of the server. None if there was no server yet, or it ended properly.
 pub fn last_start(home: &Path) -> Option<SystemTime> {
     std::fs::metadata(runtime_file(home)).and_then(|m| m.modified()).ok()
+}
+
+/// The app that has started this server. It can start another one while its window stays, for example after a crash.
+pub fn app(home: &Path) -> Option<ProcessId> {
+    let text = std::fs::read_to_string(runtime_file(home)).ok()?;
+    let about = Json::parse(&text).ok()?;
+    process::parent_of(i32::try_from(about.integer("pid")?).ok()?)
 }
 
 impl T3Api {

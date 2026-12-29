@@ -47,6 +47,7 @@ pub enum Command {
     ShowTimeline { hours: Option<i64> },
     Theme { name: String },
     Notes { on: bool },
+    Start { on: bool },
     Monitoring { on: bool },
     Suggestions { on: bool },
     /// To the next one who needs the person.
@@ -95,6 +96,7 @@ impl TryFrom<Said> for Command {
             "showTimeline" => Command::ShowTimeline { hours },
             "theme" => Command::Theme { name: name? },
             "notes" => Command::Notes { on: on? },
+            "start" => Command::Start { on: on? },
             "monitoring" => Command::Monitoring { on: on? },
             "suggestions" => Command::Suggestions { on: on? },
             "nextStep" => Command::NextStep,
@@ -170,6 +172,7 @@ pub struct Page {
     header: Header,
     card: Option<Card>,
     notes: Option<bool>,
+    start: bool,
     computers: Vec<Computer>,
     /// The cards say how it goes, and with which steps.
     monitoring: bool,
@@ -195,7 +198,7 @@ impl Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
-            news: News::default(), header: Header::default(), card: None, notes: None, computers: Vec::new(), monitoring: false, suggests: true,
+            news: News::default(), header: Header::default(), card: None, notes: None, start: true, computers: Vec::new(), monitoring: false, suggests: true,
             productive: None, answered: Default::default(), told: (false, true), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
@@ -220,6 +223,7 @@ impl Page {
         self.answered = answered;
         self.scene.table_order = state.order;
         self.notes = state.notes;
+        self.start = !state.no_start;
         self.computers = state.computers;
         self.knows_sofa |= state.knows_sofa;
         self.told = (state.monitoring, !state.no_suggestions);
@@ -433,7 +437,7 @@ impl Page {
             Shown::Nothing => None,
             Shown::Finished => Some(card::finished(&self.look.sofa)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
-            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, computers: self.computers.clone() })),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, computers: self.computers.clone() })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
                 if let Some(path) = &self.doc {
                     return card::doc(s, path);
@@ -638,6 +642,7 @@ impl Page {
             }),
             Command::Theme { name } => self.news.acts.push(RoomAct::Theme { name }),
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
+            Command::Start { on } => self.news.acts.push(RoomAct::Start { on }),
             Command::Monitoring { on } => {
                 (self.monitoring, self.switched) = (on, now());
                 // It takes the person to whoever needs them most, also from the timeline.
@@ -772,6 +777,8 @@ mod tests {
         assert_eq!("Send to sofa", card["leave"]);
         page.command(br#"{"do":"notes","on":false}"#);
         assert_eq!(json!([{ "act": "notes", "on": false }]), said(&mut page)["acts"]);
+        page.command(br#"{"do":"start","on":false}"#);
+        assert_eq!(json!([{ "act": "start", "on": false }]), said(&mut page)["acts"]);
         page.command(br#"{"do":"rename","key":"a","name":"Rosie"}"#);
         assert_eq!(json!([{ "act": "rename", "key": "a", "name": "Rosie" }]), said(&mut page)["acts"]);
         state["names"] = json!({ "a": "Rosie" });

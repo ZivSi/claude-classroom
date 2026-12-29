@@ -30,6 +30,9 @@ update. Then it is left alone, and the action still works.
 
 - `place(url)` at installation, `unplace()` at removal. Both can be repeated, and their answers are for the person.
 - `Keeper::tend(url)` every second or two, on a thread that may wait. T3 Code forgets its browser tabs at each start; this puts ours back.
+- `Keeper::has_started()`: T3 Code was opened just now, and the helper leads it to our thread with a `t3code://` link (`Room::begin_at_home`). T3 Code
+  keeps a link until its window is ready. Only within a minute, once for each start of the app (`t3_api::app`: its server can start again while the
+  person reads a chat), not if a chat was opened from the classroom just before, and not if it is switched off in Settings (`no-start`).
 - `Keeper::guard(url)` after it: T3 Code cannot forbid to settle, archive, snooze or unpin one thread, or to pin another above it. So this takes it
   back, usually within a second, makes a new thread if ours was deleted, and puts the tab back if it is gone. Each second it looks at the dates of T3 Code's database, and only after a
   change it reads our thread and the order of the pinned ones (`pinOrderKey`). After 30 times in a row the pauses grow, up to 40 minutes, in case

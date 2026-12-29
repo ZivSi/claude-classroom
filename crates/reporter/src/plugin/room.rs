@@ -129,6 +129,8 @@ pub struct Room {
     /// Advanced monitoring is on.
     monitoring: AtomicBool,
     no_suggestions: AtomicBool,
+    /// T3 Code begins with its own page, and not here.
+    no_start: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
     /// What the page says about a problem, and whether it stays there.
@@ -164,6 +166,10 @@ const KNOWS_SOFA: &str = "knows-sofa";
 pub const MONITORING: &str = "monitoring";
 /// This file is there if the person wants no boosts.
 const NO_SUGGESTIONS: &str = "no-suggestions";
+/// This file is there if T3 Code is not to begin in the classroom.
+const NO_START: &str = "no-start";
+/// Whoever has just opened a chat from here wants to see that chat, also if T3 Code had to start for it.
+const WANTS_A_CHAT: Duration = Duration::from_secs(90);
 /// The sessions at the last start, if the file with those of now is damaged. Names are given for good.
 pub const COPY: &str = "sessions.json.before";
 /// Sessions change by themselves as time passes, for example ghosts leave.
@@ -282,8 +288,9 @@ impl Room {
         let monitoring = AtomicBool::new(folder.join(MONITORING).exists());
         let knows_sofa = AtomicBool::new(folder.join(KNOWS_SOFA).exists());
         let no_suggestions = AtomicBool::new(folder.join(NO_SUGGESTIONS).exists());
+        let no_start = AtomicBool::new(folder.join(NO_START).exists());
         Room {
-            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions,
+            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())),
             trouble: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), covers: Arc::default(),
@@ -326,6 +333,18 @@ impl Room {
             let tables = if self.wants_notes.load(Ordering::Relaxed) { self.store.look().tables } else { Vec::new() };
             self.notes.show(&tables, theme, time::now());
         }
+    }
+
+    /// T3 Code has just started: shows the classroom, unless the person wants something else.
+    pub fn begin_at_home(&self) {
+        if let Some(link) = self.begins_here().then(|| plugin_t3::home_link(self.state_dir())).flatten() {
+            (self.open)(&link);
+        }
+    }
+
+    fn begins_here(&self) -> bool {
+        let wants_a_chat = || lock(&self.opened).as_ref().is_some_and(|(_, at)| at.elapsed() < WANTS_A_CHAT);
+        !self.no_start.load(Ordering::Relaxed) && !wants_a_chat()
     }
 
     /// The person clicked a note, or "and 2 more" for None. Takes seconds.
@@ -400,6 +419,7 @@ impl Room {
             }
             RoomAct::Monitoring { on } => self.switch(&self.monitoring, MONITORING, on),
             RoomAct::Suggestions { on } => self.switch(&self.no_suggestions, NO_SUGGESTIONS, !on),
+            RoomAct::Start { on } => self.switch(&self.no_start, NO_START, !on),
         }
         self.show_notes();
         self.ring(|state| {
@@ -728,6 +748,7 @@ impl Room {
             state.computers = self.remote.list();
             state.knows_sofa = self.knows_sofa.load(Ordering::Relaxed);
             state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
+            state.no_start = self.no_start.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             let looks;
             (told.text, looks) = told.written.room(&look, &state, time::now());
@@ -924,6 +945,11 @@ mod tests {
             room.act(RoomAct::Suggestions { on });
             assert_eq!((!on, !on), (state(&room).no_suggestions, state(&Room::load(&dir, Weak::new())).no_suggestions));
         }
+        assert!(!now.no_start);
+        for on in [false, true] {
+            room.act(RoomAct::Start { on });
+            assert_eq!((!on, !on), (state(&room).no_start, state(&Room::load(&dir, Weak::new())).no_start));
+        }
         assert_eq!((1, 1, "Pips"), (now.tables.len(), now.sofa.len(), &*now.theme));
         assert_eq!(Some("Rosie"), now.names.get("b").map(|n| n.trim()));
         room.act(serde_json::from_str(r#"{"act":"clearSofa"}"#).unwrap());
@@ -1091,7 +1117,12 @@ mod tests {
         let room = Room { open, ..Room::load(Path::new(&temp.path("")), Weak::new()) };
         room.apply(&SessionReport { t3_environment: Some("env".into()), t3_thread: Some("t".into()), ..report("a", SessionStatus::Working) });
         let click = || room.act(RoomAct::Open { key: "a".into() });
+        assert!(room.begins_here());
         assert_eq!([Some(NOT_OPENED), None, None], [click(), click(), click()]);
+        assert!(!room.begins_here(), "T3 Code may have started only for that chat");
+        *lock(&room.opened) = None;
+        room.act(RoomAct::Start { on: false });
+        assert!(!room.begins_here());
         assert_eq!(2, TIMES.load(Ordering::Relaxed));
     }
 
