@@ -37,7 +37,7 @@ pub fn file_name(path: &str) -> &str {
 /// Program names only, never their arguments, except for the word that says that a test runs. At most three.
 pub fn from_command(command: &str) -> String {
     let mut names: Vec<String> = Vec::new();
-    split(command, |parts| {
+    split(command, |parts, _| {
         if let Some(name) = program(parts) {
             if names.contains(&name) {
                 return true;
@@ -54,15 +54,9 @@ pub fn from_command(command: &str) -> String {
     names.join(" · ")
 }
 
-fn program(parts: &[String]) -> Option<String> {
+pub(crate) fn program(parts: &[String]) -> Option<String> {
     let words: Vec<&str> = parts.iter().map(|w| w.trim_start_matches(QUOTED)).collect();
-    // Skip "NAME=value", which can also hold secrets.
-    let mut i = words.iter().position(|w| !PREFIXES.contains(w) && !is_assignment(w))?;
-    if words[i] == "timeout" {
-        // Its options and the time, as in "timeout -k 5 60s npm test"
-        let is_own = |w: &&str| w.starts_with(|c: char| c == '-' || c.is_ascii_digit());
-        i = words.iter().skip(i + 1).position(|w| !is_own(w)).map_or(i, |next| i + 1 + next);
-    }
+    let i = place(&words)?;
     let word = words[i];
     if IGNORED.contains(&word) {
         return None;
@@ -95,15 +89,27 @@ fn program(parts: &[String]) -> Option<String> {
     Some(name.into())
 }
 
+/// Where the program stands, after "NAME=value", which can also hold secrets, and words such as "sudo".
+pub(crate) fn place(words: &[&str]) -> Option<usize> {
+    let i = words.iter().position(|w| !PREFIXES.contains(w) && !is_assignment(w))?;
+    if words[i] != "timeout" {
+        return Some(i);
+    }
+    // Its options and the time, as in "timeout -k 5 60s npm test"
+    let is_own = |w: &&str| w.starts_with(|c: char| c == '-' || c.is_ascii_digit());
+    Some(words.iter().skip(i + 1).position(|w| !is_own(w)).map_or(i, |next| i + 1 + next))
+}
+
 /// Marks words that begin with a quote.
-const QUOTED: char = '\u{1}';
+pub(crate) const QUOTED: char = '\u{1}';
 
 fn is_assignment(word: &str) -> bool {
     word.find('=').is_some_and(|equals| equals > 0 && word[..equals].chars().all(|c| c.is_ascii_alphanumeric() || "_$:+[].-".contains(c)))
 }
 
-/// Splits a script into commands and words, until the caller has enough. Good enough for a label; it is not a shell parser.
-fn split(script: &str, mut each: impl FnMut(&[String]) -> bool) {
+/// Splits a script into commands and words, until the caller has enough. Each comes with what ends it: "&&", "|", ";" and so on, or "".
+/// Good enough for a label; it is not a shell parser.
+pub(crate) fn split<'a>(script: &'a str, mut each: impl FnMut(&[String], &'a str) -> bool) {
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut quoted = false;
@@ -144,7 +150,7 @@ fn split(script: &str, mut each: impl FnMut(&[String]) -> bool) {
         quoted = false;
         if separator {
             let here_document = words.iter().any(|w| w.starts_with("<<"));
-            if words.first().is_some_and(|w| !w.starts_with('#')) && !each(&words) {
+            if words.first().is_some_and(|w| !w.starts_with('#')) && !each(&words, end_of(script, i, next)) {
                 return;
             }
             words.clear();
@@ -157,6 +163,13 @@ fn split(script: &str, mut each: impl FnMut(&[String]) -> bool) {
             return;
         }
     }
+}
+
+/// The sign that has just been read, before `at`, with its second half.
+fn end_of(script: &str, at: usize, sign: Option<char>) -> &str {
+    let Some(sign) = sign else { return "" };
+    let twice = matches!(sign, '&' | '|') && script[at..].starts_with(sign);
+    &script[at - sign.len_utf8()..at + usize::from(twice)]
 }
 
 #[cfg(test)]

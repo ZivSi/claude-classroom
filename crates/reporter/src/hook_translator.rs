@@ -2,6 +2,7 @@
 
 use crate::action_name::{file_name, name_for};
 use crate::asks;
+use crate::checks;
 use crate::fingerprint;
 use crate::json::Json;
 use classroom_core::{plain_task, shorten, text, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
@@ -47,6 +48,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         cwd: if is_agent { None } else { owned(hook, "cwd") },
         // In a subagent's hook, this is the subagent's model.
         model: if is_agent { None } else { owned(hook, "model") },
+        plan_mode: if is_agent { None } else { hook.text("permission_mode").map(|mode| mode == "plan") },
         agent: Some(agent.unwrap_or_default()),
         agent_name: if is_agent { owned(hook, "agent_type") } else { None },
         call: called.as_deref().map(|tool| call_id(tool, hook.get("tool_input"))),
@@ -104,6 +106,9 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             say(Working, Some(prefix.to_owned() + "Thinking"), action());
             report.action_done = true;
             report.trouble = trouble(hook, report.action.as_deref().unwrap_or_default(), event == "PostToolUseFailure", include_text);
+            if include_text {
+                (report.tests, report.looks) = checks::of_step(tool, hook, event == "PostToolUseFailure");
+            }
             report.todo = todo(tool, hook).filter(|_| include_text && event == "PostToolUse");
             let read = hook.get("tool_input").filter(|i| i.is_object() && include_text && tool == "Read" && event == "PostToolUse");
             if let Some(path) = read.and_then(|r| owned(r, "file_path")).filter(|p| ReadDoc::is_doc(p)) {
@@ -390,6 +395,7 @@ fn describe(tool: &str, hook: &Json, include_text: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use classroom_core::TestRun;
     use SessionStatus::*;
 
     fn translate_text(json: &str, include_text: bool) -> Option<SessionReport> {
@@ -399,6 +405,30 @@ mod tests {
 
     fn t(json: &str) -> SessionReport {
         translate_text(json, true).unwrap()
+    }
+
+    #[test]
+    fn tells_plan_mode_only_of_the_session_itself() {
+        let mode = |more: &str| t(&format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"Read"{more}}}"#)).plan_mode;
+        assert_eq!(Some(true), mode(r#","permission_mode":"plan""#));
+        assert_eq!(Some(false), mode(r#","permission_mode":"acceptEdits""#));
+        assert_eq!(None, mode(""));
+        assert_eq!(None, mode(r#","permission_mode":"plan","agent_id":"x""#));
+    }
+
+    #[test]
+    fn a_step_says_what_its_tests_did() {
+        let of = |command: &str, event: &str, with_text: bool| {
+            let hook = format!(r#"{{"hook_event_name":"{event}","tool_name":"Bash","tool_input":{{"command":"{command}"}},
+                "tool_response":{{"stdout":""}},"error":"Exit code 1"}}"#);
+            let report = translate_text(&hook, with_text).unwrap();
+            (report.tests, report.looks)
+        };
+        assert_eq!((Some(TestRun { whole: true, passed: Some(true) }), true), of("cargo test", "PostToolUse", true));
+        assert_eq!((Some(TestRun { whole: false, passed: Some(false) }), true), of("cargo test x", "PostToolUseFailure", true));
+        assert_eq!((None, true), of("git diff", "PostToolUse", true));
+        assert_eq!((None, false), of("cargo test", "PreToolUse", true), "not before it is over");
+        assert_eq!((None, false), of("cargo test", "PostToolUse", false), "nothing of a command leaves this computer");
     }
 
     #[test]
