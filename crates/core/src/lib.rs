@@ -42,7 +42,7 @@ pub use boost::{boost_ways, Boost, Boosts, ABOUT_SUGGESTIONS, SHOWN};
 pub use checks::TestRun;
 pub use insight::{insight_words, Insight, Mood, Trail};
 pub use permission::{Answer, Ask, AskDesk};
-pub use plain_task::plain_task;
+pub use plain_task::{is_automatic, plain_task};
 #[cfg(not(target_family = "wasm"))]
 pub use prompt::{Outcome, Progress, Prompt, PromptDesk, Ready};
 pub use question::Question;

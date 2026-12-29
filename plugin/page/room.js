@@ -43,6 +43,7 @@ let isNew = false; // It was not shown yet
 let connected = false;
 let asleep = true; // Nobody sees the page, so it hears no news
 let isBack = false; // Somebody sees it again
+let ledAt; // When the last click on a note was
 let trouble = 0;
 
 /** Calls the program with a text. */
@@ -52,6 +53,16 @@ function tell(name, message, ...more) {
   return room[name](data.length, ...more);
 }
 
+/** For failures.txt beside the program, so that somebody can repair it. The helper leaves out what comes again. */
+let told = 0;
+function failed(problem, words = '') {
+  if (told++ > 50) return;
+  const body = [words, problem?.stack || problem, `Page of ${innerWidth} x ${innerHeight}, ${navigator.userAgent}`].filter(Boolean).join('\n').slice(0, 5000);
+  fetch('failed', { method: 'POST', body }).catch(() => {});
+}
+addEventListener('error', e => failed(e.error || e.message));
+addEventListener('unhandledrejection', e => failed(e.reason));
+
 /** Nothing that goes wrong in the program may leave a dead page: it starts again, at first soon and then less often. */
 function safely(run) {
   if (!room) return;
@@ -59,6 +70,9 @@ function safely(run) {
     run();
   } catch (problem) {
     console.error(problem);
+    let words = '';
+    try { words = text(room.failed_at(), room.failed()); } catch { /* It is too broken for that. */ }
+    failed(problem, words);
     room = null;
     setTimeout(start, Math.min(60000, 1000 * 2 ** trouble++));
   }
@@ -68,8 +82,10 @@ async function start() {
   try {
     program ||= await WebAssembly.compileStreaming(fetch('room.wasm'));
     room = (await WebAssembly.instantiate(program, imports)).exports;
+    room.begin();
   } catch (problem) {
     console.error(problem);
+    failed(problem);
     setTimeout(start, 3000);
     return;
   }
@@ -176,6 +192,10 @@ function draw() {
     if (isBack) room.skip_ahead();
     isBack = false;
     tell('set_state', state);
+    // The person has clicked a note on the screen, so nothing may stand before the card of that Claude.
+    const led = /"lookAt":\{[^{}]*"at":(-?\d+)/.exec(state)?.[1];
+    if (led && led !== ledAt) document.querySelector('[popover]:popover-open')?.hidePopover();
+    ledAt = led;
   }
   drawnAt = performance.now();
   canvas.style.visibility = 'visible';
@@ -1274,17 +1294,24 @@ async function nextTip(isFirst) {
   if (isFirst) learn();
   showLearning();
   if (!tip) {
-    if (!isFirst && !learning && found) learn();
+    if (!isFirst && !learning && (found || noClaude)) learn();
     if (learning) {
       box.replaceChildren(thinking('', 'Let me look at your last day'));
       showLearning();
       await learning;
+      // Whoever has gone gets it the next time, and not nobody.
+      if (!hasLesson()) {
+        isTelling = false;
+        next.setAttribute('aria-disabled', false);
+        return;
+      }
       tip = await takeTip();
     }
   }
   isTelling = false;
   next.setAttribute('aria-disabled', false);
-  next.hidden = !tip;
+  // Without a Claude, it can be asked again.
+  next.hidden = !tip && !noClaude;
   if (!tip) return box.replaceChildren(make('h2', '', noClaude ? 'That is all I can see alone' : 'Nothing new right now'), make('p', '', 'Work on, and ask me again later. I never say the same thing twice.'));
   const part = (kind, head, words) => {
     const one = make('div', kind);
@@ -1302,6 +1329,22 @@ $('improve').onclick = () => {
 };
 $('next-tip').onclick = () => nextTip();
 lesson.addEventListener('toggle', () => { if (!hasLesson()) command({ do: 'endLesson' }); });
+
+/** What went wrong, to send it to somebody who can repair it. */
+function failuresPart() {
+  const part = make('div', 'part'), copyAll = make('button', '', 'Copy failure log'), said = make('small', '', '.claude-classroom/bin/failures.txt in your home folder');
+  copyAll.dataset.name = 'failures';
+  said.setAttribute('role', 'status');
+  copyAll.onclick = async () => {
+    try {
+      const all = await (await fetch('failures', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).text();
+      if (all) await navigator.clipboard.writeText(all);
+      said.textContent = all ? 'Copied. Paste it to Claude, who can repair it.' : 'Nothing has failed so far.';
+    } catch { said.textContent = 'It cannot be copied here. Open .claude-classroom/bin/failures.txt in your home folder.'; }
+  };
+  part.append(make('h4', '', 'When something went wrong'), copyAll, said);
+  return part;
+}
 
 const explains = new Set(); // Which "?" are open
 function themesCard(c) {
@@ -1326,7 +1369,7 @@ function themesCard(c) {
   const turns = [turn('start', c.start, 'Start T3 Code in the classroom', 'T3 Code shows the classroom each time it starts. Without this, it starts with a new chat.')];
   // Not every computer has notes.
   if (c.notes !== null) turns.push(turn('notes', c.notes, 'Keep a reminder on my screen while a Claude needs me', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note. Click it to go to that Claude.'));
-  return [title('Settings'), choice, ...turns, ...computers(c.computers)];
+  return [title('Settings'), choice, ...turns, ...computers(c.computers), failuresPart()];
 }
 
 /** With a "?" that says more. */

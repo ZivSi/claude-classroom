@@ -312,7 +312,7 @@ fn install(program: &Program, dir: &str, is_usual: bool, autostart: bool) -> Res
     if runs {
         print_line("Claude Classroom is installed. The page:");
     } else {
-        eprint_line("Claude Classroom is installed, but it does not answer yet. ~/.claude-classroom/reporter.log says why. The page:");
+        eprint_line("Claude Classroom is installed, but it does not answer yet. ~/.claude-classroom/bin/failures.txt says why. The page:");
     }
     print_line(&settings.url());
     // The page works without it too, in any browser.
@@ -528,6 +528,7 @@ fn uninstall(program: &Program, dir: &str, leave_t3: bool) -> Res<i32> {
     if let Some(settings) = &settings {
         send(program, settings, &hello(), ""); // It also looks by itself.
     }
+    removal::remove_lone_log(state_dir);
     let start = Instant::now();
     while is_running(state_dir) && start.elapsed() < Duration::from_secs(8) {
         sleep(Duration::from_millis(100));

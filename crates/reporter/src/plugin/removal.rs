@@ -35,7 +35,15 @@ fn dirs_of_sessions(state_dir: &Path) -> Vec<String> {
 /// The helper's own folder, with its settings and what it knew about the sessions.
 pub fn remove_helper_files(state_dir: &Path) {
     clear(&folder(state_dir), |name| matches!(name, "settings.json" | "helper.lock" | "sessions.json" | "sessions.json.damaged" | COPY | "theme" |
-        "timeline.json" | "day.json" | "notes.json" | "no-notes" | "no-suggestions" | "monitoring" | "productive" | "knows-sofa" | "unfinished"));
+        "timeline.json" | "day.json" | "notes.json" | "no-notes" | "no-suggestions" | "monitoring" | "productive" | "knows-sofa" | "unfinished" | "running"));
+}
+
+/// An installation that failed leaves only the reason.
+pub fn remove_lone_log(state_dir: &Path) {
+    if let Some(bin) = process::program_in(state_dir).parent().filter(|bin| names_in(bin) == [crate::failures::FILE]) {
+        clear(bin, |name| name == crate::failures::FILE);
+        let _ = std::fs::remove_dir(state_dir); // Only if it is empty.
+    }
 }
 
 /// The program, and what its hooks noted. Only if nothing uses it any more.
@@ -51,7 +59,7 @@ pub fn remove_program(state_dir: &Path) {
     if let (Some(bin), Some(program)) = (file.parent(), file.file_name()) {
         let program = program.to_string_lossy();
         // Also what earlier updates left behind: claude-reporter.exe.123.old
-        clear(bin, |name| name.strip_prefix(&*program).is_some_and(|end| end.is_empty() || end == ".new" || end.ends_with(".old")));
+        clear(bin, |name| name.strip_prefix(&*program).is_some_and(|end| end.is_empty() || end == ".new" || end.ends_with(".old")) || name == crate::failures::FILE);
     }
     let sessions = state_dir.join("sessions");
     for computer in names_in(&sessions) {
@@ -123,6 +131,7 @@ mod tests {
         let ours = [
             format!("bin/{program}"),
             format!("bin/{program}.123.old"),
+            "bin/failures.txt".into(),
             format!("sessions/pc/{id}.json"),
             format!("sessions/pc/{id}.json.77.classroom-tmp"),
             format!("sessions/pc/threads/{id}.json"),

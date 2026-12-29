@@ -2,7 +2,7 @@
 //! The day is measured here, from what the room knows anyway. Some tips come from that alone. The others come from a new Claude that reads a
 //! short summary of the day (`guide.rs`), and only when the person asks.
 
-use classroom_core::{boost_ways, duration, insight_words, text, Session, SessionStatus, Time, HOUR, MINUTE, SECOND};
+use classroom_core::{boost_ways, duration, insight_words, is_automatic, text, Session, SessionStatus, Time, HOUR, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -12,8 +12,9 @@ const MAX_TURNS: usize = 150;
 const MAX_TOLD: usize = 40;
 /// A longer silence means that nobody knows what happened.
 const MAX_GAP: i64 = 90 * SECOND;
-/// So many given tips are remembered.
-const MAX_GIVEN: usize = 60;
+/// So many given tips are remembered, and so many of them go to Claude.
+const MAX_GIVEN: usize = 400;
+const MAX_EARLIER: usize = 60;
 const MAX_NEW: usize = 5;
 
 const RULES: &str = "You help a person to lead several Claude Code sessions better. Below is what happened in their last day, measured by the program \
@@ -85,11 +86,14 @@ impl Day {
         self.turns.retain(|t| now - t.seen < KEEP && t.seen <= now + MINUTE);
         for s in sessions.into_iter().filter(|s| !s.is_aside() && !s.task.is_empty()) {
             let old = self.turns.iter().rposition(|t| t.key == s.key());
-            // An answer or a boost keeps the task, and so it is the same one.
-            let place = match old.filter(|at| self.turns[*at].prompt == s.task) {
+            // An answer or a boost keeps the task, and so it is the same one. And nobody has typed that an agent is done.
+            let place = match old.filter(|at| self.turns[*at].prompt == s.task || is_automatic(&s.task)) {
                 Some(at) => at,
-                None if now - s.task_sent_at > KEEP => continue,
+                None if now - s.task_sent_at > KEEP || is_automatic(&s.task) => continue,
                 None => {
+                    if let Some(turn) = old.and_then(|at| self.turns.get_mut(at)) {
+                        (turn.is_waiting, turn.is_working) = (false, false);
+                    }
                     self.turns.push(Turn { key: s.key().into(), prompt: s.task.clone(), at: s.task_sent_at.min(now), seen: now, ..Turn::default() });
                     self.turns.len() - 1
                 }
@@ -123,11 +127,17 @@ impl Day {
         }
         let more = self.turns.len().saturating_sub(MAX_TURNS);
         self.turns.drain(..more);
+        // Examples from days ago are none any more.
+        if self.turns.is_empty() {
+            self.ready.clear();
+        }
     }
 
     /// The next tip that was not given yet, and from now on it was. Those of Claude come first.
     pub fn next(&mut self, together: (i64, i64)) -> Option<Tip> {
-        let measured = if self.ready.is_empty() { self.measured(together) } else { Vec::new() };
+        // The measured ones are made anew each time, from the day as it is then.
+        let is_claudes = self.has_ready() > 0;
+        let measured = if is_claudes { Vec::new() } else { self.measured(together) };
         let tip = std::mem::take(&mut self.ready).into_iter().chain(measured).fold(None, |first: Option<Tip>, tip| {
             if self.is_known(&tip) {
                 return first;
@@ -135,12 +145,13 @@ impl Day {
             match first {
                 None => Some(tip),
                 first => {
-                    self.ready.push(tip);
+                    if is_claudes {
+                        self.ready.push(tip);
+                    }
                     first
                 }
             }
         })?;
-        // The measured ones are made anew each time, from the day as it is then.
         self.given.push(tip.clone());
         let more = self.given.len().saturating_sub(MAX_GIVEN);
         self.given.drain(..more);
@@ -186,7 +197,7 @@ impl Day {
             all += &format!("\"{name}\": {why}\n");
         }
         all += "</offers>\n\n<earlier>\n";
-        for tip in self.given.iter().chain(&self.ready) {
+        for tip in self.given.iter().skip(self.given.len().saturating_sub(MAX_EARLIER)).chain(&self.ready) {
             all += &format!("{} - {}\n", tip.title, tip.r#do);
         }
         Some(all + "</earlier>\n")
@@ -194,16 +205,14 @@ impl Day {
 
     /// Takes what Claude wrote. Returns how many new tips there are.
     pub fn learn(&mut self, said: &str) -> usize {
-        #[derive(Deserialize)]
-        struct Said {
-            turn: usize,
-            #[serde(flatten)]
-            tip: Tip,
-        }
-        let json = said.find('[').zip(said.rfind(']')).and_then(|(from, to)| said.get(from..=to)).unwrap_or("[]");
-        let all: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
-        for Said { turn, tip } in all.into_iter().filter_map(|one| serde_json::from_value(one).ok()).take(MAX_NEW) {
-            let tip = Tip { title: text::clean(&tip.title, 60), seen: text::clean(&tip.seen, 200), r#do: text::clean(&tip.r#do, 200), say: text::clean(&tip.say, 300) };
+        use serde_json::Value;
+        // There can be words around it, also with brackets.
+        let end = said.rfind(']').map_or(0, |at| at + 1);
+        let all = said.match_indices('[').take(50).find_map(|(from, _)| serde_json::from_str::<Vec<Value>>(said.get(from..end)?).ok()).unwrap_or_default();
+        for one in all.iter().filter(|one| one.is_object()).take(MAX_NEW) {
+            let words = |name: &str, max: usize| text::clean(one[name].as_str().unwrap_or_default(), max);
+            let turn = one["turn"].as_u64().or_else(|| one["turn"].as_str()?.trim().parse().ok()).unwrap_or(0) as usize;
+            let tip = Tip { title: words("title", 60), seen: words("seen", 200), r#do: words("do", 200), say: words("say", 300) };
             // Without a real example it is made up.
             let is_real = (1..=self.turns.len()).contains(&turn) && ![&tip.title, &tip.seen, &tip.r#do].iter().any(|words| words.is_empty());
             if is_real && !self.is_known(&tip) && !self.ready.iter().any(|old| is_like(old, &tip)) {
@@ -218,14 +227,17 @@ impl Day {
         let tip = |title: &str, seen: String, r#do: &str| Tip { title: title.into(), seen, r#do: r#do.into(), say: String::new() };
         let mut all = Vec::new();
         if let Some(t) = self.turns.iter().max_by_key(|t| t.longest).filter(|t| t.longest >= 5 * MINUTE) {
-            all.push(tip("Answer the waiting ones first", format!("{} stood still for {} until you came.", quoted(&t.name), duration(t.longest)),
+            let seen = if t.is_waiting && t.wait >= t.longest { format!("{} has stood still for {} and still waits.", quoted(&t.name), duration(t.longest)) }
+                else { format!("{} once stood still for {}.", quoted(&t.name), duration(t.longest)) };
+            all.push(tip("Answer the waiting ones first", seen,
                 "Click the note on the screen, or \"Next step\". It goes to whoever needs you."));
         }
         if let Some(t) = self.turns.iter().rev().find(|t| !t.stuck.is_empty()) {
             all.push(tip("Step in when one is stuck", format!("{} ran into this: {}.", quoted(&t.name), t.stuck.join(", ")),
                 "Open its card and send \"Stop and rethink\". Or tell it what you know about it."));
         }
-        let is_short = |t: &&Turn| (4..=24).contains(&text::len(&t.prompt)) && t.worked >= MINUTE;
+        // In some languages, so few letters say a lot.
+        let is_short = |t: &&Turn| t.prompt.is_ascii() && (4..=24).contains(&text::len(&t.prompt)) && t.worked >= MINUTE;
         if let Some(t) = self.turns.iter().rev().find(is_short) {
             all.push(tip("Say what done looks like", format!("You told {} only: {}.", quoted(&t.name), quoted(&t.prompt)),
                 "Name the place, the result you want, and how Claude can check it."));
@@ -235,7 +247,9 @@ impl Day {
                 "Send \"Sum up, restart\", and paste the summary into a new chat."));
         }
         let checks = |t: &Turn| ["test", "check", "verify", "prove", "make sure"].iter().any(|word| t.prompt.to_lowercase().contains(word));
-        if self.turns.len() >= 3 && !self.turns.iter().any(checks) {
+        // One that was cut can have asked at its end, and in another language nobody here can tell.
+        let is_unclear = |t: &Turn| t.prompt.ends_with('…') || text::len(&t.prompt) >= 295 || !t.prompt.is_ascii();
+        if self.turns.len() >= 3 && !self.turns.iter().any(|t| checks(t) || is_unclear(t)) {
             if let Some(t) = self.turns.iter().max_by_key(|t| t.worked) {
                 all.push(tip("Ask for proof", format!("None of your last {} prompts asked for a check, also not {}.", self.turns.len(), quoted(text::head(&t.prompt, 60))),
                     "End a prompt with: \"Run the tests and show me the result.\""));
@@ -253,11 +267,14 @@ fn quoted(words: &str) -> String {
     format!("\"{}\"", text::clean(words, 300).replace('"', "'").replace('<', "\u{2039}"))
 }
 
+/// In a tip, these say nothing about which one it is.
+const COMMON: [&str; 16] = ["claude", "claudes", "prompt", "prompts", "write", "next", "time", "send", "tell", "give", "with", "your", "what", "when", "that", "want"];
+
 /// Whether two tips say the same: most of the words that matter are in both.
 fn is_like(one: &Tip, other: &Tip) -> bool {
     let words = |tip: &Tip| {
         let all = format!("{} {}", tip.title, tip.r#do).to_lowercase();
-        let mut all: Vec<String> = all.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3)
+        let mut all: Vec<String> = all.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3 && !COMMON.contains(w))
             .map(|w| w.trim_end_matches("ing").trim_end_matches('s').to_owned()).collect();
         all.sort_unstable();
         all.dedup();
@@ -268,7 +285,8 @@ fn is_like(one: &Tip, other: &Tip) -> bool {
     }
     let (a, b) = (words(one), words(other));
     let both = a.iter().filter(|w| b.contains(w)).count();
-    both * 5 >= a.len().min(b.len()).max(1) * 3
+    // One or two words in common are chance.
+    both >= 2 && both * 5 >= a.len().min(b.len()) * 3
 }
 
 #[cfg(test)]
@@ -329,5 +347,35 @@ mod tests {
         assert!(day.next((0, 0)).is_none() && day.question((0, 0), now()).unwrap().contains("Split big tasks - Give each part"));
         assert_eq!([0, 0], ["Sorry, no.", "][ {"].map(|said| day.learn(said)));
         assert!(Day::default().question((0, 0), now()).is_none());
+    }
+
+    #[test]
+    fn what_a_program_wrote_is_no_prompt_of_the_person() {
+        let start = now() - HOUR;
+        let session = |status, task: &str| Arc::new(Session { session_id: "a".into(), status, task: task.into(), task_sent_at: start, last_seen: now(), ..Session::default() });
+        let mut day = Day::default();
+        day.note([&session(SessionStatus::Working, "Background task finished")], start);
+        assert!(day.turns.is_empty());
+        day.note([&session(SessionStatus::NeedsYou, "Fix the login")], start);
+        day.note([&session(SessionStatus::Working, "Agent \"Look\" finished")], start + MINUTE);
+        assert_eq!((1, MINUTE), (day.turns.len(), day.turns[0].waited));
+        day.note([&session(SessionStatus::NeedsYou, "Agent \"Look\" finished")], start + 2 * MINUTE);
+        day.note([&session(SessionStatus::Working, "Now the docs")], start + 3 * MINUTE);
+        assert_eq!(1, day.question((0, 0), start + 3 * MINUTE).unwrap().matches(" Still works.").count());
+        assert!(!day.question((0, 0), start + 3 * MINUTE).unwrap().contains("Waits now"));
+    }
+
+    #[test]
+    fn a_tip_is_true_when_it_comes() {
+        let long = format!("{}…", "Move the page and then ".repeat(12));
+        let day = Day { turns: vec![turn("a", &long), turn("b", &long), turn("c", &long)], ..Day::default() };
+        assert!(day.measured((0, 0)).is_empty(), "its end is unknown");
+        let mut day = Day { turns: vec![Turn { longest: HOUR, wait: HOUR, is_waiting: true, ..turn("Login", "fix it") }], ..Day::default() };
+        assert!(day.next((0, 0)).unwrap().seen.ends_with("still waits."));
+        assert_eq!(0, day.has_ready(), "so that Claude looks at the day meanwhile");
+        assert_eq!(2, day.learn("Some [ideas]: [{\"turn\":\"1\",\"title\":\"Name the file\",\"seen\":\"x\",\"do\":\"Name the file in the prompt\",\"say\":null},\
+            {\"turn\":1,\"title\":\"Name the goal\",\"seen\":\"x\",\"do\":\"Name the goal in the prompt\"}]"));
+        day.note([], now() + 25 * HOUR);
+        assert!(day.next((0, 0)).is_none(), "nothing is left of that day");
     }
 }

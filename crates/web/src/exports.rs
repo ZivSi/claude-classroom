@@ -31,6 +31,33 @@ fn with_input<R: Default>(length: usize, run: impl FnOnce(&mut Page, &[u8]) -> R
     })
 }
 
+thread_local!(static FAILED: RefCell<String> = const { RefCell::new(String::new()) });
+
+/// Keeps the words of a panic for the script: in a browser, it only ends as "unreachable".
+fn listen_to_panics() {
+    std::panic::set_hook(Box::new(|panic| {
+        let place = panic.location().map_or_else(String::new, |place| format!(" at {}:{}", place.file(), place.line()));
+        FAILED.with(|f| f.replace(format!("{}{place}", panic.payload_as_str().unwrap_or("without words"))));
+    }));
+}
+
+/// Once, before anything else.
+#[no_mangle]
+extern "C" fn begin() {
+    listen_to_panics();
+}
+
+/// After something has gone wrong: how long the words are that wait at `failed_at`.
+#[no_mangle]
+extern "C" fn failed() -> usize {
+    FAILED.with(|f| f.borrow().len())
+}
+
+#[no_mangle]
+extern "C" fn failed_at() -> *const u8 {
+    FAILED.with(|f| f.borrow().as_ptr())
+}
+
 #[no_mangle]
 extern "C" fn space(length: usize) -> *mut u8 {
     with(|s| {

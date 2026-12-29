@@ -4,6 +4,7 @@
 mod action_name;
 mod asks;
 mod checks;
+mod failures;
 mod files;
 mod fingerprint;
 mod guide;
@@ -30,6 +31,7 @@ mod watcher;
 
 use classroom_core::envelope::{self, MAX_BYTES, REPORT_PATH_TIPS};
 use classroom_core::{time, Aside, Ask, AskDesk, SessionReport, SessionStatus};
+use failures::log;
 use files::{copy_to_stable_place, full_path, paths_equal};
 use hub_link::{HubLink, Problem};
 use json::Json;
@@ -82,20 +84,31 @@ fn main() {
         },
         _ => None,
     };
-    let Some(run) = background else { std::process::exit(program.run(command, options)) };
+    let Some(run) = background else {
+        failures::catch_panics(program.state_dir.clone(), || {
+            eprint_line("Error: something is wrong in this program. failures.txt says more.");
+            std::process::exit(1)
+        });
+        std::process::exit(program.run(command, options))
+    };
     // These must never disturb Claude Code: they print nothing (for some events, output would be added to the
     // conversation), always exit with 0, and write problems to a log file instead. Also when something is wrong in here.
     let state_dir = program.state_dir.clone();
     let is_watcher = command == "watch" || command == "plugin" && options.first().is_some_and(|o| o == "run");
     let start = Instant::now();
-    std::panic::set_hook(Box::new(move |panic| {
-        log(&state_dir, &panic.to_string().replace('\n', " "));
+    if is_watcher {
+        failures::trace_all();
+    }
+    failures::catch_panics(program.state_dir.clone(), move || {
+        if is_watcher {
+            let _ = std::fs::remove_file(failures::Running::file(&state_dir)); // This one has said why.
+        }
         // Open pages wait for it, and perhaps no hook runs for hours. Not in circles.
         if is_watcher && start.elapsed() > Duration::from_secs(60) {
             let _ = process::start_watcher(&process::program_in(&state_dir), &[Watcher::AFTER_UPDATE], &state_dir);
         }
         std::process::exit(0);
-    }));
+    });
     if let Err(problem) = run(&program, options) {
         let prefix = if command == "hook" { String::new() } else { format!("{command}: ") };
         log(&program.state_dir, &(prefix + &problem));
@@ -215,6 +228,7 @@ impl Program {
     fn run(&self, command: &str, args: &[String]) -> i32 {
         if command == "plugin" {
             return plugin::run(self, args).unwrap_or_else(|problem| {
+                log(&self.state_dir, &format!("plugin {}: {problem}", args.first().map_or("", String::as_str)));
                 eprint_line(&format!("Error: {problem}"));
                 1
             });
@@ -250,6 +264,7 @@ impl Program {
             }
         });
         result.unwrap_or_else(|problem| {
+            log(&self.state_dir, &format!("{command}: {problem}"));
             eprint_line(&format!("Error: {problem}"));
             1
         })
@@ -806,22 +821,6 @@ fn print_line(text: &str) {
 
 fn eprint_line(text: &str) {
     let _ = writeln!(io::stderr(), "{text}");
-}
-
-fn log(state_dir: &Path, message: &str) {
-    if process::is_removed(state_dir) {
-        return;
-    }
-    let _ = std::fs::create_dir_all(state_dir);
-    let path = state_dir.join("reporter.log");
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
-        let _ = std::fs::remove_file(&path);
-    }
-    let t = time::utc(time::now());
-    let line = format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}Z {message}\n", t.year, t.month, t.day, t.hour, t.minute, t.second);
-    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
-        let _ = file.write_all(line.as_bytes()); // There is nowhere left to report to.
-    }
 }
 
 #[cfg(test)]

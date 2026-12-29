@@ -6,7 +6,7 @@ use super::settings::{folder, Settings};
 use super::day::Day;
 use crate::guide::{self, Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
-use crate::{local_files, log, plugin_t3, process, t3_api, t3_threads};
+use crate::{failures, local_files, log, plugin_t3, process, t3_api, t3_threads};
 use classroom_core::room_state::{hash_without_beats, LookAt, Reply, RoomAct, RoomState};
 use crate::t3_api::T3Api;
 use classroom_core::links::{self, Opened};
@@ -322,7 +322,10 @@ impl Room {
     /// `name`: the file that is there while it is on.
     fn switch(&self, what: &AtomicBool, name: &str, on: bool) {
         let file = self.folder.join(name);
-        let _ = if on { write_file(&file, "", true) } else { std::fs::remove_file(file) };
+        let done = if on { write_file(&file, "", true) } else { std::fs::remove_file(file) };
+        if let Err(e) = done.or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+            log(self.state_dir(), &format!("plugin: the switch {name} could not be saved: {e}")); // It holds until the helper ends.
+        }
         what.store(on, Ordering::Relaxed);
         self.ring(|state| state.news += 1);
     }
@@ -367,7 +370,12 @@ impl Room {
     pub fn act(&self, act: RoomAct) -> Option<&'static str> {
         // Before, so that no page is in the middle of a pause when the news comes. After, for what came so late that one began again.
         self.hurry();
+        let name = act.name();
+        failures::step(name);
         let words = self.do_act(act);
+        if let Some(words) = words {
+            log(self.state_dir(), &format!("The person clicked \"{name}\" and was told: {words}"));
+        }
         self.hurry();
         words
     }
@@ -705,7 +713,9 @@ impl Room {
     pub fn next_tip(&self) -> Option<String> {
         let together = self.together();
         let tip = lock(&self.day).next(together)?;
-        let _ = self.save_day(); // Then it is only known until the helper ends.
+        if let Err(e) = self.save_day() {
+            log(self.state_dir(), &format!("plugin: the day could not be saved: {e}")); // It is known until the helper ends.
+        }
         serde_json::to_string(&tip).ok()
     }
 

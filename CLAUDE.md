@@ -193,7 +193,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The watcher must never hold on to pipes of a hook, or Claude Code waits for it.
 - `claude-reporter ask` is the only command that may print a decision, and only one that a person made in the app.
 - `claude-reporter hook` must print nothing and exit with 0, whatever happens. Output from some hooks is
-  added to the user's conversation, and exit code 2 blocks Claude. Errors go to `reporter.log`.
+  added to the user's conversation, and exit code 2 blocks Claude. Errors go to `failures.txt` beside the program (`failures.rs`), with the place in the code
+  and, in the helper, a traceback. Log whatever goes wrong with `log`, and never what a person wrote, or a key. The page tells its own errors with
+  `POST /failed`, and "Copy failure log" in Settings reads them with `GET /failures`. The names of the functions stay in the release for that.
 - Hooks are async and finish in any order. The hub orders reports by `sent_at`, the hook's process start time.
 - The user's `settings.json` is theirs. Refuse to write if it is not understood, and remove only our own entries.
 - Never read or send Claude credentials. From `.claude.json`, only `oauthAccount` ids and email are used.

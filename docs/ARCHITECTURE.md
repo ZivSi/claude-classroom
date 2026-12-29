@@ -453,7 +453,7 @@ as `docs/plugin/PLAN.md` says.
 | `%APPDATA%\ClaudeClassroom\timeline.json` | The bars of the timeline |
 | `%APPDATA%\ClaudeClassroom\notes.json` | Which notes were put away |
 | `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |
-| `~/.claude-classroom/` | Reporter: installed program (`bin/`), `reporter.log`, `address-*`, and the watcher's `sessions/` |
+| `~/.claude-classroom/` | Reporter: installed program (`bin/`) and beside it `failures.txt`, `address-*`, and the watcher's `sessions/` |
 | `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes`, `no-suggestions` and `no-start` (switched off), `monitoring` (switched on) and `knows-sofa` (explained). `t3/` and `t3-room.json` beside it: its place in T3 Code |
 
 On Linux, the app uses `~/.config/ClaudeClassroom`. A `settings.json` that cannot be read is kept as `settings.json.damaged`.

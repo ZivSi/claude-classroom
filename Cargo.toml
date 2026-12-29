@@ -19,12 +19,14 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
-strip = true
+# The names of the functions stay, for the tracebacks in failures.txt. They add 60 KB to the setup.
+strip = "debuginfo"
 
 # The page of the plugin is loaded by a browser: small, but it still draws many times per second.
 [profile.web]
 inherits = "release"
 opt-level = "z"
+strip = true
 
 # Most of the work is painting.
 [profile.web.package.classroom-gfx]

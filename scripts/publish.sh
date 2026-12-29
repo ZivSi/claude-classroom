@@ -13,6 +13,8 @@ if [ -n "${APP-}" ]; then cargo build --locked --release --target $win -p claude
 # The page of the plugin, which goes into every reporter. Without it, the build stops.
 scripts/page.sh dist/page
 export CLASSROOM_PAGE="$PWD/dist/page"
+# failures.txt names it, so that a traceback is read beside the right code.
+CLASSROOM_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo unknown); export CLASSROOM_BUILD
 # The app draws, so it is built for speed. The reporter is built for size: it starts with every hook and does little.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
 cargo build --locked --release --target $win -p claude-reporter

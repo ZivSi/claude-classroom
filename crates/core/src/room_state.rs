@@ -113,6 +113,30 @@ pub enum RoomAct {
     Uncover { key: String },
 }
 
+impl RoomAct {
+    /// Without anything that the person wrote.
+    pub fn name(&self) -> &'static str {
+        match self {
+            RoomAct::Dismiss { .. } => "dismiss",
+            RoomAct::Remove { .. } => "remove",
+            RoomAct::ClearSofa => "clear sofa",
+            RoomAct::Rename { .. } => "rename",
+            RoomAct::Theme { .. } => "theme",
+            RoomAct::Notes { .. } => "notes",
+            RoomAct::Monitoring { .. } => "monitoring",
+            RoomAct::Suggestions { .. } => "suggestions",
+            RoomAct::Start { .. } => "start",
+            RoomAct::Link { .. } => "link",
+            RoomAct::Unlink { .. } => "unlink",
+            RoomAct::Say { .. } => "say",
+            RoomAct::Ask { .. } => "ask",
+            RoomAct::Respond { .. } => "respond",
+            RoomAct::Open { .. } => "open",
+            RoomAct::Uncover { .. } => "uncover",
+        }
+    }
+}
+
 impl<'a> RoomState<&'a Session> {
     pub fn new(look: &'a Look, order: Vec<String>, theme: String) -> Self {
         let plain = |all: &'a [Arc<Session>]| all.iter().map(|s| &**s).collect();

@@ -13,7 +13,8 @@ const REASONS: [&str; 5] = ["because", "works", "worked", "ensures", "guarantees
 /// It stopped here, and something is left.
 const LEFT: [&str; 14] = ["stopped", "blocked", "remain", "remains", "remaining", "couldn't", "could not", "can't", "cannot", "didn't", "did not", "haven't", "have not", "left out"];
 /// What only leads to something else.
-const LEADS: [&str; 5] = ["here's ", "here is ", "here are ", "summary", "what changed"];
+const LEADS: [&str; 18] = ["here's ", "here is ", "here are ", "summary", "what changed", "you're right", "you are right", "you're absolutely", "good catch", "good question",
+    "great question", "good point", "good idea", "great idea", "all done", "all set", "sorry", "thank"];
 /// These are for the person: what they can do, and no reason.
 const FOR_YOU: [&str; 14] = ["if you", "you can", "you could", "you may", "you should", "you'll", "want me", "let me know", "i can ", "should i", "shall i", "please", "next step", "to run"];
 const MOST: usize = 320;
@@ -23,7 +24,7 @@ pub fn proof(said: &str) -> Option<String> {
     let all = parts(text::head(said, 20_000));
     let sentences: Vec<&str> = all.iter().filter(|p| !matches!(p.block, Block::Heading(_) | Block::Code)).flat_map(|p| sentences(&p.text)).filter(|s| is_told(s)).collect();
     let find = |is_it: &dyn Fn(&str) -> bool| sentences.iter().position(|s| is_it(s));
-    let done = find(&|s| !s.ends_with(':') && !LEADS.iter().any(|w| s.to_lowercase().starts_with(w)));
+    let done = find(&|s| !s.ends_with(':') && !LEADS.iter().any(|w| s.to_lowercase().replace('’', "'").starts_with(w)));
     let left = find(&|s| is_left(s));
     let checked = find(&|s| has(s, &CHECKS)).or_else(|| find(&|s| has(s, &REASONS)));
     // The most important first, in case that not all of it fits, and then in the order of Claude.
@@ -107,6 +108,14 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kind_words_are_no_reason() {
+        for (said, why) in [("You’re absolutely right. I moved the button to the left.", "I moved the button to the left."),
+            ("Great question! The port is 4242.", "The port is 4242."), ("All done! The page is blue.", "The page is blue.")] {
+            assert_eq!(Some(why), proof(said).as_deref());
+        }
+    }
 
     #[test]
     fn it_says_what_is_done_what_is_left_and_how_it_was_checked() {

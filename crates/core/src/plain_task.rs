@@ -44,6 +44,15 @@ fn notification(prompt: &str) -> Option<String> {
     Some(summary.unwrap_or("Background task finished").into())
 }
 
+/// Whether these words, which `plain_task` has made shorter, come from a program and not from the person.
+pub fn is_automatic(task: &str) -> bool {
+    let ends = |all: &[&str]| all.iter().any(|end| task.ends_with(end));
+    task.starts_with("Delegated task \"") || task.starts_with("Delegated tasks \"") || task == "Delegated task" || task == "Background task finished" || task == GO_ON
+        || task.ends_with(" delegated tasks") && task.starts_with(|c: char| c.is_ascii_digit())
+        || ["Agent \"", "Background command \"", "Monitor \"", "Task \""].iter().any(|start| task.starts_with(start))
+            && (ends(&["finished", "completed", "failed", "stopped", "killed", "ended"]) || task.contains("\" completed (") || task.contains("\" failed with"))
+}
+
 /// Says nothing about the task, so the one before is still the task.
 pub(crate) const GO_ON: &str = "Continue where you left off";
 
@@ -79,6 +88,8 @@ mod tests {
         ] {
             assert_eq!(plain, plain_task(&prompt));
             assert_eq!(plain, plain_task(plain), "once more changes nothing");
+            let is_typed = ["Fix", "[T3", "Delegated task lists", "Continue where you left off. Then"].iter().any(|start| plain.starts_with(start));
+            assert_eq!(!is_typed, is_automatic(plain), "{plain}");
         }
     }
 }

@@ -80,6 +80,12 @@ fn a_failed_installation_leaves_nothing() {
     let home = Home::new("failed");
     home.write(".claude/settings.json", "{ damaged");
     assert_eq!(1, home.plugin(&["install"]));
+    // Only why it failed, for whoever repairs it.
+    let names = |folder: &str| std::fs::read_dir(home.0.join(folder)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+    assert_eq!((vec!["bin".to_owned()], vec!["failures.txt".to_owned()]), (names(".claude-classroom"), names(".claude-classroom/bin")));
+    let text = std::fs::read_to_string(home.0.join(".claude-classroom/bin/failures.txt")).unwrap();
+    assert!(text.contains("What: plugin install: ") && text.contains("Where: crates/reporter/src/main.rs:"), "{text}");
+    home.plugin(&["uninstall", "--leave-t3"]);
     assert!(!home.has_ours());
 }
 

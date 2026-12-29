@@ -181,8 +181,10 @@ impl Desk {
                 None => {}
             }
         }
-        if let Problem::Other(why) = &problem {
-            log(state_dir, &format!("guide: {why}"));
+        match &problem {
+            Problem::Left => {}
+            Problem::Other(why) => log(state_dir, &format!("guide: {why}")),
+            other => log(state_dir, &format!("guide: {other:?}")),
         }
         Err(problem.words())
     }

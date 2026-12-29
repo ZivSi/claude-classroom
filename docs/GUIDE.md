@@ -196,11 +196,11 @@ Claudes that T3 Code runs on another computer, such as a Linux server, sit here 
 - **Somebody does not appear:** send that session a prompt or start it again. Look at the line below the title: it says what is wrong. Sessions in WSL, in the claude.ai cloud and of other agents such as Codex are not shown.
 - **"Not connected":** wait, it comes back by itself. If not, start T3 Code or a Claude Code session, or restart the computer.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are switched off, remove "disableAllHooks" from its settings.
-- **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make the page smaller with the two arrows at the top right.
+- **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make it smaller with the arrows at the top right.
 - **An answer or boost was not sent:** the page says why. Try again, or write in the chat.
 - **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
 - **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings. A Claude Code whose settings name a server of its own is not asked.
-- **More help:** `claude-reporter plugin status` says what is wrong. The program is in `.claude-classroom/bin` in your home folder, and `reporter.log` in `.claude-classroom` has the errors.
+- **More help:** click "Copy failure log" in Settings and give it to a Claude. It is `failures.txt` in `.claude-classroom/bin` in your home folder, beside the program. `claude-reporter plugin status` also helps.
 
 ## Limits
 

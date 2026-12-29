@@ -13,6 +13,7 @@ use crate::reporter_config::ReporterConfig;
 use crate::restart::Restarts;
 use crate::t3_threads::Threads;
 use crate::watcher::{version_of, Reply, Watcher, BEAT_EVERY, LOOK_EVERY};
+use crate::failures::Running;
 use crate::{log, Program, Res, Undelivered};
 use classroom_core::{time, SessionReport};
 use std::cell::RefCell;
@@ -66,6 +67,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     let Some(settings) = Settings::load(state_dir) else {
         return Ok(false);
     };
+    let running = Running::begin(state_dir);
     let is_current = || version_of(&file) == version && Settings::load(state_dir).is_some_and(|now| (now.port, &now.secret, &now.key) == (settings.port, &settings.secret, &settings.key));
 
     let room = Arc::new_cyclic(|me| Room::load(state_dir, me.clone()));
@@ -169,7 +171,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         sleep(Duration::from_millis(10));
     }
     let is_needed = Settings::exist(state_dir) || removal::is_program_used(state_dir, &local_files::home(), &settings.folders);
-    drop((alone, only));
+    drop((running, alone, only));
     // The new version, new settings, or after the plugin was removed the plain watcher, if there is an app.
     if !goes_on && is_needed && file.exists() {
         watcher.hand_over(&file).map_err(|e| e.to_string())?;

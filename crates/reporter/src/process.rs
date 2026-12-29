@@ -207,6 +207,12 @@ mod linux {
         Some((parent, started(parent)?))
     }
 
+    /// For how many milliseconds the computer has been on.
+    pub fn uptime() -> Option<i64> {
+        let text = std::fs::read_to_string("/proc/uptime").ok()?;
+        Some((text.split(' ').next()?.parse::<f64>().ok()? * 1000.0) as i64)
+    }
+
     /// In milliseconds since 1970.
     pub fn own_start() -> Option<i64> {
         fn clock(which: libc::clockid_t) -> Option<i64> {
@@ -288,6 +294,10 @@ mod macos {
         Some((parent, started(parent)?))
     }
 
+    pub fn uptime() -> Option<i64> {
+        None
+    }
+
     /// In milliseconds since 1970.
     pub fn own_start() -> Option<i64> {
         Some((started(i32::try_from(std::process::id()).ok()?)? - TICKS_BEFORE_1970) / 10_000)
@@ -328,6 +338,35 @@ mod windows {
         // SAFETY: the size given is the one of the buffer.
         let ok = unsafe { GetComputerNameExW(ComputerNameNetBIOS, name.as_mut_ptr(), &mut size) } != 0;
         String::from_utf16_lossy(name.get(..size as usize).filter(|_| ok).unwrap_or_default())
+    }
+
+    /// Calls `tell` when Windows is about to end this process, because of a wrong access to memory or a full stack. Rust knows nothing of those.
+    pub fn on_crash(tell: fn(String)) {
+        use std::sync::OnceLock;
+        use windows_sys::Win32::System::Diagnostics::Debug::{SetUnhandledExceptionFilter, EXCEPTION_POINTERS};
+        static TELL: OnceLock<fn(String)> = OnceLock::new();
+        unsafe extern "system" fn handle(about: *const EXCEPTION_POINTERS) -> i32 {
+            // SAFETY: Windows gives a valid record, for as long as this runs.
+            let record = unsafe { about.as_ref().and_then(|a| a.ExceptionRecord.as_ref()) };
+            let (code, at) = record.map_or((0, 0), |r| (r.ExceptionCode as u32, r.ExceptionAddress as usize));
+            // The program is at another place in memory each time, so the distance to a known function says more.
+            let away = (at as i64).wrapping_sub(handle as *const () as usize as i64);
+            // This stack can be full, so another one does the work.
+            if let Some(tell) = TELL.get() {
+                let text = move || tell(format!("Crash: Windows has ended the program, code {code:#010x}, {away} bytes from on_crash::handle"));
+                let _ = std::thread::Builder::new().spawn(text).map(|thread| thread.join());
+            }
+            0 // It goes on to end.
+        }
+        let _ = TELL.set(tell);
+        // SAFETY: the function stays for as long as the process.
+        unsafe { SetUnhandledExceptionFilter(Some(handle)) };
+    }
+
+    /// For how many milliseconds the computer has been on.
+    pub fn uptime() -> Option<i64> {
+        // SAFETY: takes nothing and cannot fail.
+        i64::try_from(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }).ok()
     }
 
     pub fn namespace() -> String {

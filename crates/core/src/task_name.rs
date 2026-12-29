@@ -20,7 +20,7 @@ const ENDS: [&str; 15] = ["so", "then", "because", "which", "that", "while", "be
 /// Here a long one can end.
 const CAN_END: [&str; 10] = ["to", "with", "in", "for", "from", "on", "at", "using", "instead", "into"];
 /// That says nothing without the sentence before.
-const EMPTY: [&str; 14] = ["it", "this", "that", "them", "these", "those", "sure", "one", "both", "all", "everything", "a", "the", "up"];
+const EMPTY: [&str; 21] = ["now", "for", "you", "out", "on", "carefully", "first", "it", "this", "that", "them", "these", "those", "sure", "one", "both", "all", "everything", "a", "the", "up"];
 const FOR_YOU: [&str; 5] = ["if you", "once you", "when you", "want me", "before i"];
 
 /// What Claude has written says what it will do.
@@ -62,7 +62,8 @@ fn of_sentence(sentence: &str) -> Option<String> {
         words.truncate(end);
     }
     let (does, what) = words.split_first()?;
-    if !DOES.contains(&&*does.to_ascii_lowercase()) || what.iter().all(|word| EMPTY.contains(&&*word.to_ascii_lowercase())) {
+    let is_next = does.eq_ignore_ascii_case("move") && what.first().is_some_and(|word| word.eq_ignore_ascii_case("on"));
+    if is_next || !DOES.contains(&&*does.to_ascii_lowercase()) || what.iter().all(|word| EMPTY.contains(&&*word.to_ascii_lowercase())) {
         return None;
     }
     Some(clean_name(&words.join(" "))).filter(|name| !name.is_empty())

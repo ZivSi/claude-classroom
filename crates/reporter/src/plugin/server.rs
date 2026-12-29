@@ -6,6 +6,7 @@
 use super::page;
 use super::room::{lock, Room};
 use super::settings::Settings;
+use crate::{failures, log};
 use classroom_core::envelope::{self, Key, MAX_BYTES, REPORT_PATH};
 use classroom_core::room_state::RoomAct;
 use std::collections::VecDeque;
@@ -27,6 +28,8 @@ const MAX_HEAD: usize = 32 * 1024;
 const MAX_ACT: usize = 128 * 1024; // Four long answers, in letters of several bytes.
 /// A question about the program, with the last answers.
 const MAX_ASK: usize = 96 * 1024;
+/// What the page says about something that went wrong in it.
+const MAX_FAILURE: usize = 16 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(3);
 const BODY_TIME: Duration = Duration::from_secs(3);
 const ANSWER_TIME: Duration = Duration::from_secs(10);
@@ -154,7 +157,12 @@ impl Shared {
             Ok(None) => return, // They are gone, or were silent.
             Err(status) => return refuse(stream, status),
         };
+        let (method, path) = (request.method.clone(), request.path.clone());
         if let Err(status) = self.answer(stream, request, id) {
+            // A wrong address, or somebody who left in the middle, is nothing that is broken in here.
+            if !matches!(status, 403..=405 | 408) {
+                log(self.room.state_dir(), &format!("The server answered {status} to {method} {}", classroom_core::text::clean(&path, 60)));
+            }
             refuse(stream, status);
         }
     }
@@ -216,6 +224,15 @@ impl Shared {
                     Ok(None) => send(stream, 204, "", b""),
                     Err(words) => send(stream, 503, "Content-Type: text/plain; charset=utf-8\r\n", words.as_bytes()),
                 }
+                Ok(())
+            }
+            (true, "/failures") => {
+                send(stream, 200, "Content-Type: text/plain; charset=utf-8\r\n", failures::latest(self.room.state_dir()).as_bytes());
+                Ok(())
+            }
+            (false, "/failed") => {
+                failures::log_page(self.room.state_dir(), &String::from_utf8_lossy(&read_body(stream, request, MAX_FAILURE)?));
+                send(stream, 204, "", b"");
                 Ok(())
             }
             (true, "/doc") => {
