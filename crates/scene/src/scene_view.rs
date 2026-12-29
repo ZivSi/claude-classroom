@@ -109,6 +109,8 @@ struct Focus {
 }
 
 pub struct SceneView {
+    /// Serious mode: no sofa, no high fives, no waving, and a normal walk.
+    pub serious: bool,
     pub selected_key: Option<String>,
     /// What the person can do for whoever is selected. While it is there, the teacher says it, and whoever is selected is in a spotlight.
     pub teacher: Option<String>,
@@ -222,6 +224,7 @@ fn titles(names: &[&str]) -> Vec<String> {
 impl SceneView {
     pub fn new() -> SceneView {
         SceneView {
+            serious: false,
             selected_key: None,
             teacher: None,
             teacher_leads: false,
