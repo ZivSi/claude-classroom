@@ -420,8 +420,8 @@ impl Room {
             RoomAct::Say { key, text, id } => return self.say(&key, &text, &id, false),
             RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, true),
             RoomAct::Respond { key, request, allow, answers } => return self.respond(&key, &request, allow, &answers),
-            RoomAct::Link { text } => {
-                let result = self.remote.link(&text);
+            RoomAct::Link { text, user, password } => {
+                let result = self.remote.link(&text, &user, &password);
                 self.follow_computers();
                 self.tell_page();
                 return result.err();
@@ -465,6 +465,11 @@ impl Room {
         not_done.or_else(|| to_settle.and_then(|session| self.settle(&session)))
     }
 
+    #[cfg(test)]
+    pub fn with_remote_for_test(self, remote: Remote, me: Weak<Room>) -> Room {
+        Room { me, remote, ..self }
+    }
+
     pub fn remote(&self) -> &Remote {
         &self.remote
     }
@@ -473,6 +478,9 @@ impl Room {
     pub fn follow_computers(&self) {
         if let Some(room) = self.me.upgrade() {
             Remote::follow(&room);
+        }
+        if self.viewers() > 0 && self.remote.look_for_offers() {
+            self.tell_page();
         }
     }
 

@@ -243,7 +243,7 @@ impl Session {
     /// Changes when there is something new for the person to see.
     fn how_it_is(&self) -> String {
         let question = self.questions.last().map_or(0, |q| q.at);
-        format!("{:?} {question} {:?} {} {} {}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default())
+        format!("{:?} {question} {:?} {} {} {} {:?}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
     }
 
     /// It has finished and asked for nothing, so the person only had to see it.
@@ -262,7 +262,7 @@ impl Session {
             SessionStatus::Working if self.wish().is_some() => Some(2),
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(4),
-            SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || is_stuck() { 5 } else { DONE }),
+            SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || self.pull_for_you(now).is_some() || is_stuck() { 5 } else { DONE }),
             SessionStatus::Working if self.best_boost(now).is_some() => Some(BOOST),
             _ => None,
         }
@@ -315,6 +315,7 @@ impl Session {
             SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()),
             SessionStatus::Quiet => "No news for long. See if it hangs.",
             SessionStatus::Working | SessionStatus::Finished if self.wish().is_some() => "Give it what it asks for.",
+            SessionStatus::Finished if self.pull_for_you(now).is_some() => "It opened a pull request. Review it.",
             SessionStatus::Finished => return format!("{} {}", self.why(now), self.advice_at_end(now)),
             SessionStatus::Working => return format!("{} {}", self.why(now), self.advice_at_work(now)),
             SessionStatus::Gone if self.completed_at.is_none() => "It is not connected. Go on in its chat, or press ×.",

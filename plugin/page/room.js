@@ -342,7 +342,7 @@ function showHeader(news) {
   $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || problem;
   $('empty').hidden = !header.empty || !(silent || connected && isKnown);
   $('empty').children[0].textContent = silent ? 'Not connected' : 'The classroom is empty';
-  $('empty').children[1].textContent = silent ? 'The room comes back by itself.' : 'Start Claude Code, and it takes a seat here. For chats on another computer, connect that computer in Settings.';
+  $('empty').children[1].textContent = silent ? 'The room comes back by itself.' : 'Start Claude Code, and it takes a seat here. For chats on another computer, open Settings and type its name or IP address.';
 }
 
 let card = null, waiting; // The card that has to wait until the mouse button is let go
@@ -501,6 +501,17 @@ function sessionCard(c) {
     task.append(make('h4', '', 'Task'), make('p', 'text', c.task.name || c.task.words));
     if (c.task.name && c.task.words) task.append(make('small', 'text', c.task.words));
     all.push(task);
+  }
+  if (c.pull) {
+    const pull = make('div', 'pull');
+    pull.append(make('h4', '', 'Pull request for you'), make('p', 'text', c.pull.name || 'Its address is in the chat.'));
+    if (c.pull.link) {
+      const button = make('button', '', 'Copy link');
+      button.dataset.name = 'copy pull';
+      button.onclick = async () => button.textContent = await copy(c.pull.link) ? 'Not copied' : 'Copied';
+      pull.append(make('small', 'text', c.pull.link), button);
+    }
+    all.push(pull);
   }
   if (c.asks) all.push(asksBox(key, c.asks, c.wants));
   else if (c.reply !== null) {
@@ -986,9 +997,9 @@ function tellIfGone(box, problem) {
 }
 
 /** Puts words into the chat of a session. The answer is what went wrong, or empty. T3 Code takes the same `id` only once. */
-async function sendTo(key, text, id, act = 'say') {
+async function sendTo(key, text, id, act = 'say', more = {}) {
   try {
-    const body = JSON.stringify({ act, key, text, id });
+    const body = JSON.stringify({ act, key, text, id, ...more });
     const answer = await fetch('do', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
     return answer.ok ? await answer.text() : 'This did not work. Try again.';
   } catch {
@@ -1415,17 +1426,29 @@ function explained(line, name, words) {
 }
 
 /** Computers whose Claudes T3 Code tells about, and a line to connect one. */
-const HOW_TO_LINK = 'For chats that T3 Code runs on another computer, such as a Linux server. In T3 Code, open Settings, then "Sharing & access", and click "Create link" for that computer. Paste the link or the code here. Nothing has to be installed there. If only a code is not enough, write the address before it: 192.168.1.7:3773 ABCD1234';
+const HOW_TO_LINK = 'For chats that T3 Code runs on another computer, such as a Linux server. Type the name or address with which you connect to it in T3 Code. The classroom logs in there once with SSH, as T3 Code does, and gets its own key. Nothing is installed there. Without SSH: in T3 Code, open Settings, then "Sharing & access", click "Create link" for that computer, and paste the link here.';
 let linking; // The same line for as long as the page is open: a card that is made anew takes nothing away
 function computers(all) {
   if (!linking) {
     linking = make('form', 'link');
-    const input = make('input'), send = make('button', '', 'Connect'), said = make('small');
-    input.placeholder = 'Pairing link or code';
-    input.setAttribute('aria-label', input.placeholder);
-    input.maxLength = 1000;
+    const line = (hint, words, type = 'text') => {
+      const one = make('input');
+      [one.type, one.placeholder, one.maxLength, one.autocomplete, one.spellcheck] = [type, hint, 1000, 'off', false];
+      one.setAttribute('aria-label', words);
+      return one;
+    };
+    const input = line('Name or IP address', 'Name or IP address of the computer'), send = make('button', '', 'Connect'), said = make('small');
+    const user = line('User name there', 'User name there'), password = line('Password', 'Password', 'password');
+    // Only for a computer that asks for it.
+    const login = on => user.hidden = password.hidden = !on;
+    login(false);
+    input.oninput = () => login(false);
+    linking.fill = text => {
+      input.value = text;
+      login(false);
+      linking.requestSubmit();
+    };
     let isBusy = false;
-    [input.autocomplete, input.spellcheck] = ['off', false];
     said.setAttribute('role', 'status');
     linking.onsubmit = async e => {
       e.preventDefault();
@@ -1434,28 +1457,37 @@ function computers(all) {
       // Not `disabled`, which would take the keyboard away from it.
       send.setAttribute('aria-disabled', true);
       said.className = '';
-      said.textContent = 'Connecting...';
-      const problem = await sendTo('', input.value, '', 'link');
+      said.textContent = 'Connecting. This can take a minute.';
+      const problem = await sendTo('', input.value, '', 'link', user.hidden ? {} : { user: user.value, password: password.value });
+      password.value = '';
+      if (problem.startsWith('Log in')) {
+        login(true);
+        (user.value ? password : user).focus();
+        said.scrollIntoView({ block: 'nearest' });
+      }
       isBusy = false;
       send.removeAttribute('aria-disabled');
       said.className = problem ? 'wrong' : '';
       said.textContent = problem;
-      if (!problem) input.value = '';
+      if (!problem) {
+        input.value = user.value = '';
+        login(false);
+      }
     };
-    linking.append(input, send, said);
+    linking.append(input, send, user, password, said);
   }
   const list = make('div', 'computers');
   for (const one of all) {
-    const line = make('div', 'line'), about = make('div'), remove = make('button', '', 'Remove');
+    const line = make('div', 'line'), about = make('div'), remove = make('button', one.offer ? 'main' : '', one.offer ? 'Connect' : 'Remove');
     about.append(make('b', '', one.name), make('small', one.fine ? '' : 'wrong', one.state));
     remove.type = 'button';
-    remove.dataset.name = 'remove ' + one.id;
-    remove.setAttribute('aria-label', 'Remove ' + one.name);
-    remove.onclick = async () => say(await sendTo(one.id, '', '', 'unlink'));
+    remove.dataset.name = (one.offer ? 'connect ' : 'remove ') + one.id;
+    remove.setAttribute('aria-label', remove.textContent + ' ' + one.name);
+    remove.onclick = async () => one.offer ? linking.fill(one.offer) : say(await sendTo(one.id, '', '', 'unlink'));
     line.append(about, remove);
     list.append(line);
   }
-  return [explained(make('h4', '', 'Other computers'), 'computers', HOW_TO_LINK), list, linking];
+  return [explained(make('h4', '', 'Other computers'), 'computers', HOW_TO_LINK), make('p', 'quiet', 'Just type its name or IP address. The classroom does the rest.'), list, linking];
 }
 
 /** Who worked how long. The longest bar has all the room, and the others are as long beside it as their time is. */

@@ -1,9 +1,10 @@
 //! Chats that T3 Code runs on another computer, such as a Linux server, with whichever AI they have. Nothing of ours is installed there: T3 Code itself tells what they do.
-//! The person makes a pairing code for that computer in T3 Code and pastes it into Settings. It gives us a key that can read chats and write into
-//! them, for 30 days, and that the person can take back in T3 Code. We turn each step of a chat into the event that Claude Code would have given to
+//! The person types its name, and T3 Code there makes a pairing code for us (`ssh.rs`), or they paste one that they have made. It gives us a key that can
+//! read chats and write into them, for 30 days, and that the person can take back in T3 Code. We turn each step of a chat into the event that Claude Code would have given to
 //! our hook, so all rules about sessions are the same as for the Claudes of this computer.
 
 use super::room::{lock, Room};
+use super::ssh::{self, Ssh, Target};
 use crate::files::{read_patiently, write_file};
 use crate::guide::{readable, Job, Problem, MAX_ANSWER};
 use crate::json::Json;
@@ -64,9 +65,15 @@ const NO_TUNNEL: &str = "No computer was found for this code. Put its address in
 pub const NOT_FOUND: &str = "That computer was not found. Connect to it in T3 Code first, then try again.";
 const USED_UP: &str = "T3 Code did not take this code. It works only once and for a short time, so make a new one.";
 const ENCRYPTED: &str = "Links with https do not work here. Connect through SSH in T3 Code, or use an address in your own network.";
+const NO_WAY: &str = "T3 Code runs there, but there is no way to it from here. Connect to that computer in T3 Code (Settings, Environments), then try again.";
 const THIS_ONE: &str = "This is the T3 Code of this computer. Its Claudes are here already.";
 const TOO_MANY: &str = "There are too many computers. Remove one first.";
 const NOT_FORGOTTEN: &str = "It is gone here, but the file could not be changed, so it comes back after a restart. Is the disk full?";
+/// So long before its key ends, a computer that needs no password is asked for a new one, and this often.
+const RENEW_BEFORE: i64 = 5 * DAY;
+const RENEW_AGAIN: Duration = Duration::from_secs(6 * 3600);
+/// How often somebody looks where the tunnels of T3 Code lead.
+const OFFERS_AGAIN: Duration = Duration::from_secs(10);
 const NOT_SAVED: &str = "The connection could not be saved. Is the disk full?";
 const NOT_NEAR: &str = "This address does not look like your own network. If that computer is in your own network, press Connect once more.";
 const NOT_NEAR_NAME: &str = "No computer nearby answers to this name. If it is in your own network, press Connect once more, and your network is asked for it.";
@@ -85,6 +92,8 @@ struct Link {
     until: Time,
     /// The person has said that its address or name belongs to their own network.
     is_confirmed: bool,
+    /// As whom and where to log in for a new key. Empty: the person has pasted a code, or needs a password.
+    ssh: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -113,6 +122,26 @@ pub struct Remote {
     refused: Mutex<Option<((String, u16), Instant)>>,
     /// When all ports of this computer were asked for a tunnel to that one.
     asked_all: Mutex<HashMap<String, Instant>>,
+    ssh: Ssh,
+    /// When a new key was wanted last, for each computer.
+    renewed: Mutex<HashMap<String, Instant>>,
+    /// Computers that T3 Code has a tunnel to. The person can connect them with one click.
+    offers: Mutex<Offers>,
+}
+
+#[derive(Default)]
+struct Offers {
+    looked: Option<Instant>,
+    all: Vec<Offer>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Offer {
+    port: u16,
+    target: String,
+    /// Empty: nobody has answered there yet, or it is no T3 Code.
+    environment: String,
+    label: String,
 }
 
 /// What the person pasted.
@@ -121,6 +150,9 @@ struct Pairing {
     /// The name or address of the computer, and the port. None: only a code, so it is behind one of the tunnels.
     place: Option<(String, u16)>,
     code: String,
+    /// Only this computer may get the code, and this is how we have logged in there. Both are empty for a code that the person has pasted.
+    environment: String,
+    ssh: String,
 }
 
 fn read_pairing(pasted: &str) -> Result<Pairing, &'static str> {
@@ -137,7 +169,7 @@ fn read_pairing(pasted: &str) -> Result<Pairing, &'static str> {
         return if is_place && is_code(code.trim()) { read_pairing(&format!("http://{place}/#token={}", code.trim())) } else { Err(NO_CODE) };
     }
     if !pasted.contains("://") {
-        return if is_code(pasted) { Ok(Pairing { place: None, code: pasted.into() }) } else { Err(NO_CODE) };
+        return if is_code(pasted) { Ok(Pairing { place: None, code: pasted.into(), environment: String::new(), ssh: String::new() }) } else { Err(NO_CODE) };
     }
     let code = code_in(pasted)?;
     // A link of T3 Code's website has the address of the computer in it. We only read that, and never open the website.
@@ -157,7 +189,14 @@ fn read_pairing(pasted: &str) -> Result<Pairing, &'static str> {
     if name.is_empty() || port == 0 {
         return Err(NO_CODE);
     }
-    Ok(Pairing { place: Some((name.into(), port)), code })
+    Ok(Pairing { place: Some((name.into(), port)), code, environment: String::new(), ssh: String::new() })
+}
+
+/// Codes of T3 Code are one word of capital letters and digits. None: it is a link, or a code.
+fn name_in(typed: &str) -> Option<Target> {
+    let has_code = typed.contains("token=") || !typed.trim().starts_with("ssh ") && typed.split_whitespace().count() != 1;
+    let looks_like_code = typed.trim().len() >= 8 && typed.trim().bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) || typed.trim().len() > 100;
+    if has_code || looks_like_code { None } else { Target::parse(typed) }
 }
 
 /// "%3A" is a colon.
@@ -198,15 +237,16 @@ fn addresses(name: &str, port: u16, is_sure: bool) -> Result<Vec<SocketAddr>, &'
 /// All that could be the other end of a tunnel.
 fn tunnels() -> Vec<SocketAddr> {
     // Tests must not meet real ones.
-    ports_here(if cfg!(test) { Vec::new() } else { process::ports_of(&TUNNELS) }, 40)
+    ports_here(if cfg!(test) { Vec::new() } else { process::listeners(&TUNNELS) }, 40)
 }
 
 /// Every program here that waits for connections from this computer only. They are asked who they are, and hear nothing else.
 fn all_ports() -> Vec<SocketAddr> {
-    ports_here(if cfg!(test) { Vec::new() } else { process::ports_of(&[]) }, 120)
+    ports_here(if cfg!(test) { Vec::new() } else { process::listeners(&[]) }, 120)
 }
 
-fn ports_here(mut ports: Vec<u16>, most: usize) -> Vec<SocketAddr> {
+fn ports_here(found: Vec<(u16, i32)>, most: usize) -> Vec<SocketAddr> {
+    let mut ports: Vec<u16> = found.into_iter().map(|(port, _)| port).collect();
     ports.sort_unstable();
     ports.dedup();
     ports.into_iter().take(most).map(|port| (Ipv4Addr::LOCALHOST, port).into()).collect()
@@ -234,7 +274,7 @@ impl Remote {
         let file = folder.join(FILE);
         let all: Vec<Link> = read_patiently(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         let all = all.into_iter().filter(|l| !l.environment.is_empty()).take(MOST).map(|l| (l, State::Asking)).collect();
-        Remote { file, links: Mutex::new(Links { all, asked: HashSet::new() }), refused: Mutex::default(), asked_all: Mutex::default() }
+        Remote { file, links: Mutex::new(Links { all, asked: HashSet::new() }), refused: Mutex::default(), asked_all: Mutex::default(), ssh: Ssh::find(), renewed: Mutex::default(), offers: Mutex::default() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -245,10 +285,10 @@ impl Remote {
     pub fn list(&self) -> Vec<Computer> {
         let words = |link: &Link, state: State| match state {
             State::Asking => "Connecting...".to_owned(),
-            State::Connected if link.until - time::now() < 3 * DAY => "Connected, but its link ends soon. Paste a new one.".into(),
+            State::Connected if link.until - time::now() < 3 * DAY => "Connected, but its link ends soon. Connect it again.".into(),
             State::Connected => "Connected".into(),
             State::Away => "Does not answer. Is it connected in T3 Code?".into(),
-            State::Ended => "Its link has ended. Paste a new one.".into(),
+            State::Ended => "Its link has ended. Connect it again.".into(),
             State::Strange => "Its T3 Code has a version that Classroom does not know.".into(),
         };
         let shown = |(link, state): &(Link, State)| Computer {
@@ -256,8 +296,15 @@ impl Remote {
             name: link.label.clone(),
             state: words(link, *state),
             fine: *state == State::Connected && link.until - time::now() >= 3 * DAY || *state == State::Asking,
+            offer: String::new(),
         };
-        lock(&self.links).all.iter().map(shown).collect()
+        let mut all: Vec<Computer> = lock(&self.links).all.iter().map(shown).collect();
+        for offer in lock(&self.offers).all.iter().filter(|o| !o.environment.is_empty()) {
+            if all.iter().all(|c| c.id != offer.environment) {
+                all.push(Computer { id: offer.environment.clone(), name: offer.label.clone(), state: "T3 Code is connected to it.".into(), fine: true, offer: offer.target.clone() });
+            }
+        }
+        all
     }
 
     pub fn has(&self, environment: &str) -> bool {
@@ -328,10 +375,116 @@ impl Remote {
         known.is_some_and(|(_, old)| std::mem::replace(old, state) != state)
     }
 
-    /// Connects a computer. The error is for the person.
-    pub fn link(&self, pasted: &str) -> Result<(), &'static str> {
-        let pairing = read_pairing(pasted)?;
-        let is_sure = pairing.place.as_ref().is_some_and(|place| self.is_sure(place));
+    /// Connects a computer by its name, or with a link or code that the person has made. The error is for the person.
+    pub fn link(&self, typed: &str, user: &str, password: &str) -> Result<(), &'static str> {
+        if let Some(target) = name_in(typed) {
+            return self.link_by_name(&target.with_user(user).ok_or(ssh::WRONG_LOGIN)?, password, false);
+        }
+        let result = self.link_with(&read_pairing(typed)?, false);
+        // A computer can have a name that looks like a code.
+        match Target::parse(typed).and_then(|target| target.with_user(user)).filter(|t| result == Err(NO_TUNNEL) && addresses(&t.host, USUAL_PORT, false).is_ok_and(|a| !a.is_empty())) {
+            Some(target) => self.link_by_name(&target, password, false),
+            None => result,
+        }
+    }
+
+    /// T3 Code there makes the code. `is_known`: the person has connected it before.
+    fn link_by_name(&self, target: &Target, password: &str, is_known: bool) -> Result<(), &'static str> {
+        let mut target = target.clone();
+        let known = self.ssh.look_up(&target)?;
+        let place = (known.host.clone(), target.port.unwrap_or(USUAL_PORT));
+        let is_sure = is_known || self.is_sure(&place);
+        let near = match addresses(&known.host, place.1, is_sure) {
+            Ok(near) => near,
+            // One word is a name of the own network, and ssh may know it although nobody has answered us.
+            Err(_) if near::is_near_name(&known.host) => Vec::new(),
+            Err(why) => {
+                *lock(&self.refused) = Some((place, Instant::now()));
+                return Err(why);
+            }
+        };
+        // People also type the port that T3 Code shows. ssh has another one.
+        if target.port.is_some() && who_is_at(near.clone(), is_sure).into_iter().any(|(_, about)| about.is_ok()) {
+            target.port = None;
+        }
+        let address = near.first().map(|a| a.ip().to_string());
+        let mut paired = self.ssh.pair(&target, &known, address.clone(), password);
+        if target.port.is_some() && matches!(paired, Err((ssh::NO_LOGIN | ssh::NOBODY, _))) {
+            target.port = None;
+            paired = self.ssh.pair(&target, &known, address, password);
+        }
+        let paired = paired.map_err(|(why, said)| {
+            self.log(&format!("ssh: {said}"));
+            why
+        })?;
+        if paired.environment == own_environment() {
+            return Err(THIS_ONE);
+        }
+        let ssh = if password.is_empty() { target.text() } else { String::new() };
+        let pairing = Pairing { place: Some((known.host, paired.port)), code: paired.code, environment: paired.environment, ssh };
+        // The person has logged in there, so now the name server of the own network may be asked for that one word.
+        let is_sure = is_sure || near.is_empty();
+        self.link_with(&pairing, is_sure).map_err(|why| if why == NOT_FOUND { NO_WAY } else { why })
+    }
+
+    fn log(&self, words: &str) {
+        if let Some(state_dir) = self.file.parent().and_then(std::path::Path::parent) {
+            log(state_dir, &format!("plugin: {words}"));
+        }
+    }
+
+    /// Computers whose key ends soon and that let us in without a password get a new one. Whoever was taken away in T3 Code stays away.
+    fn renew(room: &Arc<Room>) {
+        let remote = room.remote();
+        let is_due = |(link, state): &&(Link, State)| *state == State::Connected && !link.ssh.is_empty() && link.until - time::now() < RENEW_BEFORE;
+        let due: Vec<Link> = lock(&remote.links).all.iter().filter(is_due).map(|(link, _)| link.clone()).collect();
+        for link in due {
+            let mut renewed = lock(&remote.renewed);
+            if renewed.get(&link.environment).is_some_and(|at| at.elapsed() < RENEW_AGAIN) {
+                continue;
+            }
+            renewed.insert(link.environment.clone(), Instant::now());
+            drop(renewed);
+            let room = room.clone();
+            let work = move || {
+                if let Some(target) = Target::parse(&link.ssh) {
+                    if let Err(why) = room.remote().link_by_name(&target, "", true) {
+                        room.remote().log(&format!("{}: no new key: {why}", link.label));
+                    }
+                }
+            };
+            let _ = std::thread::Builder::new().stack_size(1 << 20).spawn(work);
+        }
+    }
+
+    /// Looks where the tunnels of T3 Code lead. Returns whether the page has to hear about it. Each one is asked only once who it is.
+    pub fn look_for_offers(&self) -> bool {
+        let mut offers = lock(&self.offers);
+        if cfg!(test) || offers.looked.is_some_and(|at| at.elapsed() < OFFERS_AGAIN) {
+            return false;
+        }
+        offers.looked = Some(Instant::now());
+        let old = offers.all.clone();
+        drop(offers);
+        let own = own_environment();
+        let mut all = Vec::new();
+        for (port, id) in process::listeners(&["ssh"]).into_iter().take(40) {
+            let Some(target) = Target::of_tunnel(&process::words_of(id)).map(|t| t.text()) else { continue };
+            let known = old.iter().find(|o| o.port == port && o.target == target && !o.environment.is_empty()).cloned();
+            all.push(known.unwrap_or_else(|| {
+                let about = who_is_at(vec![(Ipv4Addr::LOCALHOST, port).into()], false).into_iter().find_map(|(_, about)| about.ok()).filter(|a| a.environment != own);
+                let (environment, label) = about.map_or_else(Default::default, |a| (a.environment, a.label));
+                let label = if label.is_empty() { target.clone() } else { label };
+                Offer { port, target, environment, label }
+            }));
+        }
+        let is_new = all != old;
+        lock(&self.offers).all = all;
+        is_new
+    }
+
+    fn link_with(&self, pairing: &Pairing, is_known: bool) -> Result<(), &'static str> {
+        let is_sure = is_known || pairing.place.as_ref().is_some_and(|place| self.is_sure(place));
         let (places, refusal) = match pairing.place.as_ref().map(|(name, port)| addresses(name, *port, is_sure)) {
             Some(Ok(places)) => (places, None),
             Some(Err(why)) => (Vec::new(), Some(why)),
@@ -353,18 +506,16 @@ impl Remote {
             };
             let places: Vec<SocketAddr> = places.into_iter().filter(|a| !asked.contains(a)).collect();
             asked.extend(&places);
-            if self.link_at(&pairing, places, is_sure && round == 0, &mut seen, &mut problem)? {
+            if self.link_at(pairing, places, is_sure && round == 0, &mut seen, &mut problem)? {
                 *lock(&self.refused) = None;
                 return Ok(());
             }
         }
-        if let (Some(_), Some(place)) = (refusal, pairing.place) {
+        if let (Some(_), Some(place)) = (refusal, pairing.place.clone()) {
             *lock(&self.refused) = Some((place, Instant::now()));
         }
         let problem = refusal.unwrap_or(problem);
-        if let Some(state_dir) = self.file.parent().and_then(std::path::Path::parent) {
-            log(state_dir, &format!("plugin: a computer was not connected, {} places were asked: {problem}", asked.len()));
-        }
+        self.log(&format!("a computer was not connected, {} places were asked: {problem}", asked.len()));
         Err(problem)
     }
 
@@ -398,6 +549,9 @@ impl Remote {
                 }
                 continue;
             }
+            if !pairing.environment.is_empty() && about.environment != pairing.environment {
+                continue;
+            }
             // Before the code is used up.
             let is_new = |links: &Links| links.all.iter().all(|(l, _)| l.environment != about.environment);
             if Some(&*lock(&self.links)).is_some_and(|links| links.all.len() >= MOST && is_new(links)) {
@@ -411,7 +565,7 @@ impl Remote {
             let label = if about.label.is_empty() { "Other computer".into() } else { about.label };
             let until = time::now() + seconds.clamp(0, 400 * 86_400) * SECOND;
             let place = pairing.place.as_ref().filter(|(name, _)| name.parse::<IpAddr>().is_err()).map(|(name, port)| format!("{name}:{port}"));
-            let link = Link { environment: about.environment, label, address: address.to_string(), place: place.unwrap_or_default(), key, until, is_confirmed };
+            let link = Link { environment: about.environment, label, address: address.to_string(), place: place.unwrap_or_default(), key, until, is_confirmed, ssh: pairing.ssh.clone() };
             let mut links = lock(&self.links);
             links.all.retain(|(l, _)| l.environment != link.environment);
             if links.all.len() >= MOST {
@@ -452,6 +606,7 @@ impl Remote {
 
     /// A thread for each computer that has none yet. It ends when the person removes the computer.
     pub fn follow(room: &Arc<Room>) {
+        Remote::renew(room);
         let remote = room.remote();
         let mut links = lock(&remote.links);
         let new: Vec<String> = links.all.iter().map(|(l, _)| l.environment.clone()).filter(|e| !links.asked.contains(e)).collect();
@@ -1573,7 +1728,7 @@ mod tests {
     /// Connected, but without the thread that asks.
     fn connected(there: &There, temp: &TempDir) -> (Arc<Room>, Reader) {
         let room = room(temp);
-        room.remote().link(&there.link()).unwrap();
+        room.remote().link(&there.link(), "", "").unwrap();
         (room, Reader::new("env-far"))
     }
 
@@ -1876,7 +2031,7 @@ mod tests {
     fn connects_and_forgets() {
         let (there, temp) = (There::new(), TempDir::new());
         let room = room(&temp);
-        let link = |text: &str| room.act(RoomAct::Link { text: text.into() });
+        let link = |text: &str| room.act(RoomAct::Link { text: text.into(), user: String::new(), password: String::new() });
         assert_eq!(Some(USED_UP), link(&there.link().replace("GOOD", "BAD")));
         assert_eq!(Some(NO_TUNNEL), link("GOODCODE"));
         assert_eq!(Some(NOT_FOUND), link("http://127.0.0.1:1/pair#token=GOODCODE"));
@@ -1903,6 +2058,69 @@ mod tests {
         assert!(state(&room).computers.is_empty() && state(&room).tables.is_empty());
         assert_eq!("[]", std::fs::read_to_string(temp.path("plugin/computers.json")).unwrap());
         room.stop();
+    }
+
+    /// An ssh that logs in to "there" as "me", with a key or a password, and then says what our script says there.
+    #[cfg(unix)]
+    fn with_ssh(room: Room, temp: &TempDir, says: &str) -> Arc<Room> {
+        use std::os::unix::fs::PermissionsExt;
+        let file = temp.path("ssh");
+        let script = format!("#!/bin/sh\nfor last; do :; done\necho \"$*\" >>{file}.log\nif [ \"$1\" = -G ]; then echo \"hostname $last\"; echo stricthostkeychecking ask; exit; fi\n\
+            cat >/dev/null\n[ -n \"$CLASSROOM_SSH_SECRET\" ] && echo password >>{file}.log\n\
+            case \"$* $CLASSROOM_SSH_SECRET\" in *'-l me -- 127.0.0.1 sh '|*'-l you -- 127.0.0.1 sh right') printf '{says}' ;; *) echo 'Permission denied (publickey,password).' >&2; exit 255 ;; esac\n");
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut remote = Remote::load(Path::new(&temp.path("plugin")));
+        remote.ssh = Ssh { program: Some(file.into()) };
+        Arc::new_cyclic(|me| room.with_remote_for_test(remote, me.clone()))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_connects_without_any_code() {
+        let (there, temp) = (There::new(), TempDir::new());
+        std::fs::create_dir_all(temp.path("plugin")).unwrap();
+        let says = |environment: &str| format!("Welcome\\nclassroom-port {}\\nclassroom-environment {environment}\\nclassroom-code {{\"credential\":\"GOODCODE\"}}\\n", there.port);
+        let new = |environment: &str| with_ssh(Room::load(Path::new(&temp.path("")), std::sync::Weak::new()), &temp, &says(environment));
+        let link = |room: &Room, text: &str, user: &str, password: &str| room.act(RoomAct::Link { text: text.into(), user: user.into(), password: password.into() });
+        // Nobody else gets the code, also if they answer at that port.
+        let strange = new("env-other");
+        assert_eq!(Some(NO_WAY), link(&strange, "me@127.0.0.1", "", ""));
+        assert!(!lock(&there.says).asked.iter().any(|a| a.starts_with("/oauth")));
+        strange.stop();
+        let room = new("env-far");
+        assert_eq!(Some(ssh::LOGIN), link(&room, "127.0.0.1", "", ""), "it wants another user name");
+        assert_eq!(Some(ssh::WRONG_LOGIN), link(&room, "127.0.0.1", "you", "wrong"));
+        assert_eq!(Some(ssh::WRONG_LOGIN), link(&room, "127.0.0.1", "-oX", ""));
+        assert_eq!(None, link(&room, "127.0.0.1", "you", "right"));
+        let known = || room.remote().find("env-far").unwrap();
+        assert_eq!("", known().ssh, "a password is not kept, so it cannot do that again by itself");
+        // The port that T3 Code shows is not the one of ssh.
+        assert_eq!(None, link(&room, &format!("me@127.0.0.1:{}", there.port), "", ""));
+        assert_eq!("me@127.0.0.1", known().ssh);
+        soon("connected", || how(&room) == "Connected");
+        let log = std::fs::read_to_string(temp.path("ssh.log")).unwrap();
+        assert!(log.contains("BatchMode=yes") && log.contains("password") && !log.contains("right") && !log.contains("wrong") && !log.contains("-oX"));
+        for file in ["plugin/computers.json", "bin/failures.txt", "failures.txt"] {
+            let text = std::fs::read_to_string(temp.path(file)).unwrap_or_default();
+            assert!(!text.contains("right") && !text.contains("GOODCODE"), "{file}: {text}");
+        }
+        // Its key ends soon.
+        room.remote().change("env-far", |l| l.until = time::now() + 4 * DAY);
+        room.follow_computers();
+        soon("a new key", || known().until > time::now() + 20 * DAY);
+        room.stop();
+    }
+
+    #[test]
+    fn a_name_is_told_from_a_code() {
+        let name = |typed: &str| name_in(typed).map(|t| t.text());
+        for typed in ["my-server", "SERVER", "192.168.1.7", "me@pc", "MY-SERVER-1", "http://192.168.1.7:3773", "ssh me@pc", "server2024"] {
+            assert!(name(typed).is_some(), "{typed}");
+        }
+        for typed in ["BPY3U82R5AC6", "http://192.168.1.7:3773/pair#token=ABCD1234", "192.168.1.7:3773 ABCD1234", "", "two words here", "-x"] {
+            assert_eq!(None, name(typed), "{typed}");
+        }
     }
 
     #[test]
@@ -2092,7 +2310,7 @@ mod tests {
     fn a_strange_address_needs_a_second_click() {
         let temp = TempDir::new();
         let room = room(&temp);
-        let link = |text: &str| room.act(RoomAct::Link { text: text.into() });
+        let link = |text: &str| room.act(RoomAct::Link { text: text.into(), user: String::new(), password: String::new() });
         // Nobody is there: these are for examples in books.
         assert_eq!(Some(NOT_NEAR), link("192.0.2.1:3773 GOODCODE"));
         assert_eq!(Some(NOT_NEAR), link("192.0.2.1:3773 GOODCODE"), "a double click is no answer");
@@ -2189,7 +2407,7 @@ mod tests {
         }
         let room = room(&temp);
         let _page = room.enter().unwrap();
-        assert_eq!(None, room.act(RoomAct::Link { text: there.link() }));
+        assert_eq!(None, room.act(RoomAct::Link { text: there.link(), user: String::new(), password: String::new() }));
         soon("it comes", || !state(&room).tables.is_empty());
         soon("it wants the news", || lock(&there.says).asked.iter().any(|a| a.contains(NEWS) && a.contains(r#""afterSequence":7"#)
             && a.contains(r#""eventLogId":"log""#)));
@@ -2227,7 +2445,7 @@ mod tests {
         }
         let room = room(&temp);
         let _page = room.enter().unwrap();
-        room.act(RoomAct::Link { text: there.link() });
+        room.act(RoomAct::Link { text: there.link(), user: String::new(), password: String::new() });
         soon("both come", || state(&room).tables.len() == 2);
         lock(&there.says).chats.insert("one".into(), chat("one", "running", vec![prompt(), step("npm test")]));
         soon("the step is seen", || state(&room).tables.iter().any(|s| s.action == "npm test"));
@@ -2246,7 +2464,7 @@ mod tests {
         }
         let room = room(&temp);
         let _page = room.enter().unwrap();
-        room.act(RoomAct::Link { text: there.link() });
+        room.act(RoomAct::Link { text: there.link(), user: String::new(), password: String::new() });
         soon("it is connected", || how(&room) == "Connected" && lock(&there.says).asked.iter().any(|a| a.contains("Ping")));
         {
             let mut says = lock(&there.says);
@@ -2275,7 +2493,7 @@ mod tests {
         lock(&there.says).shell["snapshotSequence"] = 7.into();
         let room = room(&temp);
         let _page = room.enter().unwrap();
-        room.act(RoomAct::Link { text: there.link() });
+        room.act(RoomAct::Link { text: there.link(), user: String::new(), password: String::new() });
         soon("it comes", || !state(&room).tables.is_empty());
         let mut done = thread("t", "completed");
         done["itemCount"] = 9.into();
@@ -2337,7 +2555,7 @@ mod tests {
         // The code of a new one is not used up in vain.
         let ninth = There::new();
         lock(&ninth.says).environment = "env-ninth".into();
-        assert_eq!(Some(TOO_MANY), room.act(RoomAct::Link { text: ninth.link() }));
+        assert_eq!(Some(TOO_MANY), room.act(RoomAct::Link { text: ninth.link(), user: String::new(), password: String::new() }));
         assert!(!lock(&ninth.says).asked.iter().any(|a| a.starts_with("/oauth")));
         room.stop();
     }
@@ -2347,7 +2565,7 @@ mod tests {
     fn who_moved_is_found_by_name() {
         let (there, temp) = (There::new(), TempDir::new());
         let room = room(&temp);
-        room.remote().link(&there.link().replace("127.0.0.1", "localhost")).unwrap();
+        room.remote().link(&there.link().replace("127.0.0.1", "localhost"), "", "").unwrap();
         room.remote().change("env-far", |link| {
             assert_eq!(format!("localhost:{}", there.port), link.place);
             link.address = "127.0.0.1:1".into();
@@ -2428,7 +2646,7 @@ mod tests {
         std::fs::create_dir_all(temp.path("plugin/computers.json/x")).unwrap();
         assert_eq!(Some(NOT_FORGOTTEN), room.act(RoomAct::Unlink { key: "env-far".into() }));
         assert!(state(&room).computers.is_empty());
-        assert_eq!(Some(NOT_SAVED), room.act(RoomAct::Link { text: there.link() }));
+        assert_eq!(Some(NOT_SAVED), room.act(RoomAct::Link { text: there.link(), user: String::new(), password: String::new() }));
         room.stop();
     }
 
@@ -2558,7 +2776,7 @@ mod tests {
         use classroom_core::room_state::Reply;
         let temp = TempDir::new();
         let room = room(&temp);
-        assert_eq!(Ok(()), room.remote().link(&std::env::var("REAL_LINK").unwrap()));
+        assert_eq!(Ok(()), room.remote().link(&std::env::var("REAL_LINK").unwrap(), "", ""));
         let environment = room.remote().list()[0].id.clone();
         let link = room.remote().find(&environment).unwrap();
         let mut reader = Reader::new(&environment);

@@ -385,7 +385,7 @@ pub fn find(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
     find_in(name, places).or_else(|| find_in(name, &std::env::split_paths(&path).collect::<Vec<_>>()))
 }
 
-fn find_in(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
+pub fn find_in(name: &str, places: &[PathBuf]) -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
     places.iter().filter(|p| p.is_absolute()).flat_map(|p| names.iter().map(move |end| p.join(format!("{name}{end}")))).find(|p| p.is_file())
 }

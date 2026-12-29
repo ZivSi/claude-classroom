@@ -2,7 +2,7 @@
 
 use crate::paint::{self, WHITE};
 use classroom_core::{Mood, Session, SessionStatus, Time};
-use classroom_gfx::{Canvas, Color, Pen, Point, Rect, Text, Weight};
+use classroom_gfx::{Brush, Canvas, Color, Pen, Point, Rect, Text, Weight};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,37 +17,58 @@ type Lines = Rc<[String]>;
 
 thread_local! {
     /// The lines of each name, because they are looked for in each picture. One for each of the ways to write it.
-    static NAMES: RefCell<HashMap<String, [Option<Lines>; 4]>> = RefCell::default();
+    static NAMES: RefCell<HashMap<String, [Option<Lines>; 6]>> = RefCell::default();
+}
+
+/// What stands beside the name.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    /// A line with the status is below it.
+    Status,
+    /// A green tick is before it.
+    Done,
+    /// "PR for you" is above it.
+    Pull,
+}
+
+impl Way {
+    fn of(session: &Session, status: SessionStatus, now: Time) -> Way {
+        match status {
+            SessionStatus::Finished if session.pull_for_you(now).is_some() => Way::Pull,
+            SessionStatus::Finished => Way::Done,
+            _ => Way::Status,
+        }
+    }
 }
 
 /// Where a line of the name begins, and how wide it can be. Only the first one leaves room for the tick and the ×.
-fn place(line: usize, is_done: bool, close: bool) -> (f64, f64) {
-    let (tick, cross) = (if is_done && line == 0 { 17.0 } else { 0.0 }, if close && line == 0 { 18.0 } else { 0.0 });
+fn place(line: usize, way: Way, close: bool) -> (f64, f64) {
+    let (tick, cross) = (if way == Way::Done && line == 0 { 17.0 } else { 0.0 }, if close && line == 0 && way != Way::Pull { 18.0 } else { 0.0 });
     (11.0 + tick, WIDTH - 20.0 - tick - cross)
 }
 
 /// What is written. Whoever has finished has a green tick, and no word for it that takes room from the name.
-fn lines(session: &Session, status: SessionStatus) -> Lines {
-    let (is_done, close) = (status == SessionStatus::Finished, has_close(session, status));
-    let (name, way) = (session.name(), usize::from(is_done) * 2 + usize::from(close));
+fn lines(session: &Session, status: SessionStatus, way: Way) -> Lines {
+    let close = has_close(session, status);
+    let (name, slot) = (session.name(), way as usize * 2 + usize::from(close));
     NAMES.with_borrow_mut(|known| {
-        if let Some(all) = known.get(name).and_then(|ways| ways[way].clone()) {
+        if let Some(all) = known.get(name).and_then(|ways| ways[slot].clone()) {
             return all;
         }
         if known.len() > 300 {
             known.clear();
         }
-        let all = split(name, is_done, close);
-        known.entry(name.to_owned()).or_default()[way] = Some(all.clone());
+        let all = split(name, way, close);
+        known.entry(name.to_owned()).or_default()[slot] = Some(all.clone());
         all
     })
 }
 
-fn split(name: &str, is_done: bool, close: bool) -> Lines {
-    let most = if is_done { 3 } else { 2 };
+fn split(name: &str, way: Way, close: bool) -> Lines {
+    let most = if way == Way::Done { 3 } else { 2 };
     let (mut all, mut rest) = (Vec::new(), name.trim());
     while all.len() + 1 < most {
-        let room = place(all.len(), is_done, close).1;
+        let room = place(all.len(), way, close).1;
         let fits = |words: &str| Text::new(words, SIZE, WHITE, Weight::SemiBold, f64::INFINITY).width() <= room;
         if fits(rest) {
             break;
@@ -65,14 +86,18 @@ fn split(name: &str, is_done: bool, close: bool) -> Lines {
 }
 
 /// Where it is drawn.
-pub fn shown(center: Point, session: &Session, status: SessionStatus) -> Rect {
-    let count = lines(session, status).len() + usize::from(status != SessionStatus::Finished);
+pub fn shown(center: Point, session: &Session, status: SessionStatus, now: Time) -> Rect {
+    let way = Way::of(session, status, now);
+    let count = lines(session, status, way).len() + usize::from(way != Way::Done);
     let high = 15.0 + LINE * count as f64;
     Rect::new(center.x - WIDTH / 2.0, center.y - high / 2.0, WIDTH, high)
 }
 
 /// Whoever rests on the sofa: its chat is settled.
 pub const SETTLED: (&str, Color) = ("Settled", Color::hex("#15803D"));
+
+/// Whoever has finished and opened a pull request.
+pub const PULL: (&str, Color) = ("PR for you", Color::hex("#9A6200"));
 
 pub fn describe(status: SessionStatus) -> (&'static str, Color) {
     match status {
@@ -132,8 +157,8 @@ pub fn has_close(session: &Session, status: SessionStatus) -> bool {
     status == SessionStatus::Gone || (status != SessionStatus::Working && (session.waits_closed() || session.waits_to_be_seen()))
 }
 
-pub fn close_area(center: Point, session: &Session, status: SessionStatus) -> Rect {
-    let area = shown(center, session, status);
+pub fn close_area(center: Point, session: &Session, status: SessionStatus, now: Time) -> Rect {
+    let area = shown(center, session, status, now);
     Rect::new(area.right() - 26.0, area.y, 26.0, 26.0)
 }
 
@@ -168,29 +193,72 @@ pub fn draw(c: &mut Canvas, center: Point, session: &Session, now: Time, time: f
     }
     let attention = matches!(status, SessionStatus::NeedsYou | SessionStatus::Failed);
     let gone = has_close(session, status);
-    let area = shown(center, session, status);
+    let way = Way::of(session, status, now);
+    let area = shown(center, session, status, now);
     let ink = |normal: Color| if attention { WHITE } else { normal };
 
     c.rect(Color::hex("#221F4F8F"), None, area.translate(Point::new(0.0, 3.0)), 14.0, 14.0);
-    c.rect(if attention { color } else { WHITE }, edge(selected, hovered), area, 14.0, 14.0);
+    let edge = edge(selected, hovered);
+    if way == Way::Pull {
+        draw_gold(c, area, edge, time);
+    } else {
+        c.rect(if attention { color } else { WHITE }, edge, area, 14.0, 14.0);
+    }
 
-    let is_done = status == SessionStatus::Finished;
-    for (i, line) in lines(session, status).iter().enumerate() {
-        let (x, room) = place(i, is_done, gone);
+    let above = f64::from(u8::from(way == Way::Pull)) * LINE;
+    for (i, line) in lines(session, status, way).iter().enumerate() {
+        let (x, room) = place(i, way, gone);
         let name = Text::new(line, SIZE, ink(Color::hex("#10243F")), Weight::SemiBold, room);
-        c.text(&name, area.top_left() + Point::new(x, 6.5 + LINE * i as f64));
+        c.text(&name, area.top_left() + Point::new(x, 6.5 + above + LINE * i as f64));
     }
     if gone {
-        let x = close_area(center, session, status).center();
+        let x = close_area(center, session, status, now).center();
         let pen = paint::round_pen(ink(Color::hex("#123A66")), 2.2);
         c.line(pen, x + Point::new(-4.0, -4.0), x + Point::new(4.0, 4.0));
         c.line(pen, x + Point::new(-4.0, 4.0), x + Point::new(4.0, -4.0));
     }
-    if is_done {
+    if way == Way::Pull {
+        return;
+    }
+    if way == Way::Done {
         return draw_icon(c, Point::new(area.x + 17.0, area.y + 16.0), status, color, time);
     }
     draw_icon(c, Point::new(area.x + 18.0, area.bottom() - 14.5), status, ink(color), time);
     c.text(&Text::new(&text, 13.5, ink(color), Weight::SemiBold, WIDTH - 40.0), Point::new(area.x + 30.0, area.bottom() - 23.5));
+}
+
+/// The person has a pull request to review: gold, with a glow that breathes and a shine that passes now and then.
+fn draw_gold(c: &mut Canvas, area: Rect, edge: Option<Pen>, time: f64) {
+    thread_local! {
+        static GOLD: Brush = Brush::linear(&[(0.0, Color::hex("#FFF0A8")), (0.45, Color::hex("#FFCF33")), (1.0, Color::hex("#F0A800"))], Point::new(0.0, 0.0), Point::new(0.0, 1.0));
+    }
+    let breath = 0.5 + 0.5 * (time * 2.4).sin();
+    for (far, strength) in [(8.0, 0.16), (4.0, 0.34)] {
+        c.rect(Color::argb((255.0 * strength * (0.45 + 0.55 * breath)) as u8, 255, 190, 0), None, area.inflate(far), 14.0 + far, 14.0 + far);
+    }
+    let edge = edge.unwrap_or_else(|| paint::pen(Color::hex("#B97700"), 1.6));
+    c.rect(GOLD.with(Brush::clone), Some(edge), area, 14.0, 14.0);
+    let passed = time.rem_euclid(3.2) / 0.9;
+    if passed < 1.0 {
+        // It never reaches the round corners.
+        let x = area.x + 20.0 + (area.w - 40.0) * passed;
+        let shape = |wide: f64| [(5.0 - wide, 1.5), (5.0 + wide, 1.5), (wide - 5.0, area.h - 1.5), (-5.0 - wide, area.h - 1.5)].map(|(dx, y)| Point::new(x + dx, area.y + y));
+        c.with_opacity((passed * std::f64::consts::PI).sin(), |c| {
+            c.polygon(Color::hex("#70FFFFFF"), None, &shape(9.0));
+            c.polygon(Color::hex("#B0FFFFFF"), None, &shape(4.0));
+        });
+    }
+    let dark = Color::hex("#5A3400");
+    let star = |at: Point, size: f64| {
+        let corner = |i: usize| {
+            let (sin, cos) = (i as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
+            at + Point::new(sin, -cos) * (if i.is_multiple_of(2) { size } else { size * 0.36 })
+        };
+        std::array::from_fn::<Point, 8, _>(corner)
+    };
+    c.polygon(dark, None, &star(Point::new(area.x + 18.0, area.y + 15.5), 7.0));
+    c.text(&Text::new("PR for you", 16.5, dark, Weight::Bold, WIDTH - 48.0), Point::new(area.x + 29.0, area.y + 4.5));
+    c.polygon(WHITE, None, &star(Point::new(area.right() - 3.0, area.y + 2.0), 5.0 + 2.5 * breath));
 }
 
 fn draw_icon(c: &mut Canvas, at: Point, status: SessionStatus, color: Color, time: f64) {
@@ -223,7 +291,7 @@ mod tests {
     fn names_use_all_the_room_they_have() {
         let of = |name: &str, status| {
             let session = Session { nickname: name.into(), status, completed_at: (status == SessionStatus::Finished).then_some(1), ..Session::default() };
-            lines(&session, status).to_vec()
+            lines(&session, status, Way::of(&session, status, 2)).to_vec()
         };
         use SessionStatus::{Finished, Working};
         assert_eq!(vec!["Docs"], of(" Docs ", Finished));
@@ -244,9 +312,9 @@ mod tests {
     #[test]
     fn a_name_is_measured_once() {
         let session = Session { nickname: "Fix the login page on mobile".into(), ..Session::default() };
-        let one = lines(&session, SessionStatus::Working);
-        assert!(Rc::ptr_eq(&one, &lines(&session, SessionStatus::Working)));
-        assert!(!Rc::ptr_eq(&one, &lines(&session, SessionStatus::Finished)));
-        assert!(Rc::ptr_eq(&one, &lines(&session, SessionStatus::Working)), "each way to write it is kept");
+        let one = lines(&session, SessionStatus::Working, Way::Status);
+        assert!(Rc::ptr_eq(&one, &lines(&session, SessionStatus::Working, Way::Status)));
+        assert!(!Rc::ptr_eq(&one, &lines(&session, SessionStatus::Finished, Way::Done)));
+        assert!(Rc::ptr_eq(&one, &lines(&session, SessionStatus::Working, Way::Status)), "each way to write it is kept");
     }
 }

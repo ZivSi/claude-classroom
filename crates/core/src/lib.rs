@@ -25,6 +25,7 @@ mod productive;
 mod proof;
 #[cfg(not(target_family = "wasm"))]
 mod prompt;
+mod pull_request;
 mod question;
 mod read_doc;
 pub mod room_state;
@@ -57,6 +58,7 @@ pub use time::{Clock, FakeClock, SystemClock, Time, DAY, HOUR, MINUTE, SECOND};
 pub use timeline::{duration, SavedTimeline, Share, Span, SpanKind, Timeline};
 pub use productive::{NextStep, Productive, SERIOUS_LESSON, SOFA_LESSON};
 pub use plan::{in_view, shorten, Plan, PlanStep, State as StepState, Todo, TodoStep};
+pub use pull_request::{pull_link, pull_opened, PullNews, PullRequest};
 pub use proof::proof;
 pub use task_name::{clean_name, task_name, MAX_NAME};
 pub use testing::{is_test, test_word};

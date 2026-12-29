@@ -20,4 +20,4 @@ size=$(cat "$out"/index.html "$out"/font.woff2 "$out"/room.* | wc -c)
 for file in "$out"/index.html "$out"/font.woff2 "$out"/room.{css,js,wasm}; do gzip -9nc "$file" > "$file.gz"; done
 echo "Page: $size bytes, $(cat "$out"/*.gz | wc -c) compressed"
 # It has to stay light.
-if [ "$size" -gt 1125000 ]; then echo "Too large" >&2; exit 1; fi
+if [ "$size" -gt 1135000 ]; then echo "Too large" >&2; exit 1; fi

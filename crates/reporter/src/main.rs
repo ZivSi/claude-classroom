@@ -69,6 +69,9 @@ type Res<T> = Result<T, String>;
 type Background = fn(&Program, &[String]) -> Res<()>;
 
 fn main() {
+    if plugin::ssh::answer_ssh() {
+        return;
+    }
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let command = args.first().map_or("help", String::as_str);
     let program = Program { state_dir: local_files::home().join(".claude-classroom") };

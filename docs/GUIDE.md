@@ -21,6 +21,7 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | Needs you | orange label, big orange bubble that beats | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
 | Stopped | red label, a red line or lightning in the eyes, a red warning sign above | An error or a usage limit stopped it. Point at it to read the error |
 | Finished | green tick, it waves or glows now and then | Its task is done, and you have not sent it to the sofa yet |
+| PR for you | shining gold label | It has finished and opened a pull request, or pushed to it. Its card has the link to copy |
 | Settled | on the sofa | You have seen it. Its chat is settled |
 | Idle | gray | Open, but nothing runs, or you interrupted it |
 | No signal | gray | It was working, but was silent for 15 minutes. It may hang |
@@ -138,18 +139,17 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 
 ## Other computers
 
-Chats that T3 Code runs on another computer, such as a Linux server, sit here too, whichever AI they use, at a table of their own with its name. Nothing has to be installed there.
+Chats that T3 Code runs on another computer, such as a Linux server, sit here too, whichever AI they use, at a table of their own with its name. Nothing is installed there.
 
 1. Connect to that computer in T3 Code first, as always (Settings, Environments).
-2. In T3 Code, open Settings, then **Sharing & access**. Click **Create link**, pick that computer, click **Create link** again, then copy the link or the code.
-3. In the classroom, open **Settings**. Paste it under **Other computers** and press **Connect**.
+2. In the classroom, open **Settings**. Under **Other computers**, type its name or IP address, such as `gpu-box` or `me@192.168.1.7`, and press **Connect**. It may stand there already: then just press its **Connect**.
+3. If it asks, type your user name and password there. The password is not saved.
 
-- A code works once and for about five minutes. If it is refused, make a new one.
-- If only a code is not found, write the address before it, as T3 Code shows it: `192.168.1.7:3773 ABCD1234`. With SSH in T3 Code, the code alone is enough.
-- The connection lasts 30 days, then paste a new link. **Remove** ends it here. In T3 Code, "Sharing & access" can take it away too.
-- "Does not answer" beside its name: connect to that computer in T3 Code again, and it comes back by itself.
-- Links with https and T3 Connect do not work here, only SSH or an address in your own network. If yours looks strange to it, press **Connect** once more, but never for a computer on the internet.
-- These Claudes do nearly all that others do: open the chat, answer, "By the way", boosts, sofa. Missing are the tip from Claude, the text of .md files and the tokens so far. Chats that were done more than a day before you connected do not come.
+- The classroom logs in with SSH, as T3 Code does, and has T3 Code there make a key for 30 days. Without a password it renews that itself. Otherwise connect again. **Remove** ends it here, and "Sharing & access" in T3 Code there.
+- Without SSH: in T3 Code, open Settings, **Sharing & access**, click **Create link** for that computer, and paste the link instead of the name.
+- "Does not answer": connect to it in T3 Code again, and it comes back.
+- Only computers in your own network work. If an address looks strange to it, press **Connect** once more, but never for one on the internet.
+- They do nearly all that others do. Missing are the tip from Claude, the text of .md files and the tokens so far. Chats done more than a day before you connected stay away.
 
 ## What is only for fun, and what has a meaning
 

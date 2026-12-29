@@ -1,4 +1,4 @@
-use crate::{json, Doubt, time, Question, ReadDoc, SubAgent, TestRun, Time, Todo, Trouble, MINUTE, SECOND};
+use crate::{json, Doubt, time, PullNews, Question, ReadDoc, SubAgent, TestRun, Time, Todo, Trouble, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 
 /// What a session is doing. Quiet and Gone are only ever computed by the hub, never sent.
@@ -105,6 +105,9 @@ pub struct SessionReport {
     /// With `action_done`: it ran tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<TestRun>,
+    /// What was done with a pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<PullNews>,
     /// With `action_done`: it changed no file, as far as its command says. Not set in doubt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub looks: bool,

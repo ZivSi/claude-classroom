@@ -67,6 +67,9 @@ pub struct Computer {
     pub state: String,
     /// The person has nothing to do about it.
     pub fine: bool,
+    /// Not connected yet: this text connects it.
+    #[serde(default)]
+    pub offer: String,
 }
 
 /// The answer to one question: which of its choices, or own words.
@@ -101,8 +104,8 @@ pub enum RoomAct {
     Start { on: bool },
     /// Without a sofa and jokes.
     Serious { on: bool },
-    /// Another computer, by the pairing link or code that T3 Code has made for it.
-    Link { text: String },
+    /// Another computer, by its name, or by the pairing link or code that T3 Code has made for it. `user` and `password`: only if it asks for a login.
+    Link { text: String, #[serde(default)] user: String, #[serde(default)] password: String },
     /// `key`: the id of that computer.
     Unlink { key: String },
     /// What the person answers to a tip. The helper gives it to the thread in T3 Code.

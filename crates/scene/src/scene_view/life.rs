@@ -146,13 +146,13 @@ impl SceneView {
 
     /// The middle of the label below somebody on the way to the board or back.
     fn label_of(&self, walk: &Walk, at: P3, now: Time) -> Point {
-        let high = label::shown(Point::default(), &walk.session, walk.session.status_at(now)).h;
+        let high = label::shown(Point::default(), &walk.session, walk.session.status_at(now), now).h;
         self.camera.project(at) + Point::new(0.0, 14.0 + high / 2.0)
     }
 
     pub(super) fn is_on_label(&self, walk: &Walk, at: P3, point: Point) -> bool {
         let (now, session) = (self.now(), &walk.session);
-        walk.errand != Errand::None && label::shown(self.label_of(walk, at, now), session, session.status_at(now)).contains(point)
+        walk.errand != Errand::None && label::shown(self.label_of(walk, at, now), session, session.status_at(now), now).contains(point)
     }
 
     /// Whether a point of the window is on the × of that label.
@@ -160,7 +160,7 @@ impl SceneView {
         let (now, session) = (self.now(), &walk.session);
         let (status, at) = (session.status_at(now), walk.position(self.seconds()).0);
         let Some(point) = self.view().invert().map(|m| m.apply(point)) else { return false };
-        walk.errand != Errand::None && label::has_close(session, status) && label::close_area(self.label_of(walk, at, now), session, status).contains(point)
+        walk.errand != Errand::None && label::has_close(session, status) && label::close_area(self.label_of(walk, at, now), session, status, now).contains(point)
     }
 
     /// The label and the bubble go with them. At the board there is no bubble: it would be over what they write.
@@ -175,7 +175,7 @@ impl SceneView {
                 alert_bubble::draw(c, foot + Point::new(0.0, 30.0), time);
             }
             let middle = self.label_of(walk, at, now);
-            c.with_opacity(shows(label::shown(middle, &walk.session, status).y), |c| {
+            c.with_opacity(shows(label::shown(middle, &walk.session, status, now).y), |c| {
                 label::draw(c, middle, &walk.session, now, time, is_it(&self.selected_key), is_it(&self.hovered), None)
             });
             if walk.stand.is_none() && status == SessionStatus::Working {

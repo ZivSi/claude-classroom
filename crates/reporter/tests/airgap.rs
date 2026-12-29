@@ -4,7 +4,7 @@
 use std::path::Path;
 
 /// Whoever opens a connection, and the only files that may: to this computer, or through `near`.
-const DOORS: [(&str, &[&str]); 9] = [
+const DOORS: [(&str, &[&str]); 11] = [
     ("TcpStream::connect", &["app/src/services/hub_server.rs", "reporter/src/hub_link.rs", "reporter/src/plugin/server.rs", "reporter/src/t3_api.rs"]),
     ("TcpListener::bind", &["app/src/services/hub_server.rs", "reporter/src/plugin/mod.rs", "reporter/src/plugin/server.rs"]),
     ("UdpSocket::bind", &["app/src/services/net.rs", "reporter/src/local_name.rs"]),
@@ -14,6 +14,9 @@ const DOORS: [(&str, &[&str]); 9] = [
     ("ask_name_server", &["reporter/src/local_name.rs", "reporter/src/plugin/remote.rs"]),
     ("is_confirmed: true", &[]),
     ("socket2", &[]),
+    // The person's own ssh, only to a computer whose name they have typed, and only after `near`.
+    ("find_in(\"ssh\"", &["reporter/src/plugin/ssh.rs"]),
+    ("ssh.pair(", &["reporter/src/plugin/remote.rs"]),
     ("WebSocket", &["reporter/src/t3_api.rs"]), // T3 Code's own, on 127.0.0.1.
 ];
 

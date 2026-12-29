@@ -203,13 +203,21 @@ mod tests {
 
     #[test]
     fn a_failure_says_what_where_and_how_it_came_there() {
-        let temp = TempDir::new();
-        let dir = PathBuf::from(temp.path(""));
-        step("act say");
         trace_all();
-        log(&dir, "plugin: no way\u{7} there");
-        let line = line!() - 1;
-        let text = latest(&dir);
+        let mut tries = 0;
+        let (_temp, dir, line, text) = loop {
+            let temp = TempDir::new();
+            let dir = PathBuf::from(temp.path(""));
+            step("act say");
+            log(&dir, "plugin: no way\u{7} there");
+            let line = line!() - 1;
+            let text = latest(&dir);
+            tries += 1;
+            // Other tests take steps at the same time, and only the last ones are kept.
+            if text.contains(" act say") || tries == 50 {
+                break (temp, dir, line, text);
+            }
+        };
         assert!(path(&dir).ends_with("bin/failures.txt") && text.starts_with("=== 2"), "{text}");
         assert!(text.contains("\nWhat: plugin: no way there\n") && text.contains(&format!("failures.rs:{line}\n")), "{text}");
         assert!(text.contains(" act say") && text.contains("Traceback:\n  claude_reporter::"), "{text}");

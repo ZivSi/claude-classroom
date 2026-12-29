@@ -3,7 +3,7 @@ use crate::plain_task::{plain_task, GO_ON};
 use crate::plan::is_order;
 use crate::task_name::{task_name, MAX_NAME};
 use crate::text::{clean, len, short_number as short};
-use crate::{json, time, Plan, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, MINUTE, SECOND};
+use crate::{json, time, Plan, PullRequest, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -120,6 +120,9 @@ pub struct Session {
     /// What Claude has just written, or empty.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub said: String,
+    /// The latest pull request that it has opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<PullRequest>,
     /// Why Claude thinks that its work is right, from its last message. See `proof`.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub proof: String,
@@ -203,6 +206,7 @@ impl Default for Session {
             agents: Vec::new(),
             docs: Vec::new(),
             said: String::new(),
+            pull: None,
             proof: String::new(),
             tip: String::new(),
             task_name: String::new(),
@@ -572,6 +576,8 @@ impl Session {
         set(&mut self.task, &task, 300);
         if task.is_some() {
             self.task_name.clear();
+            // Another task, until it pushes something for this one.
+            self.pull.iter_mut().for_each(|pull| pull.waits = false);
         }
         if self.goal.is_empty() {
             set(&mut self.goal, &task, 300);

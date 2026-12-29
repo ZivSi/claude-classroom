@@ -11,6 +11,7 @@ mod removal;
 mod room;
 mod server;
 mod settings;
+pub mod ssh;
 #[cfg(test)]
 mod tests;
 

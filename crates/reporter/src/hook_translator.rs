@@ -109,6 +109,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             if include_text {
                 (report.tests, report.looks) = checks::of_step(tool, hook, event == "PostToolUseFailure");
             }
+            report.pull = checks::pull_of_step(tool, hook).filter(|_| include_text && event == "PostToolUse");
             report.todo = todo(tool, hook).filter(|_| include_text && event == "PostToolUse");
             let read = hook.get("tool_input").filter(|i| i.is_object() && include_text && tool == "Read" && event == "PostToolUse");
             if let Some(path) = read.and_then(|r| owned(r, "file_path")).filter(|p| ReadDoc::is_doc(p)) {
@@ -155,6 +156,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 (report.tip, report.todo, report.task_name) = (words.tip, words.todo, words.name);
                 if !report.reply {
                     (report.said, report.doubt, report.proof) = (in_short(&words.said), classroom_core::doubt(&words.said), classroom_core::proof(&words.said));
+                    report.pull = classroom_core::pull_opened(&words.said);
                 }
             }
         }
@@ -439,6 +441,28 @@ mod tests {
         assert_eq!((None, true), of("git diff", "PostToolUse", true));
         assert_eq!((None, false), of("cargo test", "PreToolUse", true), "not before it is over");
         assert_eq!((None, false), of("cargo test", "PostToolUse", false), "nothing of a command leaves this computer");
+    }
+
+    #[test]
+    fn a_pull_request_is_noticed() {
+        use classroom_core::PullNews::{Opened, Over, Pushed};
+        const LINK: &str = "https://github.com/me/blog/pull/12";
+        let hook = |tool: &str, input: serde_json::Value, response: serde_json::Value| {
+            serde_json::json!({ "session_id": "a", "hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": input, "tool_response": response }).to_string()
+        };
+        let ran = |command: &str, stdout: &str| t(&hook("Bash", serde_json::json!({ "command": command }), serde_json::json!({ "stdout": stdout }))).pull;
+        let opened = Some(Opened(LINK.into()));
+        assert_eq!(opened, ran("git push -u origin x && gh pr create --title 'A b' --body \"$(cat <<'EOF'\nHi\ngh pr merge\nEOF\n)\"", &format!("branch x\n{LINK}\n")));
+        assert_eq!(opened, ran("cd /a && GH_TOKEN=x gh pr create --fill", LINK));
+        assert_eq!(None, ran("gh pr create --fill --dry-run", ""));
+        assert_eq!(None, ran("gh pr create --fill", "no address"));
+        assert_eq!((None, None, None), (ran("gh pr view 12", LINK), ran("ls", ""), ran("echo gh pr create", LINK)));
+        assert_eq!((Some(Pushed), Some(Over), None), (ran("git push", ""), ran("gh pr merge 12 --squash", ""), ran("gh pr merge 12 --auto", "")));
+        assert_eq!(opened, t(&hook("mcp__github__create_pull_request", serde_json::json!({}), serde_json::json!([{ "type": "text", "text": format!("{{\"url\":\"{LINK}\"}}") }]))).pull);
+        // T3 Code does not tell what a command wrote.
+        assert_eq!(Some(Opened(String::new())), t(&hook("Bash", serde_json::json!({ "command": "gh pr create --fill" }), serde_json::json!({}))).pull);
+        let end = serde_json::json!({ "session_id": "a", "hook_event_name": "Stop", "last_assistant_message": format!("I opened a pull request: {LINK}") }).to_string();
+        assert_eq!((opened, None), (t(&end).pull, translate_text(&end, false).unwrap().pull), "private text stays here");
     }
 
     #[test]

@@ -64,9 +64,9 @@ mod unix {
         text.split('.').next().unwrap_or_default().to_owned()
     }
 
-    /// The ports on which programs with these names listen for this computer alone.
+    /// The ports on which programs with these names listen for this computer alone, and which process that is.
     #[cfg(target_os = "linux")]
-    pub fn ports_of(names: &[&str]) -> Vec<u16> {
+    pub fn listeners(names: &[&str]) -> Vec<(u16, i32)> {
         // "0: 0100007F:BF40 00000000:0000 0A ... inode"; 0A means listening.
         let table = std::fs::read_to_string("/proc/net/tcp").unwrap_or_default();
         let listens = table.lines().filter_map(|line| {
@@ -81,9 +81,10 @@ mod unix {
             if !names.is_empty() && !names.contains(&name.trim()) {
                 continue;
             }
+            let Some(id) = process.file_name().to_str().and_then(|id| id.parse().ok()) else { continue };
             for file in std::fs::read_dir(process.path().join("fd")).into_iter().flatten().flatten() {
                 let link = std::fs::read_link(file.path()).unwrap_or_default();
-                ports.extend(listens.iter().filter(|(socket, _)| link.as_os_str() == socket.as_str()).map(|(_, port)| *port));
+                ports.extend(listens.iter().filter(|(socket, _)| link.as_os_str() == socket.as_str()).map(|(_, port)| (*port, id)));
             }
         }
         ports
@@ -91,7 +92,19 @@ mod unix {
 
     /// Only Windows and Linux are asked.
     #[cfg(not(target_os = "linux"))]
-    pub fn ports_of(_names: &[&str]) -> Vec<u16> {
+    pub fn listeners(_names: &[&str]) -> Vec<(u16, i32)> {
+        Vec::new()
+    }
+
+    /// The words with which a process was started.
+    #[cfg(target_os = "linux")]
+    pub fn words_of(id: i32) -> Vec<String> {
+        let all = std::fs::read(format!("/proc/{id}/cmdline")).unwrap_or_default();
+        all.split(|b| *b == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn words_of(_id: i32) -> Vec<String> {
         Vec::new()
     }
 
@@ -320,8 +333,8 @@ mod windows {
     use std::ffi::OsString;
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::ptr::{null, null_mut};
-    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FARPROC, FILETIME, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FARPROC, FILETIME, HANDLE, UNICODE_STRING, WAIT_OBJECT_0};
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
     use windows_sys::Win32::System::Console::{FreeConsole, GetStdHandle, SetConsoleCtrlHandler, SetStdHandle, CTRL_BREAK_EVENT, CTRL_C_EVENT, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
     use windows_sys::Win32::System::SystemInformation::{ComputerNameNetBIOS, GetComputerNameExW};
@@ -448,8 +461,9 @@ mod windows {
         text.encode_wide().chain([0]).collect()
     }
 
-    /// The ports on which programs with these names listen for this computer alone. The library is loaded only now: hooks have to start quickly.
-    pub fn ports_of(names: &[&str]) -> Vec<u16> {
+    /// The ports on which programs with these names listen for this computer alone, and which process that is. The library is loaded only now: hooks
+    /// have to start quickly.
+    pub fn listeners(names: &[&str]) -> Vec<(u16, i32)> {
         type GetExtendedTcpTable = unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32, i32, u32, i32, u32) -> u32;
         const LISTENERS: i32 = 3; // TCP_TABLE_OWNER_PID_LISTENER
         const IPV4: u32 = 2;
@@ -477,7 +491,23 @@ mod windows {
         let rows = table.get(1..).unwrap_or_default().as_chunks::<6>().0.iter().take(count);
         let here = rows.filter(|row| row[1].to_ne_bytes() == [127, 0, 0, 1]);
         let is_it = |id: u32| names.is_empty() || i32::try_from(id).ok().and_then(|id| open(id).ok()).is_some_and(|p| names.contains(&&*name(&p)));
-        here.filter(|row| is_it(row[5])).map(|row| u16::from_be((row[2] & 0xffff) as u16)).collect()
+        here.filter(|row| is_it(row[5])).filter_map(|row| Some((u16::from_be((row[2] & 0xffff) as u16), i32::try_from(row[5]).ok()?))).collect()
+    }
+
+    /// The words with which a process was started. Only roughly: spaces between quotes also part them.
+    pub fn words_of(id: i32) -> Vec<String> {
+        let Ok(process) = open(id) else { return Vec::new() };
+        let mut buffer = vec![0u64; 1 << 13];
+        // SAFETY: Windows writes a UNICODE_STRING and then its text into our buffer, whose size is the one given.
+        let text = unsafe {
+            let size = (buffer.len() * 8) as u32;
+            if NtQueryInformationProcess(process.0, ProcessCommandLineInformation, buffer.as_mut_ptr().cast(), size, null_mut()) != 0 {
+                return Vec::new();
+            }
+            let text = &*buffer.as_ptr().cast::<UNICODE_STRING>();
+            if text.Buffer.is_null() { String::new() } else { String::from_utf16_lossy(std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2)) }
+        };
+        text.split_whitespace().map(|word| word.trim_matches('"').to_owned()).collect()
     }
 
     /// Err(true) means that the process exists, but we may not look at it.
@@ -624,7 +654,12 @@ mod tests {
         let me = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().to_lowercase();
         #[cfg(target_os = "linux")]
         let me = std::fs::read_to_string("/proc/self/comm").unwrap().trim().to_owned();
+        let ports_of = |names: &[&str]| listeners(names).into_iter().map(|(port, _)| port).collect::<Vec<_>>();
         let ports = ports_of(&[&me]);
+        let mine = i32::try_from(std::process::id()).unwrap();
+        assert!(listeners(&[&me]).contains(&(near.local_addr().unwrap().port(), mine)));
+        assert!(words_of(mine).first().is_some_and(|program| program.contains("claude_reporter") || program.contains("claude-reporter")), "{:?}", words_of(mine));
+        assert!(words_of(0).is_empty());
         assert!(ports.contains(&near.local_addr().unwrap().port()), "{me}: {ports:?}");
         assert!(!ports.contains(&open.local_addr().unwrap().port()), "only what this computer alone can reach");
         assert!(ports_of(&[]).contains(&near.local_addr().unwrap().port()), "without a name, everybody counts");

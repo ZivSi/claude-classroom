@@ -2,7 +2,7 @@
 
 use crate::action_name::{place, program, split, QUOTED};
 use crate::json::Json;
-use classroom_core::{test_word, TestRun};
+use classroom_core::{pull_link, test_word, PullNews, TestRun};
 
 /// Programs that change no file, as long as their output goes nowhere.
 const LOOKS: [&str; 31] = [
@@ -77,6 +77,52 @@ pub fn of_step(tool: &str, hook: &Json, failed: bool) -> (Option<TestRun>, bool)
         None
     };
     (Some(TestRun { whole: whole && is_run, passed }), looks)
+}
+
+/// What a step that went well did with a pull request, with GitHub's `gh` and the like, or with a tool of an MCP server.
+pub fn pull_of_step(tool: &str, hook: &Json) -> Option<PullNews> {
+    let told = || hook.get("tool_response").map(Json::compact).unwrap_or_default();
+    if tool.starts_with("mcp__") {
+        let does = |what: &str| ["pull_request", "merge_request"].iter().any(|kind| tool.ends_with(&format!("{what}_{kind}")));
+        let link = || Some(PullNews::Opened(pull_link(&told()).unwrap_or_default().to_owned()));
+        return if does("create") { link() } else { does("merge").then_some(PullNews::Over) };
+    }
+    if tool != "Bash" && tool != "PowerShell" {
+        return None;
+    }
+    let command = hook.get("tool_input")?.text("command")?;
+    let mut news = None;
+    let mut count = 0;
+    split(&command, |words, _| {
+        let plain: Vec<&str> = words.iter().map(|w| plain(w)).collect();
+        let rest = place(&plain).and_then(|i| plain.get(i..)).unwrap_or_default();
+        let has = |options: &[&str]| rest.iter().any(|w| options.contains(w));
+        let found = match rest {
+            _ if has(&["--help", "--dry-run"]) => None,
+            ["gh" | "tea" | "glab" | "hub", "pr" | "mr" | "pulls" | "pull-request", "create" | "new", ..] | ["az", "repos", "pr", "create", ..] if !has(&["--web", "-w"]) =>
+                Some(PullNews::Opened(String::new())),
+            ["gh" | "glab", "pr" | "mr", "merge", ..] if !has(&["--auto"]) => Some(PullNews::Over),
+            ["gh" | "glab", "pr" | "mr", "close", ..] => Some(PullNews::Over),
+            ["git", "push", ..] | ["gh", "pr", "ready" | "reopen", ..] => Some(PullNews::Pushed),
+            _ => None,
+        };
+        // Whoever opens one pushes before that. And its text can have lines that look like a command.
+        if !matches!(news, Some(PullNews::Opened(_))) && found.is_some() {
+            news = found;
+        }
+        count += 1;
+        count < 40
+    });
+    match news {
+        Some(PullNews::Opened(_)) => {
+            // T3 Code leaves out what a command wrote, and the last message says it. But a command that wrote no address has opened none.
+            let wrote = hook.get("tool_response").is_some_and(|r| r.get("stdout").is_some());
+            let told = told();
+            let link = pull_link(&told).unwrap_or_default();
+            (!link.is_empty() || !wrote && !hook.get("tool_response").is_some_and(|r| r.is_true("outputIndicatesFailure"))).then(|| PullNews::Opened(link.to_owned()))
+        }
+        other => other,
+    }
 }
 
 fn plain(word: &str) -> &str {

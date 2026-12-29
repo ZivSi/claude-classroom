@@ -178,6 +178,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   the work goes on. The side chat has no character of its own: `SessionStore::look` puts the latest question and its answer on the card of its parent (`Aside`).
   With `--no-text`, the answer stays in the side chat.
 - `said`: what Claude itself has just written, from the end of the transcript (`last_words`), or its last message. Not with `--no-text`.
+- `pull`: a step opened a pull request (`gh pr create`, an MCP tool), pushed, or merged it, or the last message says so with its address. T3 Code on another
+  computer does not tell what a command wrote, so there the address comes from that message (`core/src/pull_request.rs`).
 - `proof`: at the end of a turn, the sentences of the whole last message that say what is done, what is left, and how it was checked (`core/src/proof.rs`).
   Claude Code writes the words in front of a step a moment after the hook starts, so the hook looks again every 50 ms, until they are there, or
   their call (`tool_use_id`), which always comes after them, or 0.6 seconds are over. It only opens the transcript again if that has grown.
@@ -391,7 +393,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,125,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,135,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
@@ -507,6 +509,12 @@ commands.
   account, and never reaches the page. Every address has to pass `near.rs`.
   Closed networks also use other addresses and names that only their name server knows. Those are refused once, with the reason, and the next click on
   Connect for the same place confirms them (`Remote::is_sure`, `Link::is_confirmed`). Only then is a name server asked, and only for that name.
+- **By name.** `RoomAct::Link` with a name or address (`name_in`): `ssh -G` says where it leads, `near.rs` checks that, and then `ssh.rs` runs a short script
+  there over the person's own ssh. It asks the program of the server that runs (`server-runtime.json`, `/proc`) for a pairing code, never another version,
+  and installs nothing. The code only goes to the server with the same environment id, at that address or through T3 Code's tunnel. Without a key, the page
+  asks for user and password. ssh gets the password from this program (`SSH_ASKPASS`, `answer_ssh` in `main`). `Link::ssh` renews the key when it has
+  5 days left (`Remote::renew`), but never one that was taken away. `look_for_offers` shows computers that T3 Code holds a tunnel to.
+  `scripts/ssh-check.py` tries all of it with a real sshd and real versions of T3 Code.
 - **Finding it again.** With SSH, T3 Code reaches a computer through a port on 127.0.0.1 that is another one after each start. `process::ports_of` lists the
   ports of `ssh` and `wslrelay`. If nobody is there, all other ports of this computer are asked too, at most once a minute. Before the key goes anywhere, that place has to give the right environment id without it.
 - **Reading.** One thread per computer (`Reader`) reads the list of chats once and then listens: `orchestration.subscribeShell` is what T3 Code's own

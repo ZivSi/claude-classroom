@@ -188,6 +188,40 @@ fn a_finished_one_only_has_to_be_seen() {
 }
 
 #[test]
+fn a_pull_request_waits_for_the_person() {
+    const LINK: &str = "https://github.com/me/blog/pull/12";
+    let t = test();
+    let does = |task: Option<&str>, pull: Option<PullNews>, status: SessionStatus| {
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { session_id: "a".into(), task: task.and_then(some), pull, action_done: status == Working, ..t.report(Some(status), 0) });
+    };
+    let shown = || find(&t, "a").pull_for_you(t.now()).map(|p| p.link.clone());
+    does(Some("Fix the login"), None, Working);
+    does(None, Some(PullNews::Pushed), Working);
+    does(None, None, Finished);
+    assert_eq!(None, shown(), "a push alone is no pull request");
+    does(Some("Open a pull request for the login"), None, Working);
+    does(None, Some(PullNews::Opened(String::new())), Working);
+    assert_eq!(None, shown(), "it still works");
+    does(None, Some(PullNews::Opened(LINK.into())), Finished);
+    assert_eq!(some(LINK), shown());
+    let done = find(&t, "a");
+    assert!(done.advice(t.now()) == "It opened a pull request. Review it." && !done.is_just_done(t.now()));
+    // Another task has nothing to do with it, until something is pushed again.
+    does(Some("Explain the parser to me in detail"), None, Working);
+    does(None, None, Finished);
+    assert_eq!(None, shown());
+    does(Some("Fix the comments in the review"), None, Working);
+    does(None, Some(PullNews::Pushed), Working);
+    does(None, None, Finished);
+    assert_eq!(some(LINK), shown());
+    does(Some("Merge it into the main branch"), None, Working);
+    does(None, Some(PullNews::Over), Working);
+    does(None, None, Finished);
+    assert_eq!(None, shown());
+}
+
+#[test]
 fn whoever_asked_first_comes_first_also_when_its_agents_go_on() {
     let t = test();
     session(&t, "first", NeedsYou, None);

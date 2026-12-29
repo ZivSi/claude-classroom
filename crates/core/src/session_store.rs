@@ -227,6 +227,7 @@ impl SessionStore {
                     let at = now - (now - report.sent_at).clamp(0, 5 * SECOND);
                     let session = Arc::make_mut(session);
                     has_more |= session.trail.follow(report);
+                    has_more |= session.follow_pull(report);
                     has_more |= session.plan.follow(report, at);
                     // The app was off or could not be reached when the turn ended, or the words of a quick turn came after its end.
                     let (is_over, is_stopped) = (session.status == SessionStatus::Finished, session.status == SessionStatus::Idle);

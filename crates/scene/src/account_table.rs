@@ -530,7 +530,7 @@ impl AccountTable {
 
     /// What that label covers.
     fn label_area(&self, camera: Camera, seat: &Seat, now: Time) -> Rect {
-        label::shown(self.shown_label(camera, seat, now), &seat.session, seat.session.status_at(now))
+        label::shown(self.shown_label(camera, seat, now), &seat.session, seat.session.status_at(now), now)
     }
 
     /// Labels glide to where they do not cover each other. The way out can change its side while the room turns.
@@ -564,7 +564,7 @@ impl AccountTable {
         let mut tags: Vec<Tag> = seats()
             .map(|s| {
                 let natural = self.label_center(camera, s, now);
-                Tag { number: s.number, natural, center: natural, high: label::shown(natural, &s.session, s.session.status_at(now)).h, is_above: natural.y < camera.project(s.position).y }
+                Tag { number: s.number, natural, center: natural, high: label::shown(natural, &s.session, s.session.status_at(now), now).h, is_above: natural.y < camera.project(s.position).y }
             })
             .collect();
         if self.shape.wings.len() > 1 || camera.angle() != 0.0 {
@@ -842,7 +842,7 @@ impl Place for AccountTable {
     }
 
     fn hit_close(&self, camera: Camera, point: Point, now: Time) -> Option<Arc<Session>> {
-        let on = |s: &&Seat| !self.strolls(s) && label::has_close(&s.session, s.session.status_at(now)) && label::close_area(self.shown_label(camera, s, now), &s.session, s.session.status_at(now)).contains(point);
+        let on = |s: &&Seat| !self.strolls(s) && label::has_close(&s.session, s.session.status_at(now)) && label::close_area(self.shown_label(camera, s, now), &s.session, s.session.status_at(now), now).contains(point);
         self.seats.iter().find(on).map(|s| s.session.clone())
     }
 
@@ -1069,7 +1069,7 @@ mod tests {
     fn covered(t: &AccountTable, camera: Camera) -> (usize, usize) {
         let goals = t.label_goals(camera, NOW);
         let at = |s: &Seat| t.label_center(camera, s, NOW) + goals.iter().find(|g| g.0 == s.number).map_or(Point::default(), |g| g.1);
-        let labels: Vec<Rect> = t.seats.iter().map(|s| label::shown(at(s), &s.session, s.session.status_at(NOW)).inflate(-1.0)).collect();
+        let labels: Vec<Rect> = t.seats.iter().map(|s| label::shown(at(s), &s.session, s.session.status_at(NOW), NOW).inflate(-1.0)).collect();
         let bubbles = t.seats.iter().filter(|s| s.has_bubble(NOW)).map(|s| bubble::area(t.bubble_tip(camera, s), s.session.action_at(NOW), s.asks()));
         let seen = t.seats.iter().filter(|s| camera.turned(s.turn.angle()).facing(AHEAD) > -0.2).map(|s| camera.project(s.position));
         let others: Vec<Rect> = bubbles.chain(seen.map(|foot| Rect::new(foot.x - 32.0, foot.y - 138.0, 60.0, 50.0))).map(|r| r.inflate(-1.0)).collect();
@@ -1129,7 +1129,7 @@ mod tests {
                     let goals = t.label_goals(camera, NOW);
                     for s in &t.seats {
                         let at = t.label_center(camera, s, NOW) + goals.iter().find(|g| g.0 == s.number).map_or(Point::default(), |g| g.1);
-                        labels.push(((i, s.number), label::shown(at + shift, &s.session, s.session.status_at(NOW))));
+                        labels.push(((i, s.number), label::shown(at + shift, &s.session, s.session.status_at(NOW), NOW)));
                         if s.has_bubble(NOW) {
                             bubbles.push(((i, s.number), bubble::area(t.bubble_tip(camera, s) + shift, s.words(NOW), s.asks())));
                         }
