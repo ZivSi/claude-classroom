@@ -901,7 +901,7 @@ fn take_in(shell: &mut Value, change: &Value) -> bool {
     };
     let is_active = change["location"] != "archive";
     let is_done = match string(change, "kind") {
-        "thread.updated" => put("threads", &change["thread"]["id"], Some(&change["thread"]).filter(|_| is_active)),
+        "thread.updated" => put("threads", &change["thread"]["id"], is_active.then_some(&change["thread"])),
         "thread.removed" if is_active => put("threads", &change["threadId"], None),
         "project.updated" => put("projects", &change["project"]["id"], Some(&change["project"])),
         "project.removed" => put("projects", &change["projectId"], None),

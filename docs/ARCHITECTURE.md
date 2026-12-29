@@ -463,12 +463,18 @@ parent with long texts about its agents. `plain_task.rs` (`core`) turns all of t
   account, and never reaches the page. Every address has to pass `near.rs`.
 - **Finding it again.** With SSH, T3 Code reaches a computer through a port on 127.0.0.1 that is another one after each start. `process::ports_of` lists the
   ports of `ssh` and `wslrelay`. Before the key goes anywhere, that place has to give the right environment id without it.
-- **Reading.** One thread per computer (`Reader`) asks for the list of chats every 1 to 5 seconds, seldom while nobody looks, and for one whole chat only when
-  its entry changed. Each step of a chat becomes the event that Claude Code gives to a hook, and goes through `hook_translator`. So all rules about sessions are
-  the same. A session is `t3-` and a hash, and its account is the environment. Its clock can be wrong: `about` compares it with ours.
+- **Reading.** One thread per computer (`Reader`) reads the list of chats once and then listens: `orchestration.subscribeShell` is what T3 Code's own
+  windows use, and the reading key is enough for it. `take_in` keeps the list up to date, and one whole chat is read only when its entry changed, or every
+  5 seconds while it works. Without news (another version, or they end within 10 seconds) it asks for the list every 1 to 5 seconds, and tries the news again after
+  a minute. After each look it rests for as long as the look took. Answers come packed (`gunzip.rs`), about fifteen times smaller.
+  Each step of a chat becomes the event that Claude Code gives to a hook, and goes through `hook_translator`. So all rules about sessions are
+  the same. A session is `t3-` and a hash, and its account is the environment. Its clock can be wrong: each answer has its date, which is compared with ours.
+- **A bad line.** No answer may be silent for more than 5 seconds or last longer than 30, and one that is cut short counts as a broken line. After 3 quiet seconds
+  it asks whether T3 Code is still there. A chat that fails twice in a row is left alone for a minute, so the others go on.
 - **Differences.** There are no hooks there, so no tip from Claude, no text of files and no tokens so far (T3 Code gives only snapshots). A computer that does
   not answer makes no ghosts: whoever sat there stays as last seen.
-- **Writing** (`say`, `ask`, `settle`) goes to the T3 Code of that computer: `Room::far`.
+- **Writing** (`say`, `ask`, `settle`) goes to the T3 Code of that computer: `Room::far`. If the line breaks, `Room::insist` sends it once more with the same
+  id, which T3 Code takes only once.
 - **The "?"** can be answered there, too (`Remote::answer`): a chat `classroom-guide-…` with a small model that may do nothing, deleted right afterwards.
 
 ### Agents and settled threads
