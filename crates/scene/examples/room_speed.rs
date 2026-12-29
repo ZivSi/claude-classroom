@@ -1,4 +1,4 @@
-//! Measures how long a picture of the room takes, for the scene and for the painting: `cargo run --release --example room_speed -- [threads] [people]`
+//! Measures how long a picture of the room takes, for the scene and for the painting: `cargo run --release --example room_speed -- [threads] [people] [serious]`
 
 mod common;
 
@@ -50,8 +50,10 @@ fn main() {
             if only.is_some_and(|n| n != count) {
                 continue;
             }
+            let is_serious = std::env::args().nth(3).is_some();
             print!("{width:4} x {height:4}, {count:2} people");
             let mut screen = Screen::new(&common::crowd(count), width, height, scale);
+            screen.view.serious = is_serious;
             if let Some(threads) = threads {
                 screen.surface.set_threads(threads);
             }

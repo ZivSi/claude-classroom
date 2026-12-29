@@ -63,7 +63,9 @@ impl SceneView {
             let mut path = path_finder::find(at, self.in_room(table, behind), &self.furniture());
             path.push(self.in_room(table, chair));
             let figure = self.cast.figure(session, "");
-            self.walks.push(Walk::new(session.clone(), figure, path, spot, true, time, size));
+            let back = Walk::new(session.clone(), figure, path, spot, true, time, size);
+            // In serious mode, it was on its way out of the room.
+            self.walks.push(if self.is_serious { back.without_rising() } else { back });
             self.reroute = true;
         }
     }
@@ -106,6 +108,11 @@ impl SceneView {
                     walk.take_another_way(time, &|from| self.way_to_board(&key, from, &furniture));
                     continue;
                 }
+                if walk.leaves {
+                    let key = walk.session.key().to_owned();
+                    walk.take_another_way(time, &|from| self.way_outside(&key, from, &furniture));
+                    continue;
+                }
                 let (session, spot, back, here) = (walk.session.clone(), walk.spot, walk.back, walk.position(time).0);
                 walk.take_another_way(time, &|from| self.find_way(session.key(), spot, back, from.unwrap_or(here), from.is_some(), &furniture));
             }
@@ -122,8 +129,13 @@ impl SceneView {
         let furniture = self.furniture();
         for mut walk in std::mem::take(&mut self.walks) {
             let key = walk.session.key().to_owned();
-            if walk.errand != Errand::None {
+            if walk.errand != Errand::None || self.is_serious && walk.back {
                 continue; // It sits at its table again.
+            }
+            if walk.leaves {
+                walk.restart_on(time, self.way_outside(&key, None, &furniture));
+                self.walks.push(walk);
+                continue;
             }
             if self.way_out(&key).is_some() {
                 if let (Some(spot), false) = (self.sofa.as_ref().and_then(|s| s.spot_of(&key)), walk.back) {
@@ -159,6 +171,9 @@ impl SceneView {
     /// Whoever walks into one of the controllers beside the sofa kicks it.
     pub(super) fn kick_controllers(&mut self, time: f64) {
         const JUST_NOW: f64 = 0.03;
+        if self.sofa.is_none() {
+            return;
+        }
         let corner = self.in_room(Which::Sofa, P3::default());
         let feet: Vec<(P3, P3)> = self.walks.iter().map(|w| {
             let at = w.position(time).0;
