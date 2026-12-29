@@ -13,7 +13,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 const TABLE: &str = "orchestration_v2_projection_threads";
-/// Of all threads that are not archived or deleted, with what T3 Code's list needs of them.
+/// Before version 0.1, with protocol 1, T3 Code had another database, and what is in `payload_json` now were columns.
+const OLD_TABLE: &str = "projection_threads";
+/// What we need of these columns, with the names that `payload_json` has for it.
+const OLD_COLUMNS: [(&str, &str); 8] = [("thread_id", "id"), ("title", "title"), ("deleted_at", "deletedAt"), ("archived_at", "archivedAt"),
+    ("settled_override", "settledOverride"), ("snoozed_until", "snoozedUntil"), ("pinned_at", "pinnedAt"), ("pin_order_key", "pinOrderKey")];
+/// Only since about version 0.1.12. Of all threads that are not archived or deleted, with what T3 Code's list needs of them.
 const LISTED: &str = "orchestration_v2_projection_threads_active_shell_idx";
 
 /// A thread, as T3 Code knows it.
@@ -30,12 +35,31 @@ pub struct Thread {
     pub is_deleted: bool,
 }
 
+/// An update leaves the old one there.
 fn database_in(t3_home: &Path) -> PathBuf {
-    t3_home.join("userdata").join("statev2.sqlite")
+    let [new, old] = ["statev2.sqlite", "state.sqlite"].map(|name| t3_home.join("userdata").join(name));
+    if !new.exists() && old.exists() { old } else { new }
+}
+
+/// From a version before 0.1, as JSON with the names that later ones use.
+fn old_thread_in(database: &Database, id: &str) -> Option<serde_json::Value> {
+    let row = database.row(OLD_TABLE, id)?;
+    let value = |wanted: &str| match row.iter().find(|(column, _)| column == wanted) {
+        Some((_, Value::Text(text))) => text.as_str().into(),
+        _ => serde_json::Value::Null,
+    };
+    Some(OLD_COLUMNS.iter().map(|(column, name)| ((*name).to_owned(), value(column))).collect::<serde_json::Map<_, _>>().into())
 }
 
 fn thread_in(database: &Database, id: &str) -> Option<Thread> {
-    let row = database.row(TABLE, id)?;
+    let Some(row) = database.row(TABLE, id) else {
+        let old = old_thread_in(database, id)?;
+        let has = |name: &str| old[name].is_string();
+        let is_archived = has("archivedAt") || has("deletedAt");
+        // An agent had no thread of its own then.
+        return Some(Thread { title: old["title"].as_str().unwrap_or_default().into(), parent: None, is_deleted: has("deletedAt"), is_archived,
+            is_away: is_archived || old["settledOverride"] == "settled" });
+    };
     let get = |name: &str| row.iter().find(|(column, _)| column == name).map(|(_, value)| value);
     let text = |name: &str| if let Some(Value::Text(text)) = get(name) { text.as_str() } else { "" };
     let more: serde_json::Value = serde_json::from_str(text("payload_json")).ok()?;
@@ -58,10 +82,15 @@ pub fn look_up(t3_home: &Path, id: &str) -> Option<Thread> {
 /// All that T3 Code knows about a thread, as JSON, and the places of the other pinned threads in its list, where the smallest is the first.
 pub fn look_closely(t3_home: &Path, id: &str) -> Option<(String, Vec<String>)> {
     let database = Database::open(&database_in(t3_home))?;
-    let (_, thread) = database.row(TABLE, id)?.into_iter().find(|(column, _)| column == "payload_json")?;
-    let Value::Text(thread) = thread else { return None };
-    // Another version may not have this. Then only the order is not known.
-    let listed = database.entries(LISTED, ["thread_id", "'$.pinnedAt'", "'$.pinOrderKey'"]).unwrap_or_default();
+    let thread = match database.row(TABLE, id) {
+        Some(row) => match row.into_iter().find(|(column, _)| column == "payload_json") {
+            Some((_, Value::Text(thread))) => thread,
+            _ => return None,
+        },
+        None => old_thread_in(&database, id)?.to_string(),
+    };
+    // If this cannot be read, only the order is not known.
+    let listed = listed(&database).unwrap_or_default();
     let place = |entry: [Value; 3]| match entry {
         [Value::Text(other), Value::Text(_), Value::Text(place)] if other != id => Some(place),
         _ => None,
@@ -69,10 +98,61 @@ pub fn look_closely(t3_home: &Path, id: &str) -> Option<(String, Vec<String>)> {
     Some((thread, listed.into_iter().filter_map(place).collect()))
 }
 
+/// Of all threads in T3 Code's list: the id, since when it is pinned, and its place. Without the index, at least of those that are pinned.
+fn listed(database: &Database) -> Option<Vec<[Value; 3]>> {
+    if let Some(all) = database.entries(LISTED, ["thread_id", "'$.pinnedAt'", "'$.pinOrderKey'"]) {
+        return Some(all);
+    }
+    let mut all = Vec::new();
+    let mut pick = |[id, archived, deleted, payload]: [Value; 4]| {
+        let Value::Text(payload) = payload else { return };
+        // Most are not pinned, and to look for that costs much less than to read them.
+        if archived != Value::Null || deleted != Value::Null || !payload.contains("\"pinnedAt\":\"") {
+            return;
+        }
+        let Ok(thread) = serde_json::from_str::<serde_json::Value>(&payload) else { return };
+        let text = |name: &str| thread[name].as_str().map_or(Value::Null, |text| Value::Text(text.into()));
+        all.push([id, text("pinnedAt"), text("pinOrderKey")]);
+    };
+    if database.each(TABLE, ["thread_id", "archived_at", "deleted_at", "payload_json"], &mut pick).is_some() {
+        return Some(all);
+    }
+    all.clear();
+    database.each(OLD_TABLE, ["thread_id", "archived_at", "deleted_at", "pinned_at", "pin_order_key"], &mut |[id, archived, deleted, pinned, place]| {
+        if (&archived, &deleted) == (&Value::Null, &Value::Null) && pinned != Value::Null {
+            all.push([id, pinned, place]);
+        }
+    })?;
+    Some(all)
+}
+
+/// The thread in which this session of Claude Code runs. Until about version 0.1.9, T3 Code did not tell that to Claude.
+pub fn of_session(t3_home: &Path, session: &str) -> Option<String> {
+    if session.is_empty() {
+        return None;
+    }
+    let database = Database::open(&database_in(t3_home))?;
+    let mut found = None;
+    let mut look = |[thread, about]: [Value; 2]| {
+        let (Value::Text(thread), Value::Text(about)) = (thread, about) else { return };
+        if !about.contains(session) {
+            return;
+        }
+        let Ok(about) = serde_json::from_str::<serde_json::Value>(&about) else { return };
+        if [&about["nativeThreadRef"]["nativeId"], &about["resume"], &about["sessionId"]].iter().any(|id| *id == session) {
+            found = Some(thread);
+        }
+    };
+    if database.each("orchestration_v2_projection_provider_threads", ["thread_id", "payload_json"], &mut look).is_none() {
+        database.each("provider_session_runtime", ["thread_id", "resume_cursor_json"], &mut look)?;
+    }
+    found
+}
+
 /// T3 Code removes what it had about a deleted thread some time later. False if its database cannot be read as we know it.
 pub fn is_gone(t3_home: &Path, id: &str) -> bool {
     let Some(database) = Database::open(&database_in(t3_home)) else { return false };
-    database.row(TABLE, id).is_none() && database.entries(LISTED, ["thread_id", "'$.pinnedAt'", "'$.pinOrderKey'"]).is_some()
+    database.row(TABLE, id).is_none() && database.row(OLD_TABLE, id).is_none() && listed(&database).is_some()
 }
 
 /// Something else after each change of the database.
@@ -274,7 +354,7 @@ mod tests {
     #[test]
     fn a_deleted_thread_is_only_gone_where_the_database_says_so() {
         let (_dir, home) = rig();
-        assert!(!is_gone(&home, "thread:99"), "this T3 Code has no such list, so nobody knows");
+        assert!(is_gone(&home, "thread:99") && !is_gone(&home, "thread:1"), "also without the index");
         std::fs::write(database_in(&home), include_bytes!("../testdata/pins.sqlite")).unwrap();
         assert!(is_gone(&home, "thread:99") && !is_gone(&home, "thread:1"));
         std::fs::write(database_in(&home), "nonsense").unwrap();
@@ -322,6 +402,36 @@ mod tests {
         assert_eq!(("thread:20".into(), "n t".into()), get("thread:20"));
         assert_eq!(("thread:50".into(), "h n t".into()), get("thread:50"), "although it is archived");
         assert_eq!(None, look_closely(&home, "thread:99"));
+    }
+
+    #[test]
+    fn reads_the_databases_of_older_versions() {
+        let (_dir, home) = rig();
+        let order = |id: &str| look_closely(&home, id).map(|(_, mut others)| {
+            others.sort();
+            others.join(" ")
+        });
+        // 0.1.0 to 0.1.9: without the index.
+        std::fs::write(database_in(&home), include_bytes!("../testdata/unlisted.sqlite")).unwrap();
+        assert_eq!([Some("h".into()), Some("h n".into()), None], ["thread:1", "thread:3", "thread:99"].map(order), "neither the archived nor the deleted one");
+        assert!(is_gone(&home, "thread:99") && !is_gone(&home, "thread:5"));
+        let session = |n: u32| of_session(&home, &format!("0b7c1a52-0000-4000-8000-00000000000{n}"));
+        assert_eq!((None, Some("thread:2".into())), (session(1), session(2)));
+        // 0.0.45: another file, another table, and columns instead of JSON.
+        std::fs::remove_file(database_in(&home)).unwrap();
+        std::fs::write(home.join("userdata/state.sqlite"), include_bytes!("../testdata/old.sqlite")).unwrap();
+        assert_eq!([Some("h".into()), Some("h n".into()), None], ["thread:1", "thread:3", "thread:99"].map(order));
+        assert!(is_gone(&home, "thread:99") && !is_gone(&home, "thread:5"));
+        let away = ["thread:1", "thread:3", "thread:4", "thread:5"].map(|id| look_up(&home, id).map(|t| (t.is_away, t.is_archived, t.is_deleted)).unwrap());
+        assert_eq!([(false, false, false), (true, false, false), (true, true, false), (true, true, true)], away);
+        assert_eq!("Title 3", look_up(&home, "thread:3").unwrap().title);
+        let one: serde_json::Value = serde_json::from_str(&look_closely(&home, "thread:1").unwrap().0).unwrap();
+        assert_eq!(serde_json::json!(["2026", "n", null, null]), serde_json::json!([one["pinnedAt"], one["pinOrderKey"], one["deletedAt"], one["archivedAt"]]));
+        assert_eq!((Some("thread:3".into()), None, None), (session(1), session(2), of_session(&home, "")));
+        assert_ne!(vec![None, None], changes(&home));
+        // After an update, the old file stays, and nothing in it counts any more.
+        std::fs::write(home.join("userdata/statev2.sqlite"), include_bytes!("../testdata/unlisted.sqlite")).unwrap();
+        assert_eq!(None, session(1));
     }
 
     #[test]

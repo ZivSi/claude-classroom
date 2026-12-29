@@ -207,6 +207,11 @@ mod linux {
         Some((parent, started(parent)?))
     }
 
+    /// The program that runs there.
+    pub fn image_of(id: i32) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/{id}/exe")).ok()
+    }
+
     /// For how many milliseconds the computer has been on.
     pub fn uptime() -> Option<i64> {
         let text = std::fs::read_to_string("/proc/uptime").ok()?;
@@ -286,6 +291,11 @@ mod macos {
             Some(now) => now.abs_diff(start) < 20_000_000,
             None => id != 0 && info(id).is_err_and(|exists| exists),
         }
+    }
+
+    /// Only for a T3 Code before 0.1, and those are only supported on Windows and Linux.
+    pub fn image_of(_id: i32) -> Option<PathBuf> {
+        None
     }
 
     /// Who started it, if that one still runs.
@@ -491,12 +501,21 @@ mod windows {
         ok.then_some((i64::from(start.dwHighDateTime) << 32) | i64::from(start.dwLowDateTime))
     }
 
-    fn name(process: &Process) -> String {
+    fn image(process: &Process) -> PathBuf {
         let mut path = [0u16; 1024];
         let mut size = path.len() as u32;
         // SAFETY: the size given is the one of the buffer.
         let ok = unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut size) } != 0;
-        let path = PathBuf::from(OsString::from_wide(path.get(..size as usize).filter(|_| ok).unwrap_or_default()));
+        PathBuf::from(OsString::from_wide(path.get(..size as usize).filter(|_| ok).unwrap_or_default()))
+    }
+
+    /// The program that runs there.
+    pub fn image_of(id: i32) -> Option<PathBuf> {
+        Some(image(&open(id).ok()?)).filter(|path| path.is_absolute())
+    }
+
+    fn name(process: &Process) -> String {
+        let path = image(process);
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
         name.strip_suffix(".exe").map(str::to_owned).unwrap_or(name)
     }
