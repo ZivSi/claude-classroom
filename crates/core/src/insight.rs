@@ -427,12 +427,6 @@ impl Session {
             SessionStatus::Finished if self.verdict().is_some() => self.verdict().map(|v| v.words()).map(|(mood, head, hint)| (mood, head.to_owned(), hint))?,
             SessionStatus::Working => self.insight_at_work(now)?,
             SessionStatus::Quiet => (Mood::Stuck, "No news from it".into(), format!("For {}. It may hang.", about(now - self.last_heard()))),
-            SessionStatus::NeedsYou => {
-                // The question has the clock of its computer.
-                let asked = self.questions.last().map_or(self.last_seen, |q| q.at + (self.last_seen - self.last_sent_at));
-                let what = if self.waits_for_reply() { "It has a question for you." } else { "It can't go on without you." };
-                (Mood::Stuck, "Waiting for you".into(), if now - asked >= MINUTE { format!("For {}.", about(now - asked)) } else { what.into() })
-            }
             SessionStatus::Finished if trail.steps > 0 => match trail.worst(|o| o.trouble.is_lasting() || o.times > 1 && o.since < 3) {
                 Some(o) => (Mood::Stuck, "Stopped with a problem".into(), format!("{}.", o.trouble.head())),
                 None => (Mood::Good, "Done".into(), trail.sum().replace(" so far", "")),
@@ -510,5 +504,17 @@ impl Session {
             return say(Mood::Calm, "Reading up first", "Nothing changed yet.".into());
         }
         if trail.steps == 0 { None } else { say(Mood::Good, "Going well", trail.sum()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_short() {
+        for (ms, text) in [(59 * MINUTE, "59 min"), (HOUR, "1 h"), (24 * HOUR - 1, "23 h"), (24 * HOUR, "1 day"), (48 * HOUR, "2 days")] {
+            assert_eq!(text, about(ms));
+        }
     }
 }

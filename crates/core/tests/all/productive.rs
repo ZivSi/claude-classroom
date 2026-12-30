@@ -245,7 +245,7 @@ fn an_agent_in_view_and_its_leader_are_one() {
     t.store.apply(&of("helper", NeedsYou, Some("lead")));
     t.clock.add(5 * MINUTE);
     let look = t.store.look();
-    assert_eq!(("For 5 min.", 1), (&*look.tables[0].insight(t.now()).unwrap().hint, look.helpers.len()));
+    assert_eq!((NeedsYou, 1), (look.tables[0].status_at(t.now()), look.helpers.len()));
     let mode = Productive::default();
     assert_eq!(NextStep::Nobody, mode.next_step(Some(&look.helpers[0]), false, &look.tables, t.now()), "it is the same question");
     t.store.apply(&of("other", NeedsYou, Some("lead")));

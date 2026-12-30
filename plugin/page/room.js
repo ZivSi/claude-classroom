@@ -835,7 +835,7 @@ function howBox(key, how, hasLink) {
   marks.setAttribute('role', 'img');
   marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(ok => !ok).length} went wrong`);
   for (const ok of how.steps) marks.append(make('i', ok ? '' : 'wrong'));
-  box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
+  if (how.head) box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
   if (how.say) box.append(hintBox(key, how.say, hasLink, how.stop));
   if (how.tip) {
     const tip = make('p', 'tip');

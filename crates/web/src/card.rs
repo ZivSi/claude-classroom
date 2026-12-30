@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Aside, Boost, Mood, PlanStep, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
+use classroom_core::{in_view, Aside, Boost, Insight, Mood, PlanStep, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
     HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
@@ -234,7 +234,9 @@ fn hex(c: Color) -> String {
 }
 
 fn how(s: &Session, now: Time) -> Option<How> {
-    s.insight(now).map(|i| {
+    // "Needs you" says enough itself, but a tip from Claude still needs its box.
+    let only_tip = || (!s.tip.is_empty() && s.status_at(now) == SessionStatus::NeedsYou).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new() });
+    s.insight(now).or_else(only_tip).map(|i| {
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
         How { sign, head: i.head, hint: i.hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip: s.tip.clone(),
             answer: s.takes_answer(now), answered: false }
