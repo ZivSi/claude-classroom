@@ -256,7 +256,8 @@ impl Session {
     fn how_it_is(&self) -> String {
         let question = self.questions.last().map_or(0, |q| q.at);
         let worry = self.worry.as_ref().filter(|w| !w.is_over).map_or("", |w| &w.head);
-        format!("{:?} {question} {:?} {} {} {} {:?} {worry}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
+        let missing = self.verdict().is_some_and(crate::Verdict::is_missing);
+        format!("{:?} {question} {:?} {} {} {} {:?} {worry} {missing}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
     }
 
     /// How much it needs the person: 0 is the most. None: it does not.
@@ -291,6 +292,7 @@ impl Session {
         match (stuck, self.status_at(now) == SessionStatus::Finished) {
             // "Stopped with a problem", and then the problem
             (Some(i), true) => return i.hint.clone(),
+            (None, true) if self.verdict().is_some() => return insight.map_or(String::new(), |i| i.hint),
             (Some(i), false) => return format!("{}.", i.head),
             (None, true) if all > done => "Its plan is not finished.",
             (None, true) if self.plan.is_tested() == Some(false) => "It ran no tests.",
@@ -363,7 +365,11 @@ impl Session {
 
     fn advice_at_end(&self, now: Time) -> String {
         let (done, all) = self.plan.progress();
-        if self.insight(now).is_some_and(|i| i.mood == Mood::Stuck) {
+        if self.verdict().is_some_and(|v| !v.say.is_empty()) {
+            if self.t3_link().is_some() { "Send it my message." } else { "Copy my message." }
+        } else if self.verdict().is_some() {
+            if self.trail.changed_files() > 0 { "Look at its changes." } else { "Read its answer." }
+        } else if self.insight(now).is_some_and(|i| i.mood == Mood::Stuck) {
             "Tell it how to go on."
         } else if all > done {
             "Tell it to go on."

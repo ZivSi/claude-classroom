@@ -164,6 +164,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 if !report.reply {
                     (report.said, report.doubt, report.proof) = (in_short(&words.said), classroom_core::doubt(&words.said), classroom_core::proof(&words.said));
                     report.pull = classroom_core::pull_opened(&words.said);
+                    // The teacher compares all of it with what was asked for.
+                    report.detail = (report.status == Some(Finished)).then(|| text::head(&words.said, MAX_PROMPT).to_owned()).filter(|said| !said.is_empty());
                 }
             }
         }

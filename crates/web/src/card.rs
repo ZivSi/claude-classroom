@@ -92,6 +92,8 @@ pub struct Details {
     /// What it has asked then.
     question: String,
     /// What it was asked by the way.
+    /// Whether it is really done, point by point.
+    verdict: Option<classroom_core::Verdict>,
     aside: Option<Aside>,
     /// All tokens until now, with the facts.
     tokens: Option<TokenUse>,
@@ -270,6 +272,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     let failed = status == SessionStatus::Failed;
     let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
     let (words, color) = if !rests && s.pull_for_you(now).is_some() { label::PULL } else { (words, color) };
+    let (words, color) = if !rests && s.verdict().is_some_and(classroom_core::Verdict::is_missing) { (label::NOT_DONE, label::describe(SessionStatus::Failed).1) } else { (words, color) };
     let activity = if failed || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
@@ -299,6 +302,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
         card.said.clone_from(&s.said);
     }
     card.pull = s.pull.as_ref().filter(|p| p.waits).map(|p| Pull { name: p.name(), link: p.link.clone() });
+    card.verdict = s.verdict().cloned();
     card.works = s.why_it_is_done(now).unwrap_or_default().into_owned();
     if failed {
         card.row("Error", s.failure().unwrap_or_default());

@@ -34,10 +34,14 @@ enum Way {
     Alert,
 }
 
+/// It has finished, and something that the person asked for is missing. As long as fits beside the ×.
+pub const NOT_DONE: &str = "Not done";
+
 impl Way {
     fn of(session: &Session, status: SessionStatus, now: Time) -> Way {
         match status {
             SessionStatus::Finished if session.pull_for_you(now).is_some() => Way::Pull,
+            SessionStatus::Finished if session.verdict().is_some_and(classroom_core::Verdict::is_missing) => Way::Alert,
             SessionStatus::Finished => Way::Done,
             SessionStatus::NeedsYou | SessionStatus::Failed => Way::Alert,
             _ if session.worry(now).is_some() => Way::Alert,
@@ -217,6 +221,8 @@ pub fn draw(c: &mut Canvas, center: Point, head: Point, session: &Session, now: 
     let (mut text, color) = describe(status);
     if let Some(worry) = session.worry(now) {
         text = &worry.head;
+    } else if way == Way::Alert && status == SessionStatus::Finished {
+        text = NOT_DONE;
     }
     if way == Way::Alert {
         let close = has_close(session, status).then(|| close_area(center, session, status, now).center());

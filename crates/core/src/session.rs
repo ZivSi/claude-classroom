@@ -138,6 +138,9 @@ pub struct Session {
     /// What the teacher has seen. Use `worry()` to know whether it still counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worry: Option<crate::Worry>,
+    /// Whether its task is really done. Use `verdict()` to know whether it still counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<crate::Verdict>,
     /// The steps of its way. See `plan`.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "Plan::is_empty")]
     pub plan: Plan,
@@ -215,6 +218,7 @@ impl Default for Session {
             task_name: String::new(),
             trail: Trail::default(),
             worry: None,
+            verdict: None,
             plan: Plan::default(),
         }
     }

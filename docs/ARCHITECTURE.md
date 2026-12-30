@@ -394,7 +394,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,165,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,180,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
@@ -425,8 +425,10 @@ command, path or prompt from `detail` of a report, which no file keeps and the o
 loop calls `Room::look_after`: one look at a time, 3 minutes after the last one (1 if the rules see a problem or it was unsure), only for who works and has 3 new steps (1 if it was unsure). A step that runs for 5 minutes gets a look of its own, and another one after 15. If a
 command hangs (`Worry::HANGS`), the button sends with `stop`: T3 Code ends the command first (`deliveryIntent: restart`, or `thread.turn.interrupt` up to 0.0.45, where a
 message would wait for the command). The answer is strict
-JSON with the number of a step as proof. An unsure answer only counts if the next one is of the same kind. While a warning stands, the same one changes nothing. What it finds is `Session::worry`, which `insight` puts before the rules, so the label, "Next step" and the teacher follow. A new
-prompt, a sent message or "It's fine" (then 40 minutes of peace) ends it. After a problem, such as a used-up limit, it rests for 15 minutes and Settings says why.
+JSON with the number of a step as proof. An unsure answer only counts if the next one is of the same kind. While a warning stands, the same one changes nothing. At the end (after 3 steps or more), one more look (`DONE`) writes the
+definition of done from the prompt and says for each point whether the steps show it: `Session::verdict`, with `verdict.rs` for what follows from it. Its cases are in
+`done_cases.txt`. What it finds during the work is `Session::worry`, which `insight` puts before the rules, so the label, "Next step" and the teacher follow. A new
+prompt, a sent message or "No need" (then 40 minutes of peace) ends it. After a problem, such as a used-up limit, it rests for 15 minutes and Settings says why.
 
 `POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:
 

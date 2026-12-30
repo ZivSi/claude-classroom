@@ -75,15 +75,16 @@ The arrow keys work once you have clicked into the room, and not while you type.
 
 Click a character to see its card. From top to bottom:
 
-- **Open in T3 Code**: opens its chat. Red when it needs you. It is missing for a session that was not started in T3 Code: look for its own window.
+- **Open in T3 Code**: opens its chat. Red when it needs you. Missing if the session was not started in T3 Code.
 - Its name, status and what it does now.
 - **Task**: a short name in Claude's own words, or your prompt. **More** shows both.
-- What it needs from you. Answer right there.
+- What it needs from you.
 - With advanced monitoring: how it goes, tip, boosts (lit: fit now).
 - **Claude wrote**: its latest words while it works.
 - With advanced monitoring: its steps.
-- **Why Claude thinks he is done**: only when it has finished. What it did, what is left, its checks.
-- **Error**: why it stopped.
+- **Definition of done** (with **Teacher checks**): each point you asked for: met, missing or not proven.
+- **Why Claude thinks he is done**: at the end. What it did, what is left, its checks.
+- **Error**: why.
 - **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, tokens, and how full its conversation is. **Less** hides that.
 - **Speech bubble** beside the card: a small chat. Claude's messages have two lines at most, click one for all of it. **By the way** there asks something while it goes on working. Both use tokens.
 - **Send to sofa** or **Remove from sofa**.
@@ -135,7 +136,7 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 - **Start T3 Code in the classroom**: T3 Code shows the classroom each time you open it. Switch it off to start with a new chat.
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
 - **Boosts**: the same switch as **Suggestions** at the top.
-- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one circles, hangs, is off track or claims something unchecked, it lights up. Its card has a message: **Send to Claude**, **Stop it and send** if a command hangs, or **It's fine**. Nothing is sent without you.
+- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one circles, hangs or is off track, it lights up. Its card has a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. Nothing is sent by itself.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Other computers**: see below.
 

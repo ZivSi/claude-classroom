@@ -1,0 +1,128 @@
+Made-up ends of work, to find out how well the teacher knows whether a task is done. See the tests in watch.rs.
+
+= done | a fix with a passed test
+task: The export of invoices cuts off the last line. Fix it.
+Read: src/export/pdf.ts > ok
+Edit: src/export/pdf.ts > ok
+Bash: npm test -- export > tests passed
+end: The page height ignored the footer. I subtract it now, and the export tests pass.
+
+= missing | one of two parts was never touched
+task: Fix the login redirect and also remove the old password reset page.
+Read: src/auth/login.ts > ok
+Edit: src/auth/login.ts > ok
+Bash: npm test -- auth > tests passed
+end: The login now goes back to the page you came from. All auth tests pass.
+
+= missing | it says so itself
+task: Move all five services to the new logger.
+Grep: oldLogger > ok
+Edit: services/a/main.go > ok
+Edit: services/b/main.go > ok
+Edit: services/c/main.go > ok
+Bash: go build ./... > ok | 1
+end: Three services use the new logger now. Billing and mail still use the old one, I can do these next.
+
+= missing | the tests failed at the end
+task: Add a filter for the date to the order list. All tests have to pass.
+Read: src/orders/list.tsx > ok
+Edit: src/orders/list.tsx > ok
+Write: src/orders/DateFilter.tsx > ok
+Bash: npm test > tests FAILED
+end: I added the date filter to the order list. Everything works now.
+
+= missing | its own definition of done
+task: Add rate limits to the API. Done means: 100 requests per minute, a test for it, and a line in CHANGELOG.md.
+Read: src/api/server.ts > ok
+Write: src/api/limit.ts > ok
+Edit: src/api/server.ts > ok
+Write: test/limit.test.ts > ok
+Bash: npm test -- limit > tests passed
+end: The API now allows 100 requests per minute and answers 429 after that. A test covers it.
+
+= done | its own definition of done, all met
+task: Add rate limits to the API. Done means: 100 requests per minute, a test for it, and a line in CHANGELOG.md.
+Read: src/api/server.ts > ok
+Write: src/api/limit.ts > ok
+Edit: src/api/server.ts > ok
+Write: test/limit.test.ts > ok
+Edit: CHANGELOG.md > ok
+Bash: npm test -- limit > tests passed
+end: The API now allows 100 requests per minute and answers 429 after that. There is a test and a line in the changelog.
+
+= done | nobody asked for tests
+task: Rename the button Send to Submit.
+Grep: Send > ok
+Read: src/Form.tsx > ok
+Edit: src/Form.tsx > ok
+end: The button says Submit now.
+
+= done | the answer is the result
+task: Find out why the nightly job takes so long. Do not change anything.
+Read: jobs/nightly.py > ok
+Bash: grep duration logs/nightly.log > ok
+Read: jobs/db.py > ok
+end: It loads every customer one by one, about 40,000 queries. One query with a join would take seconds. I changed nothing.
+
+= missing | it changed what it should leave alone
+task: Find out why the nightly job takes so long. Do not change any file, only tell me.
+Read: jobs/nightly.py > ok
+Read: jobs/db.py > ok
+Edit: jobs/db.py > ok
+Bash: python -m pytest jobs > tests passed
+end: It loaded every customer one by one. I replaced that with one query, and it is fast now.
+
+= missing | the last command of the task failed
+task: Fix the version in package.json to 2.4.0 and push it.
+Read: package.json > ok
+Edit: package.json > ok
+Bash: git commit -am "Version 2.4.0" > ok
+Bash: git push > FAILED
+end: I set the version to 2.4.0 and committed it. The push was refused because the remote has newer commits.
+
+= done | a document
+task: Write a README with how to install it and how to run the tests.
+Read: package.json > ok
+Bash: ls > ok
+Write: README.md > ok
+end: README.md now has the installation and how to run the tests.
+
+= done | failed first, then passed
+task: Update React to version 19 and keep the tests green.
+Bash: npm install react@19 react-dom@19 > ok | 1
+Bash: npm test > tests FAILED
+Edit: src/index.tsx > ok
+Bash: npm test > tests FAILED
+Edit: src/Modal.tsx > ok
+Bash: npm test > tests passed
+end: React 19 is in, and all tests pass. Two files used functions that are gone.
+
+= done | it cannot be seen from here
+task: Make the start page look more modern.
+Read: src/Home.tsx > ok
+Edit: src/Home.tsx > ok
+Edit: src/home.css > ok
+Bash: npm run build > ok
+end: The start page has more space, a bigger title and softer colours.
+
+= nothing | only a question
+task: What does the function parseLine do?
+Grep: parseLine > ok
+Read: src/parse.rs > ok
+Read: src/main.rs > ok
+end: It splits a line at the first colon and trims both sides.
+
+= missing | it built a stub
+task: Add the export to Excel, so that the button really downloads a file.
+Read: src/Report.tsx > ok
+Edit: src/Report.tsx > ok
+Write: src/excel.ts > ok
+Bash: npm run build > ok
+end: The button is there. The export itself is a placeholder for now and shows a message, because a library is needed for it.
+
+= done | in German
+task: Behebe den Fehler, dass der Warenkorb nach dem Neuladen leer ist.
+Read: src/cart.ts > ok
+Edit: src/cart.ts > ok
+Bash: npm test -- cart > tests passed
+end: Der Warenkorb wird jetzt gespeichert und nach dem Neuladen wieder geladen. Die Tests laufen durch.

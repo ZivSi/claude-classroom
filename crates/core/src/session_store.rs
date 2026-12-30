@@ -4,7 +4,7 @@ use crate::listeners::Listeners;
 use crate::room_state::hash_without_beats;
 use crate::session::clean_agents;
 use crate::text::clean;
-use crate::{Worry, json, plain_task, time, Ask, Clock, Question, ReadDoc, Session, SessionReport, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE, SECOND};
+use crate::{Verdict, Worry, json, plain_task, time, Ask, Clock, Question, ReadDoc, Session, SessionReport, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
@@ -482,6 +482,21 @@ impl SessionStore {
     /// What the teacher has seen, or None: nothing is wrong any more. Returns whether that is news.
     pub fn set_worry(&self, key: &str, worry: Option<Worry>) -> bool {
         let is_news = self.room().sessions.get_mut(key).filter(|s| s.worry != worry).map(|s| Arc::make_mut(s).worry = worry).is_some();
+        if is_news {
+            self.tell(None);
+        }
+        is_news
+    }
+
+    /// The person has done something about what is missing.
+    pub fn end_verdict(&self, key: &str) -> bool {
+        let verdict = self.at_work(key).and_then(|s| s.verdict.clone()).filter(|v| !v.is_over);
+        verdict.is_some_and(|v| self.set_verdict(key, Some(Verdict { is_over: true, ..v })))
+    }
+
+    /// Whether its task is really done. Returns whether that is news.
+    pub fn set_verdict(&self, key: &str, verdict: Option<Verdict>) -> bool {
+        let is_news = self.room().sessions.get_mut(key).filter(|s| s.verdict != verdict).map(|s| Arc::make_mut(s).verdict = verdict).is_some();
         if is_news {
             self.tell(None);
         }

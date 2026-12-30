@@ -535,7 +535,8 @@ function sessionCard(c) {
     all.push(lit(box));
   }
   // That it waits for the person stands above already.
-  if (c.insight && !((c.asks || c.reply === false) && !c.insight.say && !c.insight.tip)) all.push(howBox(key, c.insight, c.hasLink));
+  if (c.verdict) all.push(doneBox(key, c.verdict, c.hasLink));
+  if (c.insight && !(c.verdict && !c.insight.tip) && !((c.asks || c.reply === false) && !c.insight.say && !c.insight.tip)) all.push(howBox(key, c.insight, c.hasLink));
   if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
     const said = make('div', 'said');
@@ -784,7 +785,7 @@ let hinted = { about: '', id: '', said: '' }; // The message of the teacher that
 function hintBox(key, text, hasLink, stop) {
   const about = key + text, box = make('div', 'hint'), line = make('div', 'line'), said = make('small');
   if (hinted.about !== about) hinted = { about, id: `${Date.now()} ${Math.random()}`, said: '' };
-  const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = control("It's fine", { do: 'fine', key });
+  const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = control('No need', { do: 'fine', key });
   fine.title = 'The teacher is wrong. It leaves this Claude alone for a while.';
   if (stop && hasLink) send.title = 'Stops the command that hangs, then sends the message.';
   said.setAttribute('role', 'status');
@@ -808,6 +809,23 @@ function hintBox(key, text, hasLink, stop) {
 /** The light around what waits for the person goes on where it was, also on a card that is made anew. */
 function lit(box) {
   box.style.setProperty('--late', -(performance.now() % 2400) + 'ms');
+  return box;
+}
+
+/** The definition of done: what had to be true, and what the work shows. */
+function doneBox(key, { points, say }, hasLink) {
+  const box = make('div', 'dod'), list = make('ul'), met = points.filter(p => p.proof === 'met').length, top = make('h4', '', 'Definition of done');
+  top.append(make('b', points.some(p => p.proof === 'missing') ? 'missing' : met === points.length ? 'met' : '', `${met} of ${points.length}`));
+  const names = { met: 'Met', missing: 'Missing', open: 'Not proven' };
+  for (const { words, proof, seen } of points) {
+    const row = make('li', proof), sign = make('i', '', { met: '✓', missing: '✕', open: '?' }[proof]);
+    sign.setAttribute('role', 'img');
+    sign.setAttribute('aria-label', sign.title = names[proof]);
+    row.append(sign, make('b', 'text', words), make('small', 'text', seen));
+    list.append(row);
+  }
+  box.append(top, list);
+  if (say) box.append(hintBox(key, say, hasLink));
   return box;
 }
 

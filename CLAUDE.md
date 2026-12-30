@@ -83,8 +83,10 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   "Teacher checks" is on.
 - "Teacher checks" in Settings is off until the person switches it on. About every 3 minutes, and for a step that runs for 5 or 15, a Claude without tools (`plugin/watch.rs`, `WATCH`)
   reads the latest steps of each Claude that works and has news, with those of its agents. The person said that tokens don't matter for this. It has to name the step that shows the problem, and be sure or say it twice. Then that Claude lights up (`Worry`), and the card
-  has a message to send, or "It's fine". Nothing is sent by itself. False alarms are worse than a miss: after a change of its question, run the ignored test
-  `how_often_the_teacher_is_right` with the cases in `watch_cases.txt`. It costs tokens.
+  has a message to send, or "No need". Nothing is sent by itself. False alarms are worse than a miss: after a change of its question, run the ignored test
+  `how_often_the_teacher_is_right` with the cases in `watch_cases.txt`. It costs tokens. When a Claude has finished, the teacher checks once whether the definition of
+  done is met (`Verdict`, `how_well_the_teacher_knows_the_end`, `done_cases.txt`). It takes the points only from what the person asked for. What cannot be seen from the
+  steps is "not proven", and only "missing" lights up.
 - Settings has a soft box in a colour of its own for each part: Look, Suggestions, Start and reminders, Other computers, When something went wrong. A long text is behind a "?".
 - The violet "?" is the last button on the right, after "Whole room". It is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
   answers on a card (`guide.rs`). Only a click on "Ask" starts it. It has no tools, none of the person's settings or hooks, and is no character in the room.

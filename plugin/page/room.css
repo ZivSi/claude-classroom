@@ -373,6 +373,18 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 .marks { display: flex; gap: 8px; height: 10px; align-items: center; margin-top: 11px }
 .marks i { width: 7px; height: 7px; border-radius: 50%; background: #C7CDD8 }
 .marks i.wrong { width: 10px; height: 10px; border-radius: 0; background: linear-gradient(45deg, #0000 43%, var(--bad) 43% 57%, #0000 57%), linear-gradient(-45deg, #0000 43%, var(--bad) 43% 57%, #0000 57%) }
+/* What had to be true, and whether it is. */
+#card.session .dod h4 { margin-bottom: 12px }
+.dod h4 > b { text-transform: none; margin-left: 8px; padding: 2px 8px; border-radius: 99px; background: #EEF1F6; color: var(--muted); font-size: 12px; letter-spacing: 0 }
+.dod h4 > .met { background: #E3F6E9; color: #15803D }
+.dod h4 > .missing { background: #FDE8E8; color: var(--bad) }
+.dod ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none }
+.dod li { display: grid; grid-template-columns: 20px 1fr; column-gap: 10px; font-size: 14.5px; line-height: 20px }
+.dod li b { font-weight: 600 }
+.dod li small { grid-column: 2; color: var(--muted) }
+.dod li i { width: 20px; height: 20px; border-radius: 50%; background: #7A8699; color: #FFF; font: 700 12px/20px inherit; font-style: normal; text-align: center }
+.dod .met i { background: #15803D }
+.dod .missing i { background: var(--bad) }
 /* The message of the teacher, ready to send. */
 .hint { display: grid; gap: 8px; margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: #F5F1FF }
 #card.session .hint h4:not([class]) { margin: 0; color: #6D28D9 }

@@ -372,6 +372,14 @@ impl Room {
         let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
         let result = self.checks.desk.ask(self.state_dir(), &look.text, &guide::WATCH, &far, &is_wanted);
         let result = result.and_then(|said| {
+            if look.is_end() {
+                let verdict = watch::judge(look, &said)?.filter(|_| is_wanted());
+                let found = verdict.as_ref().is_some_and(classroom_core::Verdict::is_missing);
+                if verdict.is_some() && self.store.set_verdict(&look.key, verdict) {
+                    self.is_urgent.store(true, Ordering::Relaxed);
+                }
+                return Ok(found);
+            }
             let news = lock(&self.checks.watch).learn(look, &said)?.filter(|_| is_wanted());
             let found = matches!(news, Some(Some(_)));
             if news.is_some_and(|worry| self.store.set_worry(&look.key, worry)) {
@@ -386,7 +394,7 @@ impl Room {
     /// The person has done something about it. `is_fine`: nothing was wrong.
     fn forget_worry(&self, key: &str, is_fine: bool) {
         lock(&self.checks.watch).is_settled(key, is_fine, time::now());
-        if self.store.end_worry(key) {
+        if self.store.end_worry(key) | self.store.end_verdict(key) {
             self.ring(|state| state.news += 1);
         }
     }
@@ -527,6 +535,7 @@ impl Room {
                     self.checks.stop();
                     for session in self.store.snapshot() {
                         self.store.set_worry(session.key(), None);
+                        self.store.set_verdict(session.key(), None);
                     }
                 }
             }
