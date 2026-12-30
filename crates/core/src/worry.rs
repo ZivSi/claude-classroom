@@ -22,7 +22,7 @@ pub struct Worry {
 impl Worry {
     /// A command of it will not end by itself. In older versions of T3 Code, a message is read only after the command, so that
     /// one is stopped first.
-    pub const HANGS: &str = "It waits for nothing";
+    pub const HANGS: &str = "Its command hangs";
 }
 
 impl Session {
@@ -67,7 +67,7 @@ mod tests {
         let (hangs, late) = (store.snapshot().remove(0), now + 16 * crate::MINUTE);
         assert_eq!(hangs.status_at(late), SessionStatus::Quiet);
         assert!(hangs.has_to_stop(late) && !session.has_to_stop(now));
-        assert_eq!((next(late), &*hangs.advice(late)), (NextStep::Go, "It waits for nothing. Copy my message."));
+        assert_eq!((next(late), &*hangs.advice(late)), (NextStep::Go, "Its command hangs. Copy my message."));
         // It is still known after a restart.
         let again = SessionStore::new(clock.clone());
         again.load(&store.save());
