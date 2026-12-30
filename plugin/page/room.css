@@ -328,6 +328,8 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 .hint .text { color: var(--ink) }
 .hint small:empty { display: none }
 .how p.tip { margin-top: 12px; color: var(--ink); user-select: text }
+.how .asks p.tip { margin: 0; font-weight: 600 }
+.tip b { display: block; font-size: 12px; color: #15803D }
 .reply { margin-top: 10px; position: relative; gap: 4px }
 .session .reply button { padding: 0; border: 0; border-radius: 50% }
 .session .reply input { border-color: #C9D1DD }
@@ -349,10 +351,20 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 .session .ways button[aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--soft); text-shadow: 0 0 .6px }
 .session .ways.lit button[aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--soft) }
 
-/* What Claude waits for. */
+/* What Claude waits for. While there is something to answer, the light of "Next step" runs around it. */
 .asks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px }
+#card.session > .asks { width: auto; margin: 14px; padding: 16px 17px; border: 0; border-radius: 14px }
+.how .asks { margin: 12px -6px 0; padding: 14px; border-radius: 14px }
+.asks:has(input, button) { position: relative; isolation: isolate; overflow: hidden; background: #86EFAC; box-shadow: 0 0 14px #22C55E80 }
+.asks:has(input, button)::before, .asks:has(input, button)::after { content: ""; position: absolute; z-index: -1 }
+/* A small picture made large, and only turned: that costs next to nothing. */
+.asks:has(input, button)::before { left: calc(50% - 34px); top: calc(50% - 34px); width: 68px; height: 68px; --wide: 16; will-change: transform;
+  animation: turn 2.4s linear var(--late, 0s) infinite; background: conic-gradient(#BBF7D0 0 35%, #22C55E 58%, #15803D 78%, #0B5C2B 90%, #BBF7D0) }
+.asks:has(input, button)::after { inset: 3px; border-radius: 11px; background: #FFF }
+@keyframes turn { from { transform: scale(var(--wide)) rotate(0) } to { transform: scale(var(--wide)) rotate(1turn) } }
+@media (prefers-reduced-motion: reduce) { .asks:has(input, button)::before { animation: none; transform: scale(var(--wide)); background: #22C55E } }
 .asks:empty, .asks :is(p, small):empty { display: none }
-#card.session .asks h4:not([class]) { margin: 0; color: #B4400A }
+#card.session .asks h4:not([class]) { margin: 0; color: #15803D }
 #card.session .asks h4:not(:first-child) { margin-top: 10px }
 .asks p { font-size: 14px; white-space: pre-wrap }
 .asks .question { font-size: 15px; font-weight: 600 }

@@ -149,7 +149,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             let question = last.as_ref().map(|words| &*words.said).and_then(asks::question_of);
             match running.as_ref().map_or(0, Vec::len) {
                 0 if question.is_some() && !is_agent => {
-                    let shown = question.filter(|_| include_text).map(|q| text::head(&q, 200).to_owned());
+                    let shown = question.filter(|_| include_text).map(|q| text::head(&q, 500).to_owned());
                     say(NeedsYou, shown.or(words("Asked you a question")), words("question"));
                     report.reply = true;
                 }

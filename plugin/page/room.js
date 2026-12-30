@@ -502,11 +502,12 @@ function sessionCard(c) {
     if (c.task.name && c.task.words) task.append(make('small', 'text', c.task.words));
     all.push(task);
   }
-  if (c.asks) all.push(asksBox(key, c.asks, c.wants));
+  if (c.asks) all.push(lit(asksBox(key, c.asks, c.wants)));
   else if (c.reply !== null) {
     const box = make('div', 'asks');
-    box.append(make('h4', '', 'Your answer'), c.reply ? make('small', '', SENT) : replyBox(key, c.insight?.tip || ''));
-    all.push(box);
+    if (c.reply) box.append(make('small', '', SENT));
+    else box.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question), replyBox(key, c.insight?.tip || ''));
+    all.push(lit(box));
   }
   if (c.insight) all.push(howBox(key, c.insight, c.hasLink));
   if (c.boosts) all.push(boostBox(key, c.boosts));
@@ -622,6 +623,12 @@ function hintBox(key, text, hasLink) {
   return box;
 }
 
+/** The light around what waits for the person goes on where it was, also on a card that is made anew. */
+function lit(box) {
+  box.style.setProperty('--late', -(performance.now() % 2400) + 'ms');
+  return box;
+}
+
 function howBox(key, how, hasLink) {
   const box = make('div', 'how ' + how.sign), marks = make('span', 'marks');
   box.setAttribute('aria-label', 'How it goes');
@@ -633,12 +640,16 @@ function howBox(key, how, hasLink) {
   if (how.tip) {
     const tip = make('p', 'tip');
     tip.append(make('b', '', 'TIP from Claude'), how.tip);
-    box.append(tip);
+    if (!how.answer || how.answered) box.append(tip);
     if (how.answer && how.answered) {
       const line = make('div', 'reply');
       line.append(make('small', '', 'Sent to Claude'));
       box.append(line);
-    } else if (how.answer) box.append(replyBox(key, how.tip));
+    } else if (how.answer) {
+      const asks = make('div', 'asks');
+      asks.append(tip, replyBox(key, how.tip));
+      box.append(lit(asks));
+    }
   }
   return box;
 }

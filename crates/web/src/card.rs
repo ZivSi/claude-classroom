@@ -89,6 +89,8 @@ pub struct Details {
     wants: String,
     /// It ended its turn with a question, and the person can write to it here. Whether that is done.
     reply: Option<bool>,
+    /// What it has asked then.
+    question: String,
     /// What it was asked by the way.
     aside: Option<Aside>,
     /// All tokens until now, with the facts.
@@ -287,6 +289,11 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
             (card.status, card.wants) = (words.to_owned(), s.activity.clone());
         }
         card.reply = (card.asks.is_empty() && s.waits_for_reply()).then_some(false);
+        if card.reply.is_some() {
+            // It stands right above the line for the answer, and nowhere else.
+            card.status = words.to_owned();
+            card.question = s.questions.last().and_then(|q| q.activity.clone()).unwrap_or_default();
+        }
     }
     if !s.waits_for_reply() && !s.is_done() {
         card.said.clone_from(&s.said);

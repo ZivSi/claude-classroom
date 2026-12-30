@@ -88,7 +88,7 @@ Click a character to see its card. From top to bottom:
 - **By the way**: ask it something while it goes on working. A side chat answers on the card. This uses tokens.
 - **Send to sofa** or **Remove from sofa**.
 
-**Allow** and **Deny** count for this one time, and you see the whole command or change first. For plans, and file changes on another computer, use **Open in T3 Code**. To a question, pick an answer or write your own, then press **Send to Claude**.
+**Allow** and **Deny** count for this one time, and you see the whole command or change first. For plans, and file changes on another computer, use **Open in T3 Code**. To a question, pick or write an answer, then press **Send to Claude**. A green light marks the box.
 
 ### Names
 
@@ -175,7 +175,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 - Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
 - While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else uses tokens by itself.
-- What you send yourself: an answer to a tip, a boost, "By the way", and a question behind the violet **?**, which a small model answers. **How can I improve?** uses a bigger one.
+- What you send yourself: an answer, a boost, "By the way", and a question behind the violet **?** (a small model). **How can I improve?** uses a bigger one.
 
 ## Privacy
 
