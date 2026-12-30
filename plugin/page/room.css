@@ -234,11 +234,21 @@ i.read, dt.read::before { background: #2457D6 }
 .bar { display: flex; gap: 2px; height: 16px }
 /* A short wait stays visible. */
 .bar i { min-width: 4px; border-radius: 5px }
-label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; cursor: pointer }
-.reminder { width: 100%; gap: 0 10px; align-items: center; margin-top: 14px }
-.reminder label.switch, .reminder h4 { flex: 1; margin: 0 }
-.reminder h4 ~ .why { padding-left: 0 }
-.reminder + h4 { margin-top: 22px }
+/* Settings: each part has a colour of its own. */
+.group { --tone: #1D4ED8; width: 100%; padding: 12px 14px 14px; border-radius: 12px; background: #EFF5FF }
+.group.suggest { --tone: #6D28D9; background: #F5F1FF }
+.group.start { --tone: #15803D; background: #EDF8F0 }
+.group.far { --tone: #0F766E; background: #EAF7F7 }
+.group.trouble { --tone: #475467; background: #F2F4F7 }
+#card .group > h4 { margin-bottom: 8px; font-size: 15px; line-height: 20px; color: var(--tone) }
+.group > small { display: block; margin-top: 6px; color: var(--muted) }
+label.switch { display: flex; align-items: center; gap: 12px; cursor: pointer }
+label.switch span { flex: 1 }
+.reminder { width: 100%; gap: 0 10px; align-items: center; padding: 9px 0 }
+.reminder + .reminder { border-top: 1px solid #10243F1A }
+.reminder:last-child { padding-bottom: 0 }
+.reminder label.switch { flex: 1 }
+.reminder small { flex-basis: 100%; margin-top: 5px; color: var(--muted) }
 .computers { width: 100% }
 .computers .line { justify-content: space-between; margin-top: 8px }
 .computers small, .link small { display: block; color: var(--muted) }
@@ -246,8 +256,10 @@ label.switch { display: flex; align-items: center; gap: 9px; margin-top: 14px; c
 .link small, .link input ~ input { grid-column: 1 / -1 }
 .link [aria-disabled=true] { opacity: .5; cursor: default }
 .link .wrong, .computers .wrong { color: #B3261E }
-.reminder .why { flex-basis: 100%; padding: 6px 0 0 27px; color: var(--muted) }
-label.switch input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent) }
+.reminder .why { flex-basis: 100%; padding: 6px 0 0; color: var(--muted) }
+label.switch input { appearance: none; flex: none; width: 38px; height: 22px; margin: 0; border-radius: 11px; cursor: pointer;
+  background: radial-gradient(circle at 11px 11px, #FFF 8px, #0000 8.5px) #8A97A8 }
+label.switch input:checked { background: radial-gradient(circle at 27px 11px, #FFF 8px, #0000 8.5px) var(--tone) }
 .choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px }
 .choice button { padding: 3px 5px; border: 3px solid transparent; font-size: 13px }
 /* The pictures have the colour of the button in them. */
@@ -310,6 +322,11 @@ label.switch input { flex: none; width: 18px; height: 18px; margin: 0; accent-co
 .marks { display: flex; gap: 8px; height: 10px; align-items: center; margin-top: 11px }
 .marks i { width: 7px; height: 7px; border-radius: 50%; background: #C7CDD8 }
 .marks i.wrong { width: 10px; height: 10px; border-radius: 0; background: linear-gradient(45deg, #0000 43%, var(--bad) 43% 57%, #0000 57%), linear-gradient(-45deg, #0000 43%, var(--bad) 43% 57%, #0000 57%) }
+/* The message of the teacher, ready to send. */
+.hint { display: grid; gap: 8px; margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: #F5F1FF }
+#card.session .hint h4:not([class]) { margin: 0; color: #6D28D9 }
+.hint .text { color: var(--ink) }
+.hint small:empty { display: none }
 .how p.tip { margin-top: 12px; color: var(--ink); user-select: text }
 .reply { margin-top: 10px; position: relative; gap: 4px }
 .session .reply button { padding: 0; border: 0; border-radius: 50% }
@@ -390,5 +407,5 @@ label.switch input { flex: none; width: 18px; height: 18px; margin: 0; accent-co
 /* The high contrast of Windows takes away all colours, and most of these are nothing else. */
 @media (forced-colors: active) {
   button { border: 1px solid }
-  .marks, .dot, .bar, .key i, .node, .reply button, button.main, #help, button.switch, [aria-pressed=true], .chosen { forced-color-adjust: none }
+  .marks, .dot, .bar, .key i, .node, .reply button, button.main, #help, button.switch, label.switch input, [aria-pressed=true], .chosen { forced-color-adjust: none }
 }

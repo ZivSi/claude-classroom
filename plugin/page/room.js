@@ -508,7 +508,7 @@ function sessionCard(c) {
     box.append(make('h4', '', 'Your answer'), c.reply ? make('small', '', SENT) : replyBox(key, c.insight?.tip || ''));
     all.push(box);
   }
-  if (c.insight) all.push(howBox(key, c.insight));
+  if (c.insight) all.push(howBox(key, c.insight, c.hasLink));
   if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
     const said = make('div', 'said');
@@ -598,13 +598,38 @@ function tokenBox({ new: fresh, parts, again }) {
 }
 
 /** How it goes: a few words, one short line, the latest steps as marks, and what Claude asks for. */
-function howBox(key, how) {
+let hinted = { about: '', id: '', said: '' }; // The message of the teacher that is shown, and what became of it
+function hintBox(key, text, hasLink) {
+  const about = key + text, box = make('div', 'hint'), line = make('div', 'line'), said = make('small');
+  if (hinted.about !== about) hinted = { about, id: `${Date.now()} ${Math.random()}`, said: '' };
+  const send = make('button', 'main', hasLink ? 'Send to Claude' : 'Copy for Claude'), fine = control("It's fine", { do: 'fine', key });
+  fine.title = 'The teacher is wrong. It leaves this Claude alone for a while.';
+  said.setAttribute('role', 'status');
+  said.textContent = hinted.said;
+  send.dataset.name = 'hint';
+  send.onclick = async () => {
+    if (send.getAttribute('aria-disabled')) return;
+    send.setAttribute('aria-disabled', true);
+    const problem = hasLink ? await sendTo(key, text, hinted.id) : await copy(text);
+    send.removeAttribute('aria-disabled');
+    if (hinted.about === about) hinted.said = problem || (hasLink ? 'Sent to Claude' : 'Copied. Paste it into its chat.');
+    said.textContent = hinted.said;
+    tellIfGone(box, problem);
+    if (!problem) command({ do: 'answered', key });
+  };
+  line.append(send, fine);
+  box.append(make('h4', '', 'What the teacher would write'), make('p', 'text', text), line, said);
+  return box;
+}
+
+function howBox(key, how, hasLink) {
   const box = make('div', 'how ' + how.sign), marks = make('span', 'marks');
   box.setAttribute('aria-label', 'How it goes');
   marks.setAttribute('role', 'img');
   marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(ok => !ok).length} went wrong`);
   for (const ok of how.steps) marks.append(make('i', ok ? '' : 'wrong'));
   box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
+  if (how.say) box.append(hintBox(key, how.say, hasLink));
   if (how.tip) {
     const tip = make('p', 'tip');
     tip.append(make('b', '', 'TIP from Claude'), how.tip);
@@ -1427,7 +1452,7 @@ lesson.addEventListener('toggle', () => { if (!hasLesson()) command({ do: 'endLe
 
 /** What went wrong, to send it to somebody who can repair it. */
 function failuresPart() {
-  const part = make('div', 'part'), copyAll = make('button', '', 'Copy failure log'), said = make('small', '', '.claude-classroom/bin/failures.txt in your home folder');
+  const copyAll = make('button', '', 'Copy failure log'), said = make('small', '', '.claude-classroom/bin/failures.txt in your home folder');
   copyAll.dataset.name = 'failures';
   said.setAttribute('role', 'status');
   copyAll.onclick = async () => {
@@ -1437,8 +1462,7 @@ function failuresPart() {
       said.textContent = all ? 'Copied. Paste it to Claude, who can repair it.' : 'Nothing has failed so far.';
     } catch { said.textContent = 'It cannot be copied here. Open .claude-classroom/bin/failures.txt in your home folder.'; }
   };
-  part.append(make('h4', '', 'When something went wrong'), copyAll, said);
-  return part;
+  return [copyAll, said];
 }
 
 const explains = new Set(); // Which "?" are open
@@ -1458,14 +1482,23 @@ function themesCard(c) {
     [box.type, box.checked] = ['checkbox', isOn];
     box.dataset.name = name;
     box.onchange = () => command({ do: name, on: box.checked });
-    line.append(box, words);
+    line.append(make('span', '', words), box);
     return explained(line, name, why);
+  };
+  const group = (name, sign, ...parts) => {
+    const box = make('section', 'group ' + name);
+    box.append(make('h4', '', sign), ...parts);
+    return box;
   };
   const turns = [turn('start', c.start, 'Start T3 Code in the classroom', 'T3 Code shows the classroom each time it starts. Without this, it starts with a new chat.')];
   // Not every computer has notes.
   if (c.notes !== null) turns.push(turn('notes', c.notes, 'Keep a reminder on my screen while a Claude needs me', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note. Click it to go to that Claude.'));
-  turns.push(turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".'));
-  return [title('Settings'), choice, ...turns, ...computers(c.computers), failuresPart()];
+  const serious = turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".');
+  const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
+  const watch = turn('watch', c.watch, 'Teacher checks', 'About every 10 minutes, a Claude reads the last steps of each Claude that works. If one goes in circles or off track, it lights up, with a message that you can send. This costs some tokens. Nothing is sent without you.');
+  if (c.watched) watch.append(make('small', '', c.watched));
+  return [title('Settings'), group('look', 'Look', choice, serious), group('suggest', 'Suggestions', suggests, watch), group('start', 'Start and reminders', ...turns),
+    group('far', 'Other computers', ...computers(c.computers)), group('trouble', 'When something went wrong', ...failuresPart())];
 }
 
 /** With a "?" that says more. */
@@ -1548,7 +1581,7 @@ function computers(all) {
     line.append(about, remove);
     list.append(line);
   }
-  return [make('h4', '', 'Other computers'), make('p', 'quiet', 'Type its name or IP address.'), list, linking];
+  return [make('p', 'quiet', 'Type its name or IP address.'), list, linking];
 }
 
 /** Who worked how long. The longest bar has all the room, and the others are as long beside it as their time is. */

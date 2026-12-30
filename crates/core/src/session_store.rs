@@ -4,7 +4,7 @@ use crate::listeners::Listeners;
 use crate::room_state::hash_without_beats;
 use crate::session::clean_agents;
 use crate::text::clean;
-use crate::{json, plain_task, time, Ask, Clock, Question, ReadDoc, Session, SessionReport, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE, SECOND};
+use crate::{Worry, json, plain_task, time, Ask, Clock, Question, ReadDoc, Session, SessionReport, SessionStatus, SubAgent, Time, DAY, HOUR, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
@@ -466,6 +466,20 @@ impl SessionStore {
     /// All sessions in seat order. Also drops sessions that have been silent too long.
     pub fn snapshot(&self) -> Vec<Arc<Session>> {
         self.room().snapshot(self.clock.now())
+    }
+
+    /// Whoever is at work or waits, by its key.
+    pub fn at_work(&self, key: &str) -> Option<Arc<Session>> {
+        self.room().sessions.get(key).cloned()
+    }
+
+    /// What the teacher has seen, or None: nothing is wrong any more. Returns whether that is news.
+    pub fn set_worry(&self, key: &str, worry: Option<Worry>) -> bool {
+        let is_news = self.room().sessions.get_mut(key).filter(|s| s.worry != worry).map(|s| Arc::make_mut(s).worry = worry).is_some();
+        if is_news {
+            self.tell(None);
+        }
+        is_news
     }
 
     /// Everything except ghosts that said goodbye: those end with the program. Whoever waits for the person is no ghost.

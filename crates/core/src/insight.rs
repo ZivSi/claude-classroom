@@ -422,6 +422,8 @@ impl Session {
     pub fn insight(&self, now: Time) -> Option<Insight> {
         let trail = &self.trail;
         let (mood, head, hint) = match self.status_at(now) {
+            // Whoever has read its steps knows more than the rules.
+            _ if self.worry(now).is_some() => self.worry(now).map(|w| (Mood::Stuck, w.head.clone(), w.seen.clone()))?,
             SessionStatus::Working => self.insight_at_work(now)?,
             SessionStatus::Quiet => (Mood::Stuck, "No news from it".into(), format!("For {}. It may hang.", about(now - self.last_heard()))),
             SessionStatus::NeedsYou => {

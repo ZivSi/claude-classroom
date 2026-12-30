@@ -157,7 +157,7 @@ impl Trouble {
     }
 
     /// What is the matter: "Missing a program: jq".
-    pub(crate) fn head(&self) -> String {
+    pub fn head(&self) -> String {
         let head = self.known().map_or("The same step keeps failing", |k| k.head);
         if self.about.is_empty() { head.to_owned() } else { format!("{head}: {}", text::clean(&self.about, 16)) }
     }

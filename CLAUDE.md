@@ -79,7 +79,13 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - "Advanced monitoring" is a switch in the header. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
-  Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?".
+  Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?", or while
+  "Teacher checks" is on.
+- "Teacher checks" in Settings is off until the person switches it on. About every 10 minutes, a Claude without tools (`plugin/watch.rs`, `WATCH`) reads the latest steps
+  of each Claude that works and has news. It has to name the step that shows the problem, and be sure or say it twice. Then that Claude lights up (`Worry`), and the card
+  has a message to send, or "It's fine". Nothing is sent by itself. False alarms are worse than a miss: after a change of its question, run the ignored test
+  `how_often_the_teacher_is_right` with the cases in `watch_cases.txt`. It costs tokens.
+- Settings has a soft box in a colour of its own for each part: Look, Suggestions, Start and reminders, Other computers, When something went wrong. A long text is behind a "?".
 - The violet "?" is the last button on the right, after "Whole room". It is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
   answers on a card (`guide.rs`). Only a click on "Ask" starts it. It has no tools, none of the person's settings or hooks, and is no character in the room.
 - "How can I improve?" in that window: the teacher comes to the front beside a board (`day.rs`, `Lesson::with_board`). One tip at a time: what it saw, with a real
@@ -106,8 +112,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   asks why. What is clear by itself has none: "Allow or deny it.", "Nobody needs you." No long explanations and no alternatives.
 - The one who gives advice is called Teacher, with that name above its words, big round glasses and a pointer stick (`teacher.rs`).
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
-  (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). This is the only thing in the
-  program that costs tokens by itself, so keep it short.
+  (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). With "Teacher checks" off, this is the only
+  thing in the program that costs tokens by itself, so keep it short.
 - Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
 - With T3 Code, a permission or question is answered right on the card (`plugin/asked.rs`). Always the whole command or change, else no "Allow".

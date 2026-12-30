@@ -143,6 +143,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         threads.tend(tell);
         room.follow_computers();
         room.show_notes();
+        room.look_after();
         is_busy |= restarts.tend() | (room.viewers() > 0);
         // Only an app on another computer has to hear about its threads although nobody looks here.
         let folders = || threads.all().into_iter().map(|t| t.installed_in).collect::<BTreeSet<_>>();
@@ -176,6 +177,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         log_once(format!("plugin: the sessions could not be saved: {e}"));
     }
     room.guide.finish(Duration::from_secs(5));
+    room.checks.desk.finish(Duration::from_secs(5));
     // A removal goes on when the lock is free. Nothing may put back then what it has taken away.
     let start = Instant::now();
     while keeper.as_ref().is_some_and(|keeper: &JoinHandle<()>| !keeper.is_finished()) && start.elapsed() < KEEPER_ENDS_WITHIN {

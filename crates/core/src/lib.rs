@@ -39,6 +39,7 @@ pub mod text;
 pub mod time;
 mod timeline;
 mod trouble;
+mod worry;
 
 pub use boost::{boost_ways, Boost, Boosts, ABOUT_SUGGESTIONS, SHOWN};
 pub use checks::TestRun;
@@ -63,3 +64,4 @@ pub use proof::proof;
 pub use task_name::{clean_name, task_name, MAX_NAME};
 pub use testing::{is_test, test_word};
 pub use trouble::Trouble;
+pub use worry::Worry;

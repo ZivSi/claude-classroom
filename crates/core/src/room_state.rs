@@ -42,6 +42,12 @@ pub struct RoomState<S = Session> {
     /// Serious mode: no sofa, no high fives, no waving, and a normal walk.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serious: bool,
+    /// The teacher looks at the work of the Claudes, now and then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub watch: bool,
+    /// What came of that, in words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub watched: String,
     /// The person has clicked the note of this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_at: Option<LookAt>,
@@ -104,6 +110,10 @@ pub enum RoomAct {
     Start { on: bool },
     /// Without a sofa and jokes.
     Serious { on: bool },
+    /// The teacher looks at the work of the Claudes, now and then.
+    Watch { on: bool },
+    /// The teacher was wrong about this one.
+    Fine { key: String },
     /// Another computer, by its name, or by the pairing link or code that T3 Code has made for it. `user` and `password`: only if it asks for a login.
     Link { text: String, #[serde(default)] user: String, #[serde(default)] password: String },
     /// `key`: the id of that computer.
@@ -137,6 +147,8 @@ impl RoomAct {
             RoomAct::Suggestions { .. } => "suggestions",
             RoomAct::Start { .. } => "start",
             RoomAct::Serious { .. } => "serious mode",
+            RoomAct::Watch { .. } => "teacher checks",
+            RoomAct::Fine { .. } => "fine",
             RoomAct::Link { .. } => "link",
             RoomAct::Unlink { .. } => "unlink",
             RoomAct::Say { .. } => "say",
@@ -168,6 +180,8 @@ impl<'a> RoomState<&'a Session> {
             look_at: None,
             knows_sofa: false,
             serious: false,
+            watch: false,
+            watched: String::new(),
             computers: Vec::new(),
         }
     }
@@ -190,7 +204,7 @@ impl<S> RoomState<S> {
             no_start: self.no_start,
             look_at: self.look_at.clone(),
             knows_sofa: self.knows_sofa,
-            serious: self.serious,
+            serious: self.serious, watch: self.watch, watched: self.watched.clone(),
             computers: self.computers.clone(),
         }
     }

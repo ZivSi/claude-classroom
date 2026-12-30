@@ -4,6 +4,7 @@ use super::asked::{self, Asked, Way};
 use super::remote::Remote;
 use super::settings::{folder, Settings};
 use super::day::Day;
+use super::watch::{self, Checks};
 use crate::guide::{self, Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{failures, local_files, log, plugin_t3, process, t3_api, t3_threads};
@@ -160,6 +161,8 @@ pub struct Room {
     ask: fn(&Path, &str, &str, &str) -> Result<(), String>,
     /// Answers questions about the program itself.
     pub guide: Desk,
+    /// The teacher looks at the work of the Claudes, if the person wants that.
+    pub checks: Checks,
     /// What they wait for in T3 Code.
     asked: Asked,
     /// The person knows what the sofa means for a chat.
@@ -184,6 +187,8 @@ const NO_SUGGESTIONS: &str = "no-suggestions";
 const NO_START: &str = "no-start";
 /// This file is there while serious mode is on.
 const SERIOUS: &str = "serious";
+/// This file is there while the teacher checks on the Claudes. Without it, no model is ever asked by itself.
+const WATCHES: &str = "teacher-checks";
 /// So long a page that comes late still goes to whom the person has clicked on the screen: T3 Code may have to start first.
 const LOOK_AT_FOR: Time = 2 * MINUTE;
 /// Whoever has just opened a chat from here wants to see that chat, also if T3 Code had to start for it.
@@ -305,13 +310,14 @@ impl Room {
         let no_suggestions = AtomicBool::new(folder.join(NO_SUGGESTIONS).exists());
         let no_start = AtomicBool::new(folder.join(NO_START).exists());
         let serious = AtomicBool::new(folder.join(SERIOUS).exists());
+        let checks = Checks::new(folder.join(WATCHES).exists());
         Room {
             me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
-            asked: Asked::default(), knows_sofa,
+            asked: Asked::default(), knows_sofa, checks,
         }
     }
 
@@ -321,6 +327,11 @@ impl Room {
 
     pub fn apply(&self, report: &SessionReport) {
         if self.store.apply(report) && !report.beat {
+            if self.checks.is_on() {
+                if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)) {
+                    lock(&self.checks.watch).note(report, &session);
+                }
+            }
             self.unsaved.store(true, Ordering::Relaxed);
             if report.ended {
                 self.is_urgent.store(true, Ordering::Relaxed);
@@ -331,6 +342,43 @@ impl Room {
                 state.urgent += u64::from(report.ended);
             });
             self.show_notes();
+        }
+    }
+
+    /// Lets the teacher look at whoever is next, if it is time. Call this now and then.
+    pub fn look_after(&self) {
+        if !self.checks.is_on() {
+            return;
+        }
+        let Some(look) = self.checks.next(&self.store.snapshot(), time::now()) else { return };
+        let room = self.me.upgrade();
+        let work = move || if let Some(room) = room { room.check(&look) };
+        if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
+            self.checks.is_over(Err("Try again later."));
+        }
+    }
+
+    fn check(&self, look: &watch::Look) {
+        let is_wanted = || self.checks.is_on() && !self.is_stopping();
+        let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
+        let result = self.checks.desk.ask(self.state_dir(), &look.text, &guide::WATCH, &far, &is_wanted);
+        let result = result.map(|said| {
+            let news = lock(&self.checks.watch).learn(look, &said).filter(|_| is_wanted());
+            let found = matches!(news, Some(Some(_)));
+            if news.is_some_and(|worry| self.store.set_worry(&look.key, worry)) {
+                self.is_urgent.store(true, Ordering::Relaxed);
+            }
+            found
+        });
+        self.checks.is_over(result);
+        self.ring(|state| state.news += 1);
+    }
+
+    /// The person has done something about it. `is_fine`: nothing was wrong.
+    fn forget_worry(&self, key: &str, is_fine: bool) {
+        lock(&self.checks.watch).is_settled(key, is_fine, time::now());
+        if self.store.set_worry(key, None) {
+            self.ring(|state| state.news += 1);
         }
     }
 
@@ -421,7 +469,13 @@ impl Room {
                 self.uncover(&key);
                 return None;
             }
-            RoomAct::Say { key, text, id } => return self.say(&key, &text, &id, false),
+            RoomAct::Say { key, text, id } => {
+                let problem = self.say(&key, &text, &id, false);
+                if problem.is_none() {
+                    self.forget_worry(&key, false);
+                }
+                return problem;
+            }
             RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, true),
             RoomAct::Respond { key, request, allow, answers } => return self.respond(&key, &request, allow, &answers),
             RoomAct::Link { text, user, password } => {
@@ -457,6 +511,16 @@ impl Room {
             RoomAct::Suggestions { on } => self.switch(&self.no_suggestions, NO_SUGGESTIONS, !on),
             RoomAct::Start { on } => self.switch(&self.no_start, NO_START, !on),
             RoomAct::Serious { on } => self.switch(&self.serious, SERIOUS, on),
+            RoomAct::Watch { on } => {
+                self.switch(&self.checks.is_on, WATCHES, on);
+                if !on {
+                    self.checks.stop();
+                    for session in self.store.snapshot() {
+                        self.store.set_worry(session.key(), None);
+                    }
+                }
+            }
+            RoomAct::Fine { key } => self.forget_worry(&key, true),
         }
         self.show_notes();
         self.ring(|state| {
@@ -838,6 +902,10 @@ impl Room {
             state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
             state.look_at = lock(&self.look_at).clone().filter(|to| (0..LOOK_AT_FOR).contains(&(time::now() - to.at)));
             state.serious = self.is_serious();
+            state.watch = self.checks.is_on();
+            if state.watch {
+                state.watched = self.checks.words();
+            }
             state.no_start = self.no_start.load(Ordering::Relaxed);
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             let looks;
@@ -1127,6 +1195,71 @@ mod tests {
         assert_eq!([None, Some(NOT_SETTLED), None, None], [dismiss("a"), dismiss("b"), dismiss("c"), dismiss("nobody")]);
         assert_eq!(3, state(&room).sofa.len(), "all the same");
         assert!(state(&room).knows_sofa && state(&Room::load(&dir, Weak::new())).knows_sofa);
+    }
+
+    #[test]
+    fn the_teacher_checks_only_while_the_person_wants_it() {
+        use std::sync::atomic::AtomicU32;
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let room = Arc::new_cyclic(|me| {
+            let mut room = Room::load(&dir, me.clone());
+            room.checks.desk.ways = vec![|_, text, _, _| {
+                assert!(text.contains("npm test"));
+                // The third one does not work.
+                if ASKED.fetch_add(1, Ordering::Relaxed) == 2 {
+                    return Err(guide::Problem::UsedUp);
+                }
+                Ok(r#"{"stepIn": true, "kind": "circles", "step": 2, "sure": true, "seen": "It repeats itself.", "say": "Read the error."}"#.into())
+            }];
+            room.say = |_, _, _| Ok(());
+            room
+        });
+        let chat = |status| SessionReport { t3_environment: Some("e".into()), t3_thread: Some("t".into()), machine: process::machine_name(), ..report("a", status) };
+        // Each time another Claude: the clock is the real one, so what they did is in the past.
+        let work = |key: &str| {
+            let chat = |status| SessionReport { session_id: key.into(), ..chat(status) };
+            let start = time::now() - 11 * MINUTE;
+            room.apply(&SessionReport { sent_at: start, task: Some("Fix it".into()), ..chat(SessionStatus::Working) });
+            for step in 1..=6 {
+                let action = |at, done| SessionReport { sent_at: start + at, action: Some("npm test".into()), action_done: done, call: Some(step.to_string()), ..chat(SessionStatus::Working) };
+                room.apply(&action(step * MINUTE, false));
+                room.apply(&action(step * MINUTE + SECOND, true));
+            }
+        };
+        let look = || {
+            room.look_after();
+            let end = Instant::now() + Duration::from_secs(5);
+            while room.checks.is_busy() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let worry = |key: &str| state(&room).tables.iter().find(|s| s.key() == key)?.worry(time::now()).map(|w| w.head.clone());
+        work("first");
+        look();
+        assert_eq!((ASKED.load(Ordering::Relaxed), state(&room).watch, state(&room).watched.is_empty()), (0, false, true), "it is off at first");
+        room.act(RoomAct::Watch { on: true });
+        assert!(state(&room).watch && state(&Room::load(&dir, Weak::new())).watch);
+        look();
+        assert_eq!((ASKED.load(Ordering::Relaxed), worry("first")), (0, None), "it has seen nothing yet");
+        for (key, act) in [("says", RoomAct::Say { key: "says".into(), text: "Read the error.".into(), id: String::new() }), ("fine", RoomAct::Fine { key: "fine".into() })] {
+            work(key);
+            look();
+            assert_eq!(worry(key).as_deref(), Some("It goes in circles"), "{key}");
+            assert_eq!(room.act(act), None);
+            assert_eq!(worry(key), None);
+        }
+        assert_eq!(state(&room).watched, "2 checks so far, 2 found.");
+        work("again");
+        look();
+        assert!(worry("again").is_none() && state(&room).watched.contains("limit is used up"));
+        work("and again");
+        look();
+        assert_eq!(ASKED.load(Ordering::Relaxed), 3, "it rests after a problem");
+        room.act(RoomAct::Watch { on: false });
+        assert!(!state(&room).watch && !state(&Room::load(&dir, Weak::new())).watch);
     }
 
     #[test]

@@ -18,10 +18,10 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | State | Look | Meaning |
 | --- | --- | --- |
 | Working | blue | Claude thinks or uses a tool |
-| Needs you | rosy pill, big red bubble that beats | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
-| Stopped | red label, a red line or lightning in the eyes, a red warning sign above | An error or a usage limit stopped it. Point at it to read the error |
+| Needs you | rosy pill, big red bubble | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
+| Stopped | red label, a red warning sign above | An error or a usage limit stopped it. Point at it to read the error |
 | Finished | green tick, it waves or glows now and then | Its task is done, and you have not sent it to the sofa yet |
-| PR for you | shining gold pill | It has finished and opened a pull request, or pushed to it. The last step on its card opens it |
+| PR for you | shining gold pill | It has finished and opened a pull request, or pushed to it. Its card opens it |
 | Settled | on the sofa | You have seen it. Its chat is settled |
 | Idle | gray | Open, but nothing runs, or you interrupted it |
 | No signal | gray | It was working, but was silent for 15 minutes. It may hang |
@@ -35,12 +35,12 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 
 "**Send to sofa**" means: I have seen this, it is done. Press it on the card of a finished Claude, or the × on its label.
 
-- The character stands up, walks to the sofa and rests there.
-- Its chat is also **settled** in T3 Code, which puts it away in T3 Code's list. Nothing is deleted.
+- The character walks to the sofa and rests there.
+- Its chat is also **settled** in T3 Code: put away in its list, not deleted.
 - To take it back, un-settle the chat in T3 Code or write in it. The same character returns to its table.
 - The newest sits nearest to the tables. Up to 20 rest there, for up to 7 days.
-- Click the sofa to see the list of all who rest there. **Clear the sofa** there sends all away. **Remove from sofa** on a card sends one away. Their chats stay.
-- If you settle or archive a chat in T3 Code itself, its character just leaves the room. When the chat goes on, the character is back.
+- Click the sofa to see all who rest there. **Clear the sofa** sends all away, **Remove from sofa** on a card only one. Their chats stay.
+- If you settle or archive a chat in T3 Code itself, its character just leaves the room. When the chat goes on, it is back.
 - Click somebody who is walking there, and they wait until you close the card.
 
 ## Mouse and keys
@@ -62,14 +62,14 @@ The arrow keys work once you have clicked into the room, and not while you type.
 
 ## The buttons at the top
 
-- **Timeline**: who worked how long in the last 1, 4 or 12 hours. Blue is work, orange is time it waited for you. Click a row to go there.
+- **Timeline**: who worked how long in the last hours. Blue is work, orange is waiting for you. Click a row to go there.
 - **Settings** (the gear): the look of the characters, and more. See below.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
 - **Next step**: only there while advanced monitoring is on. Its number: so many wait for you.
 - **Whole room**: shows the whole room again.
 - The violet **?**: ask questions about this program. A new Claude reads this guide and answers.
-- **How can I improve?** (behind the violet ?): the Teacher comes to the front and says what could go better in how you lead your Claudes: what it saw in your last day, what to try, and sometimes a better prompt. **Next tip** goes on. No tip comes twice. The first are measured, the others come from a Claude.
+- **How can I improve?** (behind the violet ?): the Teacher comes to the front and says what could go better in how you lead your Claudes: what it saw in your last day, what to try, and sometimes a better prompt. **Next tip** goes on. No tip comes twice.
 
 ## The card of a Claude
 
@@ -127,13 +127,15 @@ Short messages that help a Claude work better, such as "Fan out agents". "Wrap u
 
 ### Motivation boost
 
-When nobody needs you, the Teacher offers one. Click it, and it says how much more got done in the last day because your Claudes worked side by side. It is measured, never made up.
+When nobody needs you, the Teacher offers one. Click it, and it says how much more got done in the last day because your Claudes worked side by side.
 
 ## Settings
 
 - The characters: Cubes (at first), Orbs, Slabs, Robots, Smirks, Goofs, Ninjas, Pips or Claude.
 - **Start T3 Code in the classroom**: T3 Code shows the classroom each time you open it. Switch it off to start with a new chat.
-- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays on the screen until you answer. Click it to go to that Claude in the classroom. Its × puts it away until the next question.
+- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
+- **Boosts**: the same switch as **Suggestions** at the top.
+- **Teacher checks** (off at first): about every 10 minutes, a Claude reads the last steps of each Claude that works. If one goes in circles, is off track or claims something unchecked, it lights up. Its card has a message for it: **Send to Claude**, or **It's fine** if the Teacher is wrong. Nothing is sent without you.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Other computers**: see below.
 
@@ -172,30 +174,30 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## What costs tokens
 
 - Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
-- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. Nothing else uses tokens by itself.
+- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else uses tokens by itself.
 - What you send yourself: an answer to a tip, a boost, "By the way", and a question behind the violet **?**, which a small model answers. **How can I improve?** uses a bigger one.
 
 ## Privacy
 
 - The page and its helper talk only to this computer (127.0.0.1), and to the other computers that you added yourself. No website, no telemetry, no update check.
-- The program itself never asks a model. Only when you press **Ask** or **How can I improve?** behind the **?**, it starts your own Claude Code. That Claude has no tools, sees no files, and is not saved. For **How can I improve?** it reads the names, prompts, times and problems of your last day. If the Claude Code of this computer is missing, signed out, too old or at its limit, a Claude on a computer that you connected answers. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted right away. Claude Code sends it to Claude, as with any chat.
+- A model is asked only for **Ask**, **How can I improve?** and **Teacher checks**, by your own Claude Code. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude. If this computer has no Claude Code that can answer, an AI on a computer that you connected does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted right away.
 - Your sign-in is never read.
 
 ## Install, update, remove
 
-- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code, click **Classroom** at the top of the list, and once **Open the classroom**. The setup asks whether the classroom may fill the window. Say No if you chose a theme of your own in T3 Code. Windows 10 (1809 or newer) and 11. Windows may warn: the program is not signed.
+- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code, click **Classroom** at the top of the list, and once **Open the classroom**. If the setup asks to fill the window: say No if you have a theme of your own in T3 Code. Windows 10 (1809 or newer) and 11. Windows may warn: it is not signed.
 - **Mac and Linux:** run `claude-reporter plugin install`, then `claude-reporter plugin look on` for the full window.
-- **Update:** run the new setup, or the install command, again. Names, sofa and settings stay. An open page loads itself again.
+- **Update:** run the new setup, or the install command, again. Names, sofa and settings stay.
 - **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code has to be open.
 
 ## When something does not work
 
-- **Somebody does not appear:** send that session a prompt or start it again. Look at the line below the title: it says what is wrong. Sessions in WSL, in the claude.ai cloud and of other AIs on this computer are not shown.
-- **"Not connected":** wait, it comes back by itself. If not, start T3 Code or Claude Code, or restart the computer.
+- **Somebody does not appear:** send that session a prompt or start it again. The line below the title says what is wrong. Sessions in WSL, in the claude.ai cloud and of other AIs on this computer are not shown.
+- **"Not connected":** wait a moment. If it stays, start T3 Code or Claude Code, or restart the computer.
 - **No Classroom in T3 Code's list:** open T3 Code, wait a minute. Let its list show all projects, and switch **Local environment** on in its Settings. Else see `failures.txt` below.
 - **Older T3 Code:** works from 0.0.28 on. Before 0.1.12, open Classroom's right panel once and maximize it. In 0.0.45, "Open in T3 Code" only brings T3 Code to the front.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are off, remove "disableAllHooks" from its settings.
-- **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page stands in front of it, make it smaller with the arrows at the top right.
+- **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page hides it, make it smaller with the arrows at the top right.
 - **An answer or boost was not sent:** the page says why. Try again, or write in the chat.
 - **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
 - **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings. A Claude Code whose settings name a server of its own is not asked.

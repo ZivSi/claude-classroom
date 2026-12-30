@@ -36,6 +36,10 @@ pub struct Themes {
     pub start: bool,
     /// The switch for the serious mode.
     pub serious: bool,
+    pub suggestions: bool,
+    /// The switch for the checks of the teacher, and what came of them.
+    pub watch: bool,
+    pub watched: String,
     pub computers: Vec<classroom_core::room_state::Computer>,
 }
 
@@ -156,6 +160,8 @@ pub struct How {
     head: String,
     hint: String,
     steps: Vec<bool>,
+    /// The message that the teacher would send.
+    say: String,
     /// What Claude itself asked for, or that it needs nothing.
     tip: String,
     /// The tip can be answered here.
@@ -225,7 +231,7 @@ fn hex(c: Color) -> String {
 fn how(s: &Session, now: Time) -> Option<How> {
     s.insight(now).map(|i| {
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
-        How { sign, head: i.head, hint: i.hint, steps: i.steps, tip: s.tip.clone(),
+        How { sign, head: i.head, hint: i.hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), tip: s.tip.clone(),
             answer: s.takes_answer(now), answered: false }
     })
 }
@@ -269,6 +275,10 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     };
     if monitoring {
         (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| suggests));
+    }
+    // That is a switch of its own.
+    if !monitoring && s.worry(now).is_some() {
+        card.insight = how(s, now);
     }
     if status == SessionStatus::NeedsYou && card.has_link {
         card.asks = asks(s);

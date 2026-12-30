@@ -40,6 +40,7 @@ impl Way {
             SessionStatus::Finished if session.pull_for_you(now).is_some() => Way::Pull,
             SessionStatus::Finished => Way::Done,
             SessionStatus::NeedsYou | SessionStatus::Failed => Way::Alert,
+            _ if session.worry(now).is_some() => Way::Alert,
             _ => Way::Status,
         }
     }
@@ -206,7 +207,10 @@ pub fn draw(c: &mut Canvas, center: Point, head: Point, session: &Session, now: 
     if way == Way::Pull {
         return draw_pull(c, center, session.name(), time, selected, hovered);
     }
-    let (text, color) = describe(status);
+    let (mut text, color) = describe(status);
+    if let Some(worry) = session.worry(now) {
+        text = &worry.head;
+    }
     if way == Way::Alert {
         let close = has_close(session, status).then(|| close_area(center, session, status, now).center());
         return draw_alert(c, shown(center, session, status, now), &lines(session, status, way), text, close, time, selected, hovered);

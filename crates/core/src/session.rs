@@ -135,6 +135,9 @@ pub struct Session {
     /// How its steps went. See `insight`.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "Trail::is_empty")]
     pub trail: Trail,
+    /// What the teacher has seen. Use `worry()` to know whether it still counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worry: Option<crate::Worry>,
     /// The steps of its way. See `plan`.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "Plan::is_empty")]
     pub plan: Plan,
@@ -211,6 +214,7 @@ impl Default for Session {
             tip: String::new(),
             task_name: String::new(),
             trail: Trail::default(),
+            worry: None,
             plan: Plan::default(),
         }
     }

@@ -257,8 +257,8 @@ impl Session {
     /// Those that help right now, the best first. Only with a reason that can be seen in its steps or its words: asking for a check again without
     /// one makes answers worse, as papers show.
     fn fitting_boosts(&self, now: Time) -> Vec<&'static Boost> {
-        // What Claude itself asks for helps more than anything from here.
-        if self.wish().is_some() || self.status_at(now) != SessionStatus::Working {
+        // What Claude itself asks for helps more than anything from here, and so does the message of the teacher.
+        if self.wish().is_some() || self.worry(now).is_some() || self.status_at(now) != SessionStatus::Working {
             return Vec::new();
         }
         let insight = self.insight(now);

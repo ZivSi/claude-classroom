@@ -394,7 +394,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,135,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,145,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
@@ -419,6 +419,11 @@ gets lost. The last answers and the draft are in `sessionStorage`, for when the 
 `POST /tip` gives the next tip for "How can I improve?" or 204, and `POST /learn` has a Claude look for new ones and says how many wait. `plugin/day.rs` keeps the
 last 24 hours in `day.json`: each prompt with its work, waits and problems, and the last 60 tips. A tip of Claude counts only with the number of a real prompt, and
 not if most of its words are in an earlier one. It is asked in the same way as a question, but with the model of `TEACH`.
+
+With "Teacher checks" on (the file `teacher-checks`, off at first), `plugin/watch.rs` keeps a diary of the last 45 steps of each session, in memory only. The helper's
+loop calls `Room::look_after`: one look at a time, 10 minutes after the last one (4 if the rules see a problem), only for who works and has 5 new steps. The answer is strict
+JSON with the number of a step as proof. What it finds is `Session::worry`, which `insight` puts before the rules, so the label, "Next step" and the teacher follow. A new
+prompt, a sent message or "It's fine" (then 40 minutes of peace) ends it. After a problem, such as a used-up limit, it rests for 15 minutes and Settings says why.
 
 `POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:
 

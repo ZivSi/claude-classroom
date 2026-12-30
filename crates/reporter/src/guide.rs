@@ -1,5 +1,6 @@
 //! Questions about the program itself, behind the "?" of the page: a new Claude reads docs/GUIDE.md and answers. This is the only place that
-//! asks a model, and only when the person clicks "Ask". The program itself opens no connection for it: it starts Claude Code, which has its own.
+//! asks a model: when the person clicks "Ask" or "How can I improve?", and for the "Teacher checks", a switch in Settings that is off at first
+//! (`plugin/watch.rs`). The program itself opens no connection for it: it starts Claude Code, which has its own.
 //!
 //! That Claude has no tools, no MCP servers and none of the person's settings and hooks. So it can touch nothing, costs little and does not
 //! sit in the room itself.
@@ -43,6 +44,9 @@ pub struct Job {
 pub const HELP: Job = Job { model: "haiku", role: ROLE };
 /// It has to understand a whole day, and the person said that it may cost more.
 pub const TEACH: Job = Job { model: "sonnet", role: "You look at how somebody works with Claude Code and give them short, useful tips. You have no tools." };
+
+/// It judges the work of another Claude.
+pub const WATCH: Job = Job { model: "sonnet", role: "You watch over the work of an AI that writes code, and judge whether it gets on. You have no tools." };
 
 /// Without quotes, percent signs or line breaks: on Windows, Claude Code can be a script, and those can change on their way into it.
 const ROLE: &str = "You explain the program Claude Classroom to the person who uses it. You have no tools. Answer briefly, in simple words.";

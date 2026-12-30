@@ -51,6 +51,9 @@ pub enum Command {
     Notes { on: bool },
     Start { on: bool },
     Serious { on: bool },
+    Watch { on: bool },
+    /// The teacher was wrong about this one.
+    Fine { key: String },
     Monitoring { on: bool },
     Suggestions { on: bool },
     /// To the next one who needs the person.
@@ -104,6 +107,8 @@ impl TryFrom<Said> for Command {
             "notes" => Command::Notes { on: on? },
             "start" => Command::Start { on: on? },
             "serious" => Command::Serious { on: on? },
+            "watch" => Command::Watch { on: on? },
+            "fine" => Command::Fine { key: key? },
             "monitoring" => Command::Monitoring { on: on? },
             "suggestions" => Command::Suggestions { on: on? },
             "nextStep" => Command::NextStep,
@@ -192,6 +197,8 @@ pub struct Page {
     /// It is on its way there: the way from one to the next does not begin with somebody else.
     is_led: bool,
     computers: Vec<Computer>,
+    /// The teacher checks on the Claudes, and what came of it.
+    watch: (bool, String),
     /// The cards say how it goes, and with which steps.
     monitoring: bool,
     /// The boosts too.
@@ -218,7 +225,7 @@ impl Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), resting: Default::default(), serious: false, shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
-            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), monitoring: false, suggests: true,
+            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), monitoring: false, suggests: true,
             productive: None, answered: Default::default(), reviewed: Default::default(), told: (false, true, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
@@ -251,6 +258,7 @@ impl Page {
         self.notes = state.notes;
         self.start = !state.no_start;
         self.computers = state.computers;
+        self.watch = (state.watch, state.watched);
         self.knows_sofa |= state.knows_sofa;
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
@@ -500,7 +508,7 @@ impl Page {
             Shown::Nothing => None,
             Shown::Finished => Some(card::finished(&self.look.sofa)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
-            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, computers: self.computers.clone() })),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, suggestions: self.suggests, watch: self.watch.0, watched: self.watch.1.clone(), computers: self.computers.clone() })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
                 if let Some(path) = &self.doc {
                     return card::doc(s, path);
@@ -710,6 +718,8 @@ impl Page {
             Command::Theme { name } => self.news.acts.push(RoomAct::Theme { name }),
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
             Command::Start { on } => self.news.acts.push(RoomAct::Start { on }),
+            Command::Watch { on } => self.news.acts.push(RoomAct::Watch { on }),
+            Command::Fine { key } => self.news.acts.push(RoomAct::Fine { key }),
             Command::Serious { on } => {
                 self.switched = now();
                 self.set_serious(on);
@@ -1459,7 +1469,7 @@ mod tests {
                 let key = ["a", "b", "c", "d", "nobody"][roll(5) as usize];
                 let at = Point::new(roll(700) as f64, roll(900) as f64);
                 let is_on = roll(2) == 0;
-                let what = roll(27);
+                let what = roll(29);
                 let mut tell = |command: Value| page.command(command.to_string().as_bytes());
                 match what {
                     0 => tell(json!({ "do": "close" })),
@@ -1484,6 +1494,8 @@ mod tests {
                     23 => tell(json!({ "do": "answered", "key": key, "tip": "Give me a card" })),
                     24 => tell(json!({ "do": "step", "on": is_on })),
                     25 => tell(json!({ "do": "serious", "on": is_on })),
+                    26 => tell(json!({ "do": "watch", "on": is_on })),
+                    27 => tell(json!({ "do": "fine", "key": key })),
                     _ => {
                         if roll(3) == 0 {
                             state = anybody(roll(6561));
