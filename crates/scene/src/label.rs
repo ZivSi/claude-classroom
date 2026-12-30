@@ -98,6 +98,13 @@ fn split(name: &str, way: Way, close: bool) -> Lines {
     all.into()
 }
 
+/// How much higher it is than with one line for its name, for whoever needs the person.
+pub fn above_one_line(session: &Session, now: Time) -> f64 {
+    let status = session.status_at(now);
+    let way = Way::of(session, status, now);
+    if way == Way::Alert { alert_size(&lines(session, status, way)).h - alert_size(&[String::new()]).h } else { 0.0 }
+}
+
 /// Where it is drawn.
 pub fn shown(center: Point, session: &Session, status: SessionStatus, now: Time) -> Rect {
     let way = Way::of(session, status, now);

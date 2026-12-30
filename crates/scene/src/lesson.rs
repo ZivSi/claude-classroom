@@ -58,7 +58,7 @@ impl Lesson {
     pub fn draw(&self, c: &mut Canvas, window: Rect, space: Rect) {
         let level = smooth(self.level);
         if self.has_board {
-            return self.draw_beside(c, window, level);
+            return self.draw_beside(c, window, level, space.y);
         }
         // It grows a little too much, and back.
         let grown = level * (1.0 + 0.35 * (1.0 - level));
@@ -90,11 +90,13 @@ impl Lesson {
     }
 
     /// The places are those of `#lesson` in room.css: the board is at the right of the teacher, or below it in a narrow window.
-    fn draw_beside(&self, c: &mut Canvas, window: Rect, level: f64) {
+    fn draw_beside(&self, c: &mut Canvas, window: Rect, level: f64, head: f64) {
         let is_wide = window.w >= 820.0;
-        let size = if is_wide { 1.7f64.min(window.h / 260.0) } else { 0.85f64.min(window.h / 700.0) }.max(0.3);
+        // What the board leaves free above it.
+        let free = 250f64.min(window.h * 0.28) - head - 8.0;
+        let size = if is_wide { 1.7f64.min(window.h / 260.0) } else { (free / HEIGHT).clamp(0.6, 0.85) }.max(0.3);
         let middle = window.center();
-        let foot = if is_wide { Point::new(middle.x - 295.0, middle.y + HEIGHT * size / 2.0) } else { Point::new(middle.x, window.y + 100.0 + HEIGHT * size) };
+        let foot = if is_wide { Point::new(middle.x - 295.0, middle.y + HEIGHT * size / 2.0) } else { Point::new(middle.x, window.y + head + HEIGHT * size) };
         self.draw_figure(c, window, foot, size, (level, level * (1.0 + 0.35 * (1.0 - level))));
     }
 

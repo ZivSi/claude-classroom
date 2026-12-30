@@ -84,7 +84,7 @@ impl Seat {
     /// How much room its label leaves for what is above the head.
     fn label_lift(&self, now: Time) -> f64 {
         if self.has_sign(now) {
-            1.0
+            1.0 + label::above_one_line(&self.session, now) / 2.0 / bubble::SPACE
         } else if self.session.status_at(now) == SessionStatus::Gone {
             0.6 // Its halo
         } else if self.asks() {

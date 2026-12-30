@@ -316,7 +316,7 @@ $('monitoring').onclick = () => command({ do: 'monitoring', on: !header.monitori
 let header = { empty: true }, isKnown = false, guided = false, hint = '', problem = '';
 function showHeader(news) {
   if (news) [header, isKnown] = [news, true];
-  document.body.classList.toggle('dark', !!header.dark);
+  document.body.classList.toggle('lesson', !!header.lesson);
   document.body.classList.toggle('dim', !!header.dim);
   if (document.body.classList.toggle('guided', !!header.monitoring) !== guided) {
     guided = !guided;
@@ -339,6 +339,7 @@ function showHeader(news) {
   canvas.setAttribute('aria-label', 'The room. The arrow keys go from one Claude to the next. ' + (header.advice ? 'Teacher: ' + header.advice : ''));
   const silent = waited && !connected;
   document.body.classList.toggle('gone', silent);
+  document.body.classList.toggle('dark', !!header.dark);
   $('note').textContent = silent ? (header.empty ? '' : 'Not connected. It comes back by itself.') : hint || problem;
   $('empty').hidden = !header.empty || !(silent || connected && isKnown);
   $('empty').children[0].textContent = silent ? 'Not connected' : 'The classroom is empty';
@@ -442,15 +443,24 @@ function showCard(news) {
   if (chosen) chooseAgain(chosen);
   fitTexts();
   cardBox.scrollTop = top;
+  if (!same) showAsks();
   if (chatting) drawChat(chatOf(chatting));
   showChatButton();
   cover();
+}
+
+/** In a small window, what waits for an answer can be below the edge when a card opens. */
+function showAsks() {
+  const box = !chatting && cardBox.querySelector('.asks');
+  if (box && !cardBox.scrollTop) cardBox.scrollTop = box.offsetTop + box.offsetHeight + 14 - cardBox.clientHeight;
 }
 
 /** Moves the room aside so that the card covers nothing, and the teacher below the buttons, which can take several rows. */
 function cover() {
   const isNarrow = matchMedia('(max-width: 819px)').matches, box = isAsking() ? guide : cardBox;
   const covered = card || box === guide ? (isNarrow ? innerHeight - box.offsetTop + 12 : box.offsetWidth + (chatButton.hidden ? 48 : 108)) : 0;
+  // The card begins right below the buttons.
+  document.body.style.setProperty('--head', Math.max(84, $('tools').getBoundingClientRect().bottom + 10) + 'px');
   // Beside the card, or right above it.
   chatButton.style.setProperty('--at', (isNarrow ? cardBox.offsetTop - 56 : cardBox.offsetTop + Math.min(150, cardBox.offsetHeight / 2 - 26)) + 'px');
   document.body.style.setProperty('--note', (isNarrow && covered || 16) + 'px');
@@ -462,7 +472,9 @@ function cover() {
 
 function title(words) {
   const line = make('div', 'title');
-  line.append(make('h3', '', words), control('Close', { do: 'close' }));
+  const name = make('h3', '', words);
+  name.title = words;
+  line.append(name, control('Close', { do: 'close' }));
   return line;
 }
 
@@ -501,13 +513,20 @@ function sessionCard(c) {
   status.append(dot, make('b', '', words), make('span', '', doing.join(' · ')));
   head.append(status);
   if (c.leader) head.append(make('p', 'agent', 'Agent of ' + c.leader));
-  if (chatting) return [head, ...chatParts(c)];
+  const part = ([name, value]) => {
+    const row = make('div', name === 'Error' ? 'part failed' : 'part');
+    row.append(make('h4', '', name), make('p', 'text', value));
+    return row;
+  };
+  const errors = c.rows.filter(([name]) => name === 'Error').map(part);
+  if (chatting) return [head, ...errors, ...chatParts(c)];
   if (c.task) {
     const task = make('div', 'part task-part');
     task.append(make('h4', '', 'Task'), make('p', 'text', c.task.name || c.task.words));
     if (c.task.name && c.task.words) task.append(make('small', 'text', c.task.words));
     all.push(task);
   }
+  all.push(...errors);
   if (c.asks) all.push(lit(asksBox(key, c.asks, c.wants)));
   else if (c.reply !== null) {
     const box = make('div', 'asks');
@@ -515,7 +534,8 @@ function sessionCard(c) {
     else box.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question), replyBox(key, c.insight?.tip || ''));
     all.push(lit(box));
   }
-  if (c.insight) all.push(howBox(key, c.insight, c.hasLink));
+  // That it waits for the person stands above already.
+  if (c.insight && !((c.asks || c.reply === false) && !c.insight.say && !c.insight.tip)) all.push(howBox(key, c.insight, c.hasLink));
   if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
     const said = make('div', 'said');
@@ -528,11 +548,7 @@ function sessionCard(c) {
     works.append(make('h4', '', 'Why Claude thinks he is done'), make('p', 'text', c.works));
     all.push(works);
   }
-  for (const [name, value] of c.rows) {
-    const row = make('div', name === 'Error' ? 'part failed' : 'part');
-    row.append(make('h4', '', name), make('p', 'text', value));
-    all.push(row);
-  }
+  all.push(...c.rows.filter(([name]) => name !== 'Error').map(part));
   if (c.docs.length) {
     const docs = make('div', 'part docs');
     docs.append(make('h4', '', c.docsTitle));
@@ -569,6 +585,7 @@ function sessionCard(c) {
 let chatting = ''; // Whose chat is open
 let heardAside = ''; // The last side answer that was seen
 const chats = new Map();
+const asides = new Map(); // After which message somebody asked by the way
 const chatButton = $('chat');
 const asideMark = c => c.aside && !c.aside.busy ? c.key + c.aside.question + c.aside.answer : '';
 function chatOf(key) {
@@ -585,10 +602,14 @@ function chatOf(key) {
   list.onscroll = () => { [mine.top, mine.isLow] = [list.scrollTop, list.scrollHeight - list.scrollTop - list.clientHeight < 30]; };
   send.setAttribute('aria-label', 'Send');
   words.setAttribute('role', 'status');
+  mine.hint = () => {
+    const isPlan = waits.get(key)?.box.dataset.kind === 'plan';
+    input.placeholder = isAside() ? 'Ask a quick question…' : isPlan ? 'Or write what to change…' : 'Write to Claude…';
+    input.setAttribute('aria-label', input.placeholder);
+  };
   const show = isAside => {
     side.setAttribute('aria-pressed', isAside);
-    input.placeholder = isAside ? 'Ask a quick question…' : 'Write to Claude…';
-    input.setAttribute('aria-label', input.placeholder);
+    mine.hint();
     words.textContent = isAside ? 'Its work goes on. The answer comes here.' : '';
     words.className = '';
   };
@@ -596,7 +617,11 @@ function chatOf(key) {
   show(false);
   side.title = 'Ask something while it goes on with its work';
   side.onclick = () => { show(!isAside()); input.focus(); };
-  input.oninput = e => { if (!e.isComposing) clean(input); };
+  input.oninput = e => {
+    if (!e.isComposing) clean(input);
+    // What went wrong was about the words before.
+    if (words.className) show(isAside());
+  };
   input.onkeydown = e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -661,6 +686,7 @@ function bubble(mine, m, name = '') {
   const isOpen = m.whole && mine.open.has(m.id), box = make(m.whole ? 'button' : 'p', `msg ${m.who} ${name}` + (isOpen ? ' whole-msg read' : ''));
   if (isOpen) box.append(...paragraphs(m.whole));
   else box.append(make('span', 'two', m.words));
+  box.again = () => bubble(mine, { ...m, id: m.id || 'sent', whole: m.words }, name);
   if (m.whole) {
     [box.type, box.title, box.dataset.name] = ['button', isOpen ? 'Show less' : 'Show all of it', 'msg ' + m.id];
     box.setAttribute('aria-expanded', !!isOpen);
@@ -683,22 +709,32 @@ function drawChat(mine) {
       const isLast = i === all.length - 1;
       // The question that waits stands right above the line for the answer.
       if (isLast && asks && plainLine(asks).startsWith(m.words.replace(/…$/, ''))) return [];
-      return [bubble(mine, m.asks && !(isLast && asks) ? { ...m, words: m.asks, whole: m.whole || m.words } : m)];
+      return [m.id, bubble(mine, m.asks && !(isLast && asks) ? { ...m, words: m.asks, whole: m.whole || m.words } : m)];
     });
     if (mine.sent) parts.push(bubble(mine, { who: 'you', words: mine.sent.words }, 'late'));
+    const last = all?.at(-1)?.id;
+    // A side question stays where it was asked.
+    if (c.aside && all && asides.get(c.key)?.question !== c.aside.question) asides.set(c.key, { question: c.aside.question, after: last });
+    const after = c.aside ? parts.indexOf(asides.get(c.key)?.after) : -1, later = after < 0 || asides.get(c.key).after === last ? [] : parts.splice(after + 2);
     if (c.aside) {
       if (c.aside.question) parts.push(bubble(mine, { who: 'you', words: c.aside.question }, 'btw'));
       const said = c.aside.answer || 'The answer is in its side chat in T3 Code.';
       parts.push(c.aside.busy ? thinking('btw', 'Answering') : bubble(mine, { who: 'claude', id: 'aside', words: plainLine(said), whole: said.length > 96 && said }, 'btw'));
     }
+    parts.push(...later);
     if (isWorking) parts.push(thinking('', doing[1] || 'Working'));
     if (mine.problem) parts.push(make('small', '', mine.problem));
-    else if (!parts.length) parts.push(make('small', '', all ? 'No messages yet.' : 'One moment…'));
-    list.replaceChildren(...parts);
+    else if (!parts.length && !asks) parts.push(make('small', '', all ? 'No messages yet.' : 'One moment…'));
+    list.replaceChildren(...parts.filter(part => part instanceof Node));
+    // Some have few letters, and still more than two lines.
+    for (const box of list.querySelectorAll('p.msg')) if (box.firstChild.scrollHeight > box.firstChild.clientHeight + 2) box.replaceWith(box.again());
   }
   placeChat(mine);
 }
-const placeChat = mine => { mine.list.scrollTop = mine.isLow ? mine.list.scrollHeight : mine.top; };
+const placeChat = mine => {
+  mine.hint();
+  mine.list.scrollTop = mine.isLow ? mine.list.scrollHeight : mine.top;
+};
 function chatParts(c) {
   const mine = chatOf(c.key), dock = make('div', c.reply === false ? 'asks dock' : 'dock');
   mine.c = c;
@@ -761,7 +797,7 @@ function hintBox(key, text, hasLink) {
     if (hinted.about === about) hinted.said = problem || (hasLink ? 'Sent to Claude' : 'Copied. Paste it into its chat.');
     said.textContent = hinted.said;
     tellIfGone(box, problem);
-    if (!problem) command({ do: 'answered', key });
+    if (!problem) command({ do: 'answered', key, tip: card?.insight?.tip || '' });
   };
   line.append(send, fine);
   box.append(make('h4', '', 'What the teacher would write'), make('p', 'text', text), line, said);
@@ -914,7 +950,9 @@ async function loadAsks(key, mine) {
   if (mine.id && mine.problem) say(mine.problem);
   Object.assign(mine, { id: news?.id || '', inputs: [], problem: '' });
   mine.shownAt = performance.now();
+  const isNew = !mine.box.querySelector('button');
   mine.box.replaceChildren(...(news ? askParts(key, mine, news) : [make('p', '', mine.wants), make('small', '', words)]));
+  if (isNew && news && cardBox.contains(mine.box)) showAsks();
   fitTexts();
   cover();
 }
@@ -928,11 +966,12 @@ function fitTexts() {
 const PARTS = { command: '', file_path: 'File', old_string: 'Old text', new_string: 'New text', content: 'Text', replace_all: 'Everywhere' };
 function askParts(key, mine, news) {
   const said = make('small'), line = make('div', 'line'), all = [];
+  mine.box.dataset.kind = news.kind;
   said.setAttribute('role', 'status');
   /** Sends it once, however often somebody clicks. What was written stays until T3 Code has it. */
   const send = async (button, more) => {
     // The box can just have come under the mouse, and that click was meant for what stood there before.
-    if (mine.isBusy || mine.id !== news.id || performance.now() - mine.shownAt < 600) return;
+    if (mine.isBusy || mine.id !== news.id || performance.now() - mine.shownAt < 600 || button.classList.contains('waits')) return;
     mine.isBusy = true;
     said.className = said.textContent = '';
     const buttons = line.querySelectorAll('button');
@@ -950,6 +989,7 @@ function askParts(key, mine, news) {
       said.textContent = problem;
     } else {
       Object.assign(mine, { id: '', inputs: [] });
+      mine.box.dataset.kind = '';
       mine.box.replaceChildren(make('small', '', SENT));
     }
     // The next one, or whether this one still waits.
@@ -1133,12 +1173,12 @@ function boostBox(key, boosts) {
   if (!isFolded) {
     const [name, why] = !picked.length ? ['Pick a boost', 'Claude gets what you pick as one message.']
       : picked.length > 1 ? [`${picked.length} together`, 'Claude gets all of them in one message.'] : [picked[0].name, picked[0].why];
-    box.append(make('b', '', name), make('p', picked.length ? 'about' : 'about one', why));
+    box.append(make('b', '', name), make('p', 'about', why));
   }
-  if (picked.length && !isFolded) {
+  if (!isFolded) {
     const some = picked.length > 1 ? picked.length + ' ' : '';
     const send = button('main', boosts.canSend ? `Send ${some}to Claude` : `Copy ${some}for Claude`, async () => {
-      if (mine.busy) return;
+      if (mine.busy || !picked.length) return;
       set({ busy: true, said: '', wrong: false });
       const problem = boosts.canSend ? await sendTo(key, text, mine.mark + picked.map(b => b.id)) : await copy(text);
       tellIfGone(mine.box, problem);
@@ -1151,7 +1191,7 @@ function boostBox(key, boosts) {
     send.title = text;
     send.dataset.name = 'send';
     // Not `disabled`, which would take the keyboard away from it.
-    send.setAttribute('aria-disabled', mine.busy);
+    send.setAttribute('aria-disabled', mine.busy || !picked.length);
     line.append(send);
   }
   // Those that fit light up, and stand before the others. A change of the choice moves none of them.

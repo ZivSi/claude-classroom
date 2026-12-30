@@ -151,6 +151,8 @@ struct Header {
     next: NextStep,
     /// How many need the person or were stopped.
     waiting: usize,
+    /// The teacher stands in front, and the room behind it is dark.
+    lesson: bool,
     /// What the teacher says, for screen readers.
     advice: String,
 }
@@ -186,6 +188,8 @@ pub struct Page {
     doc: Option<String>,
     more: bool,
     naming: bool,
+    /// Where the header ends.
+    head: f64,
     refreshed: Time,
     news: News,
     header: Header,
@@ -224,7 +228,7 @@ impl Page {
     pub fn new() -> Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
-            look: Look::default(), resting: Default::default(), serious: false, shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
+            look: Look::default(), resting: Default::default(), serious: false, shown: Shown::Nothing, doc: None, more: false, naming: false, head: TOP, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), monitoring: false, suggests: true,
             productive: None, answered: Default::default(), reviewed: Default::default(), told: (false, true, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
@@ -302,7 +306,8 @@ impl Page {
 
     pub fn set_covered(&mut self, right: f64, bottom: f64, top: f64) {
         let edge = |covered: f64| if covered > 24.0 { covered } else { 24.0 };
-        self.scene.set_insets(24.0, if top > TOP { top.min(1000.0) } else { TOP }, edge(right), edge(bottom));
+        self.head = if top > TOP { top.min(1000.0) } else { TOP };
+        self.scene.set_insets(24.0, self.head, edge(right), edge(bottom));
     }
 
     pub fn draw(&mut self) -> f64 {
@@ -320,9 +325,11 @@ impl Page {
         // Keeps the header readable when the room is moved behind it.
         let floor = night::floor();
         // The teacher begins right below.
-        let end = if self.scene.teacher_areas()[0].w > 0.0 { TOP } else { 104.0 };
+        let end = if self.scene.teacher_areas()[0].w > 0.0 { TOP } else { 104.0 }.max(self.head);
         let stops = [(0.0, floor), (0.72, floor.with_alpha(0xF4)), (1.0, floor.with_alpha(0))];
-        c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, end));
+        if self.scene.lesson().is_none() {
+            c.fill_rect(Brush::linear(&stops, Point::new(0.0, 0.0), Point::new(0.0, 1.0)), Rect::new(0.0, 0.0, size.w, end));
+        }
         self.areas = self.surface.finish(&mut self.pixels, self.is_kept);
         self.is_kept = true;
         // The view only starts to glide with a picture, and then "Whole room" has something to do.
@@ -488,7 +495,7 @@ impl Page {
         let next = self.next_step(now);
         let header = Header {
             summary: summary.join("  ·  "), moved: self.scene.is_moved(), dark: night::is_dark(), dim: night::is_dim(), empty,
-            monitoring: self.monitoring, suggestions: self.suggests, serious: self.serious, next, waiting: counts[1].0 + counts[2].0, advice: self.scene.lesson().or(self.scene.teacher.as_deref()).unwrap_or_default().to_owned(),
+            monitoring: self.monitoring, suggestions: self.suggests, serious: self.serious, next, waiting: counts[1].0 + counts[2].0, lesson: self.scene.lesson().is_some(), advice: self.scene.lesson().or(self.scene.teacher.as_deref()).unwrap_or_default().to_owned(),
         };
         if header != self.header {
             self.header.clone_from(&header);
