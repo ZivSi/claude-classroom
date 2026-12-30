@@ -46,7 +46,7 @@ pub use checks::TestRun;
 pub use doubt::{doubt, Doubt};
 pub use insight::{insight_words, Insight, Mood, Trail};
 pub use permission::{Answer, Ask, AskDesk};
-pub use plain_task::{is_automatic, plain_task};
+pub use plain_task::{is_automatic, plain_task, small_chat};
 #[cfg(not(target_family = "wasm"))]
 pub use prompt::{Outcome, Progress, Prompt, PromptDesk, Ready};
 pub use question::Question;

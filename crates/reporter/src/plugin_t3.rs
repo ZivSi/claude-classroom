@@ -214,6 +214,24 @@ pub fn ask_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), 
     dispatch(api, &side, words, &mark, |id| message(&side, &prompt, id)).map(drop)
 }
 
+/// Says yes to a plan, as "Implement" in T3 Code does: Claude leaves the plan mode, and hears its plan. What it may do without asking stays as it is.
+pub fn build(api: &T3Api, thread: &str, plan: &str, text: &str) -> Result<(), String> {
+    let words = format!("PLEASE IMPLEMENT THIS PLAN:\n{}", text.trim());
+    let mode = |id: &str| {
+        let members = [("type", "thread.interaction-mode.set"), ("threadId", thread), ("interactionMode", "default"), ("commandId", &format!("{id}-mode"))];
+        Json::Object(members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect())
+    };
+    dispatch(api, thread, "", plan, mode)?;
+    let say = |id: &str| {
+        let mut say = message(thread, &words, id);
+        if let Json::Object(members) = &mut say {
+            members.push(("sourcePlanRef".into(), Json::Object(vec![("threadId".into(), Json::string(thread)), ("planId".into(), Json::string(plan))])));
+        }
+        say
+    };
+    dispatch(api, thread, &words, plan, say).map(drop)
+}
+
 /// Answers what Claude waits for. `answer`: "decision" or "answers", and what it is. The same answer counts only once, however often it is sent.
 pub fn respond(api: &T3Api, thread: &str, request: &str, (name, answer): &(&'static str, Json<'static>)) -> Result<(), String> {
     dispatch(api, thread, &answer.compact(), request, |id| {

@@ -234,7 +234,7 @@ impl Aside {
     /// So begins the thread of each side chat that was opened here.
     pub const THREAD: &'static str = "classroom-btw-";
     const BEFORE: &'static str = "By the way: ";
-    const AFTER: &'static str = "\n\n(This is a side question. Answer it in a few sentences, and change nothing.)";
+    const AFTER: &'static str = "\n\n(This is a side question. Answer it in at most two short lines, and change nothing.)";
 
     /// What Claude is told.
     pub fn prompt(question: &str) -> String {

@@ -58,6 +58,8 @@ enum What {
     /// All that it would do: names and texts. None: not all of it is known.
     May(Option<Vec<(String, String)>>),
     Questions(Vec<Question>),
+    /// A plan that is ready: its id and all of it.
+    Plan(String, String),
     /// Only T3 Code itself has the right place for the answer.
     Other,
 }
@@ -123,10 +125,11 @@ impl Asked {
     pub fn answer(
         &self, key: &str, thread: &str, way: &Way, id: &str, (allow, replies): (Option<bool>, &[Reply]), log: &dyn Fn(&str),
     ) -> Result<Done, &'static str> {
-        let (more, others, at) = {
+        let (more, plan, others, at) = {
             let memory = lock(&self.memory);
             let shown = memory.shown.iter().find(|s| s.key == key && s.request.id == id).ok_or(CHANGED)?;
-            (shown.request.answer(allow, replies)?, shown.others > 0, shown.at)
+            let plan = if let What::Plan(id, text) = &shown.request.what { Some((id.clone(), text.clone())) } else { None };
+            (shown.request.answer(allow, replies)?, plan, shown.others > 0, shown.at)
         };
         let done = |words| {
             let mut memory = lock(&self.memory);
@@ -138,7 +141,11 @@ impl Asked {
             Done { others, at, words }
         };
         // What T3 Code refuses, it refuses with a new key as well.
-        let result = self.with(way, |api| match plugin_t3::respond(api, thread, id, &more) {
+        let send = |api: &T3Api| match &plan {
+            Some((plan, text)) => plugin_t3::build(api, thread, plan, text),
+            None => plugin_t3::respond(api, thread, id, &more),
+        };
+        let result = self.with(way, |api| match send(api) {
             Err(problem) if !["(401)", "(403)", t3_api::NOT_REACHED].iter().any(|key_or_way| problem.contains(key_or_way)) => Ok(Err(problem)),
             other => other.map(Ok),
         });
@@ -153,9 +160,14 @@ impl Asked {
         }
         log("T3 Code did not take an answer");
         match self.with(way, |api| waiting(api, thread)) {
-            Ok(all) if !all.iter().any(|r| r["id"] == id) => Ok(done(Some(OVER))),
+            Ok(all) if plan.is_none() && !all.iter().any(|r| r["id"] == id) => Ok(done(Some(OVER))),
             _ => Err(NOT_TAKEN),
         }
+    }
+
+    /// The latest messages of a chat as JSON for the page.
+    pub fn chat(&self, thread: &str, way: &Way) -> Result<String, String> {
+        self.with(way, |api| Ok(json!(super::chat::messages(&projection(api, thread)?)).to_string()))
     }
 
     fn with<T>(&self, way: &Way, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<T, String> {
@@ -218,7 +230,22 @@ fn oldest(api: &T3Api, thread: &str, way: &Way, answered: &VecDeque<String>) -> 
     let projection = projection(api, thread)?;
     let mut all = open_requests(&projection);
     all.retain(|r| !answered.iter().any(|id| r["id"] == **id));
-    Ok(all.first().map(|first| (Request::read(first, &projection, &whole, &input), all.len() - 1)))
+    let first = all.first().map(|first| (Request::read(first, &projection, &whole, &input), all.len() - 1));
+    Ok(first.or_else(|| plan(&projection).filter(|plan| !answered.contains(&plan.id)).map(|plan| (plan, 0))))
+}
+
+/// The plan that waits for a yes. Not one after which the person has written something: then Claude makes another one, or does something else.
+fn plan(projection: &Value) -> Option<Request> {
+    let is_last = |i: &&Value| matches!(string(i, "type"), "proposed_plan" | "user_message");
+    let item = list(projection, "visibleTurnItems").iter().rev().map(|v| &v["item"]).find(is_last)?;
+    let (id, text) = (string(item, "planId"), string(item, "markdown"));
+    let is_over = list(projection, "plans").iter().any(|p| p["id"] == id && p["status"].as_str().is_some_and(|s| s != "active"));
+    if item["type"] != "proposed_plan" || item["streaming"] == true || id.is_empty() || id.len() > MAX_ID || text.trim().is_empty() || is_over {
+        return None;
+    }
+    // Whoever says yes has seen all of it.
+    let what = if text::len(text) <= Ask::MAX_TEXT && !text.contains(CUT) { What::Plan(id.to_owned(), text.to_owned()) } else { What::Other };
+    Some(Request { id: format!("plan {id}"), about: String::new(), why: String::new(), what })
 }
 
 /// Finds a whole item of a chat by its id.
@@ -282,6 +309,7 @@ impl Request {
                 page["kind"] = "questions".into();
                 page["questions"] = all.iter().map(question).collect();
             }
+            What::Plan(_, text) => (page["kind"], page["plan"]) = ("plan".into(), seen(text).into()),
             What::Other => page["kind"] = "other".into(),
         }
         page.to_string()
@@ -292,6 +320,7 @@ impl Request {
         match (&self.what, allow) {
             // Only this once. T3 Code knows more ways to say yes, and none of them is offered here.
             (What::May(Some(_)), Some(allow)) if replies.is_empty() => Ok(("decision", Json::string(if allow { "accept" } else { "decline" }))),
+            (What::Plan(..), Some(true)) if replies.is_empty() => Ok(("plan", Json::Null)),
             (What::Questions(all), None) if all.len() == replies.len() => {
                 let mut answers: Vec<(Cow<str>, Json)> = Vec::new();
                 for (question, reply) in all.iter().zip(replies) {
@@ -621,6 +650,32 @@ mod tests {
         assert_eq!(json!({ "type": "runtime-request.respond", "threadId": "t", "requestId": "a", "commandId": took[0]["commandId"],
             "decision": "accept" }), took[0]);
         assert_eq!((json!("b"), json!("decline")), (took[1]["requestId"].clone(), took[1]["decision"].clone()));
+    }
+
+    #[test]
+    fn a_plan_is_built_once_after_a_yes() {
+        let item = |kind: &str, id: &str| json!({ "id": id, "type": kind, "planId": id, "markdown": "# Plan\n1. Do it", "text": "Go on" });
+        let ready = || chat(vec![], vec![item("user_message", "u"), item("proposed_plan", "p")]);
+        let (way, took) = t3(vec![ready()], &["take", "break", "take"]);
+        let asked = Asked::default();
+        let answer = |allow| asked.answer("k", "t", &way, "plan p", (allow, &[]), &|_| {}).map(|done| done.words);
+        assert_eq!(Err(CHANGED), answer(Some(true)), "nobody has seen it");
+        let shown: Value = serde_json::from_str(&asked.show("k", "t", &way).unwrap().unwrap()).unwrap();
+        assert_eq!((json!("plan"), json!("# Plan\n1. Do it")), (shown["kind"].clone(), shown["plan"].clone()));
+        assert_eq!(Err(CHANGED), answer(Some(false)), "a no is a message");
+        assert_eq!([Err(UNSURE), Ok(None), Err(CHANGED)], [answer(Some(true)), answer(Some(true)), answer(Some(true))]);
+        let took = lock(&took);
+        assert_eq!((2, json!("default")), (took.len(), took[0]["interactionMode"].clone()));
+        assert_eq!((json!("PLEASE IMPLEMENT THIS PLAN:\n# Plan\n1. Do it"), json!({ "threadId": "t", "planId": "p" })), (took[1]["text"].clone(), took[1]["sourcePlanRef"].clone()));
+        // Not one that is written, is over, or that the person has written about.
+        let mut others = [ready(), ready(), ready(), chat(vec![], vec![item("proposed_plan", "p"), item("user_message", "u")])];
+        others[0]["visibleTurnItems"][1]["item"]["streaming"] = true.into();
+        others[1]["plans"] = json!([{ "id": "p", "status": "superseded" }]);
+        others[2]["visibleTurnItems"][1]["item"]["markdown"] = " ".into();
+        assert!(others.iter().all(|chat| plan(chat).is_none()));
+        let mut long = ready();
+        long["visibleTurnItems"][1]["item"]["markdown"] = "x".repeat(Ask::MAX_TEXT + 1).into();
+        assert_eq!(Some(What::Other), plan(&long).map(|plan| plan.what));
     }
 
     #[test]

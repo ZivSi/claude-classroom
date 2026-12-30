@@ -1280,7 +1280,7 @@ mod tests {
         assert_eq!((true, none.clone(), none.clone()), card(json!({ "call": "c", "at": iso(5000) }), "t"));
         assert_eq!((true, none.clone(), none.clone()), card(json!({ "call": "AskUserQuestion", "reply": true }), "t"),
             "T3 Code keeps it when it closes");
-        assert_eq!((false, none.clone(), none.clone()), card(json!({ "call": "ExitPlanMode" }), "t"), "a plan is read there");
+        assert_eq!((true, none.clone(), none.clone()), card(json!({ "call": "ExitPlanMode" }), "t"), "a plan is approved here");
         assert_eq!((false, none.clone(), none.clone()), card(json!({ "call": "", "error": "overloaded" }), "t"));
         assert_eq!((false, none.clone(), none), card(json!({ "call": "c" }), ""), "it runs in a terminal");
         assert_eq!((false, json!(false), json!(true)), card(json!({ "call": "", "reply": true }), "t"), "a turn that ended with a question");

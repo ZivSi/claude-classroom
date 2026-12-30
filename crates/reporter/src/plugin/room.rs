@@ -469,7 +469,8 @@ impl Room {
                 self.uncover(&key);
                 return None;
             }
-            RoomAct::Say { key, text, id } => {
+            RoomAct::Say { key, text, id, brief } => {
+                let text = if brief && !text.trim().is_empty() { classroom_core::small_chat(text::head(text.trim(), MAX_SAID / 2)) } else { text };
                 let problem = self.say(&key, &text, &id, false);
                 if problem.is_none() {
                     self.forget_worry(&key, false);
@@ -749,6 +750,15 @@ impl Room {
         way.and_then(|(thread, way)| self.asked.show(key, &thread, &way)).map_err(|problem| {
             log(self.state_dir(), &format!("plugin: {problem}"));
             asked::NOT_NOW
+        })
+    }
+
+    /// The latest messages of a session, as JSON for its small chat. Only asked for while that is open.
+    pub fn chat(&self, key: &str) -> Result<Option<String>, &'static str> {
+        let Some(way) = self.find(key).and_then(|session| self.way(&session)) else { return Ok(None) };
+        way.and_then(|(thread, way)| self.asked.chat(&thread, &way)).map(Some).map_err(|problem| {
+            log(self.state_dir(), &format!("plugin: {problem}"));
+            NOT_REACHED
         })
     }
 
@@ -1170,7 +1180,7 @@ mod tests {
         room.apply(&mine);
         room.apply(&SessionReport { machine: process::machine_name(), ..report("b", SessionStatus::Working) });
         room.apply(&SessionReport { session_id: "c".into(), machine: "other".into(), ..mine });
-        let say = |key: &str, text: &str| room.act(RoomAct::Say { key: key.into(), text: text.into(), id: "7".into() });
+        let say = |key: &str, text: &str| room.act(RoomAct::Say { key: key.into(), text: text.into(), id: "7".into(), brief: false });
         assert_eq!([None, None, Some(NOT_SENT)], [say("a", " Use\u{200B} 4242\u{202E}\n\u{1b}<b>\tx\u{E0072}\u{E006D} "), say("a", " \n"), say("a", "Else")]);
         assert_eq!([Some(NOT_SURE), Some(NOT_REACHED)], [say("a", "Slow"), say("a", "Away")]);
         // An answer that has no way to its chat was not sent.
@@ -1244,7 +1254,7 @@ mod tests {
         assert!(state(&room).watch && state(&Room::load(&dir, Weak::new())).watch);
         look();
         assert_eq!((ASKED.load(Ordering::Relaxed), worry("first")), (0, None), "it has seen nothing yet");
-        for (key, act) in [("says", RoomAct::Say { key: "says".into(), text: "Read the error.".into(), id: String::new() }), ("fine", RoomAct::Fine { key: "fine".into() })] {
+        for (key, act) in [("says", RoomAct::Say { key: "says".into(), text: "Read the error.".into(), id: String::new(), brief: false }), ("fine", RoomAct::Fine { key: "fine".into() })] {
             work(key);
             look();
             assert_eq!(worry(key).as_deref(), Some("It goes in circles"), "{key}");

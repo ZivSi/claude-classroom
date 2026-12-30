@@ -85,10 +85,10 @@ Click a character to see its card. From top to bottom:
 - **Why Claude thinks he is done**: only when it has finished. What it did, what is left, its checks.
 - **Error**: why it stopped.
 - **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, tokens, and how full its conversation is. **Less** hides that.
-- **By the way**: ask it something while it goes on working. A side chat answers on the card. This uses tokens.
+- **Speech bubble** beside the card: a small chat. Claude's messages have two lines at most, click one for all of it. **By the way** there asks something while it goes on working. Both use tokens.
 - **Send to sofa** or **Remove from sofa**.
 
-**Allow** and **Deny** count for this one time, and you see the whole command or change first. For plans, and file changes on another computer, use **Open in T3 Code**. To a question, pick or write an answer, then press **Send to Claude**. A green light marks the box.
+**Allow** and **Deny** count for this one time, and you see the whole command or change first. **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. To a question, pick or write an answer, then press **Send to Claude**. A green light marks the box.
 
 ### Names
 
@@ -109,7 +109,7 @@ Switch it on, and:
 - The room gets a bit darker, and the Claude who needs you most stands in a **spotlight**. The one in the light waves.
 - The **Teacher** at the top left, with round glasses and a stick, says in a few words what is wrong and what to do.
 - The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, and a cross is one that went wrong.
-- The card lists its **steps**, in at most three words each: green is done, blue is now, dashed is still to come, "maybe" is only a guess. "?" says why, and how long it took. "Claude's plan" is its own list. "What Claude did" is what was seen, when it wrote no list. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
+- The card lists its **steps**, in at most three words each: green is done, blue is now, dashed is still to come, "maybe" is only a guess. "?" says why, and how long it took. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
 
 Fixed rules work all that out, without a model.
 
@@ -185,7 +185,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 ## Install, update, remove
 
-- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then open T3 Code, click **Classroom** at the top of the list, and once **Open the classroom**. If the setup asks to fill the window: say No if you have a theme of your own in T3 Code. Windows 10 (1809 or newer) and 11. Windows may warn: it is not signed.
+- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then in T3 Code, click **Classroom** at the top, and once **Open the classroom**. If the setup asks to fill the window: say No if you have a theme of your own in T3 Code. Windows 10 (1809 or newer) and 11. Windows may warn: it is not signed.
 - **Mac and Linux:** run `claude-reporter plugin install`, then `claude-reporter plugin look on` for the full window.
 - **Update:** run the new setup, or the install command, again. Names, sofa and settings stay.
 - **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code has to be open.
@@ -197,7 +197,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - **No Classroom in T3 Code's list:** open T3 Code, wait a minute. Let its list show all projects, and switch **Local environment** on in its Settings. Else see `failures.txt` below.
 - **Older T3 Code:** works from 0.0.28 on. Before 0.1.12, open Classroom's right panel once and maximize it. In 0.0.45, "Open in T3 Code" only brings T3 Code to the front.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are off, remove "disableAllHooks" from its settings.
-- **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list. If this page hides it, make it smaller with the arrows at the top right.
+- **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list.
 - **An answer or boost was not sent:** the page says why. Try again, or write in the chat.
 - **The page is small or beside a chat:** open the panel at the top right of T3 Code and click Maximize, or run `claude-reporter plugin look on`.
 - **The "?" gives no answer:** it needs Claude Code on this computer, up to date and signed in, or another computer connected in Settings. A Claude Code whose settings name a server of its own is not asked.

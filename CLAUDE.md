@@ -119,7 +119,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - With T3 Code, a permission or question is answered right on the card (`plugin/asked.rs`). Always the whole command or change, else no "Allow".
   Only "Allow" and "Deny" for this one time, never "always". No shortcut and no focus on them. Only for the request that the card shows. Plans stay
   in T3 Code.
-- "By the way" on the card asks a Claude from T3 Code something on the side. A forked side chat answers, on that card, and its work goes on (`Aside`).
+- The speech bubble beside the card opens a small chat (`plugin/chat.rs`, `GET /chat`): two lines at most for each message of Claude, a click shows all. What is sent there asks for short
+  answers (`SMALL_CHAT`, which every reader of prompts takes off again). The quick answer stays on the card too. "By the way" in the chat asks something on the side: a forked side chat
+  answers, and its work goes on (`Aside`).
 - On the card, "Open in T3 Code" stands beside the name: a blue link, and a red button when Claude needs the person. "Whole room" and then the "?" are always
   the last buttons. While the box below shows what Claude wants, the line with its status says only "Needs you".
 - The user drew the card (the info window) themself: one white sheet 420 wide, thin lines between its parts, small gray capitals as titles, blue for

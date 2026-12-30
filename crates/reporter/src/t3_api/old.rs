@@ -51,6 +51,9 @@ pub fn command(api: &T3Api, new: &Value) -> Result<Value, String> {
             modes.into_iter().for_each(|(name, mode)| old[name] = mode.clone());
             old["type"] = "thread.turn.start".into();
             old["message"] = json!({ "messageId": new["messageId"], "role": "user", "text": new["text"], "attachments": [] });
+            if new["sourcePlanRef"].is_object() {
+                old["sourceProposedPlan"] = new["sourcePlanRef"].clone();
+            }
         }
         "runtime-request.respond" => {
             let (kind, answer) = if new["decision"].is_string() { ("thread.approval.respond", "decision") } else { ("thread.user-input.respond", "answers") };
@@ -58,6 +61,7 @@ pub fn command(api: &T3Api, new: &Value) -> Result<Value, String> {
             old["type"] = kind.into();
         }
         "thread.settle" | "thread.delete" => take(&["type"]),
+        "thread.interaction-mode.set" => take(&["type", "interactionMode"]),
         "thread.create" => take(&["type", "projectId", "title", "runtimeMode", "interactionMode", "branch", "worktreePath", "modelSelection"]),
         "thread.fork" => return Err(NO_SIDE_CHATS.into()),
         _ => return Err(OTHER_VERSION.into()),
@@ -213,6 +217,9 @@ fn chat(old: &Value) -> Value {
         }
     }
     items.extend(plan);
+    for plan in list(old, "proposedPlans").iter().filter(|p| p["implementedAt"].is_null()) {
+        items.push((at(plan), json!({ "id": plan["id"], "type": "proposed_plan", "planId": plan["id"], "markdown": plan["planMarkdown"], "startedAt": plan["createdAt"] })));
+    }
     items.sort_by_key(|(at, _)| *at);
     let waits = requests.iter().any(|r| r["status"] == "pending" && r["responseCapability"]["type"] == "live");
     let turn = &old["latestTurn"];

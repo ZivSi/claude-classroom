@@ -90,7 +90,7 @@ Only Claude sessions are shown, not those of other agents such as Codex.
 
 When you settle or archive a thread there, its character leaves within a few seconds. Go on with the thread, and the same character is back.
 
-**By the way** on the card asks a Claude something on the side. A side chat that knows the same answers, and the answer appears on the card. The Claude
+**By the way** in the small chat beside the card asks a Claude something on the side. A side chat that knows the same answers, and the answer appears in the small chat. The Claude
 goes on with its work meanwhile. In the app, this needs the box for prompts in **Connect** (`--allow-prompts`).
 
 ## Inside of T3 Code, without the app

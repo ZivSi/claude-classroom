@@ -423,9 +423,10 @@ function showCard(news) {
   const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
   const active = document.activeElement, focused = same && active !== old && cardBox.contains(active) ? nameOf(active) : '';
   const chosen = same && news ? chosenWords() : null;
+  if (!same || !canChat(news)) chatting = '';
   card = news;
   cardBox.hidden = !news;
-  cardBox.className = /^(session|doc)$/.test(news?.kind) ? 'session' : '';
+  cardBox.className = (/^(session|doc)$/.test(news?.kind) ? 'session' : '') + (chatting ? ' chat' : '');
   cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
   // The line for the answer is the same one as before.
   if (active !== cardBox && cardBox.contains(active)) active.focus({ preventScroll: true });
@@ -441,13 +442,17 @@ function showCard(news) {
   if (chosen) chooseAgain(chosen);
   fitTexts();
   cardBox.scrollTop = top;
+  if (chatting) drawChat(chatOf(chatting));
+  showChatButton();
   cover();
 }
 
 /** Moves the room aside so that the card covers nothing, and the teacher below the buttons, which can take several rows. */
 function cover() {
   const isNarrow = matchMedia('(max-width: 819px)').matches, box = isAsking() ? guide : cardBox;
-  const covered = card || box === guide ? (isNarrow ? innerHeight - box.offsetTop + 12 : box.offsetWidth + 48) : 0;
+  const covered = card || box === guide ? (isNarrow ? innerHeight - box.offsetTop + 12 : box.offsetWidth + (chatButton.hidden ? 48 : 108)) : 0;
+  // Beside the card, or right above it.
+  chatButton.style.setProperty('--at', (isNarrow ? cardBox.offsetTop - 56 : cardBox.offsetTop + Math.min(150, cardBox.offsetHeight / 2 - 26)) + 'px');
   document.body.style.setProperty('--note', (isNarrow && covered || 16) + 'px');
   safely(() => {
     room.covered(isNarrow ? 0 : covered, isNarrow ? covered : 0, $('tools').parentNode.getBoundingClientRect().bottom + 6);
@@ -496,6 +501,7 @@ function sessionCard(c) {
   status.append(dot, make('b', '', words), make('span', '', doing.join(' · ')));
   head.append(status);
   if (c.leader) head.append(make('p', 'agent', 'Agent of ' + c.leader));
+  if (chatting) return [head, ...chatParts(c)];
   if (c.task) {
     const task = make('div', 'part task-part');
     task.append(make('h4', '', 'Task'), make('p', 'text', c.task.name || c.task.words));
@@ -543,8 +549,6 @@ function sessionCard(c) {
     all.push(facts);
   }
   if (c.tokens) all.push(tokenBox(c.tokens));
-  const canAsk = c.hasLink && !c.leader;
-  if (canAsk && (c.aside || askingWhom === key)) all.push(asideBox(key, c.aside));
   const line = make('div', 'part line foot');
   if (c.more !== null) {
     const more = control(c.more ? 'Less' : 'More', { do: 'more' }, 'unfold');
@@ -552,34 +556,175 @@ function sessionCard(c) {
     more.setAttribute('aria-expanded', c.more);
     line.append(more);
   }
-  if (canAsk && askingWhom !== key) {
-    const ask = make('button', '', 'By the way');
-    ask.title = 'Ask something while it goes on with its work';
-    ask.onclick = () => {
-      askingWhom = key;
-      showCard(card);
-      cardBox.querySelector('.aside input')?.focus();
-    };
-    line.append(ask);
-  }
   if (c.leave) line.append(control(c.leave, { do: c.toSofa ? 'dismiss' : 'remove', key }));
   if (c.leader) line.append(control('Show ' + c.leader, { do: 'select', key }));
   all.push(line);
   return all;
 }
 
-/** A question by the way, as with /btw: a side chat answers it, and the answer comes here. */
-let askingWhom = '';
-function asideBox(key, aside) {
-  const box = make('div', 'aside');
-  box.append(make('h4', '', 'By the way'));
-  if (aside) {
-    if (aside.question) box.append(make('small', '', aside.question));
-    box.append(make('p', 'text', aside.busy ? 'Answering…' : aside.answer || 'The answer is in its side chat in T3 Code.'));
+/**
+ * The small chat with one Claude, in place of the rest of its card. Claude's messages have two lines at most, and a click shows all of one. The
+ * helper reads them from T3 Code, and only while the chat is open. What somebody writes here stays while the card is made anew.
+ */
+let chatting = ''; // Whose chat is open
+let heardAside = ''; // The last side answer that was seen
+const chats = new Map();
+const chatButton = $('chat');
+const asideMark = c => c.aside && !c.aside.busy ? c.key + c.aside.question + c.aside.answer : '';
+function chatOf(key) {
+  let mine = chats.get(key);
+  if (mine) return mine;
+  for (const [other, { input, isBusy }] of chats) if (!input.value && !isBusy) chats.delete(other);
+  const list = make('div', 'msgs'), form = make('form', 'write'), input = make('textarea'), send = make('button', 'main send'), side = make('button', 'side', 'By the way'), words = make('small');
+  const newId = () => `${Date.now()} ${Math.random()}`;
+  chats.set(key, mine = { key, list, form, input, all: null, sent: null, open: new Set(), problem: '', shown: '', top: 0, isLow: true, loadedAt: 0, isBusy: false });
+  let id = newId();
+  [list.tabIndex, input.rows, input.maxLength, send.title, side.type] = [0, 1, 2000, 'Send', 'button'];
+  list.setAttribute('role', 'log');
+  list.setAttribute('aria-label', 'Chat');
+  list.onscroll = () => { [mine.top, mine.isLow] = [list.scrollTop, list.scrollHeight - list.scrollTop - list.clientHeight < 30]; };
+  send.setAttribute('aria-label', 'Send');
+  words.setAttribute('role', 'status');
+  const show = isAside => {
+    side.setAttribute('aria-pressed', isAside);
+    input.placeholder = isAside ? 'Ask a quick question…' : 'Write to Claude…';
+    input.setAttribute('aria-label', input.placeholder);
+    words.textContent = isAside ? 'Its work goes on. The answer comes here.' : '';
+    words.className = '';
+  };
+  const isAside = () => side.getAttribute('aria-pressed') === 'true';
+  show(false);
+  side.title = 'Ask something while it goes on with its work';
+  side.onclick = () => { show(!isAside()); input.focus(); };
+  input.oninput = e => { if (!e.isComposing) clean(input); };
+  input.onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    } else blurOnEscape(e);
+  };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const text = input.value.trim(), aside = isAside();
+    if (!text || mine.isBusy) return;
+    mine.isBusy = input.readOnly = true;
+    // It stands there at once, until T3 Code tells it as well.
+    if (!aside) mine.sent = { words: plainLine(text), times: timesOf(mine, text), at: Date.now() };
+    mine.isLow = true;
+    drawChat(mine);
+    const problem = await sendTo(key, text, id, aside ? 'ask' : 'say', aside ? {} : { brief: true });
+    mine.isBusy = input.readOnly = false;
+    tellIfGone(form, problem);
+    show(aside && !!problem);
+    if (problem) {
+      mine.sent = null;
+      [words.textContent, words.className] = [problem, 'wrong'];
+    } else {
+      input.value = '';
+      id = newId();
+      if (!aside) command({ do: 'answered', key, tip: mine.c.insight?.tip || '' });
+    }
+    drawChat(mine);
+    loadChat(mine, true);
+  };
+  const line = make('div', 'line');
+  line.append(side, words);
+  form.append(input, send, line);
+  return mine;
+}
+const plainLine = text => text.replace(/\s+/g, ' ').trim();
+const timesOf = (mine, text) => (mine.all || []).filter(m => m.who === 'you' && m.words.slice(0, 150) === plainLine(text).slice(0, 150)).length;
+function loadChat(mine, isUrgent) {
+  const isSeen = () => chatting === mine.key && card?.key === mine.key && !asleep;
+  clearTimeout(mine.timer);
+  const rest = isUrgent ? 0 : mine.loadedAt + 1500 - Date.now();
+  if (rest > 0 || mine.isLoading) {
+    mine.timer = setTimeout(() => { if (isSeen()) loadChat(mine); }, Math.max(rest, 300));
+    return;
   }
-  if (askingWhom === key) box.append(replyBox(key, '', true));
+  mine.isLoading = true;
+  (async () => {
+    try {
+      const answer = await fetch('chat?key=' + encodeURIComponent(mine.key), { cache: 'no-store', signal: AbortSignal.timeout(45000) });
+      if (answer.status === 200) [mine.all, mine.problem] = [await answer.json(), ''];
+      else mine.problem = 'The messages cannot be read right now.';
+    } catch { mine.problem = 'The classroom does not answer.'; }
+    [mine.isLoading, mine.loadedAt] = [false, Date.now()];
+    if (mine.sent && !mine.isBusy && (timesOf(mine, mine.sent.words) > mine.sent.times || Date.now() - mine.sent.at > 60000)) mine.sent = null;
+    if (chatting === mine.key) drawChat(mine);
+    // News of the card come at once. This is for what the card does not tell.
+    mine.timer = setTimeout(() => { if (isSeen()) loadChat(mine); }, mine.sent ? 1500 : 8000);
+  })();
+}
+/** `m.whole`: there is more than its two lines. */
+function bubble(mine, m, name = '') {
+  const isOpen = m.whole && mine.open.has(m.id), box = make(m.whole ? 'button' : 'p', `msg ${m.who} ${name}` + (isOpen ? ' whole-msg read' : ''));
+  if (isOpen) box.append(...paragraphs(m.whole));
+  else box.append(make('span', 'two', m.words));
+  if (m.whole) {
+    [box.type, box.title, box.dataset.name] = ['button', isOpen ? 'Show less' : 'Show all of it', 'msg ' + m.id];
+    box.setAttribute('aria-expanded', !!isOpen);
+    box.onclick = () => {
+      if (!getSelection().isCollapsed) return;
+      if (!mine.open.delete(m.id)) mine.open.add(m.id);
+      [mine.isLow, mine.top] = [false, mine.list.scrollTop];
+      drawChat(mine);
+    };
+  }
   return box;
 }
+function drawChat(mine) {
+  const { c, list, all } = mine, asks = c.reply === false ? c.question : '';
+  const doing = c.status.split('  ·  '), isWorking = doing[0] === 'Working';
+  const now = JSON.stringify([all, mine.sent, mine.problem, [...mine.open], c.aside, asks, isWorking && c.status]);
+  if (now !== mine.shown) {
+    mine.shown = now;
+    const parts = (all || []).flatMap((m, i) => {
+      const isLast = i === all.length - 1;
+      // The question that waits stands right above the line for the answer.
+      if (isLast && asks && plainLine(asks).startsWith(m.words.replace(/…$/, ''))) return [];
+      return [bubble(mine, m.asks && !(isLast && asks) ? { ...m, words: m.asks, whole: m.whole || m.words } : m)];
+    });
+    if (mine.sent) parts.push(bubble(mine, { who: 'you', words: mine.sent.words }, 'late'));
+    if (c.aside) {
+      if (c.aside.question) parts.push(bubble(mine, { who: 'you', words: c.aside.question }, 'btw'));
+      const said = c.aside.answer || 'The answer is in its side chat in T3 Code.';
+      parts.push(c.aside.busy ? thinking('btw', 'Answering') : bubble(mine, { who: 'claude', id: 'aside', words: plainLine(said), whole: said.length > 96 && said }, 'btw'));
+    }
+    if (isWorking) parts.push(thinking('', doing[1] || 'Working'));
+    if (mine.problem) parts.push(make('small', '', mine.problem));
+    else if (!parts.length) parts.push(make('small', '', all ? 'No messages yet.' : 'One moment…'));
+    list.replaceChildren(...parts);
+  }
+  placeChat(mine);
+}
+const placeChat = mine => { mine.list.scrollTop = mine.isLow ? mine.list.scrollHeight : mine.top; };
+function chatParts(c) {
+  const mine = chatOf(c.key), dock = make('div', c.reply === false ? 'asks dock' : 'dock');
+  mine.c = c;
+  heardAside = asideMark(c) || heardAside;
+  if (c.reply === false) dock.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question));
+  dock.append(mine.form);
+  loadChat(mine);
+  return [mine.list, ...c.asks ? [lit(asksBox(c.key, c.asks, c.wants))] : [], lit(dock)];
+}
+/** Only whoever has a chat in T3 Code can be written to. */
+const canChat = c => c?.kind === 'session' && c.hasLink && !c.leader && !c.naming;
+function showChatButton() {
+  chatButton.hidden = !canChat(card);
+  chatButton.setAttribute('aria-pressed', !!chatting);
+  chatButton.title = chatting ? 'Back to its card' : 'Chat with this Claude';
+  chatButton.setAttribute('aria-label', chatButton.title);
+  chatButton.classList.toggle('news', !!card && !chatting && !!card.aside && !!asideMark(card) && asideMark(card) !== heardAside);
+}
+chatButton.onclick = () => {
+  if (!canChat(card)) return;
+  chatting = chatting ? '' : card.key;
+  if (chatting) chatOf(chatting).isLow = true;
+  cardBox.scrollTop = 0;
+  showCard(card);
+  if (chatting) chatOf(chatting).input.focus({ preventScroll: true });
+};
 
 /** All tokens until now: the sum, a bar with its parts, and what each part is. */
 function tokenBox({ new: fresh, parts, again }) {
@@ -664,6 +809,7 @@ const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\
 const isWriting = () => thinks || lesson.matches(':popover-open') || isAsking() && $('question').value
   || cardBox.contains(linking) && linking.querySelector('input').value
   || [...boosting.values()].some(({ busy }) => busy)
+  || [...chats.values()].some(({ input, isBusy }) => isBusy || input.value && cardBox.contains(input))
   || [...replies.values()].some(({ input }) => input.value && cardBox.contains(input))
   || [...waits.values()].some(({ box, inputs, isBusy }) => cardBox.contains(box) && (isBusy || inputs.some(input => input.value)));
 function clean(input) {
@@ -678,8 +824,8 @@ function blurOnEscape(e) {
   e.stopPropagation(); // Only the choice of letters, or only the writing ends
   if (!e.isComposing) e.target.blur();
 }
-function replyBox(key, tip, aside) {
-  const name = aside ? key + ' aside' : key, old = replies.get(name);
+function replyBox(key, tip, hint = 'Answer Claude…') {
+  const old = replies.get(key);
   if (old) {
     if (old.tip !== tip) old.words.hidden = true;
     old.tip = tip;
@@ -692,9 +838,9 @@ function replyBox(key, tip, aside) {
   // T3 Code takes the same one only once, however often it is sent.
   const newId = () => `${Date.now()} ${Math.random()}`;
   let id = newId();
-  replies.set(name, mine);
+  replies.set(key, mine);
   input.maxLength = 2000;
-  input.placeholder = aside ? 'Ask a quick question…' : 'Answer Claude…';
+  input.placeholder = hint;
   input.setAttribute('aria-label', input.placeholder);
   button.setAttribute('aria-label', 'Send');
   button.title = 'Send';
@@ -708,17 +854,16 @@ function replyBox(key, tip, aside) {
     if (!input.value.trim() || button.disabled) return;
     button.disabled = input.readOnly = true;
     const tip = mine.tip;
-    const problem = await sendTo(key, input.value, id, aside ? 'ask' : 'say');
+    const problem = await sendTo(key, input.value, id);
     tellIfGone(box, problem);
     button.disabled = input.readOnly = false;
     words.hidden = false;
-    words.textContent = problem || (aside ? 'Asked. The answer comes here.' : 'Sent to Claude');
+    words.textContent = problem || 'Sent to Claude';
     words.className = problem ? 'wrong' : '';
     if (!problem) {
       input.value = '';
       id = newId();
       // Claude can have asked for something else since then.
-      if (aside) return;
       if (mine.tip === tip) replies.delete(key);
       command({ do: 'answered', key, tip });
     }
@@ -839,6 +984,16 @@ function askParts(key, mine, news) {
     }
     if (news.isWhole) line.append(button('Allow', 'main', () => ({ allow: true })), button('Deny', '', () => ({ allow: false })));
     else all.push(make('p', '', 'Not all of it is known here, so look at it there first.'));
+  } else if (news.kind === 'plan') {
+    const plan = make('div', 'whole plan read'), more = make('small', '', 'Scroll in it to see all of it.');
+    plan.append(...paragraphs(news.plan));
+    plan.tabIndex = 0;
+    plan.onscroll = () => { plan.dataset.top = plan.scrollTop; };
+    more.hidden = true;
+    all.push(make('h4', '', 'Is this plan good?'), plan, more);
+    line.append(button('Yes, do it', 'main', () => ({ allow: true })));
+    all.push(line, replyBox(key, '', 'Or write what to change…'));
+    line.dataset.isIn = true;
   } else if (news.kind === 'questions') {
     const replies = news.questions.map(() => ({ picked: [], own: '' }));
     news.questions.forEach((question, i) => all.push(...askQuestion(question, replies[i], mine, () => {
@@ -849,7 +1004,7 @@ function askParts(key, mine, news) {
     line.append(go);
   } else all.push(make('p', '', 'Only T3 Code can take the answer to this one. Open it there.'));
   if (news.others) all.push(make('small', '', news.others === 1 ? '1 more waits after this one.' : `${news.others} more wait after this one.`));
-  if (line.firstChild) all.push(line);
+  if (line.firstChild && !line.dataset.isIn) all.push(line);
   all.push(said);
   return all;
 }

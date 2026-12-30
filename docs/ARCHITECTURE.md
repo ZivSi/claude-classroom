@@ -394,7 +394,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,150,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,165,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
@@ -496,6 +496,12 @@ parent with long texts about its agents. `plain_task.rs` (`core`) turns all of t
 chat from T3 Code. The answer goes back as `RoomAct::Respond` and becomes `runtime-request.respond`, with the same key and scope as all other
 commands.
 
+A plan is such a request too, `What::Plan`, though T3 Code has it as an item of the chat (`proposed_plan`). A yes does what "Implement" does there:
+`thread.interaction-mode.set` and one message with `sourcePlanRef` (`plugin_t3::build`). What Claude may do without asking does not change.
+
+`plugin/chat.rs`: the small chat beside the card asks for `GET /chat?key=` while it is open, after news of its card (1.5 seconds apart at least) and every
+8 seconds. The helper makes the short version of each message, without a model.
+
 - Only the oldest request is shown. The helper remembers what it has shown, and takes an answer for just that id. Before the second click after a
   restart of the helper, the card is read again.
 - Only `accept` (this once) and `decline`. T3 Code also has decisions for the whole session: they are never sent.
@@ -505,7 +511,6 @@ commands.
   refuses an answer to it, too.
 - The id of the command comes from the request and the answer. T3 Code does each id once, so a click after a silence cannot count twice. If T3 Code
   refuses, the chat is read again: a request that is gone was answered elsewhere.
-- A plan has no such command in T3 Code: its window starts a new turn in another mode. So plans are only opened there.
 
 ### Claudes on other computers
 

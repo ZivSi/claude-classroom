@@ -3,6 +3,7 @@
 
 mod asked;
 mod autostart;
+mod chat;
 mod day;
 mod helper;
 mod page;

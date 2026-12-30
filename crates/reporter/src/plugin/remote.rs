@@ -706,7 +706,7 @@ fn session_id(environment: &str, thread: &str) -> String {
     format!("t3-{}", fingerprint::of(&format!("{environment}\n{thread}"), 16).to_lowercase())
 }
 
-fn string<'a>(from: &'a Value, name: &str) -> &'a str {
+pub fn string<'a>(from: &'a Value, name: &str) -> &'a str {
     from[name].as_str().unwrap_or_default()
 }
 
@@ -714,7 +714,7 @@ fn moment(from: &Value, name: &str) -> Option<Time> {
     from[name].as_str().and_then(time::parse)
 }
 
-fn list<'a>(from: &'a Value, name: &str) -> &'a [Value] {
+pub fn list<'a>(from: &'a Value, name: &str) -> &'a [Value] {
     from[name].as_array().map_or(&[], Vec::as_slice)
 }
 
@@ -1214,11 +1214,16 @@ fn facts(thread: &Value, projection: &Value, shell: &Value) -> Facts {
 }
 
 /// T3 Code sends a long text only once.
-fn words<'a>(projection: &'a Value, item: &'a Value) -> &'a str {
+pub fn words<'a>(projection: &'a Value, item: &'a Value) -> &'a str {
     match string(item, "text") {
         "" => list(projection, "messages").iter().find(|m| m["id"] == item["messageId"] && !m["id"].is_null()).map_or("", |m| string(m, "text")),
         text => text,
     }
+}
+
+/// A message that T3 Code itself has written, so that Claude goes on.
+pub fn is_from_t3(item: &Value) -> bool {
+    GOES_ON.iter().any(|start| string(item, "messageId").starts_with(start))
 }
 
 /// The latest prompt with the name of its task, from the first words of Claude that say what it will do. All of them are here at each look.
@@ -1227,7 +1232,7 @@ fn named_task(thread: &Value, projection: &Value) -> Option<(String, String)> {
     let mut prompt = "";
     for item in list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).filter(|item| item["threadId"].is_null() || item["threadId"] == thread["id"]) {
         match string(item, "type") {
-            "user_message" if item["idleCompaction"].is_null() && !GOES_ON.iter().any(|start| string(item, "messageId").starts_with(start)) => (prompt, found) = (string(item, "id"), None),
+            "user_message" if item["idleCompaction"].is_null() && !is_from_t3(item) => (prompt, found) = (string(item, "id"), None),
             "assistant_message" if found.is_none() => {
                 let words = hook_translator::sort_out(words(projection, item));
                 found = words.name.or_else(|| classroom_core::task_name(&words.said));
@@ -1275,7 +1280,7 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
         let mut asks = |first: Value, answered: Value| if is_open { add(false, Kind::Asks, first) } else { add(true, Kind::Answered, answered) };
         match kind {
             // T3 Code writes it so that Claude goes on with its task, which stays.
-            "user_message" if item["idleCompaction"].is_null() && GOES_ON.iter().any(|start| string(item, "messageId").starts_with(start)) => {
+            "user_message" if item["idleCompaction"].is_null() && is_from_t3(item) => {
                 said.clear();
                 add(false, Kind::News, json!({ "hook_event_name": "UserPromptSubmit", "prompt": "<task-notification>" }));
             }
@@ -2587,14 +2592,14 @@ mod tests {
                 (says.tells, says.breaks) = (true, true);
                 says.asked.clear();
             }
-            assert_eq!(None, room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(), id: id.into() }));
+            assert_eq!(None, room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(), id: id.into(), brief: false }));
             let sent: Vec<String> = lock(&there.says).asked.iter().filter(|a| a.contains("dispatchCommand")).cloned().collect();
             assert_eq!((2, &sent[0]), (sent.len(), &sent[1]));
         }
         // Without a line, the person hears that nothing was sent.
         lock(&there.says).environment = "somebody-else".into();
         assert!(room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(),
-            id: "x".into() }).is_some_and(|words| words.contains("Nothing was sent")));
+            id: "x".into(), brief: false }).is_some_and(|words| words.contains("Nothing was sent")));
     }
 
     /// Its clock is five hours behind, and somebody sets it while we are connected.

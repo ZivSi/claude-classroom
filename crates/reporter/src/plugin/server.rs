@@ -218,8 +218,9 @@ impl Shared {
                 send(stream, 200, "Content-Type: text/plain; charset=utf-8\r\n", self.room.cheer().as_bytes());
                 Ok(())
             }
-            (true, "/asks") => {
-                match self.room.asks(&decoded(&from_query(&request.query, "key"))) {
+            (true, path @ ("/asks" | "/chat")) => {
+                let key = decoded(&from_query(&request.query, "key"));
+                match if path == "/chat" { self.room.chat(&key) } else { self.room.asks(&key) } {
                     Ok(Some(asks)) => send(stream, 200, "Content-Type: application/json\r\n", asks.as_bytes()),
                     Ok(None) => send(stream, 204, "", b""),
                     Err(words) => send(stream, 503, "Content-Type: text/plain; charset=utf-8\r\n", words.as_bytes()),

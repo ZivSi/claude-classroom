@@ -4,8 +4,16 @@ use std::borrow::Cow;
 
 /// What a prompt is about. A prompt of a person stays as it is.
 pub fn plain_task(prompt: &str) -> Cow<'_, str> {
+    let prompt = prompt.trim_end().strip_suffix(SMALL_CHAT.trim_start()).map_or(prompt, str::trim_end);
     let prompt = without_t3_note(prompt);
     delegated(prompt).or_else(|| notification(prompt)).or_else(|| resumed(prompt)).map_or(Cow::Borrowed(prompt), Cow::Owned)
+}
+
+/// Goes along with what the person writes in the small chat, where a message has room for two lines.
+const SMALL_CHAT: &str = "\n\n(I read this in a very small chat. Do all of the work as always, but keep each message to me to two short lines, with the answer first.)";
+
+pub fn small_chat(words: &str) -> String {
+    [words, SMALL_CHAT].concat()
 }
 
 /// T3 Code puts a line of its own, "[T3 Code: …]" and an empty line, before a prompt that nobody typed (`orchestrationV2.ts`).
@@ -88,6 +96,7 @@ mod tests {
         ] {
             assert_eq!(plain, plain_task(&prompt));
             assert_eq!(plain, plain_task(plain), "once more changes nothing");
+            assert_eq!(plain.trim_end(), plain_task(&small_chat(&prompt)).trim_end());
             let is_typed = ["Fix", "[T3", "Delegated task lists", "Continue where you left off. Then"].iter().any(|start| plain.starts_with(start));
             assert_eq!(!is_typed, is_automatic(plain), "{plain}");
         }

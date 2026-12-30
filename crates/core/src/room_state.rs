@@ -120,7 +120,8 @@ pub enum RoomAct {
     Unlink { key: String },
     /// What the person answers to a tip. The helper gives it to the thread in T3 Code.
     /// `id`: the page's own mark for this answer, the same one for each attempt to send it.
-    Say { key: String, text: String, #[serde(default)] id: String },
+    /// `brief`: from the small chat, where long answers have no room.
+    Say { key: String, text: String, #[serde(default)] id: String, #[serde(default)] brief: bool },
     /// A question by the way, in a side chat, while it goes on with its work.
     Ask { key: String, text: String, #[serde(default)] id: String },
     /// The answer to what it waits for in T3 Code. `request`: the one that the card has shown. `allow`: only this once.

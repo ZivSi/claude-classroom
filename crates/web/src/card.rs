@@ -238,12 +238,11 @@ fn how(s: &Session, now: Time) -> Option<How> {
     })
 }
 
-/// Which questions wait in T3 Code. A plan is no such question: the person reads and approves it there.
+/// Which questions wait in T3 Code.
 fn asks(s: &Session) -> String {
     let can_answer = |q: &&Question| match &*q.call {
         _ if q.error.is_some() => false,
-        "ExitPlanMode" => false,
-        "AskUserQuestion" => true,
+        "AskUserQuestion" | "ExitPlanMode" => true,
         // Without a call it is a dialog, or the question of another session that works as its agent.
         call => !q.reply && (q.agent.is_empty() || !call.is_empty()),
     };

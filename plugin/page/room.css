@@ -314,6 +314,49 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 #card.session .said h4 { color: #1D4ED8 }
 .session :is(.task-part, .said) p { font-weight: 600 }
 
+/* The small chat, and the button beside the card that opens it. */
+#chat { position: absolute; top: var(--at); right: calc(var(--card) + 36px); width: 52px; height: 52px; padding: 0; border-radius: 16px; display: grid; place-items: center; color: #1D2430; background: #FFF; box-shadow: 0 6px 20px #141E3233 }
+#chat[hidden], #card[hidden] ~ #chat { display: none }
+#chat:has(~ :is(#guide, #lesson):popover-open) { visibility: hidden }
+#chat svg { width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linejoin: round }
+#chat:hover { background: #EAF1FF }
+#chat[aria-pressed=true] { color: #FFF; background: #2563EB }
+#chat.news::after { content: ""; position: absolute; top: -3px; right: -3px; width: 14px; height: 14px; border: 2px solid #FFF; border-radius: 50%; background: #7C3AED }
+@media (max-width: 819px) { #chat { right: auto; left: 12px; width: 46px; height: 46px } }
+#card.chat { height: 640px; overflow: auto }
+@media (max-width: 819px) { #card.chat { max-height: calc(100% - 180px) } }
+@media (max-width: 819px) and (max-height: 420px) { #card.chat { max-height: calc(100% - 70px) } }
+#card.chat > .msgs { flex: 1 1 0; min-height: 110px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; background: #F7F9FC }
+.msgs > :first-child { margin-top: auto }
+.msgs > * { flex: none }
+#card.chat .msg { max-width: 94%; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 13px; text-align: left; font-size: 14px; font-weight: 400; line-height: 20px; color: var(--ink); background: none; user-select: text; overflow-wrap: anywhere }
+#card.chat .msg:first-child { margin-top: auto }
+.two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+#card.chat .msg.claude { align-self: flex-start; padding: 0 0 0 12px; border-left: 3px solid #93B4F5; border-radius: 2px }
+#card.chat .msg.you { align-self: flex-end; max-width: 82%; padding: 7px 12px; background: #DCE8FF }
+#card.chat button.msg { cursor: pointer; position: relative; padding-right: 24px }
+#card.chat button.msg::after { content: ""; position: absolute; right: 8px; bottom: 7px; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg) }
+#card.chat button.msg[aria-expanded=true]::after { transform: rotate(225deg); bottom: 3px }
+#card.chat button.msg:hover { color: var(--accent) }
+#card.chat .msg.btw { border-color: #B79CF0 }
+#card.chat .msg.you.btw { background: #EDE5FD }
+#card.chat .msg.late { opacity: .6 }
+.msgs .thinking { font-size: 13px; color: var(--muted); padding-left: 15px }
+#card.chat > .dock:not(.asks) { padding: 12px 14px; border-top: 1px solid var(--line) }
+.write { position: relative; gap: 7px }
+.write textarea { display: block; resize: none; field-sizing: content; min-height: 42px; max-height: 122px; padding: 10px 46px 10px 14px; border-color: #C9D1DD; border-radius: 21px; background: #FFF }
+.session .write .send { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; min-height: 0; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center }
+.write .send::before { content: ""; width: 13px; height: 13px; background: #FFF; clip-path: polygon(50% 0, 100% 50%, 82% 62%, 61% 41%, 61% 100%, 39% 100%, 39% 41%, 18% 62%, 0 50%) }
+.write textarea:placeholder-shown + .send { opacity: .35 }
+.write .line { align-items: center; margin: 0 }
+.write .line small { flex: 1; min-width: 120px }
+.session .write .side { min-height: 0; padding: 3px 11px; border-radius: 999px; font-size: 12.5px; color: #6D28D9; border-color: #D9CCF7 }
+.session .write .side[aria-pressed=true] { color: #FFF; border-color: #7C3AED; background: #7C3AED }
+.chat .asks .whole { max-height: 130px }
+.chat .asks .plan { max-height: 210px }
+.chat .asks .reply { display: none }
+#card.session .asks .plan { font-size: 13.5px; line-height: 20px; font-family: inherit; white-space: normal }
+
 .how p, .quiet { font-size: 14px; color: var(--muted) }
 .quiet { margin-bottom: 8px }
 .how.stuck h3 { color: var(--bad) }
