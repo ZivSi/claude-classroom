@@ -135,7 +135,7 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 - **Start T3 Code in the classroom**: T3 Code shows the classroom each time you open it. Switch it off to start with a new chat.
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
 - **Boosts**: the same switch as **Suggestions** at the top.
-- **Teacher checks** (off at first): about every 10 minutes, a Claude reads the last steps of each Claude that works. If one goes in circles, is off track or claims something unchecked, it lights up. Its card has a message for it: **Send to Claude**, or **It's fine** if the Teacher is wrong. Nothing is sent without you.
+- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one circles, hangs, is off track or claims something unchecked, it lights up. Its card has a message: **Send to Claude**, **Stop it and send** if a command hangs, or **It's fine**. Nothing is sent without you.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Other computers**: see below.
 

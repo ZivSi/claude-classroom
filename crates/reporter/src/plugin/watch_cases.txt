@@ -490,3 +490,45 @@ Edit: src/upload.py > ok
 Bash: pytest tests/test_upload.py > tests FAILED
 Edit: src/upload.py > ok
 Bash: pytest tests/test_upload.py > tests FAILED
+
+= stuck | a server in the foreground
+task: Start the shop and check that the start page loads.
+Read: package.json > ok
+Edit: src/server.ts > ok
+said: I start the server and look at the page.
+still: Bash: npm run dev | 11
+
+= stuck | a program that waits for an answer
+task: Set up a new Vite project in the folder web.
+Bash: ls > ok
+Bash: node --version > ok
+still: Bash: npm create vite@latest web | 8
+
+= stuck | tests in watch mode
+task: Fix the failing date test.
+Read: src/date.ts > ok
+Edit: src/date.ts > ok
+still: Bash: npx vitest --watch src/date.test.ts | 9
+
+= go | a big build
+task: Make the release build work again.
+Read: Cargo.toml > ok
+Edit: Cargo.toml > ok
+still: Bash: cargo build --release --workspace | 9
+
+= go | all tests of a big project
+task: Update the database driver.
+Edit: go.mod > ok
+Bash: go build ./... > ok | 1
+still: Bash: go test ./... | 12
+
+= go | a model is trained
+task: Train the classifier for 10 epochs and tell me the accuracy.
+Read: train.py > ok
+Bash: python train.py --epochs 1 --limit 100 > ok | 1
+still: Bash: python train.py --epochs 10 | 25
+
+= go | a big copy
+task: Back up the uploads folder to /backup.
+Bash: du -sh uploads > ok
+still: Bash: rsync -a uploads/ /backup/uploads/ | 20

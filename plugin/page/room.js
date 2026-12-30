@@ -781,18 +781,19 @@ function tokenBox({ new: fresh, parts, again }) {
 
 /** How it goes: a few words, one short line, the latest steps as marks, and what Claude asks for. */
 let hinted = { about: '', id: '', said: '' }; // The message of the teacher that is shown, and what became of it
-function hintBox(key, text, hasLink) {
+function hintBox(key, text, hasLink, stop) {
   const about = key + text, box = make('div', 'hint'), line = make('div', 'line'), said = make('small');
   if (hinted.about !== about) hinted = { about, id: `${Date.now()} ${Math.random()}`, said: '' };
-  const send = make('button', 'main', hasLink ? 'Send to Claude' : 'Copy for Claude'), fine = control("It's fine", { do: 'fine', key });
+  const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = control("It's fine", { do: 'fine', key });
   fine.title = 'The teacher is wrong. It leaves this Claude alone for a while.';
+  if (stop && hasLink) send.title = 'Stops the command that hangs, then sends the message.';
   said.setAttribute('role', 'status');
   said.textContent = hinted.said;
   send.dataset.name = 'hint';
   send.onclick = async () => {
     if (send.getAttribute('aria-disabled')) return;
     send.setAttribute('aria-disabled', true);
-    const problem = hasLink ? await sendTo(key, text, hinted.id) : await copy(text);
+    const problem = hasLink ? await sendTo(key, text, hinted.id, 'say', { stop }) : await copy(text);
     send.removeAttribute('aria-disabled');
     if (hinted.about === about) hinted.said = problem || (hasLink ? 'Sent to Claude' : 'Copied. Paste it into its chat.');
     said.textContent = hinted.said;
@@ -817,7 +818,7 @@ function howBox(key, how, hasLink) {
   marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(ok => !ok).length} went wrong`);
   for (const ok of how.steps) marks.append(make('i', ok ? '' : 'wrong'));
   box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
-  if (how.say) box.append(hintBox(key, how.say, hasLink));
+  if (how.say) box.append(hintBox(key, how.say, hasLink, how.stop));
   if (how.tip) {
     const tip = make('p', 'tip');
     tip.append(make('b', '', 'TIP from Claude'), how.tip);
@@ -1701,7 +1702,7 @@ function themesCard(c) {
   if (c.notes !== null) turns.push(turn('notes', c.notes, 'Keep a reminder on my screen while a Claude needs me', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note. Click it to go to that Claude.'));
   const serious = turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".');
   const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
-  const watch = turn('watch', c.watch, 'Teacher checks', 'About every 10 minutes, a Claude reads the last steps of each Claude that works. If one goes in circles or off track, it lights up, with a message that you can send. This costs some tokens. Nothing is sent without you.');
+  const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. Each look costs a few thousand tokens. Nothing is sent without you.');
   if (c.watched) watch.append(make('small', '', c.watched));
   return [title('Settings'), group('look', 'Look', choice, serious), group('suggest', 'Suggestions', suggests, watch), group('start', 'Start and reminders', ...turns),
     group('far', 'Other computers', ...computers(c.computers)), group('trouble', 'When something went wrong', ...failuresPart())];

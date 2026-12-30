@@ -181,17 +181,25 @@ pub fn home_link(state_dir: &Path) -> Option<String> {
 
 /// Writes into a chat for the person, as the windows of T3 Code do. Who works gets it at once, and who has finished begins again.
 /// `mark`: the same one when the same answer is sent again, because the first attempt can have arrived without our knowing it.
-pub fn say(thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    say_at(&local_files::t3_home(), thread, words, mark)
+pub fn say(thread: &str, words: &str, mark: &str, stops: bool) -> Result<(), String> {
+    say_at(&local_files::t3_home(), thread, words, mark, stops)
 }
 
-fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    say_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark)
+fn say_at(t3_home: &Path, thread: &str, words: &str, mark: &str, stops: bool) -> Result<(), String> {
+    say_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread, words, mark, stops)
 }
 
-/// The same on any computer.
-pub fn say_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), String> {
-    dispatch(api, thread, words, &mark_or_new(mark), |id| message(thread, words, id)).map(drop)
+/// The same on any computer. `stops`: T3 Code stops the command first. Up to 0.0.45, Claude reads a message only after its command,
+/// and one that hangs never ends. Newer ones move the command into the background.
+pub fn say_to(api: &T3Api, thread: &str, words: &str, mark: &str, stops: bool) -> Result<(), String> {
+    let say = |id: &str| {
+        let mut say = message(thread, words, id);
+        if let Json::Object(members) = &mut say {
+            members.iter_mut().filter(|(name, _)| stops && name == "deliveryIntent").for_each(|(_, how)| *how = Json::string("restart"));
+        }
+        say
+    };
+    dispatch(api, thread, words, &mark_or_new(mark), say).map(drop)
 }
 
 /// What `/btw` in T3 Code does: a side chat that knows all that the thread knows, while that one goes on with its work.
@@ -1671,7 +1679,7 @@ mod tests {
     fn an_answer_that_is_sent_again_arrives_only_once() {
         let (_temp, place) = rig(None);
         let home = &place.t3_home;
-        let say = |words: &str, mark: &str| say_at(home, "t", words, mark);
+        let say = |words: &str, mark: &str| say_at(home, "t", words, mark, false);
         assert_eq!(Err(NOT_OPEN.into()), say("x", "1"));
         let server = open_chat(home, &["break", "refuse", "break", "take", "take"]);
         assert!(say("one", "1").unwrap_err().starts_with(t3_api::NO_ANSWER));
@@ -1681,6 +1689,17 @@ mod tests {
         assert_eq!(Ok(()), say("two", "2"));
         assert_eq!((Ok(()), Ok(())), (say("one", "3"), say("one", "")), "the same words as another answer");
         assert_eq!(vec!["one", "two", "one", "one"], server.join().unwrap().iter().map(|c| c["text"].as_str().unwrap()).collect::<Vec<_>>());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_hangs_is_stopped_only_if_the_person_wants_it() {
+        let (_temp, place) = rig(None);
+        let server = open_chat(&place.t3_home, &["take", "take"]);
+        for stops in [false, true] {
+            assert_eq!(Ok(()), say_at(&place.t3_home, "t", "Run it in the background", "", stops));
+        }
+        assert_eq!(vec!["auto", "restart"], server.join().unwrap().iter().map(|c| c["deliveryIntent"].as_str().unwrap()).collect::<Vec<_>>());
     }
 
     #[cfg(unix)]

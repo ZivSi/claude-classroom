@@ -1944,7 +1944,7 @@ mod tests {
         assert_eq!((SessionStatus::Finished, "All 12 tests pass."), (only(&room).status, &*only(&room).said));
 
         // It hears what the person has set for this chat, and nothing that it does not know.
-        assert_eq!((Ok(()), Ok(())), (plugin_t3::say_to(&api(), "t 1", "Go on", "7"), plugin_t3::settle_to(&api(), "t 1")));
+        assert_eq!((Ok(()), Ok(())), (plugin_t3::say_to(&api(), "t 1", "Go on", "7", false), plugin_t3::settle_to(&api(), "t 1")));
         assert!(plugin_t3::ask_to(&api(), "t 1", "Which port?", "8").is_err_and(|e| e.contains("no side chats")));
         assert_eq!(Err(t3_api::OTHER_VERSION.into()), api().call("preview.list", Json::Object(Vec::new())));
         let took: Vec<Value> = lock(&there.says).asked.iter().filter_map(|a| serde_json::from_str(a.strip_prefix("ws ")?).ok()).map(|mut c: Value| c["payload"].take()).collect();
@@ -1953,6 +1953,13 @@ mod tests {
         assert_eq!(("thread.turn.start", "full-access", "plan", "Go on"), (string(said, "type"), string(said, "runtimeMode"), string(said, "interactionMode"), string(&said["message"], "text")));
         assert_eq!(("thread.settle", "t 1"), (string(settled, "type"), string(settled, "threadId")));
         assert!([answer, said].iter().all(|c| time::parse(string(c, "createdAt")).is_some()));
+
+        // A command that hangs is stopped before the message.
+        assert_eq!(Ok(()), plugin_t3::say_to(&api(), "t 1", "In the background", "9", true));
+        let took: Vec<Value> = lock(&there.says).asked.iter().filter_map(|a| serde_json::from_str(a.strip_prefix("ws ")?).ok()).map(|mut c: Value| c["payload"].take()).collect();
+        let [.., stop, said] = &took[..] else { panic!("{took:?}") };
+        assert_eq!(("thread.turn.interrupt", "t 1", "thread.turn.start"), (string(stop, "type"), string(stop, "threadId"), string(said, "type")));
+        assert!(string(stop, "commandId") != string(said, "commandId") && time::parse(string(stop, "createdAt")).is_some());
 
         // It has no news, so it is asked again and again.
         let link = room.remote().find("env-far").unwrap();
@@ -2592,14 +2599,14 @@ mod tests {
                 (says.tells, says.breaks) = (true, true);
                 says.asked.clear();
             }
-            assert_eq!(None, room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(), id: id.into(), brief: false }));
+            assert_eq!(None, room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(), id: id.into(), brief: false, stop: false }));
             let sent: Vec<String> = lock(&there.says).asked.iter().filter(|a| a.contains("dispatchCommand")).cloned().collect();
             assert_eq!((2, &sent[0]), (sent.len(), &sent[1]));
         }
         // Without a line, the person hears that nothing was sent.
         lock(&there.says).environment = "somebody-else".into();
         assert!(room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(),
-            id: "x".into(), brief: false }).is_some_and(|words| words.contains("Nothing was sent")));
+            id: "x".into(), brief: false, stop: false }).is_some_and(|words| words.contains("Nothing was sent")));
     }
 
     /// Its clock is five hours behind, and somebody sets it while we are connected.
@@ -2808,9 +2815,9 @@ mod tests {
             }
         };
         let is = |status: SessionStatus, task: &'static str| move |now: &RoomState| now.tables.iter().any(|s| s.status == status && s.task == task);
-        let say = |words: &str| plugin_t3::say_to(&api(), "t1", words, "").unwrap();
-        plugin_t3::say_to(&api(), "t1", "Hello there", "7").unwrap();
-        plugin_t3::say_to(&api(), "t1", "Hello there", "7").unwrap();
+        let say = |words: &str| plugin_t3::say_to(&api(), "t1", words, "", false).unwrap();
+        plugin_t3::say_to(&api(), "t1", "Hello there", "7", false).unwrap();
+        plugin_t3::say_to(&api(), "t1", "Hello there", "7", false).unwrap();
         until("finished", &is(SessionStatus::Finished, "Hello there"));
         let asked = Asked::default();
         let show = || serde_json::from_str::<Value>(&asked.show("k", "t1", &To::There(api())).unwrap().unwrap()).unwrap();
@@ -2854,7 +2861,7 @@ mod tests {
         use super::super::asked::{Asked, Way as To};
         let home = local_files::t3_home();
         println!("for the room itself: {:?}", T3Api::connect(&home).map(|api| api.is_some()));
-        assert_eq!((Ok(()), Ok(())), (plugin_t3::say("t1", "PERMIT it", "7"), plugin_t3::say("t1", "PERMIT it", "7")));
+        assert_eq!((Ok(()), Ok(())), (plugin_t3::say("t1", "PERMIT it", "7", false), plugin_t3::say("t1", "PERMIT it", "7", false)));
         let (asked, to) = (Asked::default(), To::Here { session: "s".into(), folders: Vec::new() });
         let card = std::cell::RefCell::new(None);
         soon("the question", || {

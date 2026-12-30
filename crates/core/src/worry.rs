@@ -19,15 +19,26 @@ pub struct Worry {
     pub is_over: bool,
 }
 
+impl Worry {
+    /// A command of it will not end by itself. In older versions of T3 Code, a message is read only after the command, so that
+    /// one is stopped first.
+    pub const HANGS: &str = "It waits for nothing";
+}
+
 impl Session {
     /// The message of the teacher helps with the task that it has, and is no new one.
     pub(crate) fn is_hint(&self, prompt: &str) -> bool {
         self.worry.as_ref().is_some_and(|w| w.say == crate::text::clean(prompt, 300))
     }
 
+    /// Whether the message of the teacher helps only once the command is stopped.
+    pub fn has_to_stop(&self, now: Time) -> bool {
+        self.worry(now).is_some_and(|w| w.head == Worry::HANGS)
+    }
+
     /// Only while it works, and only about the task that it has now.
     pub fn worry(&self, now: Time) -> Option<&Worry> {
-        self.worry.as_ref().filter(|w| !w.is_over && w.task_sent_at == self.task_sent_at && self.status_at(now) == SessionStatus::Working)
+        self.worry.as_ref().filter(|w| !w.is_over && w.task_sent_at == self.task_sent_at && matches!(self.status_at(now), SessionStatus::Working | SessionStatus::Quiet))
     }
 }
 
@@ -51,6 +62,12 @@ mod tests {
         let insight = session.insight(now).unwrap();
         assert_eq!((insight.mood, &*insight.head, &*insight.hint), (Mood::Stuck, "It is off track", "It writes a game."));
         assert_eq!((next(now), &*session.advice(now)), (NextStep::Go, "It is off track. Copy my message."));
+        // A command that hangs has to be stopped first, and is silent for long.
+        assert!(store.set_worry("a", Some(Worry { head: Worry::HANGS.into(), ..session.worry(now).unwrap().clone() })));
+        let (hangs, late) = (store.snapshot().remove(0), now + 16 * crate::MINUTE);
+        assert_eq!(hangs.status_at(late), SessionStatus::Quiet);
+        assert!(hangs.has_to_stop(late) && !session.has_to_stop(now));
+        assert_eq!((next(late), &*hangs.advice(late)), (NextStep::Go, "It waits for nothing. Copy my message."));
         // It is still known after a restart.
         let again = SessionStore::new(clock.clone());
         again.load(&store.save());

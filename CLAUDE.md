@@ -81,8 +81,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   them. The others fold into one line above and one below, and a click shows them.
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?", or while
   "Teacher checks" is on.
-- "Teacher checks" in Settings is off until the person switches it on. About every 10 minutes, a Claude without tools (`plugin/watch.rs`, `WATCH`) reads the latest steps
-  of each Claude that works and has news. It has to name the step that shows the problem, and be sure or say it twice. Then that Claude lights up (`Worry`), and the card
+- "Teacher checks" in Settings is off until the person switches it on. About every 3 minutes, and for a step that runs for 5 or 15, a Claude without tools (`plugin/watch.rs`, `WATCH`)
+  reads the latest steps of each Claude that works and has news, with those of its agents. The person said that tokens don't matter for this. It has to name the step that shows the problem, and be sure or say it twice. Then that Claude lights up (`Worry`), and the card
   has a message to send, or "It's fine". Nothing is sent by itself. False alarms are worse than a miss: after a change of its question, run the ignored test
   `how_often_the_teacher_is_right` with the cases in `watch_cases.txt`. It costs tokens.
 - Settings has a soft box in a colour of its own for each part: Look, Suggestions, Start and reminders, Other computers, When something went wrong. A long text is behind a "?".

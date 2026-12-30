@@ -49,6 +49,11 @@ pub fn command(api: &T3Api, new: &Value) -> Result<Value, String> {
                 return Err(format!("T3 Code answered with {}.", answer.status));
             }
             modes.into_iter().for_each(|(name, mode)| old[name] = mode.clone());
+            if new["deliveryIntent"] == "restart" {
+                // It has no way to do both at once.
+                let stop = json!({ "type": "thread.turn.interrupt", "commandId": format!("{}-stop", string(new, "commandId")), "threadId": thread, "createdAt": old["createdAt"] });
+                api.ask("orchestration.dispatchCommand", crate::json::Json::parse(&stop.to_string())?)?;
+            }
             old["type"] = "thread.turn.start".into();
             old["message"] = json!({ "messageId": new["messageId"], "role": "user", "text": new["text"], "attachments": [] });
             if new["sourcePlanRef"].is_object() {

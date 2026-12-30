@@ -269,7 +269,7 @@ impl Session {
             SessionStatus::Failed => Some(1),
             SessionStatus::Working if self.wish().is_some() => Some(2),
             SessionStatus::Working if is_stuck() => Some(3),
-            SessionStatus::Quiet => Some(4),
+            SessionStatus::Quiet => Some(if self.worry(now).is_some() { 3 } else { 4 }),
             SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || self.pull_for_you(now).is_some() || is_stuck() { REVIEW } else { DONE }),
             SessionStatus::Working if self.best_boost(now).is_some() => Some(BOOST),
             _ => None,
@@ -321,11 +321,14 @@ impl Session {
                 _ => "Allow or deny it.",
             },
             SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()),
-            SessionStatus::Quiet => "No news for long. See if it hangs.",
+            SessionStatus::Quiet if self.worry(now).is_none() => "No news for long. See if it hangs.",
             SessionStatus::Working | SessionStatus::Finished if self.wish().is_some() => "Give it what it asks for.",
             SessionStatus::Finished if self.pull_for_you(now).is_some() => "It opened a pull request. Review it.",
             SessionStatus::Finished => return format!("{} {}", self.why(now), self.advice_at_end(now)),
-            SessionStatus::Working if self.worry(now).is_some() => return format!("{} {} my message.", self.why(now), if self.t3_link().is_some() { "Send it" } else { "Copy" }),
+            SessionStatus::Working | SessionStatus::Quiet if self.worry(now).is_some() => {
+                let what = match self.t3_link().is_some() { true if self.has_to_stop(now) => "Stop it with", true => "Send it", false => "Copy" };
+                return format!("{} {what} my message.", self.why(now));
+            }
             SessionStatus::Working => return format!("{} {}", self.why(now), self.advice_at_work(now)),
             SessionStatus::Gone if self.completed_at.is_none() => "It is not connected. Go on in its chat, or press ×.",
             _ => "It rests. Give it a new task.",

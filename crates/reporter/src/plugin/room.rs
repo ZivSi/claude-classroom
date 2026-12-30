@@ -119,6 +119,14 @@ impl Written {
     }
 }
 
+/// How words get to a Claude: as the next message, after a stop of what it does now, or in a side chat.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Say,
+    Stop,
+    Aside,
+}
+
 pub struct Room {
     /// Itself, for what goes on in threads of its own.
     me: Weak<Room>,
@@ -156,7 +164,8 @@ pub struct Room {
     opened: Mutex<Option<(String, Instant)>>,
     open: fn(&str) -> Opened,
     browse: fn(&str) -> Opened,
-    say: fn(&str, &str, &str) -> Result<(), String>,
+    /// The last one: whether what it does now is stopped first.
+    say: fn(&str, &str, &str, bool) -> Result<(), String>,
     settle: fn(&Path, &str) -> Result<(), String>,
     ask: fn(&Path, &str, &str, &str) -> Result<(), String>,
     /// Answers questions about the program itself.
@@ -469,15 +478,15 @@ impl Room {
                 self.uncover(&key);
                 return None;
             }
-            RoomAct::Say { key, text, id, brief } => {
+            RoomAct::Say { key, text, id, brief, stop } => {
                 let text = if brief && !text.trim().is_empty() { classroom_core::small_chat(text::head(text.trim(), MAX_SAID / 2)) } else { text };
-                let problem = self.say(&key, &text, &id, false);
+                let problem = self.say(&key, &text, &id, if stop { How::Stop } else { How::Say });
                 if problem.is_none() {
                     self.forget_worry(&key, false);
                 }
                 return problem;
             }
-            RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, true),
+            RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, How::Aside),
             RoomAct::Respond { key, request, allow, answers } => return self.respond(&key, &request, allow, &answers),
             RoomAct::Link { text, user, password } => {
                 let result = self.remote.link(&text, &user, &password);
@@ -703,7 +712,7 @@ impl Room {
     }
 
     /// Only what the person wrote on the page, into the chat that belongs to the session. The answer is for the person.
-    fn say(&self, key: &str, words: &str, id: &str, aside: bool) -> Option<&'static str> {
+    fn say(&self, key: &str, words: &str, id: &str, how: How) -> Option<&'static str> {
         let words: String = words.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| *c == '\n' || !c.is_control() && !text::is_unseen(*c)).take(MAX_SAID).collect();
         let Some(session) = self.find(key) else { return Some(GONE) };
         let far = self.far(&session);
@@ -717,12 +726,14 @@ impl Room {
         let result = if let Some(api) = far {
             // The same one for both attempts.
             let id = if id.is_empty() { &plugin_t3::new_id() } else { id };
-            let send = if aside { plugin_t3::ask_to } else { plugin_t3::say_to };
-            self.insist(&session, api, |api| send(api, thread, words, id))
-        } else if aside { 
+            self.insist(&session, api, |api| match how {
+                How::Aside => plugin_t3::ask_to(api, thread, words, id),
+                _ => plugin_t3::say_to(api, thread, words, id, how == How::Stop),
+            })
+        } else if how == How::Aside {
             (self.ask)(&local_files::t3_home(), thread, words, id)
         } else {
-            (self.say)(thread, words, id)
+            (self.say)(thread, words, id, how == How::Stop)
         };
         match result {
             Ok(()) => None,
@@ -1170,7 +1181,7 @@ mod tests {
         let dir = PathBuf::from(temp.path(""));
         std::fs::create_dir(folder(&dir)).unwrap();
         let mut room = Room::load(&dir, Weak::new());
-        room.say = |thread, words, id| match (thread, words, id) {
+        room.say = |thread, words, id, _| match (thread, words, id) {
             ("t-1", "Use 4242\n<b> x", "7") => Ok(()),
             ("t-1", "Away", _) => Err(format!("{}: x", t3_api::NOT_REACHED)),
             ("t-1", "Slow", _) => Err(format!("{}: x", t3_api::NO_ANSWER)),
@@ -1180,7 +1191,7 @@ mod tests {
         room.apply(&mine);
         room.apply(&SessionReport { machine: process::machine_name(), ..report("b", SessionStatus::Working) });
         room.apply(&SessionReport { session_id: "c".into(), machine: "other".into(), ..mine });
-        let say = |key: &str, text: &str| room.act(RoomAct::Say { key: key.into(), text: text.into(), id: "7".into(), brief: false });
+        let say = |key: &str, text: &str| room.act(RoomAct::Say { key: key.into(), text: text.into(), id: "7".into(), brief: false, stop: false });
         assert_eq!([None, None, Some(NOT_SENT)], [say("a", " Use\u{200B} 4242\u{202E}\n\u{1b}<b>\tx\u{E0072}\u{E006D} "), say("a", " \n"), say("a", "Else")]);
         assert_eq!([Some(NOT_SURE), Some(NOT_REACHED)], [say("a", "Slow"), say("a", "Away")]);
         // An answer that has no way to its chat was not sent.
@@ -1219,12 +1230,12 @@ mod tests {
             room.checks.desk.ways = vec![|_, text, _, _| {
                 assert!(text.contains("npm test"));
                 // The third one does not work.
-                if ASKED.fetch_add(1, Ordering::Relaxed) == 2 {
+                if ASKED.fetch_add(1, Ordering::Relaxed) == 3 {
                     return Err(guide::Problem::UsedUp);
                 }
                 Ok(r#"{"stepIn": true, "kind": "circles", "step": 2, "sure": true, "seen": "It repeats itself.", "say": "Read the error."}"#.into())
             }];
-            room.say = |_, _, _| Ok(());
+            room.say = |_, _, _, stops| if stops { Err("stopped".into()) } else { Ok(()) };
             room
         });
         let chat = |status| SessionReport { t3_environment: Some("e".into()), t3_thread: Some("t".into()), machine: process::machine_name(), ..report("a", status) };
@@ -1254,7 +1265,7 @@ mod tests {
         assert!(state(&room).watch && state(&Room::load(&dir, Weak::new())).watch);
         look();
         assert_eq!((ASKED.load(Ordering::Relaxed), worry("first")), (0, None), "it has seen nothing yet");
-        for (key, act) in [("says", RoomAct::Say { key: "says".into(), text: "Read the error.".into(), id: String::new(), brief: false }), ("fine", RoomAct::Fine { key: "fine".into() })] {
+        for (key, act) in [("says", RoomAct::Say { key: "says".into(), text: "Read the error.".into(), id: String::new(), brief: false, stop: false }), ("fine", RoomAct::Fine { key: "fine".into() })] {
             work(key);
             look();
             assert_eq!(worry(key).as_deref(), Some("It goes in circles"), "{key}");
@@ -1262,12 +1273,17 @@ mod tests {
             assert_eq!(worry(key), None);
         }
         assert_eq!(state(&room).watched, "2 checks so far, 2 found.");
+        work("hangs");
+        look();
+        let send = |stop| room.act(RoomAct::Say { key: "hangs".into(), text: "Read the error.".into(), id: String::new(), brief: false, stop });
+        assert_eq!((send(true), worry("hangs").is_some()), (Some(NOT_SENT), true), "it stops only what the person wants to stop");
+        assert_eq!((send(false), worry("hangs")), (None, None));
         work("again");
         look();
         assert!(worry("again").is_none() && state(&room).watched.contains("limit is used up"));
         work("and again");
         look();
-        assert_eq!(ASKED.load(Ordering::Relaxed), 3, "it rests after a problem");
+        assert_eq!(ASKED.load(Ordering::Relaxed), 4, "it rests after a problem");
         room.act(RoomAct::Watch { on: false });
         assert!(!state(&room).watch && !state(&Room::load(&dir, Weak::new())).watch);
     }

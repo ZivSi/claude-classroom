@@ -162,8 +162,9 @@ pub struct How {
     head: String,
     hint: String,
     steps: Vec<bool>,
-    /// The message that the teacher would send.
+    /// The message that the teacher would send, and whether a command has to be stopped for it.
     say: String,
+    stop: bool,
     /// What Claude itself asked for, or that it needs nothing.
     tip: String,
     /// The tip can be answered here.
@@ -233,7 +234,7 @@ fn hex(c: Color) -> String {
 fn how(s: &Session, now: Time) -> Option<How> {
     s.insight(now).map(|i| {
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
-        How { sign, head: i.head, hint: i.hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), tip: s.tip.clone(),
+        How { sign, head: i.head, hint: i.hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip: s.tip.clone(),
             answer: s.takes_answer(now), answered: false }
     })
 }
