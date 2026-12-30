@@ -255,7 +255,7 @@ impl Session {
     /// Changes when there is something new for the person to see.
     fn how_it_is(&self) -> String {
         let question = self.questions.last().map_or(0, |q| q.at);
-        let worry = self.worry.as_ref().map_or("", |w| &w.head);
+        let worry = self.worry.as_ref().filter(|w| !w.is_over).map_or("", |w| &w.head);
         format!("{:?} {question} {:?} {} {} {} {:?} {worry}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
     }
 
@@ -325,7 +325,7 @@ impl Session {
             SessionStatus::Working | SessionStatus::Finished if self.wish().is_some() => "Give it what it asks for.",
             SessionStatus::Finished if self.pull_for_you(now).is_some() => "It opened a pull request. Review it.",
             SessionStatus::Finished => return format!("{} {}", self.why(now), self.advice_at_end(now)),
-            SessionStatus::Working if self.worry(now).is_some() => return format!("{} Send it my message.", self.why(now)),
+            SessionStatus::Working if self.worry(now).is_some() => return format!("{} {} my message.", self.why(now), if self.t3_link().is_some() { "Send it" } else { "Copy" }),
             SessionStatus::Working => return format!("{} {}", self.why(now), self.advice_at_work(now)),
             SessionStatus::Gone if self.completed_at.is_none() => "It is not connected. Go on in its chat, or press ×.",
             _ => "It rests. Give it a new task.",

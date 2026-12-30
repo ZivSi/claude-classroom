@@ -514,6 +514,8 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
         task_name: report.task_name.or(task_name),
         proof: report.proof.or(proof),
         todo,
+        // Only news. It stays in no file.
+        detail: None,
         // Both are in the questions.
         error: None,
         reply: false,

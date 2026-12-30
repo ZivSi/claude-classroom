@@ -64,6 +64,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
     let action = || Some(text::head(&name_for(tool, hook, include_text), 200).to_owned());
     let words = |text: &str| Some(text.to_owned());
     let prefix = if is_agent { "Subagent · " } else { "" };
+    let detail = || (include_text && !is_agent).then(|| detail(tool, hook)).flatten();
     let mut say = |status: SessionStatus, activity: Option<String>, action: Option<String>| {
         report.status = Some(status);
         report.activity = activity;
@@ -80,11 +81,16 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             // The news that an agent or a command is done is no new task: the person's own words stay.
             let prompt = hook.text("prompt");
             report.goes_on = prompt.as_ref().is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
-            report.task = prompt.filter(|_| include_text && !report.goes_on).map(|p| text::head(&plain_task(&p), 300).to_owned());
+            let prompt = prompt.filter(|_| include_text && !report.goes_on);
+            report.detail = prompt.as_ref().map(|p| text::head(&plain_task(p), MAX_PROMPT).to_owned());
+            report.task = prompt.map(|p| text::head(&plain_task(&p), 300).to_owned());
         }
         "PreToolUse" if tool == "AskUserQuestion" => say(NeedsYou, words("Asked you a question"), action()),
         "PreToolUse" if tool == "ExitPlanMode" => say(NeedsYou, words("Plan ready for review"), action()),
-        "PreToolUse" => say(Working, Some(prefix.to_owned() + &describe(tool, hook, include_text)), action()),
+        "PreToolUse" => {
+            say(Working, Some(prefix.to_owned() + &describe(tool, hook, include_text)), action());
+            report.detail = detail();
+        }
         "PermissionRequest" => {
             let activity = match tool {
                 "AskUserQuestion" => "Asked you a question".to_owned(),
@@ -105,6 +111,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
         "PostToolUse" | "PostToolUseFailure" => {
             say(Working, Some(prefix.to_owned() + "Thinking"), action());
             report.action_done = true;
+            report.detail = detail();
             report.trouble = trouble(hook, report.action.as_deref().unwrap_or_default(), event == "PostToolUseFailure", include_text);
             if include_text {
                 (report.tests, report.looks) = checks::of_step(tool, hook, event == "PostToolUseFailure");
@@ -389,6 +396,21 @@ pub fn call_id(tool: &str, input: Option<&Json>) -> String {
     fingerprint::of(&format!("{tool}\n{text}"), 8)
 }
 
+/// So much of a prompt goes along for the teacher: what must not be done often stands at its end.
+const MAX_PROMPT: usize = 1500;
+
+/// What a step really does. Its description can be anything, and several files have the same name.
+fn detail(tool: &str, hook: &Json) -> Option<String> {
+    let input = hook.get("tool_input").filter(|i| i.is_object())?;
+    let path = |name| input.text(name).map(|path| match hook.text("cwd").filter(|cwd| cwd.len() > 1).and_then(|cwd| Some(path.strip_prefix(&*cwd)?.to_owned())) {
+        Some(rest) if rest.starts_with(['/', '\\']) => rest[1..].to_owned(),
+        _ => path.into_owned(),
+    });
+    let what = path("file_path").or_else(|| path("notebook_path"));
+    let what = what.or_else(|| ["command", "pattern", "query", "url", "description"].iter().find_map(|part| owned(input, part)))?;
+    Some(format!("{}: {}", tool.rsplit("__").next().unwrap_or(tool), text::head(&what, 300)))
+}
+
 fn describe(tool: &str, hook: &Json, include_text: bool) -> String {
     // MCP tools are named mcp__server__tool.
     let name = tool.strip_prefix("mcp__").map_or(tool.to_owned(), |t| t.replace("__", " · "));
@@ -417,6 +439,18 @@ mod tests {
 
     fn t(json: &str) -> SessionReport {
         translate_text(json, true).unwrap()
+    }
+
+    #[test]
+    fn the_teacher_gets_the_real_command_and_path() {
+        let of = |input: &str, include| translate_text(&format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"T","cwd":"/a/b","tool_input":{input}}}"#), include).unwrap().detail;
+        for (input, words) in [(r#"{"command":"rm x","description":"Tidy up"}"#, "T: rm x"), (r#"{"file_path":"/a/b/src/é.rs"}"#, "T: src/é.rs"), (r#"{"file_path":"/a/bc/d"}"#, "T: /a/bc/d")] {
+            assert_eq!(of(input, true).as_deref(), Some(words));
+            assert_eq!(of(input, false), None);
+        }
+        assert_eq!(of("{}", true), None);
+        let prompt = format!("{}End", "é ".repeat(300));
+        assert!(t(&format!(r#"{{"hook_event_name":"UserPromptSubmit","prompt":"{prompt}"}}"#)).detail.unwrap().ends_with("End"));
     }
 
     #[test]

@@ -362,13 +362,13 @@ impl Room {
         let is_wanted = || self.checks.is_on() && !self.is_stopping();
         let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
         let result = self.checks.desk.ask(self.state_dir(), &look.text, &guide::WATCH, &far, &is_wanted);
-        let result = result.map(|said| {
-            let news = lock(&self.checks.watch).learn(look, &said).filter(|_| is_wanted());
+        let result = result.and_then(|said| {
+            let news = lock(&self.checks.watch).learn(look, &said)?.filter(|_| is_wanted());
             let found = matches!(news, Some(Some(_)));
             if news.is_some_and(|worry| self.store.set_worry(&look.key, worry)) {
                 self.is_urgent.store(true, Ordering::Relaxed);
             }
-            found
+            Ok(found)
         });
         self.checks.is_over(result);
         self.ring(|state| state.news += 1);
@@ -377,7 +377,7 @@ impl Room {
     /// The person has done something about it. `is_fine`: nothing was wrong.
     fn forget_worry(&self, key: &str, is_fine: bool) {
         lock(&self.checks.watch).is_settled(key, is_fine, time::now());
-        if self.store.set_worry(key, None) {
+        if self.store.end_worry(key) {
             self.ring(|state| state.news += 1);
         }
     }

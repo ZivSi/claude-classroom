@@ -420,9 +420,10 @@ gets lost. The last answers and the draft are in `sessionStorage`, for when the 
 last 24 hours in `day.json`: each prompt with its work, waits and problems, and the last 60 tips. A tip of Claude counts only with the number of a real prompt, and
 not if most of its words are in an earlier one. It is asked in the same way as a question, but with the model of `TEACH`.
 
-With "Teacher checks" on (the file `teacher-checks`, off at first), `plugin/watch.rs` keeps a diary of the last 45 steps of each session, in memory only. The helper's
+With "Teacher checks" on (the file `teacher-checks`, off at first), `plugin/watch.rs` keeps a diary of the last 45 steps of each session, in memory only. It takes the whole
+command, path or prompt from `detail` of a report, which no file keeps and the old app never gets. The helper's
 loop calls `Room::look_after`: one look at a time, 10 minutes after the last one (4 if the rules see a problem), only for who works and has 5 new steps. The answer is strict
-JSON with the number of a step as proof. What it finds is `Session::worry`, which `insight` puts before the rules, so the label, "Next step" and the teacher follow. A new
+JSON with the number of a step as proof. An unsure answer only counts if the next one is of the same kind. While a warning stands, the same one changes nothing. What it finds is `Session::worry`, which `insight` puts before the rules, so the label, "Next step" and the teacher follow. A new
 prompt, a sent message or "It's fine" (then 40 minutes of peace) ends it. After a problem, such as a used-up limit, it rests for 15 minutes and Settings says why.
 
 `POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:

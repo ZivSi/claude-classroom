@@ -513,13 +513,13 @@ impl Program {
         Ok(())
     }
 
-    /// Tells the helper and the app about a session. The helper is on this computer, so it comes first. False if one of the two did not
+    /// Tells the helper and the app about a session, and only the helper what the teacher may read. The helper is on this computer, so it comes first. False if one of the two did not
     /// get it: then the watcher tells both again. The second: whether the helper watches the sessions in the folder with this name, so that
     /// nobody has to look for a watcher.
     fn tell(&self, config: &ReporterConfig, report: &SessionReport, blocking: bool, folder: &str) -> (bool, bool) {
         let helper = config.plugin.then(|| plugin::tell_from(self, report, folder));
         let is_told = !matches!(helper, Some(Told::Nobody));
-        ((config.hub.is_empty() || self.deliver(config, report, blocking)) && is_told, matches!(helper, Some(Told::Watcher)))
+        ((config.hub.is_empty() || self.deliver(config, &SessionReport { detail: None, ..report.clone() }, blocking)) && is_told, matches!(helper, Some(Told::Watcher)))
     }
 
     /// Sends a hook's report. Returns false if the app did not take it.

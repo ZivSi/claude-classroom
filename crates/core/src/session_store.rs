@@ -473,6 +473,12 @@ impl SessionStore {
         self.room().sessions.get(key).cloned()
     }
 
+    /// The person has done something about it. Its words are still known: the message can come back as a prompt. Returns whether there was one.
+    pub fn end_worry(&self, key: &str) -> bool {
+        let worry = self.at_work(key).and_then(|s| s.worry.clone()).filter(|w| !w.is_over);
+        worry.is_some_and(|w| self.set_worry(key, Some(Worry { is_over: true, ..w })))
+    }
+
     /// What the teacher has seen, or None: nothing is wrong any more. Returns whether that is news.
     pub fn set_worry(&self, key: &str, worry: Option<Worry>) -> bool {
         let is_news = self.room().sessions.get_mut(key).filter(|s| s.worry != worry).map(|s| Arc::make_mut(s).worry = worry).is_some();

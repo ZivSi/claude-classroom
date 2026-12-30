@@ -84,6 +84,9 @@ pub struct SessionReport {
     /// What is happening right now, such as "Bash: dotnet test".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
+    /// The whole command, path or prompt that this is about, for the checks of the teacher. No session keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// A few words for the speech bubble, such as "cd · find". Empty clears it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
