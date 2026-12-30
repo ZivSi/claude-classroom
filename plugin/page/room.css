@@ -49,7 +49,7 @@ header svg { flex: none; width: 21px; height: 21px; fill: none; stroke: currentC
 }
 /* The teacher stands right below the header and never moves, and no button may move under the mouse. So the header stays as high as it is, and
    a note goes to the bottom, above the card. */
-/* It stays below the title: its width moves the buttons away, so the ring around "Next step" never reaches it. */
+/* It stays below the title: its width moves the buttons away, so the light around "Next step" never reaches it. */
 #summary { min-height: 1.35em; grid-column: 1; max-width: 300px }
 .guided #note { position: fixed; left: 28px; bottom: var(--note, 16px); max-width: min(100% - 40px, 400px) }
 @media (max-width: 963px) { #note { position: fixed; left: 28px; bottom: var(--note, 16px); max-width: min(100% - 40px, 400px) } }
@@ -182,18 +182,22 @@ input, textarea { width: 100%; font: 14px/20px Classroom, "Segoe UI", system-ui,
 .tokens dd { font-weight: 600; text-align: right }
 i.wrote, dt.wrote::before { background: #0E8F8B }
 i.read, dt.read::before { background: #2457D6 }
-/* "Next step" is gray while there is nobody to go to, or the one in view still needs something. When it is time to go on, it turns green. */
-#next { position: relative; background: #E3EAF7; color: #4D5B76; cursor: default; transition: background-color .3s, color .3s }
+/* "Next step" is gray while there is nobody to go to, or the person is not done with the one in view. Then it turns green, and a light runs around its
+   edge. That is one small picture which only turns, so the graphics chip does it alone: it is stretched to the shape of the button, or the light would
+   be slow above and below and fast at the ends. The inside lies on top of it. */
+#next { position: relative; background: #E3EAF7; color: #4D5B76; cursor: default; transition: color .3s }
 #next:hover, #next:active { background: #E3EAF7 }
-#next.inviting { color: #FFF; cursor: pointer; background: #15803D; box-shadow: 0 0 0 3px #86EFAC; animation: beat 1.6s ease-in-out infinite }
-#next.inviting:hover { background: #116A32 }
-#next.inviting:active { background: #0D5427 }
+#next.inviting { isolation: isolate; overflow: hidden; color: #FFF; cursor: pointer; background: #0B5C2B; box-shadow: 0 0 0 1px #0B5C2B33, 0 0 16px #22C55EB0; animation: ignite .7s ease-out }
+#next.inviting::before, #next.inviting::after { content: ""; position: absolute; z-index: -1 }
+#next.inviting::before { left: calc(50% - 34px); top: calc(50% - 34px); width: 68px; height: 68px; --wide: 3.6; animation: around 2.4s linear infinite;
+  background: conic-gradient(#4ADE8000 0 35%, #22C55E 55%, #86EFAC 75%, #FFF 90%, #F0FDF4 94%, #4ADE8000) }
+#next.inviting::after { inset: 3px; border-radius: 17px; background: #15803D }
+#next.inviting:hover::after { background: #116A32 }
+#next.inviting:active::after { background: #0D5427 }
 #next.inviting > .long::after { content: " \2192" }
-#next.inviting::after { content: ""; position: absolute; inset: -3px; border-radius: 23px; border: 4px solid #22C55E; pointer-events: none; animation: invite 1.6s ease-out infinite }
-@keyframes beat { 0%, 45%, to { transform: none } 20% { transform: scale(1.06) } }
-/* "none" looks needless, but without it the browser moves both by hand, in every single picture. */
-@keyframes invite { from { opacity: 1; transform: none } 75%, to { opacity: 0; transform: scale(1.05, 1.16) } }
-@media (prefers-reduced-motion: reduce) { #next.inviting, #next.inviting::after { animation: none } #next.inviting::after { opacity: 0 } }
+@keyframes around { from { transform: scaleX(var(--wide)) rotate(0) } to { transform: scaleX(var(--wide)) rotate(1turn) } }
+@keyframes ignite { from { transform: none } 35% { transform: scale(1.08) } to { transform: none } }
+@media (prefers-reduced-motion: reduce) { #next.inviting, #next.inviting::before { animation: none } #next.inviting::before { transform: scaleX(var(--wide)); background: #86EFAC } }
 @keyframes pulse { from { opacity: .7 } 80%, to { opacity: 0; transform: scale(1.7) } }
 .time { margin-top: 3px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap }
 .ask { width: 24px; height: 24px; padding: 0; border-radius: 50%; line-height: 24px }

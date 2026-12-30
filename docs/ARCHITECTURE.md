@@ -185,7 +185,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   their call (`tool_use_id`), which always comes after them, or 0.6 seconds are over. It only opens the transcript again if that has grown.
 - `productive.rs`: who comes next while advanced monitoring is on. `Productive::next` is the session that needs the person most, and `Session::advice` what they can do. It goes
   there once at the start (`go`) and after each "Next step" (`step`), never by itself. `next_step` says how that button is. It is green when the one in view needs
-  nothing more, or has just finished without a wish, or its tip was just answered, or nobody is in view, and somebody else waits.
+  nothing more, or got a message, or its pull request was looked at (`reviewed`), or nobody is in view, and somebody else waits.
+  Whoever has just finished keeps it gray until the person closes the card, writes to it or sends it to the sofa.
   Otherwise it is gray and off.
 - `boost.rs`: messages that make a Claude work better, from Anthropic's guides and from papers (docs/BOOSTS.md). `Session::boosts` chooses the first one
   from the reported steps, and lists the others that make sense. Whoever needs nothing but has a first one comes last in "Next step", and only once.

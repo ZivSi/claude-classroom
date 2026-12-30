@@ -19,6 +19,9 @@ const AGAIN_AFTER: i64 = 2 * MINUTE;
 /// How much one needs the person that is just finished: once seen, it needs nothing.
 const DONE: u8 = 6;
 
+/// It has finished, and there is more to do than to read its answer.
+const REVIEW: u8 = DONE - 1;
+
 /// It needs nothing, but would work better with a boost. It comes last, and once is enough.
 const BOOST: u8 = 7;
 
@@ -31,7 +34,7 @@ pub enum NextStep {
     Nobody,
     /// Somebody does, but the one in view still needs something, or the others are only finished, and the person has seen them: gray and off as well.
     Later,
-    /// Nobody is in view or that one has what it needs, and somebody else waits: green.
+    /// Nobody is in view, or the person is done with that one, and somebody else waits: green.
     Go,
 }
 
@@ -45,6 +48,8 @@ pub struct Productive {
     from: String,
     /// The person wants no suggestions, so nobody is worth a visit for a boost alone.
     pub no_boosts: bool,
+    /// Whose pull request the person has looked at.
+    pub reviewed: Vec<String>,
 }
 
 /// A session that the person has looked at.
@@ -84,7 +89,8 @@ impl Productive {
     /// `is_answered`: the person has just given it something, and it has not read that yet.
     pub fn next_step(&self, shown: Option<&Session>, is_answered: bool, tables: &[Arc<Session>], now: Time) -> NextStep {
         self.date(now);
-        let is_done = is_answered || shown.is_none_or(|s| self.need(s, now).is_none_or(|need| need >= DONE));
+        // Its result has to be looked at first. Whoever closes the card or sends it to the sofa is done with it as well.
+        let is_done = is_answered || shown.is_none_or(|s| self.is_reviewed(s) || self.need(s, now).is_none_or(|need| need == BOOST));
         let key = shown.map_or("", |s| s.key());
         if is_done && self.follower(tables, now, key).is_some() {
             NextStep::Go
@@ -164,7 +170,13 @@ impl Productive {
     }
 
     fn need(&self, session: &Session, now: Time) -> Option<u8> {
-        session.need(now).filter(|need| *need != BOOST || !self.no_boosts)
+        let need = session.need(now).filter(|need| *need != BOOST || !self.no_boosts);
+        if need == Some(REVIEW) && self.is_reviewed(session) { Some(DONE) } else { need }
+    }
+
+    /// Its pull request was all that the person had to look at, and they did.
+    fn is_reviewed(&self, session: &Session) -> bool {
+        self.reviewed.iter().any(|key| key == session.key()) && session.wish().is_none()
     }
 
     /// What the teacher says about the one in view.
@@ -246,11 +258,6 @@ impl Session {
         format!("{:?} {question} {:?} {} {} {} {:?}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
     }
 
-    /// It has finished and asked for nothing, so the person only had to see it.
-    pub fn is_just_done(&self, now: Time) -> bool {
-        self.need(now) == Some(DONE)
-    }
-
     /// How much it needs the person: 0 is the most. None: it does not.
     #[inline(never)]
     fn need(&self, now: Time) -> Option<u8> {
@@ -262,7 +269,7 @@ impl Session {
             SessionStatus::Working if self.wish().is_some() => Some(2),
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(4),
-            SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || self.pull_for_you(now).is_some() || is_stuck() { 5 } else { DONE }),
+            SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || self.pull_for_you(now).is_some() || is_stuck() { REVIEW } else { DONE }),
             SessionStatus::Working if self.best_boost(now).is_some() => Some(BOOST),
             _ => None,
         }

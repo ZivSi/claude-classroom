@@ -182,9 +182,10 @@ fn a_finished_one_only_has_to_be_seen() {
     session(&t, "wish", Finished, Some("Shall I delete the old import?"));
     let mode = Productive::default();
     let (tables, now) = (t.store.look().tables, t.now());
-    assert_eq!(NextStep::Go, mode.next_step(Some(&find(&t, "done")), false, &tables, now), "somebody else still needs help");
+    assert_eq!(NextStep::Later, mode.next_step(Some(&find(&t, "done")), false, &tables, now), "its result was not looked at yet");
+    assert_eq!(NextStep::Go, mode.next_step(Some(&find(&t, "done")), true, &tables, now), "it got a new message");
     assert_eq!(NextStep::Later, mode.next_step(Some(&find(&t, "wish")), false, &tables, now), "it asks for something");
-    assert!(find(&t, "done").is_just_done(now) && find(&t, "done").advice(now) == "It is done. Read its answer.");
+    assert_eq!("It is done. Read its answer.", find(&t, "done").advice(now));
 }
 
 #[test]
@@ -206,7 +207,7 @@ fn a_pull_request_waits_for_the_person() {
     does(None, Some(PullNews::Opened(LINK.into())), Finished);
     assert_eq!(some(LINK), shown());
     let done = find(&t, "a");
-    assert!(done.advice(t.now()) == "It opened a pull request. Review it." && !done.is_just_done(t.now()));
+    assert_eq!("It opened a pull request. Review it.", done.advice(t.now()));
     // Another task has nothing to do with it, until something is pushed again.
     does(Some("Explain the parser to me in detail"), None, Working);
     does(None, None, Finished);

@@ -125,8 +125,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   while the rest of the room is a bit darker (`spotlight.rs`). They wave to the camera once when the light comes, and again and again only if
   they need the person or an error has stopped them. "Next step", the
   button beside the switch, goes to the next one. It never jumps by itself. That button is gray and off, so a click does nothing,
-  while nobody else needs the person or the one in view still needs something. When it is time to go on, it turns bright green and beats by itself, so that nobody
-  misses it. "Send to sofa" goes to the next one as well, if there is one. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
+  while nobody else needs the person or they are not done with the one in view: an answer, help after an error, a result, a pull request (done when they come
+  back from their browser). A closed card counts as done. Then it turns green, and a light runs around its edge (only a turning layer, no repaint). "Send to sofa" goes to the next one as well, if there is one. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
   while that is green: otherwise it does nothing. It always stands at the top left, below the title,
   whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`teacher.rs`).
 - Everyone works on a tiny computer, except whoever runs tests: a small laboratory stands there instead (`laboratory.rs`), with a white coat and square

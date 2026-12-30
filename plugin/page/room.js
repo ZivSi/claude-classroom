@@ -329,7 +329,7 @@ function showHeader(news) {
   $('next').classList.toggle('inviting', header.next === 'go');
   // Gray means off. Not `disabled`, which would take the keyboard away from it for good.
   $('next').setAttribute('aria-disabled', header.next !== 'go');
-  $('next').title = header.next === 'go' ? 'To the next Claude who needs you' : 'It turns green when it is time to go on';
+  $('next').title = header.next === 'go' ? 'To the next Claude who needs you' : 'It turns green when you are done with this Claude';
   $('waiting').hidden = !header.waiting;
   $('waiting').textContent = header.waiting || '';
   $('waiting').title = 'So many wait for you';
@@ -1038,6 +1038,18 @@ function wayBox(key, way, pull, hasChat) {
   return box;
 }
 
+/** Whoever comes back from their browser has looked at the pull request, and "Next step" can invite again. */
+let looksAt = '', isAway = false;
+function whenBack(key) {
+  [looksAt, isAway] = [key, false];
+}
+addEventListener('blur', () => { isAway = true; });
+for (const back of ['focus', 'pointerdown', 'keydown']) addEventListener(back, () => {
+  if (!looksAt || !isAway) return;
+  const key = looksAt;
+  looksAt = '';
+  command({ do: 'reviewed', key });
+}, true);
 const reviewing = new Map(); // The session whose pull request is on its way to the browser, or did not get there
 /** The last step is for the person: a click shows the pull request in their browser. Without its address, it leads to the chat that has it. */
 function pullLine(key, pull, hasChat) {
@@ -1070,7 +1082,9 @@ function pullLine(key, pull, hasChat) {
       cover();
     };
     set({ busy: true });
+    whenBack(key);
     const wrong = await sendTo(key, '', '', 'review');
+    if (wrong) looksAt = '';
     if (wrong && (reviewing.shown?.key !== key || !cardBox.contains(reviewing.shown.line))) say('The pull request did not open. ' + wrong);
     if (wrong) return set({ wrong });
     // The browser needs a moment. An impatient click would open it again.

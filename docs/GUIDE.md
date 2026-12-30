@@ -115,7 +115,7 @@ Fixed rules work all that out, without a model.
 
 ### Next step
 
-It takes you to the next Claude who needs you. **Green and beating**: it is time to go on, so click it. **Gray**: it is off, because nobody else needs you, or the one in view still needs something. When it is green, a click on the Teacher does the same. **Send to sofa** also takes you to the next one.
+It leads to the next Claude who needs you. **Green, a light runs around it**: you are done here, click it. **Gray**: nobody else needs you, or the one in view waits for your answer, help or review. Closed is done. When it is green, a click on the Teacher does the same. **Send to sofa** also takes you to the next one.
 
 ### Tip from Claude
 

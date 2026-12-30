@@ -59,6 +59,8 @@ pub enum Command {
     Step { on: bool },
     /// The answer to this tip has arrived in the chat of its session, or a boost, which answers no tip.
     Answered { key: String, tip: Option<String> },
+    /// The person has come back from the pull request of this session.
+    Reviewed { key: String },
     WholeRoom,
 }
 
@@ -107,6 +109,7 @@ impl TryFrom<Said> for Command {
             "nextStep" => Command::NextStep,
             "step" => Command::Step { on: on? },
             "answered" => Command::Answered { key: key?, tip },
+            "reviewed" => Command::Reviewed { key: key? },
             "wholeRoom" => Command::WholeRoom,
             _ => return Err("unknown"),
         })
@@ -197,6 +200,8 @@ pub struct Page {
     productive: Option<Productive>,
     /// Whose tip was answered here or who got a boost, which it was, and after which prompt Claude had asked for that.
     answered: HashMap<String, (String, Time, Sent)>,
+    /// Whose pull request the person has looked at, and when Claude had finished then: what it pushes later is new to them.
+    reviewed: HashMap<String, Option<Time>>,
     /// The switches for monitoring, suggestions and serious mode as the helper told them last, and when the person pressed one here.
     told: (bool, bool, bool),
     switched: Time,
@@ -214,7 +219,7 @@ impl Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), resting: Default::default(), serious: false, shown: Shown::Nothing, doc: None, more: false, naming: false, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), monitoring: false, suggests: true,
-            productive: None, answered: Default::default(), told: (false, true, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
+            productive: None, answered: Default::default(), reviewed: Default::default(), told: (false, true, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
 
@@ -239,6 +244,9 @@ impl Page {
         let mut answered = std::mem::take(&mut self.answered);
         answered.retain(|key, (tip, asked, _)| self.find(key).is_some_and(|s| s.tip == *tip && s.task_sent_at == *asked));
         self.answered = answered;
+        let mut reviewed = std::mem::take(&mut self.reviewed);
+        reviewed.retain(|key, done| self.find(key).is_some_and(|s| s.completed_at == *done));
+        self.reviewed = reviewed;
         self.scene.table_order = state.order;
         self.notes = state.notes;
         self.start = !state.no_start;
@@ -336,6 +344,7 @@ impl Page {
         self.turn_productive(now);
         if let Some(mode) = &mut self.productive {
             mode.no_boosts = !self.suggests;
+            mode.reviewed = self.reviewed.keys().cloned().collect();
             mode.answers(|key, _| self.answered.contains_key(key));
         }
         self.scene.update_light();
@@ -436,7 +445,7 @@ impl Page {
             _ if self.offers => Some(Productive::OFFER.to_owned()),
             Shown::Session(key, _) => {
                 let words = |s: &Arc<Session>| match self.answered.contains_key(s.key()) {
-                    _ if invites && !s.is_just_done(now) => Productive::GO_ON.to_owned(),
+                    _ if invites => Productive::GO_ON.to_owned(),
                     // It has the message, but nothing has changed yet.
                     true if s.status_at(now) == SessionStatus::Working => Productive::SENT.to_owned(),
                     _ => mode.advice(s, now),
@@ -726,6 +735,12 @@ impl Page {
                 if let Some(s) = self.find(&key).filter(|s| tip.is_none_or(|tip| s.tip == tip)) {
                     let about = (s.tip.clone(), s.task_sent_at, sent);
                     self.answered.insert(key, about);
+                    self.refresh();
+                }
+            }
+            Command::Reviewed { key } => {
+                if let Some(done) = self.find(&key).map(|s| s.completed_at) {
+                    self.reviewed.insert(key, done);
                     self.refresh();
                 }
             }
@@ -1186,6 +1201,35 @@ mod tests {
         assert!(page.header.next == NextStep::Nobody);
         assert!(page.set_state(state(one("a", "Give me a card")).as_bytes()));
         assert!(page.header.next == NextStep::Go, "also when nobody is in view");
+    }
+
+    #[test]
+    fn next_step_waits_until_the_person_has_looked_at_the_result() {
+        let one = |id: &str, done: i64, pull: bool| json!({ "sessionId": id, "status": "Finished", "lastSeen": iso(now()), "completedAt": iso(now() / MINUTE * MINUTE - done),
+            "pull": pull.then(|| json!({ "link": "https://github.com/me/a/pull/1", "waits": true })) });
+        let state = |done: i64, pull: bool| json!({ "monitoring": true, "tables": [one("a", done, pull), { "sessionId": "b", "status": "NeedsYou", "lastSeen": iso(now()) }] }).to_string();
+        let open = |pull: bool| {
+            let mut page = Page::new();
+            assert!(page.set_state(state(5000, pull).as_bytes()));
+            page.command(br#"{"do":"select","key":"a"}"#);
+            assert!(page.header.next == NextStep::Later && !page.scene.teacher_leads, "nobody has looked at it yet");
+            page
+        };
+        let mut page = open(false);
+        page.command(br#"{"do":"close"}"#);
+        assert!(page.header.next == NextStep::Go, "whoever closes the card is done with it");
+        let mut page = open(true);
+        page.command(br#"{"do":"reviewed","key":"a"}"#);
+        assert!(page.header.next == NextStep::Go && page.scene.teacher.as_deref() == Some(Productive::GO_ON));
+        assert!(page.set_state(state(5000, true).as_bytes()));
+        assert!(page.header.next == NextStep::Go, "it stays reviewed");
+        assert!(page.set_state(state(1000, true).as_bytes()));
+        assert!(page.header.next == NextStep::Later, "it has pushed more since then");
+        page.command(br#"{"do":"reviewed","key":"a"}"#);
+        page.command(br#"{"do":"nextStep"}"#);
+        assert_eq!(Some("b"), page.scene.selected_key.as_deref());
+        page.command(br#"{"do":"answered","key":"b","tip":""}"#);
+        assert!(page.header.next == NextStep::Later, "the first one does not come again");
     }
 
     #[test]

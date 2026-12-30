@@ -241,7 +241,7 @@ impl MainWindow {
         self.scene.teacher_leads = invites || self.offers;
         match session {
             _ if self.offers => Some(Productive::OFFER.to_owned()),
-            Some(session) if invites && !session.is_just_done(now) => Some(Productive::GO_ON.to_owned()),
+            Some(_) if invites => Some(Productive::GO_ON.to_owned()),
             Some(session) => Some(mode.advice(session, now)),
             None => Some(mode.nobody(tables, now).to_owned()),
         }
