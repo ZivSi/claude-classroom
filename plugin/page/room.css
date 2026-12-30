@@ -340,6 +340,7 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 .boost > b { display: block; margin-top: 8px; font-weight: 650 }
 /* As high for each of them, so that the buttons below stay where they are. */
 .boost .about { min-height: 40px; margin: 2px 0 12px; font-size: 14px; line-height: 20px; color: var(--muted) }
+.boost .about.one { min-height: 0 }
 .boost > small { margin-top: 8px }
 .ways { display: flex; flex-wrap: wrap; gap: 6px }
 .line + .ways { margin-top: 12px }

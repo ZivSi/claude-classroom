@@ -23,7 +23,7 @@ only say where an idea comes from, and the table says what matters from each sou
 
 | Boost | Shown first when | From |
 | --- | --- | --- |
-| **Don't wait** | One command takes long, or commands end because their time is up | [Claude Code docs][background]: Claude can run a command in the background and go on. The two minutes are our own |
+| **Don't wait** | One command takes long, the same step comes again and again, or commands end because their time is up | [Claude Code docs][background]: Claude can run a command in the background and go on. The two minutes are our own |
 | **Prove it works** | Never first | [Best practices][bp]: give Claude something it can run that says pass or fail. [CRITIC][critic]: feedback from tools helps, and most of it comes in 2 to 3 rounds. [Self-Debugging][debug]: running tests and explaining the code gives up to 12 % more |
 | **Fresh eyes** | Never first | [Harness design][harness]: agents praise their own work, a separate reviewer does not. [DeepSeekMath-V2][ds]: finding faults before handing in |
 | **Stop and rethink** | The same thing goes wrong again and again, its fixes don't work, or it writes that nothing helps | [Reflexion][reflexion]: writing down why it failed before the next try, 91 % instead of 80 % on HumanEval |
@@ -37,7 +37,7 @@ only say where an idea comes from, and the table says what matters from each sou
 | **Only needed tests** | It runs all tests after each change, and they are slow | [Best practices][bp] only say that Claude should know how to run a single test file. That this is quicker while it works is common sense |
 | **Look, don't guess** | It writes that it assumes or guesses, it fixes without reading anything first, or it can't find or change a file | [Prompting guide][prompt]: never speak about code that was not opened |
 | **Check my wishes** | Never first | [LLMs Get Lost in Multi-Turn Conversation][lost]: bringing all wishes together again at the end helps |
-| **Use what's here** | It can't reach a server or misses a package | [Best practices][bp]: Claude learns a tool well from its own `--help`. The rest is our own: without the internet, the docs and the sources on the disk are what is left |
+| **Use what's here** | It can't reach a server or misses a package. Not when a server refuses: then it only does not run | [Best practices][bp]: Claude learns a tool well from its own `--help`. The rest is our own: without the internet, the docs and the sources on the disk are what is left |
 | **Think harder** | Never first | [Best practices][bp]. [Qwen3][qwen3]: more thinking for hard tasks, less for easy ones |
 
 ## How it sees what is wrong
@@ -62,7 +62,7 @@ whether they passed, and whether it could have changed a file. In doubt, no card
 **Wrap up**: at least 10 steps in at least 5 minutes that only looked, after tests that passed with its changes in.
 
 - Nobody here knows whether the work is right, only that tests passed. So the message first asks for a part or a check that is missing, and only then to finish.
-- A careful last look is git status, git diff, a build, a lint and the changed files again: 5 to 8 quick steps. So 10, and "It still reads a lot" begins at 8.
+- A careful last look is git status, git diff, a build, a lint and the changed files again: 5 to 8 quick steps. So 10, and "It reads first" begins at 8.
   Both numbers have to be reached: ten quick steps cost nothing, and one long build is not a lot of looking.
 - It starts anew with each changed file, each step that could change one, each failure and each news of an agent. If all tests failed, a part of them that passes
   is not enough. Nothing comes while its own list has more steps after the present one.

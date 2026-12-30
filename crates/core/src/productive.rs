@@ -302,7 +302,7 @@ impl Session {
             (None, false) => match insight.as_ref().map_or("", |i| &i.head) {
                 head @ (LONG_STEP | LONG_PART | NO_RESULT | GUESSES) => return format!("{head}."),
                 REPEATS => "It repeats one step.",
-                "Reading up first" => "It still reads a lot.",
+                "Reading up first" => "It reads first.",
                 ALL_TESTS => "It runs all tests each time.",
                 _ => "All good.",
             },
@@ -345,7 +345,6 @@ impl Session {
             NOT_CLEAR => "Tell it what you mean.",
             GUESSES => "Ask it how it knows that.",
             LONG_PART | NO_RESULT => "Ask it what takes so long.",
-            "Reading up first" => "Tell it which files matter.",
             TESTS_PASSED => "Ask it what is missing.",
             ALL_TESTS => "Tell it which tests matter.",
             _ if insight.as_ref().is_some_and(|i| i.mood == Mood::Stuck) => match self.trail.worst_kind() {

@@ -276,7 +276,7 @@ impl Session {
             HAS_NO_IDEA => &[&RETHINK, &THINK],
             GUESSES => &[&LOOK, &ASK],
             _ if is_stuck => match self.trail.worst_kind() {
-                "network" | "package" => &[&OFFLINE],
+                "internet" | "package" => &[&OFFLINE],
                 "tests" => &[&CAUSE, &RETHINK],
                 "edit" | "file" => &[&LOOK],
                 "time" => &[&WAIT],
@@ -287,12 +287,12 @@ impl Session {
             // Whoever is nearly done needs no notes, even with a full memory.
             TESTS_PASSED => &[&WRAP_UP],
             _ if is_full => &[&NOTES, &FRESH],
-            REPEATS => &[&RETHINK],
+            // Mostly it looks again and again whether something is ready.
+            REPEATS => &[&WAIT, &RETHINK],
             LONG_STEP => &[&WAIT],
             LONG_PART => &[&STEPS, &RETHINK, &FAN_OUT],
             NO_RESULT => &[&RETHINK, &STEPS],
             ALL_TESTS => &[&NEEDED_TESTS],
-            "Reading up first" => &[&ASK],
             _ => &[],
         };
         all.to_vec()

@@ -32,7 +32,7 @@ const fn kind(name: &'static str, signs: &'static [&'static str], head: &'static
     Kind { name, signs, head, help, needs_person: false, is_clear: false }
 }
 
-const KINDS: [Kind; 16] = [
+const KINDS: [Kind; 17] = [
     Kind { is_clear: true, ..kind("gitRepo", &["not a git repository"],
         "Can't find the git project", "Tell it which folder to use.") },
     kind("conflict", &["conflict (", "fix conflicts", "unmerged files", "needs merge"],
@@ -61,7 +61,9 @@ const KINDS: [Kind; 16] = [
         "Can't find a file", "Tell it where the file is."),
     kind("access", &["permission denied", "access is denied", "access to the path", "eacces", "operation not permitted"],
         "No access to a file", "You may need to allow it."),
-    kind("network", &["could not resolve host", "connection refused", "econnrefused", "enotfound", "network is unreachable", "connection reset", "connection timed out", "etimedout"],
+    kind("internet", &["could not resolve host", "enotfound", "network is unreachable"],
+        "Can't reach a server", "It may need the internet."),
+    kind("network", &["connection refused", "econnrefused", "connection reset", "connection timed out", "etimedout"],
         "Can't reach a server", "Check that the server is running."),
     kind("time", &["command timed out", "timed out after"],
         "A command takes too long", ""),

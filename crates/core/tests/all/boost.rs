@@ -38,7 +38,7 @@ fn nobody_who_does_well_gets_one_first() {
 
 #[test]
 fn what_failed_decides() {
-    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", ""), ("gitRepo", ""), ("network", "offline"), ("package", "offline"), ("file", "look"), ("edit", "look"), ("time", "wait"), ("program", "")] {
+    for (kind, id) in [("tests", "cause"), ("build", "rethink"), ("login", ""), ("gitRepo", ""), ("network", ""), ("internet", "offline"), ("package", "offline"), ("file", "look"), ("edit", "look"), ("time", "wait"), ("program", "")] {
         let t = start();
         for _ in 0..4 {
             step(&t, "npm run x", Some(kind));
@@ -52,7 +52,7 @@ fn what_failed_decides() {
 fn the_teacher_names_the_boost_of_the_card() {
     let t = start();
     for _ in 0..4 {
-        step(&t, "curl x", Some("network"));
+        step(&t, "curl x", Some("internet"));
     }
     assert_eq!("Can't reach a server. Send it \"Use what's here\".", t.only().advice(t.now()));
 }

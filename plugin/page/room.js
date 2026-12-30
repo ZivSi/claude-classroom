@@ -978,7 +978,7 @@ function boostBox(key, boosts) {
   if (!isFolded) {
     const [name, why] = !picked.length ? ['Pick a boost', 'Claude gets what you pick as one message.']
       : picked.length > 1 ? [`${picked.length} together`, 'Claude gets all of them in one message.'] : [picked[0].name, picked[0].why];
-    box.append(make('b', '', name), make('p', 'about', why));
+    box.append(make('b', '', name), make('p', picked.length ? 'about' : 'about one', why));
   }
   if (picked.length && !isFolded) {
     const some = picked.length > 1 ? picked.length + ' ' : '';
