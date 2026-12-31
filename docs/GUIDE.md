@@ -65,18 +65,18 @@ The arrow keys work once you have clicked into the room, and not while you type.
 - **Settings** (the gear): the look of the characters, and more. See below.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
-- **Next step**: only there while advanced monitoring is on. Its number: so many wait for you.
-- **Whole room**: shows the whole room again.
-- The violet **?**: ask questions about this program. A Claude reads this guide and answers.
-- **How can I improve?** (behind the violet ?): the Teacher comes to the front and says what could go better in how you lead your Claudes: what it saw in your last day, what to try, and sometimes a better prompt. **Next tip** goes on. No tip comes twice.
+- **Next step**: only with advanced monitoring. Its number: so many wait for you.
+- **Whole room**: shows all again.
+- The violet **?**: ask about this program. A Claude reads this guide and answers.
+- **How can I improve?** (behind the violet ?): the Teacher says what could go better in how you lead your Claudes: what it saw in your last day, what to try, sometimes a better prompt. **Next tip** goes on. No tip comes twice.
 
 ## The card of a Claude
 
 Click a character to see its card. From top to bottom:
 
-- **Open in T3 Code**: opens its chat. Red when it needs you. Missing if the session was not started in T3 Code.
+- **Open in T3 Code**: opens its chat. Red when it needs you. Missing if it was not started in T3 Code.
 - Its name and status.
-- **Task**: a short name in Claude's own words, or your prompt. **More** shows both. Below it, **Current sub task**: what it does now.
+- **Task**: a short name in Claude's own words, or your prompt. **More** shows both. **Current sub task**: what it does now.
 - What it needs from you.
 - With advanced monitoring: how it goes, tip, boosts (closed until one fits).
 - **Claude wrote**: its latest words while it works.
@@ -88,7 +88,7 @@ Click a character to see its card. From top to bottom:
 - **Speech bubble** beside the card: a small chat. Claude's messages have two lines at most, click one for all of it. **By the way** there asks something while it goes on working. Both use tokens.
 - **Send to sofa**, or on the sofa **Return to Desk** and **Delete from Classroom**.
 
-**Allow** and **Deny** count for this one time, and you see the whole command or change first. **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. To a question, pick or write an answer, then press **Send to Claude**. A green light marks the box.
+**Allow** and **Deny** count for this one time. You see all of it first. **Auto mode**: Claude decides on routine steps itself from now on (not every model can). Undo it in the chat. **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. For a question, read **What this is about**, pick or write an answer, then press **Send to Claude**.
 
 ### Names
 

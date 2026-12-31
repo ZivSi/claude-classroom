@@ -529,11 +529,11 @@ function sessionCard(c) {
   if (c.doing) all.push(part(['Current sub task', c.doing]));
   if (c.blocked) all.push(part(['Blocked by', c.blocked]));
   all.push(...errors);
-  if (c.asks) all.push(lit(asksBox(key, c.asks, c.wants)));
+  if (c.asks) all.push(lit(asksBox(key, c.asks, c.wants, c)));
   else if (c.reply !== null) {
     const box = make('div', 'asks');
     if (c.reply) box.append(make('small', '', SENT));
-    else box.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question), replyBox(key, c.insight?.tip || ''));
+    else box.append(...aboutParts(key, c.about, c), make('h4', '', 'Claude asks'), make('p', 'question', c.question), replyBox(key, c.insight?.tip || ''));
     all.push(lit(box));
   }
   // That it waits for the person stands above already.
@@ -747,7 +747,7 @@ function chatParts(c) {
   if (c.reply === false) dock.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question));
   dock.append(mine.form);
   loadChat(mine);
-  return [mine.list, ...c.asks ? [lit(asksBox(c.key, c.asks, c.wants))] : [], lit(dock)];
+  return [mine.list, ...c.asks ? [lit(asksBox(c.key, c.asks, c.wants, c))] : [], lit(dock)];
 }
 /** Only whoever has a chat in T3 Code can be written to. */
 const canChat = c => c?.kind === 'session' && c.hasLink && !c.leader && !c.naming;
@@ -949,13 +949,13 @@ function replyBox(key, tip, hint = 'Answer Claude…') {
 const SENT = 'Sent to Claude';
 const waits = new Map(); // By the key of the session
 const TRY_AGAIN = [500, 1000, 2000, 4000, 8000]; // T3 Code can know of it a moment later than Claude Code
-function asksBox(key, mark, wants) {
+function asksBox(key, mark, wants, c) {
   let mine = waits.get(key);
   if (!mine) {
     for (const [other, { isBusy }] of waits) if (!isBusy && waits.size > 20) waits.delete(other);
     waits.set(key, mine = { box: make('div', 'asks'), id: '', mark: '', number: 0, tries: 0, shownAt: 0, isBusy: false, problem: '', inputs: [] });
   }
-  mine.wants = wants;
+  Object.assign(mine, { wants, c });
   // It was answered or asked meanwhile, or the card was closed and is open again.
   if (mine.mark !== mark || !cardBox.contains(mine.box)) {
     Object.assign(mine, { mark, tries: 0 });
@@ -990,6 +990,21 @@ async function loadAsks(key, mine) {
   fitTexts();
   cover();
 }
+/** What a question is about: what Claude wrote before it, or else the step that it is at. Nothing is made up. */
+let lastAbout = {};
+function aboutParts(key, words, c) {
+  words ||= c.way?.steps.find(step => step.state === 'now')?.words;
+  if (!words) return [];
+  if (lastAbout.key !== key || lastAbout.words !== words) {
+    const text = make('div', 'whole read about'), more = make('small', 'about', 'Scroll in it to see all of it.');
+    text.append(...paragraphs(words));
+    text.tabIndex = 0;
+    text.onscroll = () => { text.dataset.top = text.scrollTop; };
+    more.hidden = true;
+    lastAbout = { key, words, parts: [make('h4', 'about', 'What this is about'), text, more] };
+  }
+  return lastAbout.parts;
+}
 /** Long texts scroll inside of their box. It says so, and keeps its place on a card that is made anew. */
 function fitTexts() {
   for (const text of cardBox.querySelectorAll('.whole')) {
@@ -1012,7 +1027,7 @@ function askParts(key, mine, news) {
     for (const b of buttons) b.setAttribute('aria-disabled', true);
     const words = button.textContent;
     button.textContent = 'Sending…';
-    const problem = await answerAsk({ act: 'respond', key, request: news.id, ...more });
+    const problem = await answerAsk({ act: 'respond', ...more, key, request: news.id });
     mine.isBusy = false;
     tellIfGone(mine.box, problem);
     button.textContent = words;
@@ -1039,6 +1054,7 @@ function askParts(key, mine, news) {
     b.onclick = e => { if (e.detail < 2) send(b, more()); };
     return b;
   };
+  if (news.kind !== 'plan') all.push(...aboutParts(key, news.before, mine.c));
   if (news.kind === 'may') {
     all.push(make('h4', '', news.isWhole ? 'Allow this?' : 'Answer in T3 Code'));
     if (news.about) all.push(make('b', 'about-tool', news.about));
@@ -1057,6 +1073,11 @@ function askParts(key, mine, news) {
       all.push(text, more);
     }
     if (news.isWhole) line.append(button('Allow', 'main', () => ({ allow: true })), button('Deny', '', () => ({ allow: false })));
+    if (news.canAuto) {
+      const auto = button('Auto mode', 'far', () => ({ act: 'auto' }));
+      auto.title = 'From now on, Claude decides on routine steps itself. It can still ask about others.';
+      line.append(auto);
+    }
     else all.push(make('p', '', 'Not all of it is known here, so look at it there first.'));
   } else if (news.kind === 'plan') {
     const plan = make('div', 'whole plan read'), more = make('small', '', 'Scroll in it to see all of it.');

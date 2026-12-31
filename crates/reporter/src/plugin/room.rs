@@ -10,7 +10,7 @@ use super::watch::{self, Checks};
 use crate::guide::{self, Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{failures, hook_translator, local_files, log, plugin_t3, process, t3_api, t3_threads};
-use classroom_core::room_state::{hash_without_beats, LookAt, Reply, RoomAct, RoomState};
+use classroom_core::room_state::{hash_without_beats, LookAt, RoomAct, RoomState};
 use crate::t3_api::T3Api;
 use classroom_core::links::{self, Opened};
 use classroom_core::{duration, local_doc, text, time, Share, SystemClock, Time, Timeline, HOUR, MINUTE, SECOND};
@@ -566,7 +566,8 @@ impl Room {
             }
             RoomAct::Heard { key, tip } => self.store.answer_tip(&key, &tip),
             RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, How::Aside),
-            RoomAct::Respond { key, request, allow, answers } => return self.respond(&key, &request, allow, &answers),
+            RoomAct::Respond { key, request, allow, answers } => return self.respond(&key, |thread, way, log| self.asked.answer(&key, thread, way, &request, (allow, &answers), log)),
+            RoomAct::Auto { key, request } => return self.respond(&key, |thread, way, log| self.asked.auto(&key, thread, way, &request, log)),
             RoomAct::Link { text, user, password } => {
                 let result = self.remote.link(&text, &user, &password);
                 self.follow_computers();
@@ -872,7 +873,7 @@ impl Room {
     }
 
     /// The person answered on the card.
-    fn respond(&self, key: &str, request: &str, allow: Option<bool>, answers: &[Reply]) -> Option<&'static str> {
+    fn respond(&self, key: &str, answer: impl Fn(&str, &Way, &dyn Fn(&str)) -> Result<asked::Done, &'static str>) -> Option<&'static str> {
         let Some(session) = self.find(key) else { return Some(GONE) };
         let note = |problem: &str| log(self.state_dir(), &format!("plugin: {problem}"));
         // Without a way to its chat, nothing was sent, and the person has to know that.
@@ -884,7 +885,7 @@ impl Room {
                 return Some(asked::UNSURE);
             }
         };
-        match self.asked.answer(key, &thread, &way, request, (allow, answers), &note) {
+        match answer(&thread, &way, &note) {
             Err(words) => Some(words),
             Ok(done) => {
                 // It goes on at once: Claude Code itself only tells when the tool has finished.

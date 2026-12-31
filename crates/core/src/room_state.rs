@@ -135,6 +135,8 @@ pub enum RoomAct {
     Ask { key: String, text: String, #[serde(default)] id: String },
     /// The answer to what it waits for in T3 Code. `request`: the one that the card has shown. `allow`: only this once.
     Respond { key: String, request: String, #[serde(default)] allow: Option<bool>, #[serde(default)] answers: Vec<Reply> },
+    /// Instead of an answer to that request: from now on, Claude decides itself about routine steps in this chat.
+    Auto { key: String, request: String },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
     /// Its pull request, in the browser of the person.
@@ -167,6 +169,7 @@ impl RoomAct {
             RoomAct::Heard { .. } => "heard",
             RoomAct::Ask { .. } => "ask",
             RoomAct::Respond { .. } => "respond",
+            RoomAct::Auto { .. } => "auto",
             RoomAct::Open { .. } => "open",
             RoomAct::Review { .. } => "review",
             RoomAct::Uncover { .. } => "uncover",

@@ -180,6 +180,11 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   after 20 seconds, then every 5 minutes with 5 new steps. One at a time. T3 Code before 0.1.0 has no side chats. What it does, with files and commands, still comes from T3 Code.
 - `task_name`: a short name for the task from Claude itself: its line "TASK: ..." (`ASK_FOR_NAME`), or else the first of its own sentences that says what it
   will do (`core/src/task_name.rs`), which costs no tokens and is all there is for a computer that T3 Code tells about. Without one, the card has the prompt.
+- **Auto mode** beside Allow and Deny (`asked.rs` `auto`): T3 Code changes the mode only between two turns, so the turn is stopped, `runtimeMode` set to `auto`,
+  and `GO_ON` sent, also if the switch was refused. The request itself is not allowed: Claude tries the step again, and Claude Code decides.
+  Checked with a real 0.0.45 and 0.1.18. A model without Auto (Haiku 4.5) asks as before.
+- `about`: what Claude wrote around the question that it ended its turn with (`asks::around`), at most 1,200 characters. For what waits in T3 Code,
+  `GET /asks` has the same as `before`: Claude's last message in this turn. The card shows it above the question. Without either, it shows the present step.
 - `tip_answered`: the page tells the helper with `RoomAct::Heard` that its answer has arrived, until Claude says another tip or gets a prompt.
   `Session::tip_now` gives the tip for the card: "Nothing, I'm good" only while it works, and nothing holds it up.
 - `plugin/answers.rs`: whether the person has answered in T3 Code itself, as Claude Code only tells when the tool has finished. While a Claude of this

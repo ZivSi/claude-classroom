@@ -5,9 +5,9 @@ use super::room::lock;
 use crate::json::Json;
 use crate::plugin_t3::Key;
 use crate::t3_api::{self, T3Api};
-use crate::{hook_translator, local_files, plugin_t3};
+use crate::{asks, hook_translator, local_files, plugin_t3};
 use classroom_core::room_state::Reply;
-use classroom_core::{text, time, Ask, Time};
+use classroom_core::{text, time, Ask, Time, GO_ON};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -18,6 +18,7 @@ use std::time::Duration;
 /// Requests that a page has shown and that are not answered, and those that were answered here.
 const KEEP: usize = 64;
 const MAX_ID: usize = 2000;
+const AUTO_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 250 });
 const MAX_QUESTIONS: usize = 10;
 const MAX_OPTIONS: usize = 40;
 /// One question or choice.
@@ -32,6 +33,7 @@ pub const CHANGED: &str = "Look at it once more, and then click again.";
 pub const OVER: &str = "This was answered already.";
 pub const NOT_TAKEN: &str = "T3 Code did not take it. Answer in the chat.";
 pub const UNSURE: &str = "T3 Code does not answer. Click once more: it cannot count twice.";
+const NO_AUTO: &str = "T3 Code did not switch to Auto here. Claude goes on, and asks again.";
 const INCOMPLETE: &str = "Something is not answered yet.";
 
 /// Where the chat is.
@@ -79,7 +81,11 @@ struct Request {
     /// Which tool, or a few words.
     about: String,
     why: String,
+    /// What Claude wrote last in this turn: the question alone does not say what it is about.
+    before: String,
     what: What,
+    /// The chat is not in Auto yet, so that can be offered.
+    can_auto: bool,
 }
 
 struct Shown {
@@ -150,12 +156,7 @@ impl Asked {
             (shown.request.answer(allow, replies)?, plan, shown.others > 0, shown.at)
         };
         let done = |words| {
-            let mut memory = lock(&self.memory);
-            memory.shown.retain(|s| s.request.id != id);
-            memory.answered.push_back(id.to_owned());
-            if memory.answered.len() > KEEP {
-                memory.answered.pop_front();
-            }
+            self.is_over(id);
             Done { others, at, words }
         };
         // What T3 Code refuses, it refuses with a new key as well.
@@ -180,6 +181,56 @@ impl Asked {
         match self.with(way, |api| waiting(api, thread)) {
             Ok(all) if plan.is_none() && !all.iter().any(|r| r["id"] == id) => Ok(done(Some(OVER))),
             _ => Err(NOT_TAKEN),
+        }
+    }
+
+    /// Switches the chat to Auto. T3 Code does that only between two turns, so Claude is stopped, and then goes on: it asks for the same step again,
+    /// and Claude Code decides about it. However this ends, it does not stand still afterwards.
+    pub fn auto(&self, key: &str, thread: &str, way: &Way, id: &str, log: &dyn Fn(&str)) -> Result<Done, &'static str> {
+        let at = lock(&self.memory).shown.iter().find(|s| s.key == key && s.request.id == id && s.request.can_auto).map(|s| s.at).ok_or(CHANGED)?;
+        let unsure = |problem: String| {
+            log(&problem);
+            UNSURE
+        };
+        let is_lost = |problem: &str| problem.starts_with(t3_api::NO_ANSWER) || problem.starts_with(t3_api::NOT_REACHED);
+        let now = self.with(way, |api| projection(api, thread)).map_err(unsure)?;
+        let run = list(&now, "runs").last().unwrap_or(&Value::Null);
+        if open_requests(&now).iter().any(|r| r["id"] == id) {
+            self.with(way, |api| plugin_t3::stop(api, thread, string(run, "id"))).map_err(|problem| if is_lost(&problem) { unsure(problem) } else { NOT_TAKEN })?;
+        } else if mode(&now) != "auto" && run["status"] != "interrupted" {
+            // Neither the one that a click before this one has stopped.
+            self.is_over(id);
+            return Ok(Done { others: false, at, words: Some(OVER) });
+        }
+        // It takes a moment until T3 Code counts the turn as over.
+        let mut set = if mode(&now) == "auto" { Ok(()) } else { Err(String::new()) };
+        for i in 0..20 {
+            if set.is_ok() {
+                break;
+            }
+            if i > 0 {
+                std::thread::sleep(AUTO_AGAIN);
+            }
+            set = self.with(way, |api| plugin_t3::set_auto(api, thread));
+            if set.as_ref().is_err_and(|problem| is_lost(problem)) {
+                break;
+            }
+        }
+        if let Err(problem) = &set {
+            log(problem);
+        }
+        // The same one counts once, so a second click cannot send it twice.
+        self.with(way, |api| plugin_t3::say_to(api, thread, GO_ON, &format!("auto {id}"), false)).map_err(unsure)?;
+        self.is_over(id);
+        Ok(Done { others: false, at, words: set.err().map(|_| NO_AUTO) })
+    }
+
+    fn is_over(&self, id: &str) {
+        let mut memory = lock(&self.memory);
+        memory.shown.retain(|s| s.request.id != id);
+        memory.answered.push_back(id.to_owned());
+        if memory.answered.len() > KEEP {
+            memory.answered.pop_front();
         }
     }
 
@@ -208,6 +259,11 @@ fn list<'a>(from: &'a Value, name: &str) -> &'a [Value] {
 /// For the eyes of the person: hidden characters are seen.
 fn seen(text: &str) -> String {
     Ask::visible(text)
+}
+
+/// What Claude may do there without asking.
+fn mode(projection: &Value) -> &str {
+    string(&projection["thread"], "runtimeMode")
 }
 
 fn projection(api: &T3Api, thread: &str) -> Result<Value, String> {
@@ -263,7 +319,14 @@ fn plan(projection: &Value) -> Option<Request> {
     }
     // Whoever says yes has seen all of it.
     let what = if text::len(text) <= Ask::MAX_TEXT && !text.contains(CUT) { What::Plan(id.to_owned(), text.to_owned()) } else { What::Other };
-    Some(Request { id: format!("plan {id}"), about: String::new(), why: String::new(), what })
+    Some(Request { id: format!("plan {id}"), about: String::new(), why: String::new(), before: String::new(), what, can_auto: false })
+}
+
+fn written_before(projection: &Value) -> String {
+    let turn = list(projection, "visibleTurnItems").iter().rev().map(|v| &v["item"]).take_while(|i| string(i, "type") != "user_message");
+    let mut said = turn.filter(|i| string(i, "type") == "assistant_message").map(|i| hook_translator::sort_out(super::remote::words(projection, i)).said);
+    let last = said.find(|said| !said.trim().is_empty()).unwrap_or_default();
+    seen(&asks::around(&last, "").unwrap_or_default())
 }
 
 /// Finds a whole item of a chat by its id.
@@ -274,7 +337,8 @@ type Input<'a> = &'a dyn Fn(&str) -> Option<(String, String)>;
 impl Request {
     fn read(request: &Value, projection: &Value, whole: Whole, input: Input) -> Request {
         let id = string(request, "id");
-        let mut read = Request { id: id.to_owned(), about: String::new(), why: String::new(), what: What::Other };
+        let can_auto = matches!(mode(projection), "approval-required" | "auto-accept-edits");
+        let mut read = Request { id: id.to_owned(), about: String::new(), why: String::new(), before: written_before(projection), what: What::Other, can_auto };
         let items = || list(projection, "visibleTurnItems").iter().map(|v| &v["item"]);
         let Some(item) = items().find(|i| string(i, "requestId") == id) else { return read };
         // Its Claude is gone, and nobody would hear the answer.
@@ -312,12 +376,13 @@ impl Request {
     }
 
     fn for_page(&self, others: usize) -> String {
-        let mut page = json!({ "id": self.id, "about": self.about, "why": self.why, "others": others });
+        let mut page = json!({ "id": self.id, "about": self.about, "why": self.why, "before": self.before, "others": others });
         match &self.what {
             What::May(parts) => {
                 page["kind"] = "may".into();
                 page["parts"] = json!(parts.as_deref().unwrap_or_default());
                 page["isWhole"] = parts.is_some().into();
+                page["canAuto"] = (self.can_auto && parts.is_some()).into();
             }
             What::Questions(all) => {
                 let option = |(_, label, about): &(String, String, String)| json!({ "label": label, "about": about });
@@ -668,6 +733,45 @@ mod tests {
         assert_eq!(json!({ "type": "runtime-request.respond", "threadId": "t", "requestId": "a", "commandId": took[0]["commandId"],
             "decision": "accept" }), took[0]);
         assert_eq!((json!("b"), json!("decline")), (took[1]["requestId"].clone(), took[1]["decision"].clone()));
+    }
+
+    #[test]
+    fn auto_stops_claude_switches_and_lets_it_go_on() {
+        let of = |mut chat: Value, mode: &str, run: &str| {
+            chat["thread"] = json!({ "runtimeMode": mode });
+            chat["runs"] = json!([{ "id": "r", "status": run }]);
+            chat
+        };
+        let asks = |mode: &str| of(waits(&["a"]), mode, "waiting");
+        let kinds = |took: &Mutex<Vec<Value>>| lock(took).iter().map(|t| string(t, "type").to_owned()).collect::<Vec<_>>();
+        let auto = |asked: &Asked, way: &Way| asked.auto("k", "t", way, "a", &|_| {}).map(|done| done.words);
+        let show = |asked: &Asked, way: &Way| serde_json::from_str::<Value>(&asked.show("k", "t", way).unwrap().unwrap()).unwrap();
+        // T3 Code still counts the turn as running at first, and then does not answer to the last one.
+        let after = of(waits(&[]), "auto", "interrupted");
+        let (way, took) = t3(vec![asks("approval-required"), asks("approval-required"), after], &["take", "refuse", "take", "break"]);
+        let asked = Asked::default();
+        assert_eq!(Err(CHANGED), auto(&asked, &way), "nobody has seen it");
+        assert_eq!(json!(true), show(&asked, &way)["canAuto"]);
+        assert_eq!([Err(UNSURE), Ok(None), Err(CHANGED)], [auto(&asked, &way), auto(&asked, &way), auto(&asked, &way)]);
+        assert_eq!(vec!["run.interrupt", "thread.runtime-mode.set", "message.dispatch"], kinds(&took), "stopped only once");
+        let all = lock(&took).clone();
+        assert_eq!((json!("r"), json!("auto"), json!(GO_ON)), (all[0]["runId"].clone(), all[1]["runtimeMode"].clone(), all[2]["text"].clone()));
+        // It never switches: Claude goes on all the same.
+        let mut never = vec!["take"];
+        never.extend(["refuse"; 20]);
+        never.push("take");
+        let (way, took) = t3(vec![asks("auto-accept-edits"), asks("auto-accept-edits")], never.leak());
+        let asked = Asked::default();
+        show(&asked, &way);
+        assert_eq!((Ok(Some(NO_AUTO)), vec!["run.interrupt".to_owned(), "message.dispatch".into()]), (auto(&asked, &way), kinds(&took)));
+        // Answered in T3 Code meanwhile: nothing is stopped.
+        let (way, took) = t3(vec![asks("approval-required"), of(waits(&[]), "approval-required", "running")], &[]);
+        let asked = Asked::default();
+        show(&asked, &way);
+        assert_eq!((Ok(Some(OVER)), 0), (auto(&asked, &way), lock(&took).len()));
+        // It is in Auto already.
+        let (way, _) = t3(vec![asks("auto")], &[]);
+        assert_eq!(json!(false), show(&Asked::default(), &way)["canAuto"]);
     }
 
     #[test]

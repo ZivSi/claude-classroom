@@ -244,6 +244,20 @@ pub fn respond(api: &T3Api, thread: &str, request: &str, (name, answer): &(&'sta
     .map(drop)
 }
 
+/// Stops what Claude does now. Messages that wait there go on waiting.
+pub fn stop(api: &T3Api, thread: &str, run: &str) -> Result<(), String> {
+    let members = [("type", "run.interrupt"), ("threadId", thread), ("runId", run), ("commandId", &new_id())];
+    let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
+    members.push(("holdQueue".into(), Json::Bool(true)));
+    api.call("orchestration.dispatchCommand", Json::Object(members)).map(drop)
+}
+
+/// "Auto" in T3 Code: Claude itself decides about routine steps. T3 Code refuses it while a turn runs.
+pub fn set_auto(api: &T3Api, thread: &str) -> Result<(), String> {
+    let members = [("type", "thread.runtime-mode.set"), ("threadId", thread), ("runtimeMode", "auto"), ("commandId", &new_id())];
+    api.call("orchestration.dispatchCommand", Json::Object(members.map(|(name, value)| (Cow::from(name), Json::string(value))).into())).map(drop)
+}
+
 fn mark_or_new(mark: &str) -> String {
     if mark.is_empty() { new_id() } else { mark.to_owned() }
 }

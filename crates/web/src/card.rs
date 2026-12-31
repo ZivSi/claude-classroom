@@ -98,6 +98,8 @@ pub struct Details {
     reply: Option<bool>,
     /// What it has asked then.
     question: String,
+    /// What it wrote around that.
+    about: String,
     /// Whether it is really done, in a word, once it has finished. Empty: there is nothing to say.
     done: &'static str,
     /// The teacher does not check, so nobody knows that.
@@ -351,6 +353,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
         if card.reply.is_some() {
             // It stands right above the line for the answer, and nowhere else.
             card.doing = String::new();
+            card.about.clone_from(&s.about);
             card.question = s.questions.last().and_then(|q| q.activity.clone()).unwrap_or_default();
         }
     }

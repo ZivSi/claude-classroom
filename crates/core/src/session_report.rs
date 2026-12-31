@@ -123,6 +123,9 @@ pub struct SessionReport {
     /// Why Claude thinks that its work is right, from its last message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<String>,
+    /// What Claude wrote around the question that it ended its turn with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// News about the to-do list of Claude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<Todo>,

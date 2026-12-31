@@ -157,6 +157,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 0 if question.is_some() && !is_agent => {
                     let shown = question.filter(|_| include_text).map(|q| text::head(&q, 500).to_owned());
                     say(NeedsYou, shown.or(words("Asked you a question")), words("question"));
+                    report.about = last.as_ref().zip(report.activity.as_deref()).filter(|_| include_text).and_then(|(words, asks)| asks::around(&words.said, asks));
                     report.reply = true;
                 }
                 0 if !is_agent && waiting::is_waiting(&tasks, last.as_ref().map_or("", |words| &words.said)) => {

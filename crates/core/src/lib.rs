@@ -43,7 +43,7 @@ mod trouble;
 mod verdict;
 mod worry;
 
-pub use boost::{boost_ways, Boost, Boosts, ABOUT_SUGGESTIONS, SHOWN};
+pub use boost::{boost_ways, Boost, Boosts, ABOUT_SUGGESTIONS, GO_ON, SHOWN};
 pub use checks::TestRun;
 pub use doubt::{doubt, Doubt};
 pub use insight::{insight_words, Insight, Mood, Trail};
@@ -54,7 +54,7 @@ pub use plain_task::{is_automatic, plain_task, small_chat};
 pub use prompt::{Outcome, Progress, Prompt, PromptDesk, Ready};
 pub use question::Question;
 pub use read_doc::ReadDoc;
-pub use session::{Aside, Session, TokenPart, TokenUse};
+pub use session::{Aside, Session, TokenPart, TokenUse, MAX_ABOUT};
 pub use session_report::{SessionReport, SessionStatus, TokenTotals};
 pub use session_store::{MAX_RESTING, Goodbye, Look, Nickname, SavedSessions, SessionStore, StatusChange};
 pub use sub_agent::SubAgent;

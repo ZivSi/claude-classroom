@@ -175,9 +175,15 @@ pub fn boost_ways() -> impl Iterator<Item = (&'static str, &'static str)> {
 /// As much of a prompt as the reporters tell about.
 const TOLD: usize = 300;
 
+/// After somebody has switched a chat to Auto, which stops Claude for a moment.
+pub const GO_ON: &str = "Go on with what you were doing.";
+
 /// Such a prompt, one or several together, helps with the task that is there. It is no new one.
 pub(crate) fn is_boost(prompt: &str) -> bool {
     let (mut rest, mut count) = (prompt.trim(), 0);
+    if rest == GO_ON {
+        return true;
+    }
     while let Some(after) = ALL.iter().find_map(|boost| rest.strip_prefix(boost.text)) {
         (rest, count) = (after.trim_start(), count + 1);
     }

@@ -67,6 +67,8 @@ pub fn command(api: &T3Api, new: &Value) -> Result<Value, String> {
         }
         "thread.settle" | "thread.delete" => take(&["type"]),
         "thread.unsettle" => take(&["type", "reason"]),
+        "thread.runtime-mode.set" => take(&["type", "runtimeMode"]),
+        "run.interrupt" => old["type"] = "thread.turn.interrupt".into(),
         "thread.interaction-mode.set" => take(&["type", "interactionMode"]),
         "thread.create" => take(&["type", "projectId", "title", "runtimeMode", "interactionMode", "branch", "worktreePath", "modelSelection"]),
         "thread.fork" => return Err(NO_SIDE_CHATS.into()),
@@ -238,7 +240,7 @@ fn chat(old: &Value) -> Value {
     let waits = requests.iter().any(|r| r["status"] == "pending" && r["responseCapability"]["type"] == "live");
     let turn = &old["latestTurn"];
     let run = json!({ "id": turn["turnId"], "status": status(old, waits), "completedAt": turn["completedAt"] });
-    json!({ "projection": { "runs": if turn["turnId"].is_string() { vec![run] } else { Vec::new() }, "runtimeRequests": requests, "messages": [],
+    json!({ "projection": { "thread": { "runtimeMode": old["runtimeMode"] }, "runs": if turn["turnId"].is_string() { vec![run] } else { Vec::new() }, "runtimeRequests": requests, "messages": [],
         "providerTurns": [{ "tokenUsage": used }], "visibleTurnItems": items.into_iter().map(|(_, item)| json!({ "item": item })).collect::<Vec<_>>() } })
 }
 

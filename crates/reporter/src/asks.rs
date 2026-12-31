@@ -1,7 +1,7 @@
 //! Finds out whether Claude ended its turn with a question, written as ordinary text. No hook says so.
 
 use crate::hook_translator::without_bullet;
-use classroom_core::text;
+use classroom_core::{text, MAX_ABOUT};
 use std::borrow::Cow;
 
 /// How much may follow the question, such as "Tell me and I will start."
@@ -14,6 +14,23 @@ const LAST: usize = 260;
 /// What a last message wants to know from the person.
 pub fn question_of(message: &str) -> Option<String> {
     question_at_end(message).or_else(|| question_to_person(message))
+}
+
+/// What a message says besides its question, as much of it as fits the card: what stands right before the question matters most.
+/// None: there is nothing but the question.
+pub fn around(message: &str, question: &str) -> Option<String> {
+    let rest = message.rfind(question).map_or_else(|| message.to_owned(), |at| format!("{}{}", &message[..at], &message[at + question.len()..]));
+    // What is left of "**Shall I?**" is no line.
+    let mut lines: Vec<&str> = rest.lines().map(str::trim_end).filter(|line| line.is_empty() || line.chars().any(char::is_alphanumeric) || line.trim_start().starts_with("```")).collect();
+    lines.dedup_by(|line, before| line.is_empty() && before.is_empty());
+    let rest = lines.join("\n");
+    let mut rest = rest.trim();
+    while text::len(rest) > MAX_ABOUT {
+        // From the start of a line, or else of a word.
+        let cut = rest.find('\n').or_else(|| rest.find(' ')).unwrap_or(rest.len());
+        rest = rest[cut..].trim_start();
+    }
+    rest.chars().any(char::is_alphabetic).then(|| rest.to_owned())
 }
 
 /// A question that is plainly for the person, although Claude has written more after it, or none that has a question mark.
@@ -188,5 +205,18 @@ mod tests {
         ] {
             assert_eq!(None, question_of(message), "{message}");
         }
+    }
+
+    #[test]
+    fn what_stands_around_a_question_goes_along() {
+        let of = |message: &str| around(message, &question_of(message).unwrap());
+        assert_eq!(None, of("**Shall I push it?**"));
+        let said = "The mails go out twice, because two jobs run.\n\nWhich way do you prefer?\n\n1. Remove the old job\n2. Add a lock";
+        assert_eq!(Some("The mails go out twice, because two jobs run.\n\n1. Remove the old job\n2. Add a lock"), of(said).as_deref());
+        assert_eq!(Some("It works now."), of("It works now. Shall I push it?").as_deref());
+        let long = format!("Its start.\n{}The end of it.\nShall I push it?", "One more line of it.\n".repeat(100));
+        let about = of(&long).unwrap();
+        assert!(about.len() <= MAX_ABOUT && about.starts_with("One more line") && about.ends_with("The end of it."), "{about}");
+        assert!(of(&format!("{}. Shall I push it?", "word ".repeat(900))).unwrap().starts_with("word word"));
     }
 }

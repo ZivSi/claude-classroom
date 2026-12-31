@@ -281,7 +281,7 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 .session button.main:hover { background: #1D55D3 }
 .session button.main[aria-disabled=true], .session .main.waits { opacity: .5; cursor: default }
 .session button.unfold { min-height: 0; padding: 0; border: 0; border-radius: 4px; color: var(--accent); background: none; padding-right: 3px; text-decoration: underline; text-underline-offset: 3px }
-#card.session h4:not([class]) { margin: 0 0 6px; font-size: 12px; line-height: 17px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
+#card.session h4:is(:not([class]), .about) { margin: 0 0 6px; font-size: 12px; line-height: 17px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
 #card.session h3 { font-size: 15px; line-height: 1.45; font-weight: 650 }
 .session small { font-size: 13px; line-height: 18px }
 .session .wrong, #card.session .failed h4:not([class]) { color: var(--bad) }
@@ -362,7 +362,10 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 @media (max-height: 720px) { .asks .whole, .chat .asks :is(.whole, .plan) { max-height: 110px } }
 @media (max-height: 480px) { #card.chat > .msgs:has(~ .asks) { display: none } }
 .chat .asks .reply { display: none }
-#card.session .asks .plan { font-size: 13.5px; line-height: 20px; font-family: inherit; white-space: normal }
+.asks .whole.about { max-height: 150px }
+/* The chat and the box say the same. */
+.chat .asks .about, #card:has(.asks .about) > .said { display: none }
+#card.session .asks :is(.plan, .about.whole) { font-size: 13.5px; line-height: 20px; font-family: inherit; white-space: normal }
 
 .how p, .quiet { font-size: 14px; color: var(--muted) }
 .quiet { margin-bottom: 8px }
@@ -433,12 +436,14 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 @keyframes turn { from { transform: scale(var(--wide)) rotate(0) } to { transform: scale(var(--wide)) rotate(1turn) } }
 @media (prefers-reduced-motion: reduce) { .asks:has(input, button)::before { animation: none; transform: scale(var(--wide)); background: #22C55E } }
 .asks:empty, .asks :is(p, small):empty { display: none }
-#card.session .asks h4:not([class]) { margin: 0; color: #15803D }
+#card.session .asks h4:is(:not([class]), .about) { margin: 0; color: #15803D }
+#card.session .asks h4.about { color: var(--muted) }
 #card.session .asks h4:not(:first-child) { margin-top: 10px }
 .asks p { font-size: 14px; white-space: pre-wrap }
 .asks .question { font-size: 15px; font-weight: 600 }
 .asks small { white-space: pre-line }
 .asks .line { margin-top: 5px }
+.asks .line .far { margin-left: auto }
 /* Everything that it would do. A long text scrolls, and nothing of it is cut off. */
 .whole { max-height: 210px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 9px 11px; border-radius: 9px; background: #EEF1F5;
   white-space: pre-wrap; font: 12.5px/18px "Cascadia Mono", Consolas, ui-monospace, Menlo, "DejaVu Sans Mono", monospace; user-select: text }

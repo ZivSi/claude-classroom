@@ -122,6 +122,9 @@ pub struct Session {
     /// Markdown files that it and its subagents have read, the latest first.
     #[serde(deserialize_with = "json::list")]
     pub docs: Vec<ReadDoc>,
+    /// What it wrote around the question that it waits with, or empty: the question alone does not say what it is about.
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
+    pub about: String,
     /// What Claude has just written, or empty.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub said: String,
@@ -215,7 +218,7 @@ impl Default for Session {
             last_beat: None,
             ended_at: None,
             completed_at: None,
-            dismissed: false, tip_answered: false,
+            dismissed: false, tip_answered: false, about: String::new(),
             last_sent_at: time::MIN,
             last_rank: 0,
             own_sent_at: time::MIN,
@@ -290,6 +293,9 @@ pub struct TokenPart {
 
 /// An answer to a question or tip of Claude's is seldom longer.
 const ANSWER: usize = 80;
+
+/// So much of what Claude wrote around a question.
+pub const MAX_ABOUT: usize = 1200;
 
 impl Session {
     /// How full the conversation is, from 0 to 1. Older versions of Claude Code do not tell how much fits.
@@ -630,6 +636,9 @@ impl Session {
         self.tip = report.tip.as_deref().map_or_else(|| tip.clone(), |news| clean(news, 160));
         // The same words after another prompt are a new wish.
         self.tip_answered &= self.tip == tip && report.task.is_none();
+        if status != SessionStatus::NeedsYou || report.reply {
+            self.about = report.about.as_deref().map(|about| crate::Ask::visible(crate::text::head(about, MAX_ABOUT))).unwrap_or_default();
+        }
         // Its next words say nothing about it: then it is over.
         if report.said.is_some() || report.task.is_some() || status != SessionStatus::Working {
             self.blocker.clear();
