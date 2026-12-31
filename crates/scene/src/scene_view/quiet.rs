@@ -1,4 +1,4 @@
-//! Serious mode: no sofa. Whoever has finished and is removed walks out of the room, and is gone. Nobody waves, and there are no high fives.
+//! Without a sofa: whoever has finished and is removed walks out of the room, and is gone. In serious mode, there are also no waves and no high fives.
 
 use super::{Focus, SceneView, Sessions};
 use crate::floor_plan::Which;
@@ -21,7 +21,7 @@ impl SceneView {
         let time = self.seconds();
         let count = self.walks.len();
         self.walks.retain(|w| !w.leaves || !w.is_over(time));
-        if count != self.walks.len() || self.serious != self.is_serious {
+        if count != self.walks.len() || self.has_switched() {
             let (sessions, resting, kept): (Sessions, Sessions, Sessions) = std::mem::take(&mut self.given);
             let has_opened = self.has_opened;
             self.set_sessions(&sessions, &resting, &kept);
@@ -29,14 +29,24 @@ impl SceneView {
         }
     }
 
-    /// Returns whether serious mode has just begun or ended. The room fades in anew then, because the sofa comes or goes.
+    /// Whether a switch was pressed that the room does not know yet.
+    pub(super) fn has_switched(&self) -> bool {
+        (self.serious, self.has_no_sofa()) != (self.is_serious, self.is_bare)
+    }
+
+    fn has_no_sofa(&self) -> bool {
+        self.serious || self.no_sofa
+    }
+
+    /// Returns whether the sofa has just come or gone. The room fades in anew then.
     pub(super) fn change_mode(&mut self) -> bool {
-        if self.is_serious == self.serious {
+        self.is_serious = self.serious;
+        if self.is_bare == self.has_no_sofa() {
             return false;
         }
-        self.is_serious = self.serious;
+        self.is_bare = self.has_no_sofa();
         let time = self.seconds();
-        if self.is_serious {
+        if self.is_bare {
             self.sofa = None;
             // Whoever is just jumping onto the sofa goes with it, and whoever only walks there goes out.
             self.walks.retain(|w| w.back || !w.is_jumping(time));
@@ -115,7 +125,7 @@ impl SceneView {
     pub(super) fn shown_key(&self) -> Option<&str> {
         let leads = |s: &Session, key: &str| s.agents.iter().any(|a| a.id == key);
         let is_here = |key: &str| self.find_session(key).is_some() || self.tables.iter().flat_map(|t| t.seats()).any(|s| leads(&s.session, key));
-        self.selected_key.as_deref().filter(|key| !self.is_serious || is_here(key))
+        self.selected_key.as_deref().filter(|key| !self.is_bare || is_here(key))
     }
 
     /// Arms go down and the walk changes softly, not in one jump.

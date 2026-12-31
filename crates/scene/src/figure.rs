@@ -175,7 +175,7 @@ impl Figure {
 
     /// The one that gives advice (`teacher.rs`). It has a look of its own, so that its images are not those of somebody in the room.
     pub(crate) fn teacher() -> Figure {
-        Figure { phase: 0.0, look: Rc::new(Look { face: Face::Teacher, ..critters::build([0, 1, 2, 0, 0]) }), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default(), wristwatch: Wristwatch::default() }
+        Figure { phase: 0.0, look: Rc::new(critters::teacher()), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default(), wristwatch: Wristwatch::default() }
     }
 
     fn look(theme: FigureTheme, picks: Picks) -> Rc<Look> {

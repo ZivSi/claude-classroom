@@ -230,7 +230,7 @@ fn show_insight(insight: &Insight, tip: &str, answer: Vec<Node>) -> Node {
     let lines = vec![
         text(&insight.head, 15.0, ink, Weight::SemiBold),
         text(&insight.hint, 13.0, INK, Weight::Regular),
-        Node::new(Kind::Steps(insight.steps.clone())),
+        Node::new(Kind::Steps(insight.steps.iter().map(Option::is_none).collect())),
     ];
     let mut parts = vec![row(9.0, vec![Node::new(Kind::Mood(insight.mood)), column(5.0, lines)])];
     if !tip.is_empty() {

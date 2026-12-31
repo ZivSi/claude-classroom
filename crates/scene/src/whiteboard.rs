@@ -424,7 +424,7 @@ pub(crate) fn beside(side: Side, tables: Rect, sofa: Option<(Rect, bool)>, size:
         // Below the sofa or above it, beside the tables
         (0, Some((sofa, false))) => Some(Point::new(sofa.x + (sofa.w - size.w) / 2.0, sofa.bottom() + GAP)),
         (1, Some((sofa, false))) => Some(Point::new(sofa.x + (sofa.w - size.w) / 2.0, sofa.y - GAP - size.h)),
-        // In serious mode there is no sofa: to the right of the tables, or above them.
+        // Without a sofa: to the right of the tables, or above them.
         (0, None) => Some(Point::new(tables.right() + GAP, tables.center().y - size.h / 2.0)),
         (1, None) => Some(Point::new(tables.right() - size.w, tables.y - GAP - size.h)),
         (2, _) => Some(Point::new(sofa.map_or(tables.x, |s| s.0.x.min(tables.x)) - GAP - size.w, tables.center().y - size.h / 2.0)),

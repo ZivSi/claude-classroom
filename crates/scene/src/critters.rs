@@ -58,6 +58,36 @@ pub(crate) fn build(picks: Picks) -> Look {
     look
 }
 
+/// The teacher is one of them in a dark suit, with a white shirt and a purple tie.
+pub(crate) fn teacher() -> Look {
+    const SKIN: Color = Color::hex("#D97757");
+    const SUIT: Color = Color::hex("#2E3650");
+    const LAPEL: Color = Color::hex("#46517A");
+    const TIE: Color = Color::hex("#7C3AED");
+    /// A smaller head than the others, so that the suit has room.
+    const CHIN: f64 = HEAD_Z + 11.0;
+    /// Where the jacket ends, its height, and its front.
+    const FOOT: f64 = SEAT_HEIGHT - 8.0;
+    const HIGH: f64 = CHIN - FOOT + 2.0;
+    const FRONT: f64 = 19.0;
+    let mut look = Look::new(SKIN, TIE, Face::Teacher);
+    (look.sleeve, look.hand) = (SUIT, SKIN);
+    let ahead = p3(0.0, 1.0, 0.0);
+    let flat = |points: &[(f64, f64)]| points.iter().map(|(x, z)| p3(*x, FRONT, FOOT + z)).collect::<Vec<_>>();
+    look.torso.box_(-33.0, FRONT, FOOT, 66.0, 36.0, HIGH, 9.0, SUIT);
+    look.torso.mark(flat(&[(-17.0, HIGH), (17.0, HIGH), (0.0, 5.0)]), ahead, WHITE);
+    for side in [-1.0, 1.0] {
+        look.torso.mark(flat(&[(side * 14.0, HIGH), (side * 25.0, HIGH), (side * 22.0, 20.0), (side * 1.0, 4.0)]), ahead, LAPEL);
+    }
+    look.torso.mark(flat(&[(-4.0, HIGH - 9.0), (4.0, HIGH - 9.0), (7.0, 12.0), (0.0, 4.0), (-7.0, 12.0)]), ahead, TIE);
+    look.torso.mark(flat(&[(-7.0, HIGH), (7.0, HIGH), (4.0, HIGH - 9.0), (-4.0, HIGH - 9.0)]), ahead, paint::shade(TIE, 0.18));
+    let head = &mut look.head;
+    head.box_(-47.0, 8.0, HEAD_Z + 20.0, 12.0, 16.0, 14.0, 2.0, SKIN);
+    head.box_(-38.0, 22.0, CHIN, 76.0, 44.0, 43.0, 5.0, SKIN);
+    head.box_(38.0, 8.0, HEAD_Z + 20.0, 9.0, 16.0, 14.0, 2.0, SKIN);
+    look
+}
+
 pub(crate) fn draw_face(c: &mut Canvas, face: &Eyes) {
     face.eyes(c, p3(0.0, 22.0, HEAD_Z + 34.0), 17.0, 10.5, INK, Some(0.5));
 }

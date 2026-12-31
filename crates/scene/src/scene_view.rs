@@ -114,6 +114,8 @@ struct Focus {
 pub struct SceneView {
     /// Serious mode: no sofa, no high fives, no waving, and a normal walk (`quiet.rs`). Can change at any time.
     pub serious: bool,
+    /// Only without a sofa.
+    pub no_sofa: bool,
     pub selected_key: Option<String>,
     /// What the person can do for whoever is selected. While it is there, the teacher says it, and whoever is selected is in a spotlight.
     pub teacher: Option<String>,
@@ -128,8 +130,10 @@ pub struct SceneView {
 
     /// The room is like that already, and how far those in it are, from 0 to 1.
     is_serious: bool,
+    /// It has no sofa.
+    is_bare: bool,
     calm: f64,
-    /// Those of the last `set_sessions`, for when serious mode begins or ends.
+    /// Those of the last `set_sessions`, for when the sofa comes or goes.
     given: (Sessions, Sessions, Sessions),
     started: Instant,
     /// Stands still for tests: milliseconds since the start, and the time of day.
@@ -142,7 +146,7 @@ pub struct SceneView {
     has_teacher: bool,
     cast: Cast,
     tables: Vec<AccountTable>,
-    /// In the room as soon as there is anybody, but never in serious mode.
+    /// In the room as soon as there is anybody, if the person wants a sofa.
     sofa: Option<Lounge>,
     walks: Vec<Walk>,
     phone: Phone,
@@ -233,6 +237,7 @@ impl SceneView {
     pub fn new() -> SceneView {
         SceneView {
             serious: false,
+            no_sofa: false,
             selected_key: None,
             teacher: None,
             teacher_leads: false,
@@ -240,6 +245,7 @@ impl SceneView {
             ghosts_stay_for: None,
             has_evenings: true,
             is_serious: false,
+            is_bare: false,
             calm: 0.0,
             given: Default::default(),
             started: Instant::now(),
@@ -388,10 +394,10 @@ impl SceneView {
         self.waiting = None;
         self.given = (sessions.to_vec(), resting.to_vec(), kept.to_vec());
         let changes = self.change_mode();
-        // Whoever rests is not in the room in serious mode, and whoever goes there leaves it.
-        let leaving = if self.is_serious { self.leavers(sessions, resting) } else { Vec::new() };
+        // Whoever rests is not in the room without a sofa, and whoever goes there leaves it.
+        let leaving = if self.is_bare { self.leavers(sessions, resting) } else { Vec::new() };
         let going: Sessions = leaving.iter().map(|l| l.0.clone()).collect();
-        let (resting, kept) = if self.is_serious { (&[][..], &going[..]) } else { (resting, kept) };
+        let (resting, kept) = if self.is_bare { (&[][..], &going[..]) } else { (resting, kept) };
         // Where everybody was until now
         let exits: Vec<(&str, P3, P3)> = resting.iter().take(lounge::PLACES).filter_map(|s| self.exit(s.key())).collect();
         let sat = |s: &Session| self.sofa.as_ref().and_then(|sofa| sofa.spot_of(s.key()));
@@ -401,7 +407,7 @@ impl SceneView {
         if !self.has_opened {
             self.tables.iter_mut().for_each(AccountTable::settle);
         }
-        if self.is_serious || sessions.is_empty() && resting.is_empty() {
+        if self.is_bare || sessions.is_empty() && resting.is_empty() {
             self.sofa = None;
         } else {
             self.sofa.get_or_insert_with(Lounge::new);
@@ -411,7 +417,7 @@ impl SceneView {
 
         let (now, time) = (self.now(), self.seconds());
         // At the start, everybody is where they belong.
-        let calm = !self.has_opened || self.size.w <= 0.0 || changes && !self.is_serious;
+        let calm = !self.has_opened || self.size.w <= 0.0 || changes && !self.is_bare;
         let jumping: Vec<&str> = self.walks.iter().filter(|w| w.is_jumping(time)).map(|w| w.session.key()).collect();
         let newcomers = self.sofa.as_mut().map_or(Vec::new(), |sofa| sofa.invite(resting, time, calm, &jumping, &mut |s, agent| self.cast.figure(s, agent)));
         self.follow_seats(time);
@@ -461,12 +467,12 @@ impl SceneView {
         }
         let titles = titles(&self.tables.iter().map(|t| &*t.name).collect::<Vec<_>>());
         for (table, title) in self.tables.iter_mut().zip(titles) {
-            (table.title, table.has_sofa) = (title, !self.is_serious);
+            (table.title, table.has_sofa) = (title, !self.is_bare);
         }
     }
 
     /// The key of whoever comes after this one, or before: along one side of each table, back along its other side, and then along the sofa. After
-    /// the last comes the first, and so it is without anybody. In serious mode there is no sofa. A search without sorting, which would take thousands of bytes in the page.
+    /// the last comes the first, and so it is without anybody. There can be no sofa. A search without sorting, which would take thousands of bytes in the page.
     pub fn neighbour(&self, of: &str, sofa: &[Arc<Session>], forward: bool) -> Option<String> {
         const SIDE: i64 = 1 << 20;
         let mut all: Vec<(i64, &str)> = Vec::new();
@@ -478,7 +484,7 @@ impl SceneView {
             }
             start += 2 * SIDE;
         }
-        for session in sofa.iter().take(if self.serious { 0 } else { lounge::PLACES }) {
+        for session in sofa.iter().take(if self.serious || self.no_sofa { 0 } else { lounge::PLACES }) {
             start += 1;
             all.push((start, session.key()));
         }
@@ -1136,7 +1142,7 @@ impl SceneView {
 
     /// Whether something changed since the last picture, so that it should not wait for `next_frame`.
     pub fn needs_draw(&self) -> bool {
-        self.is_stale || self.serious != self.is_serious || !self.adviser.says(self.teacher.as_deref())
+        self.is_stale || self.has_switched() || !self.adviser.says(self.teacher.as_deref())
     }
 
     /// When the window is minimised, nobody needs images of anything.

@@ -44,7 +44,7 @@ fn a_session_that_does_not_find_the_repository() {
     // It found it.
     step(&t, "git diff · sleep", None);
     assert_eq!((Mood::Good, "Problem solved / After 2 failed tries."), (mood(&t), &*words(&t)));
-    assert_eq!(vec![false, false, true, true], t.only().insight(t.now()).unwrap().steps);
+    assert_eq!(vec![Some("Git project missing"), Some("Git project missing"), None, None], t.only().insight(t.now()).unwrap().steps);
     prompt(&t);
     assert_eq!("", words(&t), "a new task starts afresh");
 }

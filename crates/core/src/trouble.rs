@@ -16,6 +16,8 @@ pub struct Trouble {
 
 struct Kind {
     name: &'static str,
+    /// What went wrong, in exactly three words: for the cross of one step.
+    short: &'static str,
     /// In small letters. The first kind that fits counts.
     signs: &'static [&'static str],
     /// What is the matter, in a few words.
@@ -28,44 +30,44 @@ struct Kind {
     is_clear: bool,
 }
 
-const fn kind(name: &'static str, signs: &'static [&'static str], head: &'static str, help: &'static str) -> Kind {
-    Kind { name, signs, head, help, needs_person: false, is_clear: false }
+const fn kind(name: &'static str, short: &'static str, signs: &'static [&'static str], head: &'static str, help: &'static str) -> Kind {
+    Kind { name, short, signs, head, help, needs_person: false, is_clear: false }
 }
 
 const KINDS: [Kind; 17] = [
-    Kind { is_clear: true, ..kind("gitRepo", &["not a git repository"],
+    Kind { is_clear: true, ..kind("gitRepo", "Git project missing", &["not a git repository"],
         "Can't find the git project", "Tell it which folder to use.") },
-    kind("conflict", &["conflict (", "fix conflicts", "unmerged files", "needs merge"],
+    kind("conflict", "Two versions clash", &["conflict (", "fix conflicts", "unmerged files", "needs merge"],
         "Two versions clash", "Tell it which one to keep."),
-    kind("package", &["cannot find module", "no module named", "modulenotfounderror", "unresolved import", "could not resolve dependency"],
+    kind("package", "Package is missing", &["cannot find module", "no module named", "modulenotfounderror", "unresolved import", "could not resolve dependency"],
         "Missing a package", "Give it a copy, or name another."),
-    kind("build", &["error[e", "could not compile", "error ts", "error cs", "syntaxerror", "syntax error", "build failed", "compilation failed", "fatal error:"],
+    kind("build", "The build failed", &["error[e", "could not compile", "error ts", "error cs", "syntaxerror", "syntax error", "build failed", "compilation failed", "fatal error:"],
         "The code doesn't build", ""),
-    kind("tests", &["test result: failed", "tests failed", "test failed", "failed tests", " failed, ", " failed in ", "failing", "assertionerror", "failures:"],
+    kind("tests", "The tests failed", &["test result: failed", "tests failed", "test failed", "failed tests", " failed, ", " failed in ", "failing", "assertionerror", "failures:"],
         "The tests fail", ""),
-    kind("push", &["failed to push", "[rejected]", "non-fast-forward"],
+    kind("push", "The push failed", &["failed to push", "[rejected]", "non-fast-forward"],
         "Can't push its work", "Someone else may have pushed first."),
-    Kind { needs_person: true, is_clear: true, ..kind("login", &["authentication failed", "permission denied (publickey", "invalid api key", "not logged in", "could not read username", "401 unauthorized", "bad credentials"],
+    Kind { needs_person: true, is_clear: true, ..kind("login", "Sign-in was refused", &["authentication failed", "permission denied (publickey", "invalid api key", "not logged in", "could not read username", "401 unauthorized", "bad credentials"],
         "Can't sign in", "You may need to sign in.") },
-    Kind { is_clear: true, ..kind("program", &["command not found", "is not recognized as", "executable file not found", "exit code 127"],
+    Kind { is_clear: true, ..kind("program", "Program is missing", &["command not found", "is not recognized as", "executable file not found", "exit code 127"],
         "Missing a program", "Install it, or suggest another.") },
-    Kind { needs_person: true, ..kind("refused", &["the user doesn't want to", "user rejected", "permission to use", "requires approval"],
+    Kind { needs_person: true, ..kind("refused", "Step not allowed", &["the user doesn't want to", "user rejected", "permission to use", "requires approval"],
         "A step was not allowed", "Tell it what to do instead.") },
-    Kind { needs_person: true, is_clear: true, ..kind("disk", &["no space left on device", "not enough space on the disk"],
+    Kind { needs_person: true, is_clear: true, ..kind("disk", "Disk is full", &["no space left on device", "not enough space on the disk"],
         "The disk is full", "Free up some space.") },
-    kind("port", &["address already in use", "eaddrinuse", "port is already allocated"],
+    kind("port", "Port already used", &["address already in use", "eaddrinuse", "port is already allocated"],
         "Its port is already in use", "Is another copy still running?"),
-    kind("edit", &["string to replace not found", "file has not been read yet", "modified since read", "matches of the string to replace"],
+    kind("edit", "File change failed", &["string to replace not found", "file has not been read yet", "modified since read", "matches of the string to replace"],
         "Can't change a file", ""),
-    kind("file", &["no such file or directory", "file does not exist", "cannot find the file", "cannot find the path", "cannot find path", "enoent"],
+    kind("file", "File not found", &["no such file or directory", "file does not exist", "cannot find the file", "cannot find the path", "cannot find path", "enoent"],
         "Can't find a file", "Tell it where the file is."),
-    kind("access", &["permission denied", "access is denied", "access to the path", "eacces", "operation not permitted"],
+    kind("access", "Access was denied", &["permission denied", "access is denied", "access to the path", "eacces", "operation not permitted"],
         "No access to a file", "You may need to allow it."),
-    kind("internet", &["could not resolve host", "enotfound", "network is unreachable"],
+    kind("internet", "Server not found", &["could not resolve host", "enotfound", "network is unreachable"],
         "Can't reach a server", "It may need the internet."),
-    kind("network", &["connection refused", "econnrefused", "connection reset", "connection timed out", "etimedout"],
+    kind("network", "Server not answering", &["connection refused", "econnrefused", "connection reset", "connection timed out", "etimedout"],
         "Can't reach a server", "Check that the server is running."),
-    kind("time", &["command timed out", "timed out after"],
+    kind("time", "Took too long", &["command timed out", "timed out after"],
         "A command takes too long", ""),
 ];
 
@@ -164,6 +166,11 @@ impl Trouble {
         if self.about.is_empty() { head.to_owned() } else { format!("{head}: {}", text::clean(&self.about, 16)) }
     }
 
+    /// The same for one step, in exactly three words.
+    pub(crate) fn in_short(kind: &str) -> &'static str {
+        KINDS.iter().find(|k| k.name == kind).map_or("This step failed", |k| k.short)
+    }
+
     pub(crate) fn help(&self) -> &'static str {
         self.known().map_or("", |k| k.help)
     }
@@ -207,4 +214,18 @@ fn name_beside<'a>(said: &'a str, sign: &str) -> &'a str {
         quoted(after).or(Some(follows))
     };
     found.filter(|n| is_name(n)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_cross_says_has_exactly_three_words() {
+        for kind in KINDS.iter().map(|k| k.name).chain(["", "something new"]) {
+            let short = Trouble::in_short(kind);
+            assert_eq!(3, short.split(' ').filter(|word| !word.is_empty()).count(), "{kind}: {short}");
+        }
+        assert_eq!("The tests failed", Trouble::in_short("tests"));
+    }
 }

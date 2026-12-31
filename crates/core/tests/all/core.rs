@@ -940,6 +940,14 @@ fn whoever_is_sent_to_the_sofa_rests_there_until_its_thread_is_brought_back() {
     t.store.dismiss("x");
     set(false, false);
     assert_eq!((1, 0), count());
+    // The person brings it back here.
+    t.store.dismiss("x");
+    set(true, false);
+    assert_eq!(Some("thread:x"), t.store.bring_back("x").and_then(|s| s.t3_thread.clone()).as_deref());
+    assert_eq!((1, 0), count());
+    assert!(t.store.bring_back("x").is_none() && t.store.bring_back("nobody").is_none(), "it is there already");
+    set(false, false);
+    assert_eq!((1, 0), count(), "T3 Code tells it later");
     // T3 Code closes it, its ghost leaves, and the app starts again.
     t.store.dismiss("x");
     t.clock.add(SECOND);
@@ -950,6 +958,9 @@ fn whoever_is_sent_to_the_sofa_rests_there_until_its_thread_is_brought_back() {
     let next = SessionStore::new(t.clock.clone());
     next.load(&t.store.save());
     assert_eq!((0, 1), (next.look().tables.len(), next.look().sofa.len()));
+    assert!(next.bring_back("x").is_some());
+    t.clock.add(HOUR);
+    assert_eq!((1, 0), (next.look().tables.len(), next.look().sofa.len()), "also when it is closed");
     set(false, false);
     assert_eq!((1, 0), count());
     t.clock.add(HOUR);

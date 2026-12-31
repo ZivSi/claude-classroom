@@ -27,6 +27,9 @@ pub struct Trail {
     /// Files that were changed, with how often.
     #[serde(deserialize_with = "json::list")]
     files: Vec<(String, u32)>,
+    /// What went wrong in the latest steps that failed, the newest last.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    kinds: Vec<String>,
     /// The latest call, and how often it came in a row.
     pub(crate) call: String,
     in_a_row: u32,
@@ -102,8 +105,8 @@ pub struct Insight {
     pub head: String,
     /// One short line: what the person can do, or how much is done.
     pub hint: String,
-    /// The latest steps, up to 8, the newest last: whether each went well.
-    pub steps: Vec<bool>,
+    /// The latest steps, up to 8, the newest last: what went wrong in each, in three words. None: it went well.
+    pub steps: Vec<Option<&'static str>>,
 }
 
 impl Open {
@@ -147,6 +150,8 @@ impl Open {
 
 /// After so many steps that went well, an old problem does not matter any more.
 const FORGOTTEN_AFTER: u32 = 6;
+/// So many of the latest steps are on the card.
+const SHOWN: u32 = 8;
 const LONG: i64 = 3 * MINUTE;
 /// Claude Code itself stops a command after ten minutes, so one that takes longer may hang.
 const VERY_LONG: i64 = 10 * MINUTE;
@@ -296,6 +301,11 @@ impl Trail {
         let action = clean(report.action.as_deref().unwrap_or_default(), 60);
         self.steps = self.steps.saturating_add(1);
         self.recent = self.recent << 1 | u16::from(report.trouble.is_some());
+        if let Some(trouble) = &report.trouble {
+            self.kinds.push(clean(&trouble.kind, 20));
+            let too_many = self.kinds.len().saturating_sub(SHOWN as usize);
+            self.kinds.drain(..too_many);
+        }
         let call = clean(report.call.as_deref().unwrap_or_default(), 40);
         self.in_a_row = if !call.is_empty() && call == self.call { self.in_a_row.saturating_add(1) } else { 1 };
         self.call = call;
@@ -383,9 +393,13 @@ impl Trail {
         self.files.len()
     }
 
-    /// Whether each of the latest steps went well, the newest last.
-    fn latest(&self) -> Vec<bool> {
-        (0..self.steps.min(8)).rev().map(|i| self.recent >> i & 1 == 0).collect()
+    /// What went wrong in each of the latest steps, the newest last. None: it went well.
+    fn latest(&self) -> Vec<Option<&'static str>> {
+        let mut kinds = self.kinds.iter().rev();
+        // The kinds are only those of the steps that failed. An older helper has not saved them.
+        let mut all: Vec<_> = (0..self.steps.min(SHOWN)).map(|i| (self.recent >> i & 1 == 1).then(|| Trouble::in_short(kinds.next().map_or("", |k| k)))).collect();
+        all.reverse();
+        all
     }
 
     /// How much is done.

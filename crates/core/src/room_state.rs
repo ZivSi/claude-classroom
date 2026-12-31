@@ -42,6 +42,9 @@ pub struct RoomState<S = Session> {
     /// Serious mode: no sofa, no high fives, no waving, and a normal walk.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serious: bool,
+    /// Without a sofa, and otherwise as always.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_sofa: bool,
     /// The teacher looks at the work of the Claudes, now and then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watch: bool,
@@ -94,6 +97,8 @@ pub struct Reply {
 pub enum RoomAct {
     /// To the sofa.
     Dismiss { key: String },
+    /// From the sofa back to its table.
+    Return { key: String },
     Remove { key: String },
     /// All who rest there, also those for whom there was no place.
     ClearSofa,
@@ -110,6 +115,8 @@ pub enum RoomAct {
     Start { on: bool },
     /// Without a sofa and jokes.
     Serious { on: bool },
+    /// Whoever is done rests on the sofa. Without it, they leave the room.
+    Sofa { on: bool },
     /// The teacher looks at the work of the Claudes, now and then.
     Watch { on: bool },
     /// The teacher was wrong about this one.
@@ -139,6 +146,7 @@ impl RoomAct {
     pub fn name(&self) -> &'static str {
         match self {
             RoomAct::Dismiss { .. } => "dismiss",
+            RoomAct::Return { .. } => "return",
             RoomAct::Remove { .. } => "remove",
             RoomAct::ClearSofa => "clear sofa",
             RoomAct::Rename { .. } => "rename",
@@ -148,6 +156,7 @@ impl RoomAct {
             RoomAct::Suggestions { .. } => "suggestions",
             RoomAct::Start { .. } => "start",
             RoomAct::Serious { .. } => "serious mode",
+            RoomAct::Sofa { .. } => "sofa",
             RoomAct::Watch { .. } => "teacher checks",
             RoomAct::Fine { .. } => "fine",
             RoomAct::Link { .. } => "link",
@@ -181,6 +190,7 @@ impl<'a> RoomState<&'a Session> {
             look_at: None,
             knows_sofa: false,
             serious: false,
+            no_sofa: false,
             watch: false,
             watched: String::new(),
             computers: Vec::new(),
@@ -205,7 +215,7 @@ impl<S> RoomState<S> {
             no_start: self.no_start,
             look_at: self.look_at.clone(),
             knows_sofa: self.knows_sofa,
-            serious: self.serious, watch: self.watch, watched: self.watched.clone(),
+            serious: self.serious, no_sofa: self.no_sofa, watch: self.watch, watched: self.watched.clone(),
             computers: self.computers.clone(),
         }
     }

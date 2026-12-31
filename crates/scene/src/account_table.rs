@@ -123,7 +123,7 @@ pub struct AccountTable {
     pub name: String,
     /// What stands above it: nothing for the only table, and otherwise a short name, so that no email address is in the way.
     pub title: String,
-    /// In serious mode there is none, and nothing says who rests there.
+    /// Without one, nothing says who rests there.
     pub has_sofa: bool,
     state: TableState,
     total: usize,

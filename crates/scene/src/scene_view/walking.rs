@@ -64,8 +64,8 @@ impl SceneView {
             path.push(self.in_room(table, chair));
             let figure = self.cast.figure(session, "");
             let back = Walk::new(session.clone(), figure, path, spot, true, time, size);
-            // In serious mode, it was on its way out of the room.
-            self.walks.push(if self.is_serious { back.without_rising() } else { back });
+            // Without a sofa, it was on its way out of the room.
+            self.walks.push(if self.is_bare { back.without_rising() } else { back });
             self.reroute = true;
         }
     }
@@ -129,7 +129,7 @@ impl SceneView {
         let furniture = self.furniture();
         for mut walk in std::mem::take(&mut self.walks) {
             let key = walk.session.key().to_owned();
-            if walk.errand != Errand::None || self.is_serious && walk.back {
+            if walk.errand != Errand::None || self.is_bare && walk.back {
                 continue; // It sits at its table again.
             }
             if walk.leaves {

@@ -66,6 +66,7 @@ pub fn command(api: &T3Api, new: &Value) -> Result<Value, String> {
             old["type"] = kind.into();
         }
         "thread.settle" | "thread.delete" => take(&["type"]),
+        "thread.unsettle" => take(&["type", "reason"]),
         "thread.interaction-mode.set" => take(&["type", "interactionMode"]),
         "thread.create" => take(&["type", "projectId", "title", "runtimeMode", "interactionMode", "branch", "worktreePath", "modelSelection"]),
         "thread.fork" => return Err(NO_SIDE_CHATS.into()),

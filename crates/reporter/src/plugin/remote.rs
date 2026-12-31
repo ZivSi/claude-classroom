@@ -1986,12 +1986,14 @@ mod tests {
 
         // It hears what the person has set for this chat, and nothing that it does not know.
         assert_eq!((Ok(()), Ok(())), (plugin_t3::say_to(&api(), "t 1", "Go on", "7", false), plugin_t3::settle_to(&api(), "t 1")));
+        assert_eq!(Ok(()), plugin_t3::unsettle_to(&api(), "t 1"));
         assert!(plugin_t3::ask_to(&api(), "t 1", "Which port?", "8").is_err_and(|e| e.contains("no side chats")));
         assert_eq!(Err(t3_api::OTHER_VERSION.into()), api().call("preview.list", Json::Object(Vec::new())));
         let took: Vec<Value> = lock(&there.says).asked.iter().filter_map(|a| serde_json::from_str(a.strip_prefix("ws ")?).ok()).map(|mut c: Value| c["payload"].take()).collect();
-        let [answer, said, settled] = &took[..] else { panic!("{took:?}") };
+        let [answer, said, settled, back] = &took[..] else { panic!("{took:?}") };
         assert_eq!(("thread.approval.respond", "r1", "accept"), (string(answer, "type"), string(answer, "requestId"), string(answer, "decision")));
         assert_eq!(("thread.turn.start", "full-access", "plan", "Go on"), (string(said, "type"), string(said, "runtimeMode"), string(said, "interactionMode"), string(&said["message"], "text")));
+        assert_eq!(("thread.unsettle", "t 1", "user"), (string(back, "type"), string(back, "threadId"), string(back, "reason")));
         assert_eq!(("thread.settle", "t 1"), (string(settled, "type"), string(settled, "threadId")));
         assert!([answer, said].iter().all(|c| time::parse(string(c, "createdAt")).is_some()));
 

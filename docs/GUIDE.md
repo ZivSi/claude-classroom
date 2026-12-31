@@ -7,8 +7,7 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 
 - Each Claude has a seat at a big table. Each account has its own table, with the part of its email address before the @.
 - A new session takes a seat by itself. A session that was open before the installation appears after its next prompt.
-- A session keeps its character for ever.
-- Its label shows its name and what it does right now: a command, a file, or "Working" while it thinks.
+- A session keeps its character for ever. Its label shows its name and what it does right now.
 - The line below the title counts: working, waiting for you, stopped, finished today.
 - The furthest corner has a sofa with beanbags, for those whose work is done and seen.
 
@@ -38,9 +37,9 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 
 - The character walks to the sofa and rests there.
 - Its chat is also **settled** in T3 Code: put away in its list, not deleted.
-- To take it back, un-settle the chat in T3 Code or write in it. The same character returns to its table.
+- To take it back, press **Return to Desk** on its card, or un-settle the chat in T3 Code or write in it.
 - The newest sits nearest to the tables. Up to 20 rest there, for up to 7 days.
-- Click the sofa to see all who rest there. **Clear the sofa** sends all away, **Remove from sofa** on a card only one. Their chats stay.
+- Click the sofa to see all who rest there. **Clear the sofa** sends all away, on a card, **Delete from Classroom** only one. Their chats stay.
 - If you settle or archive a chat in T3 Code itself, its character just leaves the room. When the chat goes on, it is back.
 
 ## Mouse and keys
@@ -76,18 +75,18 @@ The arrow keys work once you have clicked into the room, and not while you type.
 Click a character to see its card. From top to bottom:
 
 - **Open in T3 Code**: opens its chat. Red when it needs you. Missing if the session was not started in T3 Code.
-- Its name, status and what it does now.
-- **Task**: a short name in Claude's own words, or your prompt. **More** shows both.
+- Its name and status.
+- **Task**: a short name in Claude's own words, or your prompt. **More** shows both. Below it, **Current task**: what it does now.
 - What it needs from you.
-- With advanced monitoring: how it goes, tip, boosts (lit: fit now).
+- With advanced monitoring: how it goes, tip, boosts (closed until one fits).
 - **Claude wrote**: its latest words while it works.
 - With advanced monitoring: its steps.
-- **Definition of done** (with **Teacher checks**): each point you asked for: met, missing or not proven.
+- **Was DoD met?** (definition of done), at the end: Yes, No or Not proven, and each point you asked for. "Not checked" without **Teacher checks**.
 - **Why Claude thinks he is done**: at the end. What it did, what is left, its checks.
 - **Error**: why.
 - **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, tokens, and how full its conversation is. **Less** hides that.
 - **Speech bubble** beside the card: a small chat. Claude's messages have two lines at most, click one for all of it. **By the way** there asks something while it goes on working. Both use tokens.
-- **Send to sofa** or **Remove from sofa**.
+- **Send to sofa**, or on the sofa **Return to Desk** and **Delete from Classroom**.
 
 **Allow** and **Deny** count for this one time, and you see the whole command or change first. **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. To a question, pick or write an answer, then press **Send to Claude**. A green light marks the box.
 
@@ -108,8 +107,8 @@ When a Claude starts agents (subagents), they sit with it as a team at one big s
 Switch it on, and:
 
 - The room gets a bit darker, and the Claude who needs you most stands in a **spotlight**. The one in the light waves.
-- The **Teacher** at the top left, with round glasses and a stick, says in a few words what is wrong and what to do.
-- The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, and a cross is one that went wrong.
+- The **Teacher** at the top left, in a suit, says what is wrong and what to do.
+- The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, a red X is a failed step. Point at it to see why.
 - The card lists its **steps**, in at most three words each: green is done, blue is now, a turning ring still runs in the background, dashed is to come, "maybe" is a guess. "?" says why, and how long it took. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
 
 Fixed rules work all that out, without a model.
@@ -124,20 +123,21 @@ Claude itself says what it needs from you, such as a file or a decision. If it a
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card has picked the one that fits best. "Show less" folds them away. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
+Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card has picked the one that fits best. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
 
 ### Motivation boost
 
-When nobody needs you, the Teacher offers one. Click it, and it says how much more got done in the last day because your Claudes worked side by side.
+When nobody needs you, the Teacher offers one. It says how much more got done in the last day because your Claudes worked side by side.
 
 ## Settings
 
 - The characters: Cubes (at first), Orbs, Slabs, Robots, Smirks, Goofs, Ninjas, Pips or Claude.
 - **Start T3 Code in the classroom**: T3 Code shows the classroom each time you open it. Switch it off to start with a new chat.
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
-- **Boosts**: the same switch as **Suggestions** at the top.
+- **Boosts**: the same as **Suggestions** at the top.
 - **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one circles, hangs or is off track, it lights up. Its card has a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. Nothing is sent by itself.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
+- **Sofa**: switch it off, and only the sofa goes, as in Serious mode.
 - **Other computers**: see below.
 
 ## Other computers
@@ -158,9 +158,9 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 - **Laboratory**: while a Claude runs tests, its computer is replaced by test tubes. Its label says "testing".
 - **Notebook**: a Claude in plan mode writes with a pencil in a paper notebook, and scratches its head.
-- **Phone calls**: now and then two Claudes call each other. They do not really talk.
+- **Phone calls**: now and then two Claudes call each other.
 - **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on meanwhile.
-- High fives, things tossed across the table, and game controllers: only for fun.
+- High fives, tossed things and game controllers: only for fun.
 - Mug: conversation less than 25 % full. The black can with the green claw: it has been there longest with a fuller conversation. One can per table.
 - Dust, then cobwebs: nothing happened there for more than a day.
 - The room gets dark from six in the evening, with lamps on, and light again in the morning.
@@ -170,7 +170,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - It is always the first entry. Its name says how many need you or have finished.
 - Soft blue: nothing for you. Warm yellow and beating: somebody needs you or was stopped. Green: somebody has finished and is not on the sofa yet. These colours need the look "T3 Code + Classroom", which the setup asks about.
 - If you settle, archive, snooze, unpin or delete it, it comes back. Only removing the program takes it away.
-- If you rename the entry, it keeps your name and shows no numbers.
+- Rename it, and it shows no numbers.
 
 ## What costs tokens
 

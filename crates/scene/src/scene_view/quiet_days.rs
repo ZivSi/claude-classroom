@@ -225,6 +225,24 @@ fn the_sofa_goes_and_comes_back_with_those_who_rest() {
     assert!(room.view.sleepers().len() == 3 && room.view.walks.is_empty() && room.view.plan.iter().any(|p| p.0 == Which::Sofa));
 }
 
+#[test]
+fn without_a_sofa_everything_else_stays_as_it_is() {
+    let tables: Vec<_> = (0..4).map(|i| session(i, 0, Working)).collect();
+    let mut room = Room::new(false, &tables, &[session(10, 0, Finished)]);
+    room.view.no_sofa = true;
+    room.wait(4000);
+    assert!(room.view.sofa.is_none() && !room.view.is_serious && room.view.calm == 0.0 && room.view.plan.iter().all(|p| p.0 != Which::Sofa));
+    // Serious mode comes and goes, and the sofa does not.
+    for serious in [true, false] {
+        room.view.serious = serious;
+        room.wait(3000);
+        assert!(room.view.sofa.is_none() && room.view.calm == f64::from(u8::from(serious)));
+    }
+    room.view.no_sofa = false;
+    room.wait(3000);
+    assert_eq!(1, room.view.sleepers().len());
+}
+
 /// No figure has to have legs for this.
 #[test]
 fn everybody_can_be_drawn_on_the_way_out() {
@@ -262,7 +280,8 @@ fn it_can_be_switched_at_any_moment() {
                 let at = Point::new(dice.below(1250) as f64, dice.below(800) as f64);
                 let with = |s: &Arc<Session>, status| Arc::new(Session { status, completed_at: (status == Finished).then_some(now), last_seen: now, last_sent_at: now, ..(**s).clone() });
                 match dice.below(14) {
-                    0..=2 => view.serious = !view.serious,
+                    0 | 1 => view.serious = !view.serious,
+                    2 => view.no_sofa = !view.no_sofa,
                     3 | 4 if !all.is_empty() => all[who] = with(&all[who], [NeedsYou, Finished, Finished, Idle, Gone][dice.below(5)]),
                     5 | 6 if !all.is_empty() => {
                         let one = with(&all.remove(who), Finished);
@@ -288,18 +307,18 @@ fn it_can_be_switched_at_any_moment() {
                 }
                 // Often the page only sets the switch, and it sends nobody who rests in serious mode.
                 if dice.below(3) > 0 {
-                    let rest: &[Arc<Session>] = if view.serious && dice.below(2) == 0 { &[] } else { &sofa };
+                    let rest: &[Arc<Session>] = if (view.serious || view.no_sofa) && dice.below(2) == 0 { &[] } else { &sofa };
                     view.set_sessions(&all, rest, &[]);
                 }
             }
             view.draw(room.surface.begin(500, 320, 0.4));
 
             let (time, at) = (view.seconds(), format!("day {day}, picture {frame}"));
-            assert_eq!(view.serious, view.is_serious, "{at}");
+            assert_eq!((view.serious, view.serious || view.no_sofa), (view.is_serious, view.is_bare), "{at}");
             assert!((0.0..=1.0).contains(&view.calm), "{at}");
             let frame = view.frame.unwrap_or_default();
             assert!([view.zoom, view.pan.x, view.pan.y, frame.scale, frame.center.x, frame.center.y].iter().all(|n| n.is_finite()), "{at}");
-            if view.serious {
+            if view.is_bare {
                 assert!(view.sofa.is_none() && view.anchor.as_ref().is_none_or(|a| a.account.is_some()), "{at}");
                 assert!(view.plan.iter().all(|p| p.0 != Which::Sofa), "{at}");
                 assert!(view.walks.iter().all(|w| w.back || w.leaves || w.errand != Errand::None), "{at}: somebody walks to a sofa");
@@ -324,7 +343,7 @@ fn it_can_be_switched_at_any_moment() {
             }
         }
         // Without it, everybody is where they belong again.
-        room.view.serious = false;
+        (room.view.serious, room.view.no_sofa) = (false, false);
         room.view.resize(Size::new(1250.0, 800.0), 0.4);
         room.view.selected_key = None;
         room.view.set_sessions(&all, &sofa, &[]);

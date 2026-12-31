@@ -51,6 +51,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Those who walk have tiny legs and rock from side to side (`stride.rs`), and walk upright in serious mode.
 - White game controllers with blue light lie around the sofa and on an armrest (`gamepad.rs`). Only the controllers: no console, no screen, no logo.
   Whoever walks into one kicks it, and it slides, spins and bounces until friction stops it. While all lie still, that costs nothing.
+- Whoever rests has "Return to Desk" (`bring_back`, un-settles the chat, sends nothing to Claude) and "Delete from Classroom" on its card.
 - "Send to sofa" also settles the chat in T3 Code, and un-settling it there brings the Claude back to its table. The first time, the teacher
   explains that, bigger and under a spotlight (`lesson.rs`). Once only (`knows-sofa`, `KnowsSofa`).
 - A session has the same character for ever, also after a restart: its look is a hash of the session id and of nothing else
@@ -101,6 +102,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   reaches that button and its ring.
 - The font of the page is Inter Display (`plugin/page/font.woff2`, license in `docs/font-license.txt`), as in that picture. It is in the page, because Windows
   does not have it. Only Latin letters, 400 to 700; others come from Segoe UI. The notes on the Windows desktop have the font of Windows.
+- The card folds the boosts until one fits now. A click of the person wins until that changes.
+- Every X on the card is the same red sign (`signOf`), and says in exactly three words what went wrong (`Trouble::in_short`).
+- What it does now stands below the task as "Current task". A finished one says "Was DoD met?", and "Not checked" if no check has been made: never claim one.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
   message: they are chips, and an outline says which are picked, no check boxes. All are in view until "Show less" folds them away. "Wrap up" and
@@ -112,7 +116,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   Always measured, never made up, and never a number that is no gain, such as 1X or below.
 - Teacher is short: a few words on what is wrong, then what to do: "The tests fail. Send it "No shortcuts"." Without the first part the user
   asks why. What is clear by itself has none: "Allow or deny it.", "Nobody needs you." No long explanations and no alternatives.
-- The one who gives advice is called Teacher, with that name above its words, big round glasses and a pointer stick (`teacher.rs`).
+- The one who gives advice is called Teacher, with that name above its words, big round glasses, a dark suit with a purple tie and a pointer stick (`teacher.rs`).
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). With "Teacher checks" off, this is the only
   thing in the program that costs tokens by itself, so keep it short.
@@ -238,7 +242,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 
 - Older versions of T3 Code have to keep working, on this computer and on connected ones. Decide by what is there (protocol number, file, table), not by the
   version. `plugin/t3/README.md` says what was tried. A reason why the entry is not in T3 Code is never hidden: setup, `failures.txt`.
-- `SceneView::serious`: no sofa, high fives or waving, and a normal walk. No text may say "sofa" then.
+- `SceneView::serious`: no sofa, high fives or waving, and a normal walk. `SceneView::no_sofa` (Settings, "Sofa") only takes the sofa away. No text may say "sofa" then.
 
 ## Not verified yet
 

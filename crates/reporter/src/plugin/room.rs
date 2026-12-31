@@ -147,6 +147,8 @@ pub struct Room {
     no_start: AtomicBool,
     /// Without a sofa and jokes.
     serious: AtomicBool,
+    /// Only without a sofa.
+    no_sofa: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
     /// What the teacher knows about the last day, and which tips it has given.
@@ -167,6 +169,7 @@ pub struct Room {
     /// The last one: whether what it does now is stopped first.
     say: fn(&str, &str, &str, bool) -> Result<(), String>,
     settle: fn(&Path, &str) -> Result<(), String>,
+    unsettle: fn(&Path, &str) -> Result<(), String>,
     ask: fn(&Path, &str, &str, &str) -> Result<(), String>,
     /// Answers questions about the program itself.
     pub guide: Desk,
@@ -196,6 +199,8 @@ const NO_SUGGESTIONS: &str = "no-suggestions";
 const NO_START: &str = "no-start";
 /// This file is there while serious mode is on.
 const SERIOUS: &str = "serious";
+/// This file is there if the person wants no sofa.
+const NO_SOFA: &str = "no-sofa";
 /// This file is there while the teacher checks on the Claudes. Without it, no model is ever asked by itself.
 const WATCHES: &str = "teacher-checks";
 /// So long a page that comes late still goes to whom the person has clicked on the screen: T3 Code may have to start first.
@@ -256,8 +261,9 @@ const NOT_SENT: &str = "T3 Code did not take it. Open the chat and write there."
 const NOT_REACHED: &str = "T3 Code cannot be reached there right now. Nothing was sent. Try again in a moment.";
 const NOT_SURE: &str = "T3 Code does not answer. Send it once more: it cannot arrive twice.";
 const NOT_SETTLED: &str = "It is on the sofa, but T3 Code did not settle its chat. Settle it there.";
-/// The same in serious mode.
+/// The same without a sofa.
 const NOT_SETTLED_EITHER: &str = "It is removed here, but T3 Code did not settle its chat. Settle it there.";
+const NOT_BACK: &str = "It is back at its desk, but its chat is still settled in T3 Code. Un-settle it there.";
 const GONE: &str = "This session is no longer here.";
 const NOT_FROM_T3: &str = "This session was not started in T3 Code. Look for it in its own window.";
 const TOO_FAST: &str = "That was too fast. Click again.";
@@ -319,13 +325,14 @@ impl Room {
         let no_suggestions = AtomicBool::new(folder.join(NO_SUGGESTIONS).exists());
         let no_start = AtomicBool::new(folder.join(NO_START).exists());
         let serious = AtomicBool::new(folder.join(SERIOUS).exists());
+        let no_sofa = AtomicBool::new(folder.join(NO_SOFA).exists());
         let checks = Checks::new(folder.join(WATCHES).exists());
         Room {
-            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious,
+            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious, no_sofa,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
-            open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, ask: plugin_t3::ask, guide: Desk::default(),
+            open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, unsettle: plugin_t3::unsettle, ask: plugin_t3::ask, guide: Desk::default(),
             asked: Asked::default(), knows_sofa, checks,
         }
     }
@@ -478,7 +485,7 @@ impl Room {
     }
 
     fn do_act(&self, act: RoomAct) -> Option<&'static str> {
-        let (mut to_settle, mut not_done) = (None, None);
+        let (mut to_settle, mut to_unsettle, mut not_done) = (None, None, None);
         match act {
             RoomAct::Open { key } => return self.open(&key),
             RoomAct::Review { key } => return self.review(&key),
@@ -507,6 +514,7 @@ impl Room {
                 self.forget_computer(&key);
             }
             RoomAct::Dismiss { key } => to_settle = self.store.dismiss(&key),
+            RoomAct::Return { key } => to_unsettle = self.store.bring_back(&key),
             RoomAct::Remove { key } => self.store.remove(&key),
             RoomAct::ClearSofa => self.store.clear_sofa(),
             RoomAct::Rename { key, name } if text::len(&key) <= 80 => self.store.rename(&key, &name),
@@ -529,6 +537,7 @@ impl Room {
             RoomAct::Suggestions { on } => self.switch(&self.no_suggestions, NO_SUGGESTIONS, !on),
             RoomAct::Start { on } => self.switch(&self.no_start, NO_START, !on),
             RoomAct::Serious { on } => self.switch(&self.serious, SERIOUS, on),
+            RoomAct::Sofa { on } => self.switch(&self.no_sofa, NO_SOFA, !on),
             RoomAct::Watch { on } => {
                 self.switch(&self.checks.is_on, WATCHES, on);
                 if !on {
@@ -549,7 +558,8 @@ impl Room {
         // What a person did is never done again by itself.
         self.is_urgent.store(true, Ordering::Relaxed);
         let _ = self.save(false); // Tried again soon.
-        not_done.or_else(|| to_settle.and_then(|session| self.settle(&session)))
+        let settled = || to_settle.and_then(|session| self.settle(&session));
+        not_done.or_else(settled).or_else(|| to_unsettle.and_then(|session| self.unsettle(&session)))
     }
 
     #[cfg(test)]
@@ -640,11 +650,26 @@ impl Room {
             return None;
         };
         log(self.state_dir(), &format!("plugin: {problem}"));
-        Some(if self.is_serious() { NOT_SETTLED_EITHER } else { NOT_SETTLED })
+        Some(if self.is_bare() { NOT_SETTLED_EITHER } else { NOT_SETTLED })
+    }
+
+    /// It is back at its table, so its thread is open again.
+    fn unsettle(&self, session: &Session) -> Option<&'static str> {
+        let far = self.far(session);
+        let thread = session.t3_thread.as_deref().filter(|_| far.is_some() || self.is_here(session))?;
+        let here = || (self.unsettle)(&local_files::t3_home(), thread);
+        let problem = far.map_or_else(here, |first| self.insist(session, first, |api| plugin_t3::unsettle_to(api, thread))).err()?;
+        log(self.state_dir(), &format!("plugin: {problem}"));
+        Some(NOT_BACK)
     }
 
     fn is_serious(&self) -> bool {
         self.serious.load(Ordering::Relaxed)
+    }
+
+    /// Serious mode has no sofa either.
+    fn is_bare(&self) -> bool {
+        self.is_serious() || self.no_sofa.load(Ordering::Relaxed)
     }
 
     fn find(&self, key: &str) -> Option<Arc<Session>> {
@@ -827,7 +852,7 @@ impl Room {
 
     /// A question about the program itself.
     pub fn answer(&self, question: &Question, is_wanted: &dyn Fn() -> bool) -> Result<String, &'static str> {
-        self.guide.answer(self.state_dir(), question, self.is_serious(), &|text, job, is_wanted| self.remote.answer(text, job, is_wanted), is_wanted)
+        self.guide.answer(self.state_dir(), question, guide::Mood::of(self.is_serious(), self.is_bare()), &|text, job, is_wanted| self.remote.answer(text, job, is_wanted), is_wanted)
     }
 
     pub fn state_dir(&self) -> &Path {
@@ -888,9 +913,9 @@ impl Room {
     pub fn work(&self, hours: i64) -> String {
         let shares = lock(&self.timeline).0.shares(time::now() - hours.clamp(1, 12) * HOUR);
         let words = |time: i64| if time < SECOND { String::new() } else { duration(time) };
-        // In serious mode, nobody sees those who rest.
+        // Without a sofa, nobody sees those who rest.
         let look = self.store.look();
-        let is_here = |key: &str| look.tables.iter().chain(&look.helpers).any(|s| s.key() == key) || !self.is_serious() && look.sofa.iter().any(|s| s.key() == key);
+        let is_here = |key: &str| look.tables.iter().chain(&look.helpers).any(|s| s.key() == key) || !self.is_bare() && look.sofa.iter().any(|s| s.key() == key);
         let row = |s: &Share| serde_json::json!({ "key": &*s.key, "name": &*s.name, "worked": s.worked, "waited": s.waited, "workedFor": duration(s.worked), "waitedFor": words(s.waited), "here": is_here(&s.key) });
         serde_json::Value::Array(shares.iter().map(row).collect()).to_string()
     }
@@ -932,6 +957,7 @@ impl Room {
             state.no_suggestions = self.no_suggestions.load(Ordering::Relaxed);
             state.look_at = lock(&self.look_at).clone().filter(|to| (0..LOOK_AT_FOR).contains(&(time::now() - to.at)));
             state.serious = self.is_serious();
+            state.no_sofa = self.no_sofa.load(Ordering::Relaxed);
             state.watch = self.checks.is_on();
             if state.watch {
                 state.watched = self.checks.words();
@@ -1225,6 +1251,26 @@ mod tests {
         assert_eq!([None, Some(NOT_SETTLED), None, None], [dismiss("a"), dismiss("b"), dismiss("c"), dismiss("nobody")]);
         assert_eq!(3, state(&room).sofa.len(), "all the same");
         assert!(state(&room).knows_sofa && state(&Room::load(&dir, Weak::new())).knows_sofa);
+        // And back to its table, with its thread.
+        room.unsettle = |_, thread| if thread == "t-1" { Ok(()) } else { Err("does not know this".into()) };
+        let back = |key: &str| room.act(serde_json::from_str(&format!(r#"{{"act":"return","key":"{key}"}}"#)).unwrap());
+        assert_eq!([None, Some(NOT_BACK), None, None, None], [back("a"), back("b"), back("c"), back("nobody"), back("b")]);
+        assert_eq!((3, 0), (state(&room).tables.len(), state(&room).sofa.len()));
+    }
+
+    #[test]
+    fn the_sofa_can_be_switched_off_alone() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let room = Room::load(&dir, Weak::new());
+        assert!(!state(&room).no_sofa && !room.latest().1.contains("noSofa"));
+        room.act(serde_json::from_str(r#"{"act":"sofa","on":false}"#).unwrap());
+        for room in [&room, &Room::load(&dir, Weak::new())] {
+            assert!(state(room).no_sofa && !state(room).serious && room.is_bare());
+        }
+        room.act(RoomAct::Sofa { on: true });
+        assert!(!state(&room).no_sofa && !state(&Room::load(&dir, Weak::new())).no_sofa);
     }
 
     #[test]

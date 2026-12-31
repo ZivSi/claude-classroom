@@ -297,6 +297,16 @@ pub fn settle_to(api: &T3Api, thread: &str) -> Result<(), String> {
     api.call("orchestration.dispatchCommand", Json::Object(members.into())).map(drop)
 }
 
+/// The way back, as "Un-settle" there does it. Nothing goes to Claude.
+pub fn unsettle(t3_home: &Path, thread: &str) -> Result<(), String> {
+    unsettle_to(&T3Api::connect(t3_home)?.ok_or(NOT_OPEN)?, thread)
+}
+
+pub fn unsettle_to(api: &T3Api, thread: &str) -> Result<(), String> {
+    let members = [("type", "thread.unsettle"), ("threadId", thread), ("reason", "user"), ("commandId", &new_id())].map(|(name, value)| (Cow::from(name), Json::string(value)));
+    api.call("orchestration.dispatchCommand", Json::Object(members.into())).map(drop)
+}
+
 fn message<'a>(thread: &'a str, words: &'a str, id: &str) -> Json<'a> {
     let mode = Json::Object(vec![("type".into(), Json::string("start_immediately"))]);
     let members = [("type", "message.dispatch"), ("threadId", thread), ("text", words), ("deliveryIntent", "auto"), ("createdBy", "user"), ("creationSource", "web")];

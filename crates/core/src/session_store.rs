@@ -401,6 +401,28 @@ impl SessionStore {
         gone.filter(|s| s.t3_link().is_some())
     }
 
+    /// Whoever rests goes back to its table, where it waits as before. Returns it if it has a thread in T3 Code, which the caller brings back there.
+    pub fn bring_back(&self, key: &str) -> Option<Arc<Session>> {
+        let back = {
+            let now = self.clock.now();
+            let mut guard = self.room();
+            let room = &mut *guard;
+            let rested = if room.sessions.contains_key(key) { None } else { room.completed.remove(key) };
+            let is_closed = rested.is_some();
+            if let Some(mut rested) = rested {
+                Arc::make_mut(&mut rested).first_seen = now;
+                room.sessions.insert(key.into(), rested);
+            }
+            room.sessions.get_mut(key).filter(|s| s.dismissed || is_closed).map(|s| {
+                let session = Arc::make_mut(s);
+                (session.dismissed, session.sent_off, session.hidden) = (false, false, false);
+                s.clone()
+            })
+        };
+        self.tell(None);
+        back.filter(|s| s.t3_link().is_some())
+    }
+
     /// The person calls it by this name from now on, also when it comes back after a restart. Empty: by its own name again.
     pub fn rename(&self, key: &str, name: &str) {
         {

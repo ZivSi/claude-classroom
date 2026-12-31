@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// The teacher says this when somebody goes to the sofa for the first time.
 pub const SOFA_LESSON: &str = "Sending a Claude to the sofa means the thread is settled. You can revert it later.";
-/// The same in serious mode, which has no sofa.
+/// The same without a sofa.
 pub const SERIOUS_LESSON: &str = "Removing a Claude settles its thread. You can bring it back in T3 Code.";
 
 /// After so long, a session that still waits may be shown again.

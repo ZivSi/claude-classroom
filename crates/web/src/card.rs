@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Aside, Boost, Insight, Job, Mood, PlanStep, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
+use classroom_core::{in_view, Aside, Boost, DonePoint, Insight, Job, Mood, PlanStep, Proof, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
     HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
@@ -34,8 +34,9 @@ pub struct Themes {
     pub notes: Option<bool>,
     /// The switch for T3 Code to begin in the classroom.
     pub start: bool,
-    /// The switch for the serious mode.
+    /// The switches for the serious mode, and for the sofa.
     pub serious: bool,
+    pub sofa: bool,
     pub suggestions: bool,
     /// The switch for the checks of the teacher, and what came of them.
     pub watch: bool,
@@ -79,6 +80,8 @@ pub struct Details {
     works: String,
     /// What Claude wrote last, while it works. It stands out.
     said: String,
+    /// What it does right now. It stands below the task.
+    doing: String,
     /// Right below its name.
     task: Option<TaskPart>,
     /// Titles with a text each.
@@ -93,9 +96,13 @@ pub struct Details {
     reply: Option<bool>,
     /// What it has asked then.
     question: String,
-    /// What it was asked by the way.
-    /// Whether it is really done, point by point.
+    /// Whether it is really done, in a word, once it has finished. Empty: there is nothing to say.
+    done: &'static str,
+    /// The teacher does not check, so nobody knows that.
+    unchecked: bool,
+    /// The same, point by point.
     verdict: Option<classroom_core::Verdict>,
+    /// What it was asked by the way.
     aside: Option<Aside>,
     /// All tokens until now, with the facts.
     tokens: Option<TokenUse>,
@@ -105,9 +112,11 @@ pub struct Details {
     more: Option<bool>,
     /// The button that takes it away, and whether it goes to the sofa. Empty: there is none.
     leave: &'static str,
+    to_sofa: bool,
+    /// It rests, and can go back to its table.
+    can_return: bool,
     /// It needs the person, so the way to its chat is red.
     urgent: bool,
-    to_sofa: bool,
     /// For an agent: the name of its session.
     leader: String,
 }
@@ -166,13 +175,14 @@ fn help(s: &Session, now: Time) -> Option<Help> {
     (!all.is_empty()).then(|| Help { first: boosts.first.map_or("", |b| b.id), fits: boosts.fits, all, between: Boost::BETWEEN, can_send: s.takes_words(now), sent: false })
 }
 
-/// How it goes: a sign for the mood, a few words, one short line, and whether each of the latest steps went well.
+/// How it goes: a sign for the mood, a few words, one short line, and what went wrong in the latest steps.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct How {
     sign: &'static str,
     head: String,
     hint: String,
-    steps: Vec<bool>,
+    /// What went wrong in each of the latest ones, or nothing.
+    steps: Vec<Option<&'static str>>,
     /// The message that the teacher would send, and whether a command has to be stopped for it.
     say: String,
     stop: bool,
@@ -277,8 +287,32 @@ fn way(s: &Session, now: Time) -> Way {
     Way { own: s.has_plan(), runs, view: [view.start, view.end], steps: steps.into_iter().map(step).collect() }
 }
 
-/// `monitoring`: also how it goes, and its steps. `suggests`: and the boosts. `serious`: there is no sofa.
-pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, suggests, serious): (bool, bool, bool), now: Time) -> Card {
+/// The switches that matter for a card.
+#[derive(Clone, Copy)]
+pub struct Switches {
+    /// Also how it goes, and its steps.
+    pub monitoring: bool,
+    /// And the boosts.
+    pub suggests: bool,
+    /// The teacher checks whether the work is done.
+    pub watches: bool,
+    /// There is no sofa.
+    pub is_bare: bool,
+}
+
+/// Whether the definition of done was met, as far as the teacher knows. Nothing after the person has answered that.
+fn done(s: &Session) -> &'static str {
+    let all = |proof: Proof, points: &[DonePoint]| points.iter().all(|p| p.proof == proof);
+    match s.verdict.as_ref().filter(|v| s.completed_at == Some(v.completed_at) && !v.points.is_empty()) {
+        Some(v) if v.is_over => "",
+        Some(v) if v.is_missing() => "No",
+        Some(v) if all(Proof::Met, &v.points) => "Yes",
+        Some(_) => "Not proven",
+        None => "Not checked",
+    }
+}
+
+pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches, now: Time) -> Card {
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
     let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
@@ -286,28 +320,28 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     let (words, color) = if !rests && s.verdict().is_some_and(classroom_core::Verdict::is_missing) { (label::NOT_DONE, label::describe(SessionStatus::Failed).1) } else { (words, color) };
     let (words, color) = if s.is_waiting(now) { label::WAITING } else { (words, color) };
     let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else { words };
-    let activity = if failed || s.is_waiting(now) || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
+    let is_quiet = failed || s.is_waiting(now);
     let mut card = Details {
-        key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
+        key: s.key().to_owned(), name: s.name().to_owned(), status: words.to_owned(), doing: if is_quiet { String::new() } else { s.activity.clone() }, color: hex(color), naming, named: !s.nickname.is_empty(),
         has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), aside: s.aside.clone(), ..Details::default()
     };
-    if monitoring {
-        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| suggests && !s.is_waiting(now)));
+    if on.monitoring {
+        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| on.suggests && !s.is_waiting(now)));
     }
     // That is a switch of its own.
-    if !monitoring && s.worry(now).is_some() {
+    if !on.monitoring && s.worry(now).is_some() {
         card.insight = how(s, now);
     }
     if status == SessionStatus::NeedsYou && card.has_link {
         card.asks = asks(s);
         if !card.asks.is_empty() {
             // The box below shows all of it.
-            (card.status, card.wants) = (words.to_owned(), s.activity.clone());
+            card.wants = std::mem::take(&mut card.doing);
         }
         card.reply = (card.asks.is_empty() && s.waits_for_reply()).then_some(false);
         if card.reply.is_some() {
             // It stands right above the line for the answer, and nowhere else.
-            card.status = words.to_owned();
+            card.doing = String::new();
             card.question = s.questions.last().and_then(|q| q.activity.clone()).unwrap_or_default();
         }
     }
@@ -320,6 +354,10 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     }
     card.pull = s.pull.as_ref().filter(|p| p.waits).map(|p| Pull { name: p.name(), link: p.link.clone() });
     card.verdict = s.verdict().cloned();
+    if status == SessionStatus::Finished && s.is_done() {
+        card.done = done(s);
+        card.unchecked = card.done == "Not checked" && !on.watches;
+    }
     card.works = s.why_it_is_done(now).unwrap_or_default().into_owned();
     if failed {
         card.row("Error", s.failure().unwrap_or_default());
@@ -337,7 +375,8 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
         card.add_more(s, now);
     }
     card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
-    card.leave = if card.to_sofa { if serious { "Remove Claude" } else { "Send to sofa" } } else if rests { "Remove from sofa" } else { "" };
+    card.leave = if card.to_sofa { if on.is_bare { "Remove Claude" } else { "Send to sofa" } } else if rests { "Delete from Classroom" } else { "" };
+    card.can_return = rests;
     Card::Session(Box::new(card))
 }
 

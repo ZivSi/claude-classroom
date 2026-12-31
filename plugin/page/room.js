@@ -325,7 +325,7 @@ function showHeader(news) {
   $('whole').disabled = !header.moved;
   $('next').hidden = $('ideas').hidden = !header.monitoring;
   $('suggestions').setAttribute('aria-pressed', !!header.suggestions);
-  $('examples').children[0].textContent = header.serious ? 'What does "Remove Claude" do?' : 'What does the sofa do?';
+  $('examples').children[0].textContent = header.bare ? 'What does "Remove Claude" do?' : 'What does the sofa do?';
   $('next').classList.toggle('inviting', header.next === 'go');
   // Gray means off. Not `disabled`, which would take the keyboard away from it for good.
   $('next').setAttribute('aria-disabled', header.next !== 'go');
@@ -505,13 +505,12 @@ function sessionCard(c) {
     form.append(input, line);
     head.append(form);
   }
-  // Its status stands out, and what it does right now is quiet.
-  const [words, ...doing] = c.status.split('  ·  '), status = make('p', words === 'PR for you' ? 'status gold' : 'status'), dot = make('i', 'dot');
+  const words = c.status, status = make('p', words === 'PR for you' ? 'status gold' : 'status'), dot = make('i', 'dot');
   if (c.urgent || words === 'Working') dot.classList.add('beats');
   // News make the card anew, and the pulse goes on where it was.
   dot.style.setProperty('--begun', -(Date.now() % 1600) + 'ms');
   status.style.setProperty('--own', c.color);
-  status.append(dot, make('b', '', words), make('span', '', doing.join(' · ')));
+  status.append(dot, make('b', '', words));
   head.append(status);
   if (c.leader) head.append(make('p', 'agent', 'Agent of ' + c.leader));
   const part = ([name, value]) => {
@@ -527,6 +526,7 @@ function sessionCard(c) {
     if (c.task.name && c.task.words) task.append(make('small', 'text', c.task.words));
     all.push(task);
   }
+  if (c.doing) all.push(part(['Current task', c.doing]));
   all.push(...errors);
   if (c.asks) all.push(lit(asksBox(key, c.asks, c.wants)));
   else if (c.reply !== null) {
@@ -536,7 +536,7 @@ function sessionCard(c) {
     all.push(lit(box));
   }
   // That it waits for the person stands above already.
-  if (c.verdict) all.push(doneBox(key, c.verdict, c.hasLink));
+  if (c.done) all.push(doneBox(key, c, c.verdict));
   if (c.insight && !(c.verdict && !c.insight.tip) && !((c.asks || c.reply === false) && !c.insight.say && !c.insight.tip)) all.push(howBox(key, c.insight, c.hasLink));
   if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
@@ -575,6 +575,7 @@ function sessionCard(c) {
     more.setAttribute('aria-expanded', c.more);
     line.append(more);
   }
+  if (c.canReturn) line.append(control('Return to Desk', { do: 'return', key }));
   if (c.leave) line.append(control(c.leave, { do: c.toSofa ? 'dismiss' : 'remove', key }));
   if (c.leader) line.append(control('Show ' + c.leader, { do: 'select', key }));
   all.push(line);
@@ -704,8 +705,8 @@ function bubble(mine, m, name = '') {
 }
 function drawChat(mine) {
   const { c, list, all } = mine, asks = c.reply === false ? c.question : '';
-  const doing = c.status.split('  ·  '), isWorking = doing[0] === 'Working';
-  const now = JSON.stringify([all, mine.sent, mine.problem, [...mine.open], c.aside, asks, isWorking && c.status]);
+  const isWorking = c.status === 'Working';
+  const now = JSON.stringify([all, mine.sent, mine.problem, [...mine.open], c.aside, asks, isWorking && c.doing]);
   if (now !== mine.shown) {
     mine.shown = now;
     const parts = (all || []).flatMap((m, i) => {
@@ -725,7 +726,7 @@ function drawChat(mine) {
       parts.push(c.aside.busy ? thinking('btw', 'Answering') : bubble(mine, { who: 'claude', id: 'aside', words: plainLine(said), whole: said.length > 96 && said }, 'btw'));
     }
     parts.push(...later);
-    if (isWorking) parts.push(thinking('', doing[1] || 'Working'));
+    if (isWorking) parts.push(thinking('', c.doing || 'Working'));
     if (mine.problem) parts.push(make('small', '', mine.problem));
     else if (!parts.length && !asks) parts.push(make('small', '', all ? 'No messages yet.' : 'One moment…'));
     list.replaceChildren(...parts.filter(part => part instanceof Node));
@@ -814,19 +815,30 @@ function lit(box) {
   return box;
 }
 
-/** The definition of done: what had to be true, and what the work shows. */
-function doneBox(key, { points, say }, hasLink) {
-  const box = make('div', 'dod'), list = make('ul'), met = points.filter(p => p.proof === 'met').length, top = make('h4', '', 'Definition of done');
-  top.append(make('b', points.some(p => p.proof === 'missing') ? 'missing' : met === points.length ? 'met' : '', `${met} of ${points.length}`));
-  const names = { met: 'Met', missing: 'Missing', open: 'Not proven' };
+/** A small round sign, the same everywhere, that says in three words what it means. A `title` of the browser would come late. */
+function signOf(kind, words) {
+  const sign = make('i', 'sign ' + kind);
+  sign.setAttribute('role', 'img');
+  sign.setAttribute('aria-label', sign.dataset.tip = words);
+  return sign;
+}
+
+/** Whether the definition of done was met, and then what had to be true and what the work shows. */
+function doneBox(key, { done, unchecked, hasLink }, verdict) {
+  const box = make('div', 'dod'), top = make('h4', '', 'Was DoD met?'), list = make('ul');
+  top.title = 'DoD: definition of done';
+  top.append(make('b', { Yes: 'met', No: 'missing' }[done] || '', done));
+  box.append(top);
+  if (unchecked) box.append(make('small', '', 'Switch on "Teacher checks" in Settings to know it.'));
+  if (!verdict) return box;
+  const { points, say } = verdict, names = { met: 'This is done', missing: 'Not done yet', open: 'Not proven yet' };
+  top.append(make('small', '', `${points.filter(p => p.proof === 'met').length} of ${points.length}`));
   for (const { words, proof, seen } of points) {
-    const row = make('li', proof), sign = make('i', '', { met: '✓', missing: '✕', open: '?' }[proof]);
-    sign.setAttribute('role', 'img');
-    sign.setAttribute('aria-label', sign.title = names[proof]);
+    const row = make('li', proof), sign = signOf({ met: 'good', missing: 'wrong', open: 'open' }[proof], names[proof]);
     row.append(sign, make('b', 'text', words), make('small', 'text', seen));
     list.append(row);
   }
-  box.append(top, list);
+  box.append(list);
   if (say) box.append(hintBox(key, say, hasLink));
   return box;
 }
@@ -834,9 +846,9 @@ function doneBox(key, { points, say }, hasLink) {
 function howBox(key, how, hasLink) {
   const box = make('div', 'how ' + how.sign), marks = make('span', 'marks');
   box.setAttribute('aria-label', 'How it goes');
-  marks.setAttribute('role', 'img');
-  marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(ok => !ok).length} went wrong`);
-  for (const ok of how.steps) marks.append(make('i', ok ? '' : 'wrong'));
+  marks.setAttribute('role', 'group');
+  marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(wrong => wrong).length} went wrong`);
+  for (const wrong of how.steps) marks.append(wrong ? signOf('wrong', wrong) : make('i'));
   if (how.head) box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
   if (how.say) box.append(hintBox(key, how.say, hasLink, how.stop));
   if (how.tip) {
@@ -1132,8 +1144,7 @@ function turned(boosts, picked, id) {
 }
 
 /** Messages that make this Claude work better, with the one that fits picked. Several can be picked, and go out as one. Nothing goes out without a
-    click. Whoever folds them away has them folded on each card. */
-let isFolded = false;
+    click. They are folded until one of them fits, unless the person has opened or closed them since then. */
 /** A small rocket on its way up: flame, fins, body and window, each with a colour of its own. */
 const ROCKET = [['#F59E0B', 'M8.2 14.2C5.6 14.8 4.6 17 4.4 19.6 7 19.4 9.2 18.4 9.8 15.8Z'],
   ['#DC2626', 'M9.2 9.2 5.4 9.6 3 13.2 7.6 13.4ZM14.8 14.8 14.4 18.6 10.8 21 10.6 16.4Z'],
@@ -1157,7 +1168,7 @@ function boostBox(key, boosts) {
   if (!boosting.has(key)) {
     // What is on its way, or did not arrive, is still told when the person comes back.
     for (const [other, { busy, wrong }] of boosting) if (!busy && !wrong) boosting.delete(other);
-    boosting.set(key, { picked: null, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` });
+    boosting.set(key, { fold: null, picked: null, said: '', wrong: false, busy: false, mark: `${Date.now()} ${Math.random()}` });
   }
   const mine = boosting.get(key), box = make('div', 'boost');
   // The card can have been made anew since then.
@@ -1186,8 +1197,10 @@ function boostBox(key, boosts) {
     b.onclick = e => { if (e.detail < 2) click(); };
     return b;
   };
+  // What the person has begun there never folds away under the mouse.
+  const fits = boosts.fits > 0, isFolded = mine.fold?.fits === fits ? mine.fold.on : !(fits || mine.picked || mine.busy || mine.said);
   // No action, so it looks like none, and it stands beside the title: there it never moves.
-  const fold = button('unfold', isFolded ? (boosts.fits ? `${boosts.fits} fit${boosts.fits > 1 ? '' : 's'} now` : 'Show more') : 'Show less', () => { isFolded = !isFolded; set({}); });
+  const fold = button('unfold', isFolded ? (boosts.fits ? `${boosts.fits} fit${boosts.fits > 1 ? '' : 's'} now` : 'Show more') : 'Show less', () => set({ fold: { fits, on: !isFolded } }));
   fold.dataset.name = 'ways';
   fold.setAttribute('aria-expanded', !isFolded);
   top.append(fold);
@@ -1740,11 +1753,13 @@ function themesCard(c) {
   const turns = [turn('start', c.start, 'Start T3 Code in the classroom', 'T3 Code shows the classroom each time it starts. Without this, it starts with a new chat.')];
   // Not every computer has notes.
   if (c.notes !== null) turns.push(turn('notes', c.notes, 'Keep a reminder on my screen while a Claude needs me', 'A Claude can wait for your answer. A small note then stays on your screen until you answer, or close the note. Click it to go to that Claude.'));
-  const serious = turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".');
+  const serious = [turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".')];
+  // Serious mode has none anyway.
+  if (!c.serious) serious.push(turn('sofa', c.sofa, 'Sofa', 'Whoever is done rests on the sofa. Without it, "Remove Claude" takes the place of "Send to sofa", and they leave the room.'));
   const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
   const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. Each look costs a few thousand tokens. Nothing is sent without you.');
   if (c.watched) watch.append(make('small', '', c.watched));
-  return [title('Settings'), group('look', 'Look', choice, serious), group('suggest', 'Suggestions', suggests, watch), group('start', 'Start and reminders', ...turns),
+  return [title('Settings'), group('look', 'Look', choice, ...serious), group('suggest', 'Suggestions', suggests, watch), group('start', 'Start and reminders', ...turns),
     group('far', 'Other computers', ...computers(c.computers)), group('trouble', 'When something went wrong', ...failuresPart())];
 }
 
@@ -1896,7 +1911,7 @@ function send(act) {
   // The chat comes to the front at once, also behind something slow.
   if (act.act === 'uncover') post(5000).catch(() => {});
   // The way to the sofa also settles a chat, perhaps on a computer that is slow. Nothing else waits for that, but the person hears if it failed.
-  else if (act.act === 'dismiss') post(30000).then(answer => answer.ok ? answer.text() : '').then(words => words && say(words)).catch(() => {});
+  else if (act.act === 'dismiss' || act.act === 'return') post(30000).then(answer => answer.ok ? answer.text() : '').then(words => words && say(words)).catch(() => {});
   else sent = sent.then(() => post(5000)).catch(() => {});
 }
 
