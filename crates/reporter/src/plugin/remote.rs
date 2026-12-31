@@ -9,6 +9,7 @@ use crate::files::{read_patiently, write_file};
 use crate::guide::{readable, Job, Problem, MAX_ANSWER};
 use crate::json::Json;
 use crate::t3_api::{self, About, Answer, News, Silent, T3Api};
+use crate::waiting::{self, Task};
 use crate::{fingerprint, hook_translator, hub_link, local_files, local_name, log, plugin_t3, process};
 use classroom_core::room_state::Computer;
 use classroom_core::{near, text, time, Aside, SessionReport, Time, DAY, MINUTE, SECOND};
@@ -648,6 +649,8 @@ struct Chat {
     /// When we looked closely last, and the mark of that answer.
     looked: Option<Instant>,
     answer: String,
+    /// The commands in the background that the room has heard of.
+    jobs: Vec<String>,
     /// The id of the latest message of Claude that the room has heard.
     heard: String,
 }
@@ -975,7 +978,7 @@ impl Reader {
             chat.title.clone_from(&title);
             room.apply(&SessionReport { sent_at: time::now(), t3_title: Some(title.clone()), if_working: true, ..about(link, id) });
         }
-        let mark = ["updatedAt", "status", "latestRunId", "itemCount", "pendingRuntimeRequest", "runningSubagentCount", "hasActionableProposedPlan"].map(|name| thread[name].to_string()).concat();
+        let mark = ["updatedAt", "status", "latestRunId", "itemCount", "pendingRuntimeRequest", "runningSubagentCount", "hasActionableProposedPlan", "pendingBackgroundTasks"].map(|name| thread[name].to_string()).concat();
         let is_due = self.has_news && takes_steps(thread) && chat.looked.is_some_and(|at| at.elapsed() >= AGAIN);
         if chat.mark == mark && !is_due {
             return Ok(());
@@ -1049,15 +1052,29 @@ impl Reader {
         }
         // In between, nobody else tells what it writes.
         let words = if is_busy(string(thread, "status")) { words_of_turn(thread, projection) } else { Vec::new() };
-        let from = words.iter().position(|(id, _)| *id == chat.heard).map_or(words.len().saturating_sub(HEARD), |at| at + 1);
+        let heard = words.iter().position(|(id, _)| *id == chat.heard);
+        let from = heard.map_or(words.len().saturating_sub(HEARD), |at| at + 1);
         let thread_id = id;
+        // Its steps stand in the first message of all.
+        for todo in words.iter().take(from).filter(|_| heard.is_none() && chat.is_shown).filter_map(|(_, said)| hook_translator::sort_out(said).todo) {
+            chat.last += 1;
+            room.apply(&SessionReport { sent_at: chat.last, todo: Some(todo), if_working: true, ..about(link, thread_id) });
+        }
         for (id, said) in words.into_iter().skip(from).filter(|_| chat.is_shown) {
             chat.last += 1;
             let sorted = hook_translator::sort_out(said);
-            room.apply(&SessionReport { sent_at: chat.last, said: hook_translator::in_short(&sorted.said), doubt: classroom_core::doubt(&sorted.said), tip: sorted.tip,
+            room.apply(&SessionReport { sent_at: chat.last, said: hook_translator::in_short(&sorted.said), doubt: classroom_core::doubt(&sorted.said), tip: sorted.tip, todo: sorted.todo,
                 if_working: true, ..about(link, thread_id) });
             id.clone_into(&mut chat.heard);
         }
+        // The end of a turn tells them too.
+        let jobs: Vec<classroom_core::Job> = tasks(thread, projection).iter().map(|t| t.job(time::now())).collect();
+        let ids: Vec<String> = jobs.iter().map(|j| j.id.clone()).collect();
+        if chat.is_shown && is_busy(string(thread, "status")) && chat.jobs != ids {
+            chat.last += 1;
+            room.apply(&SessionReport { sent_at: chat.last, jobs: Some(jobs), if_working: true, ..about(link, thread_id) });
+        }
+        chat.jobs = ids;
         if is_away {
             room.apply(&hidden(link, id, true, archived));
         }
@@ -1381,6 +1398,22 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
     all
 }
 
+/// The commands that run in the background. The list of chats leaves them out while a turn goes on, but the chat itself has them.
+fn tasks<'a>(thread: &'a Value, projection: &'a Value) -> Vec<Task<'a>> {
+    let active = &thread["activeProviderThreadId"];
+    let of_chat = list(projection, "providerThreads").iter().filter(|p| active.is_null() || p["id"] == *active).flat_map(|p| list(p, "pendingBackgroundTasks"));
+    let mut all: Vec<Task> = Vec::new();
+    for task in list(thread, "pendingBackgroundTasks").iter().chain(of_chat) {
+        let (id, kind) = (string(task, "taskId"), string(task, "kind"));
+        // T3 Code itself looks at a pull request, and agents have their own signs.
+        if id.is_empty() || kind == "subagent" || id.starts_with("pull-request-watch:") || all.iter().any(|t| t.id == id) {
+            continue;
+        }
+        all.push(Task { id, words: string(task, "description"), command: "", is_monitor: kind == "monitor", is_awaited: task["awaited"] == true });
+    }
+    all
+}
+
 /// T3 Code leaves out what a command wrote, and also calls one done that only went on in the background. That one ends at once, or is in its list.
 fn result_of(thread: &Value, item: &Value, took: i64) -> Value {
     let goes_on = list(thread, "pendingBackgroundTasks").iter().any(|task| task["kind"] == "command");
@@ -1456,7 +1489,15 @@ fn end_of_turn(thread: &Value, projection: &Value, said: &str, agents: Vec<Value
     let (hook, kind) = match status {
         "completed" if thread["hasActionableProposedPlan"] == true => (json!({ "hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode", "tool_input": {} }), "plan".to_owned()),
         // Again when the last of its agents in the background is done.
-        "completed" | "idle" | "" => (json!({ "hook_event_name": "Stop", "last_assistant_message": said, "background_tasks": agents }), format!("done{}", agents.len())),
+        "completed" | "idle" | "" => {
+            let tasks = tasks(thread, projection);
+            // And again when the last of its commands is done.
+            let awaited = if waiting::is_waiting(&tasks, said) { tasks.iter().map(|t| t.id).collect::<Vec<_>>().join(" ") } else { String::new() };
+            let name = format!("done{}{awaited}", agents.len());
+            let more = tasks.iter().map(|t| json!({ "id": t.id, "type": if t.is_monitor { "monitor" } else { "shell" }, "status": "running", "description": t.words, "awaited": t.is_awaited }));
+            let all: Vec<Value> = agents.into_iter().chain(more).collect();
+            (json!({ "hook_event_name": "Stop", "last_assistant_message": said, "background_tasks": all }), name)
+        }
         "failed" => {
             let class = thread["lastErrorClass"].as_str().unwrap_or("unknown");
             (json!({ "hook_event_name": "StopFailure", "error": class, "last_assistant_message": thread["lastError"] }), "failed".to_owned())
@@ -1472,7 +1513,7 @@ mod tests {
     use super::*;
     use crate::testing::TempDir;
     use classroom_core::room_state::{RoomAct, RoomState};
-    use classroom_core::{Session, SessionStatus};
+    use classroom_core::{Session, SessionStatus, StepState};
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::path::Path;
@@ -2777,6 +2818,46 @@ mod tests {
             assert_eq!(1, only(&room).crew_at(time::now()).len(), "{status} {minutes}");
             assert_eq!(SessionStatus::Working, only(&room).status_at(time::now()), "{status} {minutes}");
         }
+    }
+
+    #[test]
+    fn a_command_in_the_background_is_no_end() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let load = || json!([{ "taskId": "b1", "kind": "command", "description": "Download the model" }]);
+        let wrote = |id: &str, text: &str, at: i64| json!({ "id": id, "type": "assistant_message", "status": "completed", "text": text, "startedAt": ago(at), "completedAt": ago(at) });
+        let first = || vec![prompt(), wrote("m0", "STEPS: Download model (needed) > Write docs (for users) > Run tests (to be sure)", 9), wrote("m1", "a", 8), wrote("m2", "b", 7), wrote("m3", "c", 6)];
+        // While it works, only the chat itself knows of the command.
+        let mut busy = chat("t", "running", first());
+        busy["providerThreads"] = json!([{ "id": "pt", "pendingBackgroundTasks": load() }]);
+        set(&there, vec![(thread("t", "running"), busy.clone())]);
+        look(&room, &mut reader).unwrap();
+        let states = || only(&room).steps(time::now()).into_iter().map(|s| s.state).collect::<Vec<_>>();
+        assert_eq!((vec![StepState::Now, StepState::Next, StepState::Next], 1), (states(), only(&room).jobs.len()), "also from a message long ago");
+        // Its next step, in the middle of the turn
+        let items = [first(), vec![wrote("m4", "STEP: Write docs", 3)]].concat();
+        let mut shell = thread("t", "running");
+        shell["itemCount"] = 7.into();
+        let mut busy = chat("t", "running", items.clone());
+        busy["providerThreads"] = json!([{ "id": "pt", "pendingBackgroundTasks": load() }]);
+        set(&there, vec![(shell, busy)]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(vec![StepState::Background, StepState::Now, StepState::Next], states());
+        // The turn ends, and it waits.
+        let items = [items, vec![wrote("m5", "I'm waiting for the download to finish.", 2)]].concat();
+        let mut shell = thread("t", "completed");
+        (shell["itemCount"], shell["pendingBackgroundTasks"]) = (8.into(), load());
+        set(&there, vec![(shell, chat("t", "completed", items.clone()))]);
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!((SessionStatus::Working, true, "Waiting for a command", "Download the model"), (one.status, one.is_waiting(time::now()), &*one.activity, &*one.jobs[0].words));
+        assert_eq!(vec![StepState::Background, StepState::Now, StepState::Next], states());
+        // Somebody has stopped the command, and Claude says nothing more.
+        let mut shell = thread("t", "completed");
+        shell["itemCount"] = 9.into();
+        set(&there, vec![(shell, chat("t", "completed", items))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!((SessionStatus::Finished, 0, vec![StepState::Done; 3]), (only(&room).status, only(&room).jobs.len(), states()));
     }
 
     /// With a real server of T3 Code, of any version. REAL_LINK is a pairing link, and its chat "t1" belongs to a made-up Claude that no model is behind:

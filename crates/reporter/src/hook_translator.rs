@@ -5,7 +5,8 @@ use crate::asks;
 use crate::checks;
 use crate::fingerprint;
 use crate::json::Json;
-use classroom_core::{clean_name, plain_task, shorten, text, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
+use crate::waiting::{self, Task};
+use classroom_core::{clean_name, plain_task, shorten, text, Job, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
 
 /// Events registered in settings.json. True means the hook must finish before Claude Code goes on:
 /// SessionEnd and Interrupt, because Claude Code may exit or ignores "async" there.
@@ -81,6 +82,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             // The news that an agent or a command is done is no new task: the person's own words stay.
             let prompt = hook.text("prompt");
             report.goes_on = prompt.as_ref().is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
+            report.job_done = prompt.as_ref().filter(|p| report.goes_on && p.contains("<status>")).and_then(|p| Some(p.split_once("<task-id>")?.1.split_once('<')?.0.trim().to_owned()));
             let prompt = prompt.filter(|_| include_text && !report.goes_on);
             report.detail = prompt.as_ref().map(|p| text::head(&plain_task(p), MAX_PROMPT).to_owned());
             report.task = prompt.map(|p| text::head(&plain_task(&p), 300).to_owned());
@@ -117,6 +119,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 (report.tests, report.looks) = checks::of_step(tool, hook, event == "PostToolUseFailure");
             }
             report.pull = checks::pull_of_step(tool, hook).filter(|_| include_text && event == "PostToolUse");
+            report.job = job(hook, sent_at, include_text).filter(|_| !is_agent);
+            report.job_done = stopped_job(tool, hook).filter(|_| event == "PostToolUse");
             report.todo = todo(tool, hook).filter(|_| include_text && event == "PostToolUse");
             let read = hook.get("tool_input").filter(|i| i.is_object() && include_text && tool == "Read" && event == "PostToolUse");
             if let Some(path) = read.and_then(|r| owned(r, "file_path")).filter(|p| ReadDoc::is_doc(p)) {
@@ -144,6 +148,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                 say(Working, words("Waiting for a workflow"), words(""));
                 return Some(report);
             }
+            let mine = tasks(hook);
+            let tasks: Vec<Task> = mine.iter().map(|t| Task { id: &t.0, words: &t.1, command: &t.2, is_monitor: t.3, is_awaited: t.4 }).collect();
             // Its tip is no part of what it says, and no question that it waits for.
             let last = hook.text("last_assistant_message").map(|said| sort_out(&said));
             let question = last.as_ref().map(|words| &*words.said).and_then(asks::question_of);
@@ -153,11 +159,19 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                     say(NeedsYou, shown.or(words("Asked you a question")), words("question"));
                     report.reply = true;
                 }
+                0 if !is_agent && waiting::is_waiting(&tasks, last.as_ref().map_or("", |words| &words.said)) => {
+                    say(Working, Some(match tasks.len() { 1 => "Waiting for a command".into(), count => format!("Waiting for {count} commands") }), words(""));
+                    report.waits = true;
+                }
                 0 => say(Finished, words(""), words("")),
                 1 => say(Working, words("Waiting for 1 agent"), words("")),
                 count => say(Working, Some(format!("Waiting for {count} agents")), words("")),
             }
             report.running = running;
+            report.jobs = hook.list("background_tasks").filter(|_| !is_agent).map(|_| tasks.iter().map(|t| t.job(sent_at)).collect());
+            if !include_text {
+                report.jobs.iter_mut().flatten().for_each(|job| job.words.clear());
+            }
             if include_text && !is_agent {
                 let words = last.unwrap_or_default();
                 (report.tip, report.todo, report.task_name) = (words.tip, words.todo, words.name);
@@ -249,7 +263,8 @@ pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom
 /// Also given to Claude where Claude Code offers it no to-do list: in a session that a program has started, as T3 Code does, and for
 /// newer models everywhere (`has_list`).
 pub const ASK_FOR_STEPS: &str = " If the work takes more than two steps, also write one line \"STEPS: \" before you begin: each step in at most three words, \
-    then in brackets why, with \" > \" between the steps. When you begin one of the later steps, write a line \"STEP: \" with its words.";
+    then in brackets why, with \" > \" between the steps. Before the first tool call of each later step, write a line \"STEP: \" with its words: the user sees your progress only by these lines. \
+    A step that waits for something in the background is not done.";
 
 /// A name for the card. The prompt itself is often long.
 pub const ASK_FOR_NAME: &str = " When you begin, also write one line \"TASK: \" with a name for this task in 2 to 5 words of your own.";
@@ -375,6 +390,37 @@ pub fn in_short(said: &str) -> Option<String> {
 
 fn goes_on(task: &Json) -> bool {
     matches!(task.text("status").as_deref(), None | Some("running" | "pending"))
+}
+
+/// A command that has just begun to go on in the background.
+fn job(hook: &Json, at: Time, include_text: bool) -> Option<Job> {
+    let id = owned(hook.get("tool_response")?, "backgroundTaskId").filter(|id| !id.is_empty())?;
+    let input = hook.get("tool_input");
+    let words = ["description", "command"].iter().find_map(|name| owned(input?, name)).filter(|_| include_text).unwrap_or_default();
+    Some(Job { id, words, at })
+}
+
+/// Claude has stopped a command, or read all that it wrote.
+fn stopped_job(tool: &str, hook: &Json) -> Option<String> {
+    match tool {
+        "TaskStop" | "KillShell" | "KillBash" => ["task_id", "shell_id"].iter().find_map(|name| owned(hook.get("tool_input")?, name)),
+        "TaskOutput" => {
+            let task = hook.get("tool_response")?.get("task").filter(|t| matches!(t.text("status").as_deref(), Some("completed" | "failed" | "killed")))?;
+            owned(task, "task_id")
+        }
+        _ => None,
+    }
+}
+
+/// What else runs in the background: its id, what it is for, its command, whether it only looks at something, and whether Claude waits for it.
+fn tasks(hook: &Json) -> Vec<(String, String, String, bool, bool)> {
+    let one = |task: &Json| {
+        let kind = task.text("type").unwrap_or_default();
+        let id = owned(task, "id").filter(|id| !id.is_empty() && !matches!(&*kind, "subagent" | "workflow") && goes_on(task))?;
+        let text = |name| text::head(&task.text(name).unwrap_or_default(), 400).to_owned();
+        Some((id, text("description"), text("command"), kind == "monitor", task.is_true("awaited")))
+    };
+    hook.list("background_tasks").unwrap_or_default().iter().filter_map(one).collect()
 }
 
 /// The subagents that go on in the background, or None if this version of Claude Code does not tell.
@@ -575,9 +621,25 @@ mod tests {
         let waiting = t(r#"{"hook_event_name":"Stop","background_tasks":[{"id":"x","type":"subagent","status":"running","agent_type":"Explore"},{"id":"b","type":"shell","status":"running"},7]}"#);
         assert_eq!((Some(Working), Some("Waiting for 1 agent")), (waiting.status, waiting.activity.as_deref()));
         assert_eq!(vec![SubAgent { id: "x".into(), name: "Explore".into(), at: 0, done: false }], waiting.running.unwrap());
-        let done = t(r#"{"hook_event_name":"Stop","background_tasks":[{"id":"b","type":"shell","status":"running"}]}"#);
+        let done = t(r#"{"hook_event_name":"Stop","background_tasks":[{"id":"b","type":"shell","status":"running","command":"npm run dev"}]}"#);
         assert_eq!((Some(Finished), Some(vec![])), (done.status, done.running));
         assert_eq!(None, t(r#"{"hook_event_name":"Stop"}"#).running);
+    }
+
+    #[test]
+    fn a_turn_that_waits_for_a_command_is_not_the_end() {
+        let begun = t(r#"{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"curl x","description":"Download it"},"tool_response":{"backgroundTaskId":"b1"}}"#);
+        assert_eq!(Some(Job { id: "b1".into(), words: "Download it".into(), at: 0 }), begun.job);
+        let stop = |said: &str| t(&format!(r#"{{"hook_event_name":"Stop","last_assistant_message":"{said}","background_tasks":[{{"id":"b1","type":"shell","status":"running","description":"Download it"}}]}}"#));
+        let waits = stop("I'm waiting for the download to finish.");
+        assert_eq!((Some(Working), Some("Waiting for a command"), true, 1), (waits.status, waits.activity.as_deref(), waits.waits, waits.jobs.unwrap().len()));
+        let asks = stop("The download runs. Which folder do you want?");
+        assert_eq!((Some(NeedsYou), true, false), (asks.status, asks.reply, asks.waits));
+        let done = r#"{"hook_event_name":"UserPromptSubmit","prompt":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>"}"#;
+        assert_eq!((Some("b1".into()), true), (t(done).job_done, t(done).goes_on));
+        assert_eq!(None, t(&done.replace("<status>completed</status>", "<event>line</event>")).job_done, "it goes on");
+        let private = translate_text(r#"{"hook_event_name":"Stop","background_tasks":[{"id":"b1","type":"shell","command":"secret"}]}"#, false).unwrap();
+        assert_eq!("", private.jobs.unwrap()[0].words);
     }
 
     #[test]

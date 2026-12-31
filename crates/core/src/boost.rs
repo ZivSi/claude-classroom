@@ -258,7 +258,7 @@ impl Session {
     /// one makes answers worse, as papers show.
     fn fitting_boosts(&self, now: Time) -> Vec<&'static Boost> {
         // What Claude itself asks for helps more than anything from here, and so does the message of the teacher.
-        if self.wish().is_some() || self.worry(now).is_some() || self.status_at(now) != SessionStatus::Working {
+        if self.wish().is_some() || self.worry(now).is_some() || self.waits || self.status_at(now) != SessionStatus::Working {
             return Vec::new();
         }
         let insight = self.insight(now);

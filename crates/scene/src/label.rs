@@ -119,6 +119,7 @@ pub fn shown(center: Point, session: &Session, status: SessionStatus, now: Time)
     }
     if way == Way::Alert {
         let Size { w, h } = alert_size(&lines(session, status, way));
+        let w = if session.waits_for_reply() { w.max(ASKS_WIDTH) } else { w };
         return Rect::new(center.x - w / 2.0, center.y - h / 2.0, w, h);
     }
     let count = lines(session, status, way).len() + usize::from(way != Way::Done);
@@ -131,6 +132,11 @@ pub const SETTLED: (&str, Color) = ("Settled", Color::hex("#15803D"));
 
 /// Whoever has finished and opened a pull request.
 pub const PULL: (&str, Color) = ("PR for you", Color::hex("#E8C21A"));
+
+/// Whoever has ended the turn with a question.
+pub const ASKS: &str = "Needs acknowledgement";
+/// Whoever waits for a command in the background.
+pub const WAITING: (&str, Color) = (bubble::WAITING, Color::hex("#0F766E"));
 
 pub fn describe(status: SessionStatus) -> (&'static str, Color) {
     match status {
@@ -223,7 +229,10 @@ pub fn draw(c: &mut Canvas, center: Point, head: Point, session: &Session, now: 
         text = &worry.head;
     } else if way == Way::Alert && status == SessionStatus::Finished {
         text = NOT_DONE;
+    } else if session.waits_for_reply() {
+        text = ASKS;
     }
+    let color = if session.is_waiting(now) { WAITING.1 } else { color };
     if way == Way::Alert {
         let close = has_close(session, status).then(|| close_area(center, session, status, now).center());
         return draw_alert(c, shown(center, session, status, now), &lines(session, status, way), text, close, time, selected, hovered);
@@ -275,6 +284,9 @@ fn draw_cross(c: &mut Canvas, at: Point) {
 }
 
 const ALERT_NAME: f64 = 15.5;
+
+/// So wide is a label with all of `ASKS`.
+const ASKS_WIDTH: f64 = 264.0;
 
 /// As wide and high as its name needs, up to a point.
 fn alert_size(name: &[String]) -> Size {
@@ -457,7 +469,7 @@ fn draw_icon(c: &mut Canvas, at: Point, status: SessionStatus, color: Color, tim
         SessionStatus::Working => {
             for i in 0..3 {
                 let n = i as f64;
-                let color = if color == WHITE { color } else { [Color::hex("#5AA2FF"), Color::hex("#3B7DF5"), color][i] };
+                let color = if color == WHITE || color == WAITING.1 { color } else { [Color::hex("#5AA2FF"), Color::hex("#3B7DF5"), color][i] };
                 c.ellipse(color, None, near((n - 1.0) * 6.0, (time * 7.0 - n).sin() * 1.6), 2.2, 2.2);
             }
         }

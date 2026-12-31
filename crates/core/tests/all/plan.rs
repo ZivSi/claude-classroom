@@ -369,3 +369,83 @@ fn a_question_is_no_work() {
     ["question", "plan", "toolsearch"].iter().for_each(|action| work(&t, action, true));
     assert!(steps(&t).is_empty());
 }
+
+fn job(id: &str) -> Job {
+    Job { id: id.into(), words: "Download it".into(), at: 0 }
+}
+
+#[test]
+fn a_step_whose_command_still_runs_is_not_done() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Download model", "Write docs", "Run tests"], None);
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { action: some("curl x"), action_done: true, job: Some(job("a")), ..t.report(Some(Working), 0) });
+    assert_eq!(vec![Now, Next, Next], steps_of(&t));
+    tell_steps(&t, &[], Some("Write docs"));
+    assert_eq!(vec![Background, Now, Next], steps_of(&t));
+    // The turn ends, and the command goes on. Nothing is green, and nobody has finished.
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { waits: true, jobs: Some(vec![job("a")]), ..t.report(Some(Working), 0) });
+    assert_eq!(vec![Background, Now, Next], steps_of(&t));
+    let idle = SessionReport { if_working: true, ..t.report(Some(Finished), 0) };
+    t.store.apply(&idle);
+    t.clock.add(3 * HOUR);
+    assert!(t.only().is_waiting(t.now()) && t.status() == Working);
+    assert!(t.only().insight(t.now()).is_none() && t.only().completed_at.is_none());
+    // It is done, and Claude goes on.
+    t.store.apply(&SessionReport { goes_on: true, job_done: some("a"), ..t.report(Some(Working), 0) });
+    assert!(!t.only().is_waiting(t.now()));
+    assert_eq!(vec![Done, Now, Next], steps_of(&t));
+    t.clock.add(SECOND);
+    t.apply(Some(Finished), 0);
+    assert_eq!(vec![Done, Done, Done], steps_of(&t));
+}
+
+#[test]
+fn the_step_in_which_claude_waits_is_not_green() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Read code", "Download model"], Some("Download model"));
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { waits: true, jobs: Some(vec![job("a")]), ..t.report(Some(Working), 0) });
+    assert_eq!(vec![Done, Background], steps_of(&t));
+}
+
+#[test]
+fn steps_go_on_although_claude_does_not_say_so() {
+    let t = test();
+    let act = |action: &str| {
+        t.clock.add(SECOND);
+        work(&t, action, false);
+        work(&t, action, true);
+        steps_of(&t)
+    };
+    prompt(&t);
+    tell_steps(&t, &["Read the code", "Fix the parser", "Run tests", "Commit it"], None);
+    assert_eq!(vec![Now, Next, Next, Next], act("read a.rs"));
+    assert_eq!(vec![Done, Now, Next, Next], act("edit a.rs"));
+    assert_eq!(vec![Done, Now, Next, Next], act("read b.rs"), "whoever changes something also looks around");
+    assert_eq!(vec![Done, Done, Now, Next], act("cargo test"));
+    assert_eq!(vec![Done, Done, Now, Next], act("edit a.rs"), "never backwards by itself");
+    // Claude says where it is, and that counts more.
+    tell_steps(&t, &[], Some("Fix the parser"));
+    assert_eq!(vec![Done, Now, Next, Next], steps_of(&t));
+    // A list from its own tool is as it says.
+    let t2 = test();
+    prompt(&t2);
+    news(&t2, true, &[("", "Read the code", "", Some(Now)), ("", "Fix the parser", "", Some(Next))]);
+    work(&t2, "read a.rs", true);
+    work(&t2, "edit a.rs", true);
+    assert_eq!(vec![Now, Next], steps_of(&t2));
+}
+
+#[test]
+fn a_step_begins_only_after_the_one_before_has_worked() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Fix the parser", "Run tests"], None);
+    t.clock.add(SECOND);
+    work(&t, "cargo test", true);
+    assert_eq!(vec![Now, Next], steps_of(&t), "it only looks what is wrong");
+}

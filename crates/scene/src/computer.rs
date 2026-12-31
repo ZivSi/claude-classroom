@@ -72,7 +72,7 @@ impl Computer {
         self.case.held.draw(c, camera);
     }
 
-    pub fn draw(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, time: f64) {
+    pub fn draw(&self, c: &mut Canvas, camera: Camera, status: SessionStatus, waits: bool, time: f64) {
         let lid = camera.facing(p3(0.0, 1.0, 0.0)) > 0.0;
         if lid { &self.case.from_lid } else { &self.case.from_user }.draw(c, camera);
         let t = time + self.phase;
@@ -89,8 +89,15 @@ impl Computer {
             return;
         }
         // X is reversed, because the user looks at this side.
-        c.with_transform(camera.surface(DEPTH / 2.0, true), |c| draw_screen(c, status, t));
+        c.with_transform(camera.surface(DEPTH / 2.0, true), |c| if waits { draw_waiting(c, t) } else { draw_screen(c, status, t) });
     }
+}
+
+/// A bar that fills again and again: something goes on, but its user does nothing.
+fn draw_waiting(c: &mut Canvas, t: f64) {
+    c.fill_rect(Color::hex("#12403C"), Rect::new(-21.0, 5.0, 42.0, SCREEN_HEIGHT - 6.0));
+    c.fill_rect(Color::hex("#2B6A64"), Rect::new(-15.0, 14.0, 30.0, 5.0));
+    c.fill_rect(Color::hex("#7BE0D2"), Rect::new(-15.0, 14.0, 30.0 * (t / 4.0).fract(), 5.0));
 }
 
 fn draw_screen(c: &mut Canvas, status: SessionStatus, t: f64) {

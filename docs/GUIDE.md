@@ -5,11 +5,10 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 
 ## The room
 
-- Each Claude has a seat and a tiny computer at a big table. Each account has its own table. With several tables, the name above each is the part of the email address before the @.
+- Each Claude has a seat at a big table. Each account has its own table, with the part of its email address before the @.
 - A new session takes a seat by itself. A session that was open before the installation appears after its next prompt.
 - A session keeps its character for ever.
-- Under each character is its name, and its status in words and colour.
-- Its label shows what it really does right now: a command, a file, or "Working" while it thinks.
+- Its label shows its name and what it does right now: a command, a file, or "Working" while it thinks.
 - The line below the title counts: working, waiting for you, stopped, finished today.
 - The furthest corner has a sofa with beanbags, for those whose work is done and seen.
 
@@ -18,7 +17,9 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | State | Look | Meaning |
 | --- | --- | --- |
 | Working | blue | Claude thinks or uses a tool |
-| Needs you | rosy pill, big red bubble | It asks something, wants a permission, or has a plan to read. Answer on its card or in its chat |
+| Waiting | green-blue, looks at its watch | Its turn is over, but a command such as a download still runs. It goes on by itself. Its card lists the **Running commands** |
+| Needs you | rosy pill, big red bubble | It wants a permission, or has a plan to read. Answer on its card or in its chat |
+| Needs acknowledgement | the same | It asks you something at the end of its turn |
 | Stopped | red label, a red warning sign above | An error or a usage limit stopped it. Point at it to read the error |
 | Finished | green tick, it waves or glows now and then | Its task is done, and you have not sent it to the sofa yet |
 | PR for you | shining gold pill | It has finished and opened a pull request, or pushed to it. Its card opens it |
@@ -41,7 +42,6 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 - The newest sits nearest to the tables. Up to 20 rest there, for up to 7 days.
 - Click the sofa to see all who rest there. **Clear the sofa** sends all away, **Remove from sofa** on a card only one. Their chats stay.
 - If you settle or archive a chat in T3 Code itself, its character just leaves the room. When the chat goes on, it is back.
-- Click somebody who is walking there, and they wait until you close the card.
 
 ## Mouse and keys
 
@@ -68,7 +68,7 @@ The arrow keys work once you have clicked into the room, and not while you type.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
 - **Next step**: only there while advanced monitoring is on. Its number: so many wait for you.
 - **Whole room**: shows the whole room again.
-- The violet **?**: ask questions about this program. A new Claude reads this guide and answers.
+- The violet **?**: ask questions about this program. A Claude reads this guide and answers.
 - **How can I improve?** (behind the violet ?): the Teacher comes to the front and says what could go better in how you lead your Claudes: what it saw in your last day, what to try, and sometimes a better prompt. **Next tip** goes on. No tip comes twice.
 
 ## The card of a Claude
@@ -101,7 +101,7 @@ Under **More**: what Claude wrote and newly read in that chat. The line below is
 
 ## Agents
 
-When a Claude starts agents (subagents), they sit with it as a team at one big screen. Click one to see its card. An agent that is done is pulled into its Claude.
+When a Claude starts agents (subagents), they sit with it as a team at one big screen. Click one for its card. An agent that is done is pulled into its Claude.
 
 ## Advanced monitoring
 
@@ -110,7 +110,7 @@ Switch it on, and:
 - The room gets a bit darker, and the Claude who needs you most stands in a **spotlight**. The one in the light waves.
 - The **Teacher** at the top left, with round glasses and a stick, says in a few words what is wrong and what to do.
 - The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, and a cross is one that went wrong.
-- The card lists its **steps**, in at most three words each: green is done, blue is now, dashed is still to come, "maybe" is only a guess. "?" says why, and how long it took. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
+- The card lists its **steps**, in at most three words each: green is done, blue is now, a turning ring still runs in the background, dashed is to come, "maybe" is a guess. "?" says why, and how long it took. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
 
 Fixed rules work all that out, without a model.
 
@@ -145,7 +145,7 @@ When nobody needs you, the Teacher offers one. Click it, and it says how much mo
 Chats that T3 Code runs on another computer, such as a Linux server, sit here too, whichever AI they use, at a table of their own with its name. Nothing is installed there.
 
 1. Connect to that computer in T3 Code first, as always (Settings, Environments).
-2. In the classroom, open **Settings**. Under **Other computers**, type its name or IP address, such as `gpu-box` or `me@192.168.1.7`, and press **Connect**. It may stand there already: then just press its **Connect**.
+2. In the classroom, open **Settings**. Under **Other computers**, type its name or IP address, such as `gpu-box` or `me@192.168.1.7`, and press **Connect**. If it stands there already, just press its **Connect**.
 3. If it asks, type your user name and password there. The password is not saved.
 
 - The classroom logs in with SSH, as T3 Code does, and has T3 Code there make a key for 30 days. Without a password it renews that itself. Otherwise connect again. **Remove** ends it here, and "Sharing & access" in T3 Code there.
@@ -156,11 +156,11 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 ## What is only for fun, and what has a meaning
 
-- **Laboratory**: while a Claude runs tests, its computer is replaced by test tubes. Its label says "testing". It lasts a little longer than the test.
+- **Laboratory**: while a Claude runs tests, its computer is replaced by test tubes. Its label says "testing".
 - **Notebook**: a Claude in plan mode writes with a pencil in a paper notebook, and scratches its head.
 - **Phone calls**: now and then two Claudes call each other. They do not really talk.
 - **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on meanwhile.
-- High fives after work, things tossed across the table, and game controllers: only for fun.
+- High fives, things tossed across the table, and game controllers: only for fun.
 - Mug: conversation less than 25 % full. The black can with the green claw: it has been there longest with a fuller conversation. One can per table.
 - Dust, then cobwebs: nothing happened there for more than a day.
 - The room gets dark from six in the evening, with lamps on, and light again in the morning.

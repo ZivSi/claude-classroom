@@ -10,6 +10,7 @@ use crate::pips::Drop;
 use crate::walk::half_turn;
 use crate::notebook::{self, Notebook};
 use crate::phone::{self, Pose};
+use crate::wristwatch::{self, Wristwatch};
 use crate::{critters, goofs, ninja, paint, pips, robot, smirk, serious, spotlight, stride};
 use classroom_core::{Session, SessionStatus};
 use classroom_gfx::{Canvas, Color, Matrix, Pen, Point, Rect};
@@ -155,6 +156,7 @@ pub struct Figure {
     /// Whether it runs tests, in a white coat and with glasses.
     pub(crate) lab: Lab,
     pub(crate) notebook: Notebook,
+    pub(crate) wristwatch: Wristwatch,
 }
 
 impl Figure {
@@ -168,12 +170,12 @@ impl Figure {
             *pick = (choices % count) as usize;
             choices /= count;
         }
-        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default() }
+        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default(), wristwatch: Wristwatch::default() }
     }
 
     /// The one that gives advice (`teacher.rs`). It has a look of its own, so that its images are not those of somebody in the room.
     pub(crate) fn teacher() -> Figure {
-        Figure { phase: 0.0, look: Rc::new(Look { face: Face::Teacher, ..critters::build([0, 1, 2, 0, 0]) }), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default() }
+        Figure { phase: 0.0, look: Rc::new(Look { face: Face::Teacher, ..critters::build([0, 1, 2, 0, 0]) }), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default(), wristwatch: Wristwatch::default() }
     }
 
     fn look(theme: FigureTheme, picks: Picks) -> Rc<Look> {
@@ -228,7 +230,8 @@ impl Figure {
         let now = (status == SessionStatus::Working).then(|| typing::at(time + self.phase))?;
         let now = if self.has_mouse.get() || self.reach.get().is_some() || self.floats() { now.calm() } else { now };
         // The computer goes down before the hand comes up. Nobody types who is on the phone, and in the laboratory there are no keys.
-        let up = self.phone.get().map_or(0.0, |p| p.up);
+        // And nobody who only waits.
+        let up = self.phone.get().map_or(0.0, |p| p.up).max(self.wristwatch.level());
         let keys = (1.0 - up) * (1.0 - self.kit());
         let now = Typing { hands: now.hands.map(|h| h * keys), ..now };
         Some(match (1.0 - self.greeting().0) * (1.0 - up) * (1.0 - self.kit()) {
@@ -256,6 +259,11 @@ impl Figure {
     /// Before each picture: a notebook and a pencil for whoever makes a plan. A team has its shared screen there.
     pub fn plan(&self, plans: bool, camera: Camera, time: f64, number: usize) {
         self.notebook.follow(plans && !self.has_mouse.get(), camera, time, number);
+    }
+
+    /// Before each picture: whoever only waits looks at the watch. A team has work to do.
+    pub fn wait(&self, waits: bool, time: f64, number: usize) {
+        self.wristwatch.follow(waits && !self.has_mouse.get(), time, number);
     }
 
     /// How far its computer has made way for something else, from 0 to 1.
@@ -295,6 +303,7 @@ impl Figure {
     pub fn draw_resting(&self, c: &mut Canvas, camera: Camera, time: f64) {
         self.lab.leave();
         self.notebook.leave();
+        self.wristwatch.leave();
         if let Face::Block(block) = &self.look.face {
             return self.draw_block_resting(c, block, camera, time);
         }
@@ -341,11 +350,23 @@ impl Figure {
             // The fingers are around it.
             c.ellipse(self.look.hand, None, hand + Point::new(-1.0, 3.0), 7.0, 5.0);
         }
+        if self.wristwatch.looks() > 0.5 {
+            let arm = self.arm(camera, raised_side(camera), status, time);
+            self.draw_arm(c, camera, &arm, false, true);
+            self.draw_wristwatch(c, camera, &arm, time);
+        }
         if self.notebook.thinks() > 0.5 {
             let arm = self.arm(camera, raised_side(camera), status, time);
             self.draw_arm(c, camera, &arm, false, true);
             self.draw_pencil(c, camera.project(arm.hand));
         }
+    }
+
+    /// Between the hand and the elbow.
+    fn draw_wristwatch(&self, c: &mut Canvas, camera: Camera, arm: &Arm, time: f64) {
+        let (elbow, hand) = (camera.project(arm.elbow), camera.project(arm.hand));
+        let way = hand - elbow;
+        wristwatch::draw(c, elbow + way * 0.62, 8.0, way.y.atan2(way.x), time);
     }
 
     fn draw_pencil(&self, c: &mut Canvas, hand: Point) {
@@ -381,6 +402,10 @@ impl Figure {
         let is_raised = side == raised_side(camera);
         if let Some(pose) = self.phone.get().filter(|_| is_raised) {
             return self.raised_arm(camera, side, elbow, hand, (pose.up, self.ear(), p3(0.0, 0.0, 104.0)));
+        }
+        if is_raised && self.wristwatch.level() > 0.0 && self.greeting().1 <= 0.0 {
+            // Before the chest on that side, where the head can look at it.
+            return self.raised_arm(camera, side, elbow, hand, (self.wristwatch.looks(), self.ear() - 6.0, p3(0.0, 0.0, 88.0)));
         }
         if self.notebook.level() > 0.0 {
             hand = hand + self.notebook.hand(is_raised, side, hand);
@@ -453,12 +478,15 @@ impl Figure {
         let wear = |c: &mut Canvas, camera: Camera, glasses: bool| laboratory::wear(c, &self.look, camera, self.lab.level(), glasses);
         // A yes bends the head at the neck. A no goes from side to side, in fixed steps so that its picture is not made anew every time.
         let pose = self.phone.get().unwrap_or_default();
-        let nod = if pose.nod > 0.0 { camera.bent(p3(0.0, 0.0, self.chin()), pose.nod * 0.3) } else { Matrix::IDENTITY };
+        let looks = (self.wristwatch.looks() * 8.0).round() / 8.0;
+        let bend = pose.nod * 0.3 + looks * 0.2;
+        let nod = if bend > 0.0 { camera.bent(p3(0.0, 0.0, self.chin()), bend) } else { Matrix::IDENTITY };
         c.with_transform(Matrix::translate(body.x, body.y), |c| {
             self.look.torso.draw(c, camera);
             wear(c, camera, false);
         });
         let camera = if pose.shake == 0.0 { camera } else { camera.turned((pose.shake * 3.0).round_ties_even() * 0.16) };
+        let camera = if looks == 0.0 { camera } else { camera.turned(raised_side(camera) * camera.facing(AHEAD).signum() * looks * 0.5) };
         c.with_transform(nod * Matrix::translate(lean.x, lean.y), |c| {
             if let Face::Pip(both) = &self.look.face {
                 both[0].draw(c, camera, face, time + self.phase, self.lab.level() > 0.5);
@@ -542,6 +570,7 @@ impl Figure {
     pub fn draw_walking(&self, c: &mut Canvas, camera: Camera, distance: f64, swing: f64, time: f64, legs: f64, looks: bool) {
         self.lab.leave();
         self.notebook.leave();
+        self.wristwatch.leave();
         if let Face::Block(block) = &self.look.face {
             return self.draw_block_gliding(c, block, camera, time, legs, looks);
         }

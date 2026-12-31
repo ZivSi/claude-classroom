@@ -311,7 +311,7 @@ impl Watch {
             };
             let hangs = diary.now.iter().any(|(_, begun, _)| HANGS.iter().any(|long| now - begun >= *long && since < begun + long));
             // A long step is silent, so after a while it only counts as quiet.
-            let is_at_work = match s.status_at(now) { SessionStatus::Working => true, SessionStatus::Quiet => hangs, _ => false };
+            let is_at_work = !s.waits && match s.status_at(now) { SessionStatus::Working => true, SessionStatus::Quiet => hangs, _ => false };
             let is_time = (hangs || now - since >= patience && diary.news >= news) && diary.peace_until.is_none_or(|until| now >= until);
             if is_time && !s.is_aside() && !s.is_away() && !s.task.is_empty() && is_at_work && first.is_none_or(|(at, _)| since < at) {
                 first = Some((since, s));

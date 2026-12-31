@@ -9,10 +9,13 @@ pub const SPACE: f64 = 50.0;
 pub const TESTING: &str = "testing";
 /// The same for whoever makes a plan and does nothing else right now.
 pub const PLANNING: &str = "planning";
+/// For whoever waits for a command in the background.
+pub const WAITING: &str = "Waiting";
 
 /// What the label of somebody at work says. Empty: only that it works.
 pub(crate) fn words(session: &Session, now: Time) -> &str {
     match session.action_at(now) {
+        _ if session.is_waiting(now) => WAITING,
         _ if session.is_testing(now) => TESTING,
         "" if session.is_planning(now) => PLANNING,
         action => action,

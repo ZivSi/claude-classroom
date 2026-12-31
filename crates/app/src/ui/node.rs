@@ -960,7 +960,7 @@ fn draw_mark(c: &mut Canvas, b: Rect, state: Option<StepState>, is_first: bool, 
     }
     match state {
         Some(StepState::Done) => label::draw_mood(c, at, Mood::Good),
-        Some(StepState::Now) => {
+        Some(StepState::Now | StepState::Background) => {
             let blue = label::mood(Mood::Calm).0;
             c.ellipse(Color::TRANSPARENT, Some(Pen::new(blue, 2.0)), at, 9.0, 9.0);
             c.ellipse(blue, None, at, 5.0, 5.0);

@@ -7,8 +7,69 @@ use std::borrow::Cow;
 /// How much may follow the question, such as "Tell me and I will start."
 const AFTER: usize = 100;
 
-/// The question that a last message ends with. The options may be listed below it.
+/// So much of the end of a message can hold a question to the person that is followed by more, and so much what Claude wants to know.
+const END: usize = 700;
+const LAST: usize = 260;
+
+/// What a last message wants to know from the person.
 pub fn question_of(message: &str) -> Option<String> {
+    question_at_end(message).or_else(|| question_to_person(message))
+}
+
+/// A question that is plainly for the person, although Claude has written more after it, or none that has a question mark.
+fn question_to_person(message: &str) -> Option<String> {
+    const TO_PERSON: [&str; 21] = ["do you want", "would you like", "would you prefer", "do you prefer", "should i ", "shall i ", "should we ", "shall we ", "may i ", "can you ", "could you ", "want me to",
+        "do you have", "which one", "which of", "are you ok", "is that ok", "is this ok", "ok to proceed", "ok for you", "how would you"];
+    const WANTS: [&str; 24] = ["let me know which", "let me know whether", "let me know how you want", "let me know how you'd", "let me know what you want", "let me know what you'd", "tell me which",
+        "tell me whether", "tell me what you want", "tell me how you want", "please confirm", "please choose", "please pick", "please decide", "please provide", "please tell me", "waiting for your",
+        "wait for your", "i need your", "i need you to", "need your decision", "need your approval", "your decision", "once you confirm"];
+    let mut later = 0;
+    for line in text_lines(message).into_iter().rev() {
+        let plain = if line.contains('`') { without_code(line) } else { line.to_owned() };
+        for (from, until) in sentences(&plain).into_iter().rev() {
+            let (small, words) = (plain[from..until].to_lowercase().replace('’', "'"), &line[from..until]);
+            let is_question = small.trim_end_matches(is_mark).ends_with('?') && TO_PERSON.iter().any(|p| small.contains(p));
+            let is_wish = later < LAST && WANTS.iter().any(|p| small.contains(p));
+            if (is_question || is_wish) && !is_polite(&small) {
+                return Some(trimmed(words)).filter(|q| !q.is_empty());
+            }
+            later += text::len(words);
+            if later > END {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// Where each sentence of a line begins and ends.
+fn sentences(line: &str) -> Vec<(usize, usize)> {
+    let mut all = Vec::new();
+    let mut from = 0;
+    for (at, c) in line.char_indices() {
+        let end = at + c.len_utf8();
+        if matches!(c, '.' | '!' | '?' | '。' | '？') && line[end..].trim_start_matches(is_mark).chars().next().is_none_or(char::is_whitespace) {
+            all.push((from, end));
+            from = end;
+        }
+    }
+    if !line[from..].trim_matches(|c: char| is_mark(c) || c.is_whitespace()).is_empty() {
+        all.push((from, line.len()));
+    }
+    all
+}
+
+/// Good manners after the work is done.
+fn is_polite(small: &str) -> bool {
+    ["anything else", "something else i can", "how can i help", "what else can i", "if you need", "if you have any"].iter().any(|p| small.contains(p))
+}
+
+fn trimmed(question: &str) -> String {
+    question.trim_start_matches(|c| is_mark(c) || c == '#' || c == '>' || c == '-' || c == ' ').trim().to_owned()
+}
+
+/// All lines with words, without blocks of code.
+fn text_lines(message: &str) -> Vec<&str> {
     let mut code = false;
     let mut lines: Vec<&str> = Vec::new();
     for line in message.lines().map(str::trim) {
@@ -19,6 +80,12 @@ pub fn question_of(message: &str) -> Option<String> {
             lines.push(line);
         }
     }
+    lines
+}
+
+/// The question that a last message ends with. The options may be listed below it.
+fn question_at_end(message: &str) -> Option<String> {
+    let lines = text_lines(message);
     // What follows the question: a list of options, and a few words before or after it.
     let mut after = 0;
     let at = lines.iter().rposition(|line| {
@@ -36,11 +103,8 @@ pub fn question_of(message: &str) -> Option<String> {
     // Only the sentence itself
     let before = &line[..end];
     let start = before.char_indices().rev().skip(1).find(|(i, c)| is_end(*c) && before[i + c.len_utf8()..].starts_with([' ', '*', '"'])).map_or(0, |(i, c)| i + c.len_utf8());
-    let question = before[start..].trim_start_matches(|c| is_mark(c) || c == '#' || c == '>' || c == '-').trim();
-    let small = question.to_lowercase();
-    // Good manners after the work is done.
-    let is_polite = ["anything else", "something else i can", "how can i help", "what else can i"].iter().any(|p| small.contains(p));
-    (question.chars().any(char::is_alphabetic) && !is_polite).then(|| question.to_owned())
+    let question = trimmed(&before[start..]);
+    (question.chars().any(char::is_alphabetic) && !is_polite(&question.to_lowercase())).then_some(question)
 }
 
 /// Where the last question mark that ends a sentence stands, not one inside of code or a link.
@@ -93,6 +157,26 @@ mod tests {
         ] {
             assert_eq!(Some(question), question_of(message).as_deref(), "{message}");
         }
+    }
+
+    #[test]
+    fn so_is_one_with_more_behind_it_and_a_wish() {
+        let long = "The first one is faster, and the second one needs less memory. Both of them pass all of the tests, and both can be changed later without much work.";
+        for (message, question) in [
+            (format!("Two ways are possible. Should I use a cache here? {long}"), "Should I use a cache here?"),
+            (format!("**Which one do you want?**\n\n1. Fast\n2. Small\n\n{long}"), "Which one do you want?"),
+            ("I found two files. Let me know which one is the right one.".into(), "Let me know which one is the right one."),
+            ("The plan is ready.\n\nPlease confirm before I delete the old table.".into(), "Please confirm before I delete the old table."),
+            ("I'm waiting for your decision on the name.".into(), "I'm waiting for your decision on the name."),
+        ] {
+            assert_eq!(Some(question), question_of(&message).as_deref(), "{message}");
+        }
+        for message in ["All done. Let me know if you want more tests.", "Fixed. Let me know what you think.", "I added the page. Tell me if something looks wrong.",
+            "The form now asks \"`Do you want to leave?`\" before it closes. I also added a test for that, and all of the tests pass now, on both of the systems."] {
+            assert_eq!(None, question_of(message), "{message}");
+        }
+        let far = format!("Should I use a cache here? {}", long.repeat(6));
+        assert_eq!(None, question_of(&far), "that was long ago");
     }
 
     #[test]

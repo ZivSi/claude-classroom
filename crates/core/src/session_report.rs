@@ -1,4 +1,4 @@
-use crate::{json, Doubt, time, PullNews, Question, ReadDoc, SubAgent, TestRun, Time, Todo, Trouble, MINUTE, SECOND};
+use crate::{json, Doubt, time, Job, PullNews, Question, ReadDoc, SubAgent, TestRun, Time, Todo, Trouble, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 
 /// What a session is doing. Quiet and Gone are only ever computed by the hub, never sent.
@@ -175,6 +175,17 @@ pub struct SessionReport {
     /// At the end of a turn: the subagents that go on in the background. Any others have ended, even if nobody said so.
     #[serde(default, deserialize_with = "json::optional_list", skip_serializing_if = "Option::is_none")]
     pub running: Option<Vec<SubAgent>>,
+    /// All commands that go on in the background. None: not known.
+    #[serde(default, deserialize_with = "json::optional_list", skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<Vec<Job>>,
+    /// One more of them, and the id of one that is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<Job>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_done: Option<String>,
+    /// With "working": the turn has ended, and Claude waits for these commands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
     /// Only when a whole state is repeated: everything that waits for the person.
     #[serde(default, deserialize_with = "json::optional_list", skip_serializing_if = "Option::is_none")]
     pub questions: Option<Vec<Question>>,

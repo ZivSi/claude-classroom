@@ -6,7 +6,7 @@ use crate::computer::{share, Shared};
 use crate::iso::{p3, Camera, Outline, Sprite, P3};
 use crate::typing;
 use crate::walk::smooth;
-use crate::{laboratory, notebook, paint, phone, whiteboard};
+use crate::{laboratory, notebook, paint, phone, whiteboard, wristwatch};
 use classroom_core::SessionStatus;
 use classroom_gfx::{Brush, Canvas, Color, Geometry, Matrix, PathBuilder, Point};
 use std::cell::RefCell;
@@ -292,6 +292,10 @@ impl Figure {
             light.width += 0.5 + 0.5 * (time * 9.0).sin();
         }
         light.aside += pose.shake;
+        let looks = self.wristwatch.looks();
+        if looks > 0.0 {
+            light.aside = (looks * raised_side(camera) * 8.0).round() / 8.0;
+        }
         c.with_transform(Matrix::translate(0.0, pose.nod * 5.0 - high), |c| block.draw(c, camera, &light));
     }
 
@@ -313,6 +317,12 @@ impl Figure {
         self.draw_block(c, block, own, (self.face(status), greeting.1), time, high);
         if let Some(pose) = self.phone.get().filter(|p| p.up > 0.5) {
             phone::draw(c, floating_phone(camera, pose.up), &pose, time);
+        }
+        let looks = self.wristwatch.looks();
+        if looks > 0.0 {
+            // It floats up beside whoever has no wrist.
+            let at = floating_phone(camera, looks) + Point::new(0.0, (time * 1.7).sin() * 1.5);
+            c.with_opacity(looks, |c| wristwatch::draw(c, at, 11.0, 0.0, time));
         }
     }
 
@@ -451,6 +461,11 @@ mod tests {
             for i in 0..10 {
                 f.plan(true, camera, f64::from(i), 0);
                 add(&format!("plans {i}"), &|c| at_table(&f, Working, f64::from(i), c));
+            }
+            let f = painted(theme);
+            for i in 0..10 {
+                f.wait(true, f64::from(i), 0);
+                add(&format!("waits {i}"), &|c| at_table(&f, Working, f64::from(i), c));
             }
             let f = painted(theme);
             add("gone", &|c| ghost::draw(c, camera, &f, 1.0));

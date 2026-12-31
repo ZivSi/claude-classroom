@@ -437,6 +437,9 @@ impl Session {
     }
 
     fn insight_at_work(&self, now: Time) -> Option<(Mood, String, String)> {
+        if self.waits {
+            return None; // Its command runs, and nothing is wrong. Its status says so.
+        }
         let trail = &self.trail;
         let say = |mood, head: &str, hint: String| Some((mood, head.to_owned(), hint));
         let has_agents = self.crew(now).next().is_some();
@@ -464,7 +467,7 @@ impl Session {
             return say(mood, head, hint);
         }
         // With more steps on its list, it reads for the next one.
-        let (done, all) = self.plan.progress();
+        let (done, all) = self.plan.progress(&self.jobs);
         if let Some(looks) = trail.checks.looks_on().filter(|_| !has_agents && all <= done + 1) {
             return say(Mood::Calm, TESTS_PASSED, format!("{} since, all without a change.", count(looks, "step")));
         }

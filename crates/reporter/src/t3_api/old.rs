@@ -107,6 +107,10 @@ fn status(thread: &Value, waits: bool) -> &'static str {
     }
 }
 
+fn thread_monitors(old: &Value) -> bool {
+    old["backgroundLiveness"] == "monitoring"
+}
+
 /// `now` only says when somebody who works is read again.
 fn shell(old: &Value, now: Time) -> Value {
     let thread = |old: &Value| {
@@ -120,6 +124,10 @@ fn shell(old: &Value, now: Time) -> Value {
             "lastError": old["session"]["lastError"], "pendingRuntimeRequest": if waits { json!({ "status": "pending" }) } else { Value::Null },
             "itemCount": if matches!(status, "running" | "starting") { now / AGAIN } else { 0 } });
         new.extend(more.as_object().cloned().unwrap_or_default());
+        if thread_monitors(old) {
+            // It says no more than that something runs.
+            new.insert("pendingBackgroundTasks".into(), json!([{ "taskId": "monitoring", "kind": "monitor" }]));
+        }
         Value::Object(new)
     };
     json!({ "snapshotSequence": old["snapshotSequence"], "projects": old["projects"], "archivedThreads": [],

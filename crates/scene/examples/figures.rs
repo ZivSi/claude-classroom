@@ -156,7 +156,7 @@ fn things() -> Sheet {
         let camera = Camera::new(angle);
         for status in ALL {
             let computer = Computer::new(Color::hex("#2F63E8"), 1.3);
-            s.cell(90.0, 90.0, move |c| at(c, 45.0, 55.0, |c| computer.draw(c, camera, status, 0.9)));
+            s.cell(90.0, 90.0, move |c| at(c, 45.0, 55.0, |c| computer.draw(c, camera, status, false, 0.9)));
         }
         for draw in [drinks::draw_mug, drinks::draw_can] {
             s.cell(80.0, 90.0, move |c| at(c, 35.0, 60.0, |c| draw(c, camera)));
@@ -190,7 +190,7 @@ fn things() -> Sheet {
             night::set_level(level);
             at(c, 150.0, 260.0, |c| robot.draw(c, Camera::new(0.0), SessionStatus::Working, 1.0));
             for (x, angle) in [(130.0, 0.0), (330.0, 3.1)] {
-                at(c, x, 320.0, |c| computer.draw(c, Camera::new(angle), SessionStatus::Working, 1.0));
+                at(c, x, 320.0, |c| computer.draw(c, Camera::new(angle), SessionStatus::Working, false, 1.0));
             }
             at(c, 250.0, 330.0, |c| night::draw_lamp(c, Camera::new(0.0)));
             c.fill_rect(night::veil(0.0), Rect::new(20.0, 20.0, 490.0, 360.0));

@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Aside, Boost, Insight, Mood, PlanStep, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
+use classroom_core::{in_view, Aside, Boost, Insight, Job, Mood, PlanStep, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
     HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
@@ -73,6 +73,8 @@ pub struct Details {
     boosts: Option<Help>,
     /// It has a pull request for the person to review.
     pull: Option<Pull>,
+    /// Its commands in the background.
+    jobs: Vec<Running>,
     /// Once it is done: why it thinks that its work is right.
     works: String,
     /// What Claude wrote last, while it works. It stands out.
@@ -108,6 +110,13 @@ pub struct Details {
     to_sofa: bool,
     /// For an agent: the name of its session.
     leader: String,
+}
+
+/// A command in the background, and since when it runs.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Running {
+    words: String,
+    since: Time,
 }
 
 impl Card {
@@ -258,8 +267,8 @@ fn way(s: &Session, now: Time) -> Way {
     // The time of its present step goes on only while it works.
     let runs = s.status_at(now) == SessionStatus::Working;
     let step = |p: PlanStep| {
-        let is_now = p.state == StepState::Now;
-        let since = p.took.filter(|_| is_now && runs).map(|took| now.saturating_sub(took));
+        let goes_on = p.state == StepState::Now && runs || p.state == StepState::Background;
+        let since = p.took.filter(|_| goes_on).map(|took| now.saturating_sub(took));
         let took = p.took.filter(|_| since.is_none());
         Step { words: p.words, why: p.why, state: p.state, since, took }
     };
@@ -275,13 +284,15 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
     let (words, color) = if !rests && s.pull_for_you(now).is_some() { label::PULL } else { (words, color) };
     let (words, color) = if !rests && s.verdict().is_some_and(classroom_core::Verdict::is_missing) { (label::NOT_DONE, label::describe(SessionStatus::Failed).1) } else { (words, color) };
-    let activity = if failed || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
+    let (words, color) = if s.is_waiting(now) { label::WAITING } else { (words, color) };
+    let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else { words };
+    let activity = if failed || s.is_waiting(now) || s.activity.is_empty() { String::new() } else { format!("  ·  {}", s.activity) };
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: format!("{words}{activity}"), color: hex(color), naming, named: !s.nickname.is_empty(),
         has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), aside: s.aside.clone(), ..Details::default()
     };
     if monitoring {
-        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| suggests));
+        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| suggests && !s.is_waiting(now)));
     }
     // That is a switch of its own.
     if !monitoring && s.worry(now).is_some() {
@@ -302,6 +313,10 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, (monitoring, 
     }
     if !s.waits_for_reply() && !s.is_done() {
         card.said.clone_from(&s.said);
+    }
+    if !rests && matches!(status, SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Finished) {
+        let words = |job: &Job| if job.words.is_empty() { "A command".to_owned() } else { job.words.clone() };
+        card.jobs = s.jobs.iter().map(|job| Running { words: words(job), since: job.at }).collect();
     }
     card.pull = s.pull.as_ref().filter(|p| p.waits).map(|p| Pull { name: p.name(), link: p.link.clone() });
     card.verdict = s.verdict().cloned();

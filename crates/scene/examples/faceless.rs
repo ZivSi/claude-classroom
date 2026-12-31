@@ -20,7 +20,7 @@ fn at_table(c: &mut Canvas, f: &Figure, camera: Camera, status: SessionStatus, t
         let aside = (-camera.facing(p3(0.0, 1.0, 0.0)) / 0.6).clamp(0.0, 1.0);
         let at = camera.project(p3(16.0 * aside, 68.0 + 22.0 * aside, 82.0));
         if !has_kit {
-            c.with_transform(Matrix::translate(at.x, at.y), |c| Computer::new(f.color(), 0.3).draw(c, camera, status, time));
+            c.with_transform(Matrix::translate(at.x, at.y), |c| Computer::new(f.color(), 0.3).draw(c, camera, status, false, time));
         }
     };
     if camera.facing(p3(0.0, 1.0, 0.0)) > 0.0 {

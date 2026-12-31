@@ -421,6 +421,7 @@ function showCard(news) {
     return load(news);
   }
   clearTimeout(counting);
+  ticking = [];
   const old = same && card?.naming && news?.naming ? cardBox.querySelector('input') : null;
   const active = document.activeElement, focused = same && active !== old && cardBox.contains(active) ? nameOf(active) : '';
   const chosen = same && news ? chosenWords() : null;
@@ -544,6 +545,7 @@ function sessionCard(c) {
     all.push(said);
   }
   if (c.way || c.pull) all.push(wayBox(key, c.way || { steps: [] }, c.pull, c.hasLink));
+  if (c.jobs.length) all.push(jobsBox(c.jobs));
   if (c.works) {
     const works = make('div', 'works');
     works.append(make('h4', '', 'Why Claude thinks he is done'), make('p', 'text', c.works));
@@ -1259,7 +1261,7 @@ async function copy(text) {
   }
 }
 
-const SIGNS = { done: 'Done', now: 'Now', next: 'Next', guess: 'A guess' };
+const SIGNS = { done: 'Done', now: 'Now', next: 'Next', background: 'Still running in the background', guess: 'A guess' };
 let asked = { key: '', steps: new Set(), folds: new Set() }; // What the person has opened on this card
 function wayBox(key, way, pull, hasChat) {
   if (asked.key !== key) asked = { key, steps: new Set(), folds: new Set() };
@@ -1383,6 +1385,7 @@ function stepLine(step, name, runs, running) {
     const took = step.since === null ? step.took : Math.max(0, Date.now() - step.since), words = took === null ? '' : spent(took);
     let long = 'Not started yet.';
     if (step.state === 'done') long = words ? `Took ${words}.` : 'Nobody saw how long it took.';
+    else if (step.state === 'background') long = `It still runs in the background${words ? `, for ${words}` : ''}.`;
     else if (isNow) long = !words ? '' : runs ? `${words} so far.` : `${words} until it stopped.`;
     time.textContent = step.state === 'guess' ? 'maybe' : words;
     why.textContent = `${step.why} ${long}`;
@@ -1404,10 +1407,29 @@ function stepLine(step, name, runs, running) {
   line.append(sign, make('b', '', step.words), time, ask, why);
   return line;
 }
+/** What runs in the background, and for how long. */
+function jobsBox(jobs) {
+  const box = make('div', 'way jobs'), list = make('ol'), running = [];
+  for (const job of jobs) {
+    const line = make('li', 'step background'), sign = make('i', 'node'), time = make('span', 'time');
+    const show = () => { time.textContent = spent(Math.max(0, Date.now() - job.since)); };
+    show();
+    running.push(show);
+    line.append(sign, make('b', '', job.words), time);
+    list.append(line);
+  }
+  box.append(make('h4', '', jobs.length > 1 ? 'Running commands' : 'Running command'), list);
+  tick(running);
+  return box;
+}
+/** All times of this card that go on. */
+let ticking = [];
 function tick(running) {
+  ticking.push(...running);
+  clearTimeout(counting);
   counting = setTimeout(() => {
-    if (!asleep) for (const show of running) show();
-    tick(running);
+    if (!asleep) for (const show of ticking) show();
+    tick([]);
   }, 1000);
 }
 /** "12 s", "3 min", "1 h 5 min". */

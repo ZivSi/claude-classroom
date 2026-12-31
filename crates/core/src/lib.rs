@@ -7,6 +7,7 @@ mod checks;
 mod doubt;
 mod hidden;
 mod insight;
+mod job;
 mod json;
 #[cfg(not(target_family = "wasm"))]
 pub mod links;
@@ -46,6 +47,7 @@ pub use boost::{boost_ways, Boost, Boosts, ABOUT_SUGGESTIONS, SHOWN};
 pub use checks::TestRun;
 pub use doubt::{doubt, Doubt};
 pub use insight::{insight_words, Insight, Mood, Trail};
+pub use job::Job;
 pub use permission::{Answer, Ask, AskDesk};
 pub use plain_task::{is_automatic, plain_task, small_chat};
 #[cfg(not(target_family = "wasm"))]

@@ -32,6 +32,7 @@ mod pastime;
 mod notebook;
 mod phone;
 pub mod whiteboard;
+mod wristwatch;
 mod goofs;
 mod ninja;
 mod smirk;

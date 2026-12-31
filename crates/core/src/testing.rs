@@ -85,7 +85,7 @@ fn is_test_step(words: &str) -> bool {
 impl Session {
     /// It runs tests, or has just done so and thinks about them. Over at once when it needs the person, has finished or is gone.
     pub fn is_testing(&self, now: Time) -> bool {
-        now < self.testing_until && self.status_at(now) == SessionStatus::Working
+        now < self.testing_until && !self.waits && self.status_at(now) == SessionStatus::Working
     }
 
     /// After a report. Worked out here and not in the page, which is small and does not know these words.

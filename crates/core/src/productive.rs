@@ -269,6 +269,7 @@ impl Session {
             // Not a ghost: nobody can resume it while its computer is off.
             SessionStatus::Failed => Some(1),
             SessionStatus::Working if self.wish().is_some() => Some(2),
+            SessionStatus::Working if self.waits => None,
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(if self.worry(now).is_some() { 3 } else { 4 }),
             SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || self.pull_for_you(now).is_some() || is_stuck() { REVIEW } else { DONE }),
@@ -288,7 +289,7 @@ impl Session {
     fn why(&self, now: Time) -> String {
         let insight = self.insight(now);
         let stuck = insight.as_ref().filter(|i| i.mood == Mood::Stuck);
-        let (done, all) = self.plan.progress();
+        let (done, all) = self.plan.progress(&self.jobs);
         match (stuck, self.status_at(now) == SessionStatus::Finished) {
             // "Stopped with a problem", and then the problem
             (Some(i), true) => return i.hint.clone(),
@@ -331,6 +332,7 @@ impl Session {
                 let what = match self.t3_link().is_some() { true if self.has_to_stop(now) => "Stop it with", true => "Send it", false => "Copy" };
                 return format!("{} {what} my message.", self.why(now));
             }
+            SessionStatus::Working if self.waits => "Its command still runs. Let it work.",
             SessionStatus::Working => return format!("{} {}", self.why(now), self.advice_at_work(now)),
             SessionStatus::Gone if self.completed_at.is_none() => "It is not connected. Go on in its chat, or press ×.",
             _ => "It rests. Give it a new task.",
@@ -364,7 +366,7 @@ impl Session {
     }
 
     fn advice_at_end(&self, now: Time) -> String {
-        let (done, all) = self.plan.progress();
+        let (done, all) = self.plan.progress(&self.jobs);
         if self.verdict().is_some_and(|v| !v.say.is_empty()) {
             if self.t3_link().is_some() { "Send it my message." } else { "Copy my message." }
         } else if self.verdict().is_some() {

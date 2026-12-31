@@ -758,7 +758,7 @@ impl Room {
             }
             return self.apply_late(key, old, report, at, change);
         }
-        if report.if_working && old.as_ref().is_none_or(|old| old.status != SessionStatus::Working || old.activity == "Waiting for a workflow") {
+        if report.if_working && old.as_ref().is_none_or(|old| old.status != SessionStatus::Working || old.activity == "Waiting for a workflow" || old.waits && report.status.is_some()) {
             return false;
         }
 

@@ -25,6 +25,7 @@ mod scenarios;
 mod sqlite;
 mod t3_api;
 mod t3_threads;
+mod waiting;
 #[cfg(test)]
 mod testing;
 mod watcher;

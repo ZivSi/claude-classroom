@@ -53,14 +53,14 @@ exit or ignores `async`. The first install saves `settings.json.before-classroom
 | Stop whose `last_assistant_message` ends with a question (`asks.rs`) | Needs you, with `reply`: the next prompt answers it. If the session closes by itself, it goes on waiting; if the person closes it (`prompt_input_exit`), it counts as finished |
 | StopFailure of an agent | Like SubagentStop: Claude hears of it and goes on |
 | StopFailure | Needs you, with `error` in the words of Claude Code. The app shows it as `Failed` (see `Session::failure`) until the next prompt. `claude --print` ends right after it; such a session stays and can be resumed |
-| Stop | Finished, or Working while `background_tasks` still lists running agents or a workflow |
+| Stop | Finished, or Working while `background_tasks` still lists running agents or a workflow. Working with `waits` ("Waiting") while a command runs there that Claude waits for (`waiting.rs`): a server or a monitor is no reason, unless Claude says so. The reminder `idle_prompt` does not end that |
 | Interrupt | Idle |
 | SubagentStart | Unchanged; the agent joins the team. A session whose agents still work counts as Working |
 | SubagentStop | Unchanged; the agent leaves, and that subagent's questions are over |
 | SessionEnd | Gone: a ghost. If its work was finished, it stays at the table as Finished until the person sends it to the sofa. After /clear and /resume it is removed at once, because another session continues |
 | Notification `idle_prompt` | Finished, if it still counted as working: its end was missed |
 
-`Session::status_at` adds what only time can tell: Working becomes Quiet after 15 minutes, Finished becomes Idle after 30 on
+`Session::status_at` adds what only time can tell: Working becomes Quiet after 15 minutes (12 hours for whoever waits for a command), Finished becomes Idle after 30 on
 the sofa, and missing heartbeats make a session Gone, unless it has finished and nobody has seen that yet.
 
 Several agents and tools work at the same time, so a session keeps a list of open questions (`question.rs`, by `agent` and
@@ -162,6 +162,11 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   Claude Code switches its to-do list off in sessions that a program starts, as T3 Code does, and for models after Claude 4.7 (`has_list`, seen
   in version 2.1.358). There `ASK_FOR_STEPS` asks for the steps in one line of text: "STEPS: Read code (why) > Fix bug (why)", and later "STEP: Fix bug" (`Todo::told`, `Todo::now`). They count for one task only.
   Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning.
+- The steps go on while it works, also if Claude forgets its "STEP:" line: `Plan::move_on` compares the kind of each action with the words of the steps. It
+  skips at most one step, and only after the present one had a success. Such a step is `guessed`: a later "STEP:" line may go back to it.
+- `job.rs`: the commands in the background (`jobs`: the whole list, `job`: one more, `job_done`). A step whose command still runs is `Background`, not done.
+  For another computer they come from `pendingBackgroundTasks`: in the list of chats once the turn is over, and in `providerThreads` of the chat while
+  it works. T3 Code 0.0.45 only says "monitoring", without the command.
 - `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 110 tokens, and
   about 80 more with the steps and 30 with the name of the task. Only while "Advanced monitoring" is on in the app or in
   T3 Code: the app answers a report with 202 instead of 204 while it is off, and the reporter remembers that for each app in a file `no-tips-*`. It may
@@ -394,7 +399,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,180,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,200,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.

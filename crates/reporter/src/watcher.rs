@@ -7,7 +7,7 @@ use crate::fingerprint;
 use crate::local_files::{Account, Counted};
 use crate::process::{self, ProcessId};
 use crate::reporter_config::ReporterConfig;
-use classroom_core::{time, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
+use classroom_core::{time, Job, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -447,7 +447,9 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     let (old, known) = before.map_or((None, None), |b| (Some(b.state), b.learnt));
     let known = known.unwrap_or_default();
     let learnt = Learnt { account: learnt.account.or(known.account), counted: learnt.counted.or(known.counted) };
-    if report.if_working && old.as_ref().and_then(|o| o.status) != Some(SessionStatus::Working) {
+    // After a minute, Claude Code says that nothing happens. But a command still runs.
+    let is_wrong = |old: &SessionReport| old.status != Some(SessionStatus::Working) || old.waits && report.status.is_some();
+    if report.if_working && old.as_ref().is_none_or(is_wrong) {
         return Ok(old.is_some());
     }
     let old = old.unwrap_or_default();
@@ -462,6 +464,9 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     // An old action would stay in the bubble.
     let action = last.filter(|_| is_waiting).map_or(Some(String::new()), |q| q.action.clone());
     let agents = SubAgent::after(old.agents.as_deref().unwrap_or_default(), report, report.sent_at).into_owned();
+    let known_jobs = old.jobs.as_deref().unwrap_or_default();
+    let jobs = if report.is_own() { Job::after(known_jobs, report, report.sent_at) } else { known_jobs.to_vec() };
+    let waits = if report.is_own() && report.status.is_some() { report.waits } else { old.waits } && status == Some(SessionStatus::Working);
     let mut todo = old.todo;
     if report.task.is_some() {
         let goes_on = matches!(old.status, Some(SessionStatus::Working | SessionStatus::NeedsYou));
@@ -493,6 +498,10 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
         docs: old.docs,
         questions: Some(open),
         agents: Some(agents),
+        jobs: Some(jobs),
+        job: None,
+        job_done: None,
+        waits,
         folder: old.folder.or(report.folder),
         cwd: report.cwd.or(old.cwd),
         task: report.task.or(old.task),

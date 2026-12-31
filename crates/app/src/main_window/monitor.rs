@@ -319,6 +319,7 @@ fn how_long(step: &PlanStep, runs: bool) -> String {
         (StepState::Done, Some(ms)) => format!("Took {}.", time(ms)),
         (StepState::Done, None) => "Nobody saw how long it took.".to_owned(),
         (StepState::Now, Some(ms)) => format!("{} {}.", time(ms), if runs { "so far" } else { "until it stopped" }),
+        (StepState::Background, _) => "It still runs in the background.".to_owned(),
         (StepState::Next | StepState::Guess, _) => "Not started yet.".to_owned(),
         (StepState::Now, None) => String::new(),
     }

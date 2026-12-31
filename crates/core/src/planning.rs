@@ -11,7 +11,7 @@ fn is_plan_step(words: &str) -> bool {
 impl Session {
     /// It works in plan mode, or at a step of its own list that is a plan. Whoever runs tests is in the laboratory instead.
     pub fn is_planning(&self, now: Time) -> bool {
-        (self.plan_mode || self.plan.present().is_some_and(is_plan_step)) && self.status_at(now) == SessionStatus::Working && !self.is_testing(now)
+        (self.plan_mode || self.plan.present().is_some_and(is_plan_step)) && !self.waits && self.status_at(now) == SessionStatus::Working && !self.is_testing(now)
     }
 }
 

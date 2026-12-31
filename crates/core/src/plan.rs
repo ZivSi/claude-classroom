@@ -22,6 +22,8 @@ pub enum State {
     Next,
     Now,
     Done,
+    /// Claude has gone on, or waits, while a command of this step still runs.
+    Background,
     /// Claude has not said that it will do this. It is only what usually comes next.
     Guess,
 }
@@ -128,6 +130,15 @@ struct Step {
     /// Reporter clock: when its state was told. Reports can overtake each other.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     told_at: Option<Time>,
+    /// The ids of its commands that went on in the background.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    jobs: Vec<String>,
+    /// Something of its kind went well, so Claude can be past it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    went_well: bool,
+    /// Claude did not say that this is done. It does something that belongs to a later step.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    guessed: bool,
 }
 
 /// The steps since the latest prompt.
@@ -231,9 +242,11 @@ impl Plan {
     }
 
     /// How many steps of the list of Claude are done, and how many there are.
-    pub(crate) fn progress(&self) -> (usize, usize) {
+    pub(crate) fn progress(&self, jobs: &[crate::Job]) -> (usize, usize) {
         let listed = || self.todo.iter().filter(|s| !s.words.is_empty());
-        (listed().filter(|s| s.state == State::Done).count(), listed().count())
+        // Whose command still runs is not done.
+        let is_done = |s: &&Step| s.state == State::Done && !jobs.iter().any(|job| s.jobs.contains(&job.id));
+        (listed().filter(is_done).count(), listed().count())
     }
 
     /// The words of the step that Claude itself says it is at.
@@ -262,10 +275,11 @@ impl Plan {
         if report.agent.as_ref().is_some_and(|agent| !agent.is_empty()) {
             return false;
         }
+        let has_job = self.note_jobs(report);
         if report.beat || report.happened_at.is_some() {
             // It only repeats what this app may have missed.
             let missed = report.todo.as_ref().filter(|todo| self.todo.is_empty() && !todo.steps.is_empty());
-            return missed.is_some_and(|todo| self.list(todo, report.sent_at, at));
+            return missed.is_some_and(|todo| self.list(todo, report.sent_at, at)) || has_job;
         }
         if report.task.is_some() {
             self.next_task(report.sent_at);
@@ -296,7 +310,7 @@ impl Plan {
             return true;
         }
         if report.status != Some(SessionStatus::Working) {
-            return has_list;
+            return has_list || has_job;
         }
         if report.goes_on && self.over_at.is_some() {
             self.go_on(report.sent_at);
@@ -305,7 +319,9 @@ impl Plan {
         if self.over_at.is_some_and(|over| report.is_after(over)) {
             self.next_task(report.sent_at);
         }
-        let Some(kind) = report.action.as_deref().and_then(kind_of) else { return has_list };
+        let Some(kind) = report.action.as_deref().and_then(kind_of) else { return has_list || has_job };
+        let went_well = report.action_done && report.trouble.is_none() && report.tests.is_none_or(|t| t.passed != Some(false));
+        let has_list = self.told && self.move_on(kind.name, went_well, at) || has_list || has_job;
         // Several can run at once, so the end of one can be that of the kind before.
         let count = if report.action_done { 2 } else { 1 };
         if let Some((back, known)) = self.work.iter_mut().rev().take(count).enumerate().find(|(_, s)| s.id == kind.name) {
@@ -322,6 +338,46 @@ impl Plan {
         self.work.push(Step { id: kind.name.into(), state: State::Now, from: Some(at), ..Step::default() });
         if self.work.len() > MOST {
             self.work.remove(0);
+        }
+        true
+    }
+
+    /// A command that goes on in the background belongs to the step in which it began.
+    fn note_jobs(&mut self, report: &SessionReport) -> bool {
+        let is_known = |id: &String| self.todo.iter().chain(&self.work).any(|s| s.jobs.contains(id));
+        let told = report.jobs.iter().flatten().chain(&report.job).map(|job| &job.id);
+        let new: Vec<String> = told.filter(|id| !id.is_empty() && !is_known(id)).cloned().collect();
+        let present = self.todo.iter_mut().rev().find(|s| s.state == State::Now);
+        for step in present.into_iter().chain(self.work.last_mut()) {
+            step.jobs.extend_from_slice(&new);
+        }
+        !new.is_empty()
+    }
+
+    /// Claude often forgets to say that it begins the next step. What it does shows that too: it runs the tests after its changes. Only with
+    /// proof that it has worked on the present step, and never over a step that is plainly something else.
+    fn move_on(&mut self, does: &str, went_well: bool, at: Time) -> bool {
+        let Some(present) = self.todo.iter().position(|s| s.state == State::Now) else { return false };
+        let kind = |at: usize| self.todo.get(at).filter(|s| s.state == State::Next).and_then(|s| part_of(&s.words));
+        let (own, next, after) = (part_of(&self.todo[present].words), kind(present + 1), kind(present + 2));
+        // It is still at it. Whoever changes something also looks around.
+        let stays = own.is_some_and(|own| is_part(own, does) || own == "change" && is_part("look", does));
+        let had_success = self.todo[present].went_well;
+        if stays || own.is_none() {
+            self.todo[present].went_well |= went_well;
+        }
+        if stays || !had_success || present + 1 >= self.todo.len() {
+            return false;
+        }
+        let goal = match (next, after) {
+            (Some(next), _) if is_part(next, does) => present + 1,
+            // Nobody knows what the words between them mean.
+            (None, Some(after)) if is_part(after, does) && after != "look" => present + 2,
+            _ => return false,
+        };
+        self.begin(Some(goal), at);
+        for step in &mut self.todo[present..goal] {
+            step.guessed = true;
         }
         true
     }
@@ -447,9 +503,18 @@ impl Plan {
         if self.told {
             let has_begun = self.todo.iter().any(|s| s.state != State::Next);
             let place = news.now.as_ref().and_then(|now| place_of(self.todo.iter().map(|s| (&*s.words, s.state == State::Done)), now)).or((!has_begun).then_some(0));
+            self.reopen(place);
             self.begin(place, at);
         }
         self.todo != before
+    }
+
+    /// Claude says that it begins a step that only seemed to be done.
+    fn reopen(&mut self, place: Option<usize>) {
+        let Some(place) = place.filter(|at| self.todo.get(*at).is_some_and(|s| s.guessed && s.state == State::Done)) else { return };
+        for step in self.todo[place..].iter_mut().filter(|s| s.guessed || s.state == State::Now) {
+            (step.state, step.from, step.until, step.went_well, step.guessed) = (State::Next, None, None, false, false);
+        }
     }
 
     /// Claude begins the step at this place, so those before it are done.
@@ -475,13 +540,21 @@ impl Session {
         let is_at_work = self.status_at(now) == SessionStatus::Working;
         // Time stands still while the session does nothing.
         let until = if is_at_work { now } else { self.completed_at.unwrap_or(self.last_seen).min(now) };
-        let took = |s: &Step| s.from.map(|from| if s.state == State::Now { until } else { s.until.unwrap_or(until) } - from).filter(|ms| *ms >= 0);
+        // Its command still runs, whatever Claude does meanwhile.
+        let runs = |s: &Step| s.jobs.iter().any(|id| self.jobs.iter().any(|job| job.id == *id)) && (s.state == State::Done || s.state == State::Now && self.waits);
+        let state = |s: &Step| if runs(s) { State::Background } else { s.state };
+        let took = |s: &Step| match s.from {
+            Some(from) if runs(s) => Some(now - from),
+            Some(from) if s.state == State::Now => Some(until - from),
+            Some(from) => Some(s.until.unwrap_or(until) - from),
+            None => None,
+        }.filter(|ms| *ms >= 0);
         if self.has_plan() {
             let why = |s: &Step| if s.why.is_empty() { purpose(&s.words) } else { first_sentence(&s.why) };
-            return self.plan.todo.iter().filter(|s| !s.words.is_empty()).map(|s| PlanStep { words: mission::in_words(&s.words, 3), why: why(s), state: s.state, took: took(s) }).collect();
+            return self.plan.todo.iter().filter(|s| !s.words.is_empty()).map(|s| PlanStep { words: mission::in_words(&s.words, 3), why: why(s), state: state(s), took: took(s) }).collect();
         }
         let kind = |name: &str| KINDS.iter().find(|k| k.name == name);
-        let step = |s: &Step| kind(&s.id).map(|k| PlanStep { words: k.words.into(), why: k.why.into(), state: s.state, took: took(s) });
+        let step = |s: &Step| kind(&s.id).map(|k| PlanStep { words: k.words.into(), why: k.why.into(), state: state(s), took: took(s) });
         let mut all: Vec<PlanStep> = self.plan.work.iter().filter_map(step).collect();
         let has = |name: &str| self.plan.work.iter().any(|s| s.id == name);
         if is_at_work && has("change") {
@@ -511,6 +584,34 @@ const PURPOSES: [(&[&str], &str); 11] = [
     (&["add", "create", "write", "implement", "build", "make", "draw", "change", "update", "edit", "refactor", "rename", "move", "improve", "replace"],
         "To make what you asked for."),
 ];
+
+/// The kind of work that a step of Claude is, as in `KINDS`, if its words say so. "Write tests" is a change, and "Run tests" a test.
+fn part_of(words: &str) -> Option<&'static str> {
+    const CHANGES: [&str; 26] = ["add", "create", "write", "implement", "make", "draw", "change", "update", "edit", "refactor", "rename", "move", "improve", "replace", "fix",
+        "repair", "solve", "resolve", "correct", "handle", "remove", "delete", "clean", "drop", "document", "adjust"];
+    const LOOKS: [&str; 16] = ["read", "find", "look", "explore", "search", "understand", "investigate", "analyze", "analyse", "inspect", "locate", "study", "examine", "identify", "review",
+        "scan"];
+    let all: Vec<String> = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    let first = &**all.first()?;
+    let has = |words: &[&str]| all.iter().any(|w| words.contains(&&**w));
+    match () {
+        () if CHANGES.contains(&first) => Some("change"),
+        () if LOOKS.contains(&first) => Some("look"),
+        () if has(&["test", "tests", "testing", "verify"]) => Some("test"),
+        () if has(&["commit", "push", "save", "pr"]) => Some("save"),
+        () if has(&["build", "compile", "lint", "typecheck", "clippy"]) => Some("build"),
+        () => None,
+    }
+}
+
+/// Whether what it does right now belongs to such a step.
+fn is_part(step: &str, does: &str) -> bool {
+    match step {
+        "test" | "build" => matches!(does, "test" | "build"),
+        "look" => matches!(does, "look" | "git" | "web" | "agents"),
+        _ => step == does,
+    }
+}
 
 /// Whether a prompt begins like a new task: "Now please add a contact page", but not "Yes, add it" or "The blue one".
 pub(crate) fn is_order(prompt: &str) -> bool {

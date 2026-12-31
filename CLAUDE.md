@@ -151,7 +151,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Ctrl and dragging turns the room as one solid piece: never change the distance between tables or the scale during
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
   change to the drawing, compare a `--demo` screenshot with `docs/images/classroom.png`.
-- A turn that ends with a question to the person is not finished: it needs them (`asks.rs`), however Claude asks.
+- A turn that ends with a question to the person is not finished: it needs them (`asks.rs`), however Claude asks. Its label says "Needs acknowledgement".
+- Whoever waits for a command in the background is not finished either (`waiting.rs`, `Session::is_waiting`): the label says "Waiting", and it looks at its
+  wristwatch (`wristwatch.rs`). A step whose command still runs never gets a green tick, and the steps go on one by one, never all at the end.
 - A session that an API error or a limit stopped: lightning in its eyes, a red warning sign that floats and spins above it, the error when
   the mouse is over it, and a button to resume. It is no ghost, even if its Claude Code has closed.
 - Everybody who works moves like the Claude Code mascot in the GIF that the user chose (`typing.rs`): grabs the laptop, slams it on the table, both

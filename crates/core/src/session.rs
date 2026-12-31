@@ -3,7 +3,7 @@ use crate::plain_task::{plain_task, GO_ON};
 use crate::plan::is_order;
 use crate::task_name::{task_name, MAX_NAME};
 use crate::text::{clean, len, short_number as short};
-use crate::{json, time, Plan, PullRequest, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, MINUTE, SECOND};
+use crate::{json, time, Plan, PullRequest, Question, ReadDoc, SessionReport, SessionStatus, SubAgent, Time, TokenTotals, Trail, DAY, HOUR, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -111,6 +111,11 @@ pub struct Session {
     /// What waits for the person, oldest first.
     #[serde(deserialize_with = "json::list")]
     pub questions: Vec<Question>,
+    /// Its commands that go on in the background, and whether it has ended its turn to wait for them.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<crate::Job>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
     /// Its subagents, including some that have just ended.
     #[serde(deserialize_with = "json::list")]
     pub agents: Vec<SubAgent>,
@@ -147,6 +152,7 @@ pub struct Session {
 }
 
 const QUIET_AFTER: i64 = 15 * MINUTE;
+const WAITS_FOR: i64 = 12 * HOUR;
 const IDLE_AFTER: i64 = 30 * MINUTE;
 const SHOW_ACTION_FOR: i64 = 4 * SECOND;
 /// Several missed heartbeats: that computer is off, asleep or away from the network.
@@ -209,6 +215,8 @@ impl Default for Session {
             own_sent_at: time::MIN,
             task_sent_at: time::MIN,
             questions: Vec::new(),
+            jobs: Vec::new(),
+            waits: false,
             agents: Vec::new(),
             docs: Vec::new(),
             said: String::new(),
@@ -412,7 +420,8 @@ impl Session {
             _ if self.waits_to_be_seen() && self.gone_since(now).is_some() => SessionStatus::Finished,
             _ if !self.waits_closed() && self.gone_since(now).is_some() => SessionStatus::Gone,
             SessionStatus::NeedsYou if self.failure().is_some() => SessionStatus::Failed,
-            SessionStatus::Working if now - self.last_heard() > QUIET_AFTER => SessionStatus::Quiet,
+            // Whoever waits for a long download says nothing.
+            SessionStatus::Working if now - self.last_heard() > if self.waits { WAITS_FOR } else { QUIET_AFTER } => SessionStatus::Quiet,
             // Its agents go on. New versions of Claude Code say so themselves.
             SessionStatus::Finished if self.crew(now).next().is_some() => SessionStatus::Working,
             SessionStatus::Finished if !self.waits_to_be_seen() && now - self.last_seen > IDLE_AFTER => SessionStatus::Idle,
@@ -507,6 +516,7 @@ impl Session {
     /// Nothing waits for the person any more.
     pub(crate) fn go_on(&mut self, now: Time) {
         self.status = SessionStatus::Working;
+        self.waits = false;
         self.activity = "Thinking".into();
         self.action_done = true;
         self.action_since = now;
@@ -551,6 +561,7 @@ impl Session {
         self.questions.retain(|q| q.error.is_some() || q.reply);
         self.show_question();
         self.agents = Vec::new();
+        (self.jobs, self.waits) = (Vec::new(), false);
     }
 
     /// Where Claude works now. An older reporter only tells the project.
@@ -639,6 +650,10 @@ impl Session {
         self.last_rank = report.rank;
         if report.is_own() && report.status.is_some() {
             self.own_sent_at = at;
+            self.waits = report.waits && status == SessionStatus::Working;
+        }
+        if report.is_own() {
+            self.jobs = crate::Job::after(&self.jobs, report, now);
         }
 
         let asked = open.last().filter(|_| still_waiting);

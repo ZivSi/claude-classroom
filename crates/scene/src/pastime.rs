@@ -66,5 +66,5 @@ pub(crate) fn has_time_to_end_it(session: &Session, now: Time) -> bool {
 
 /// Whoever has something in their hands that they cannot leave alone: a test, or a plan.
 pub(crate) fn has_other_work(session: &Session, now: Time) -> bool {
-    session.is_testing(now) || session.is_planning(now)
+    session.is_testing(now) || session.is_planning(now) || session.waits
 }
