@@ -525,6 +525,8 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
         todo,
         // Only news. It stays in no file.
         detail: None,
+        own: None,
+        dod: None,
         // Both are in the questions.
         error: None,
         reply: false,

@@ -13,6 +13,7 @@ mod helper;
 mod page;
 mod remote;
 mod removal;
+mod repeats;
 mod room;
 mod server;
 mod settings;

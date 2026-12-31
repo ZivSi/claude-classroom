@@ -50,6 +50,36 @@ fn a_session_that_does_not_find_the_repository() {
 }
 
 #[test]
+fn a_failed_step_says_what_it_was() {
+    let t = test();
+    prompt(&t);
+    let run = |call: &str, activity: &str, detail: Option<&str>, action: &str| {
+        t.clock.add(SECOND);
+        let of = || SessionReport { action: some(action), call: some(call), detail: detail.map(String::from), ..t.report(Some(Working), 0) };
+        t.store.apply(&SessionReport { activity: some(activity), ..of() });
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { activity: some("Thinking"), action_done: true, trouble: Trouble::of_failure(RED.unwrap()), ..of() });
+    };
+    let did = || t.only().insight(t.now()).unwrap().did;
+    run("a", "Bash: Test the\u{200B} page", Some("Bash: cargo test -p web"), "cd · cargo test · tail");
+    run("b", "Bash: TOKEN=hunter2 npm test", Some("Bash: TOKEN=hunter2 npm test"), "npm test");
+    run("c", "Bash: TOKEN=hunter2 npm test", None, "npm test");
+    run("d", "Bash", None, "bash");
+    step(&t, "read a.rs", None);
+    assert_eq!(vec!["Test the page", "npm test", "npm test", "", ""], did());
+    // The same after a restart, and nothing that could be a secret is kept.
+    let (saved, other) = (t.store.save(), t.another());
+    other.load(&saved);
+    assert_eq!(did(), other.snapshot()[0].insight(t.now()).unwrap().did);
+    assert!(!serde_json::to_string(&t.only().trail).unwrap().contains("hunter2"));
+    // Only the latest, each of them short
+    (0..20).for_each(|i| run(&format!("{i}"), &format!("Bash: {i} {}", "é\u{1F600}".repeat(99)), Some("Bash: x"), "x"));
+    let all = did();
+    assert!(all.len() == 8 && all.iter().all(|words| text::len(words) <= 40 && words.ends_with('…')), "{all:?}");
+    assert!(all[7].starts_with("19 "));
+}
+
+#[test]
 fn it_ends_well_or_not() {
     let t = test();
     prompt(&t);

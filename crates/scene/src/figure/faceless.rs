@@ -38,7 +38,7 @@ const RADIUS: f64 = 30.0;
 const MIDDLE: f64 = BASE + 35.0;
 
 pub(crate) struct Block {
-    kind: Kind,
+    pub kind: Kind,
     body: Rc<Body>,
     line: Color,
     style: usize,
@@ -170,10 +170,25 @@ impl Block {
         Light { width: light.width + greets * 0.8, strength: light.strength + (1.0 - light.strength) * greets, long: light.long + (1.0 - light.long) * greets, ..light }
     }
 
-    fn draw(&self, c: &mut Canvas, camera: Camera, light: &Light) {
+    fn draw(&self, c: &mut Canvas, camera: Camera, light: &Light, shades: Option<&Look>) {
         let (to_us, half) = (camera.facing(AHEAD) > 0.03, 0.5 * light.long);
+        if !to_us && self.kind != Kind::Orb {
+            // Only a glow at the edge of the front, which is on the far side
+            let (w, h, y) = if self.kind == Kind::Cube { (30.5, 62.0, 20.0) } else { (22.5, 78.0, 5.0) };
+            let side = if camera.facing(p3(1.0, 0.0, 0.0)) > 0.0 { w } else { -w };
+            let corner = |x: f64, z: f64| camera.project(p3(x, y, BASE + z));
+            let edge = [corner(-side * 0.55, h), corner(side * 0.6, h), corner(side * 0.9, h - 3.0), corner(side, h - 12.0), corner(side, 14.0)];
+            for (width, strength) in [(17.0, 0.1), (11.0, 0.16), (6.0, 0.35)] {
+                let pen = paint::round_pen(see_through(light.color, strength * light.strength), width);
+                edge.windows(2).for_each(|p| c.line(pen, p[0], p[1]));
+            }
+        }
+        self.body.draw(c, camera);
+        if let Some(look) = shades {
+            // Before the light, which shines through.
+            laboratory::put_on(c, look, camera, Some(0.0));
+        }
         if self.kind == Kind::Orb {
-            self.body.draw(c, camera);
             RING.with(|ring| {
                 for (width, strength) in [(9.0, 0.12), (3.4, 0.5)] {
                     c.geometry(Brush::None, Some(paint::round_pen(see_through(light.color, strength * light.strength), width * (0.5 + 0.5 * light.width))), ring);
@@ -190,18 +205,6 @@ impl Block {
             }
             return;
         }
-        if !to_us {
-            // Only a glow at the edge of the front, which is on the far side
-            let (w, h, y) = if self.kind == Kind::Cube { (30.5, 62.0, 20.0) } else { (22.5, 78.0, 5.0) };
-            let side = if camera.facing(p3(1.0, 0.0, 0.0)) > 0.0 { w } else { -w };
-            let corner = |x: f64, z: f64| camera.project(p3(x, y, BASE + z));
-            let edge = [corner(-side * 0.55, h), corner(side * 0.6, h), corner(side * 0.9, h - 3.0), corner(side, h - 12.0), corner(side, 14.0)];
-            for (width, strength) in [(17.0, 0.1), (11.0, 0.16), (6.0, 0.35)] {
-                let pen = paint::round_pen(see_through(light.color, strength * light.strength), width);
-                edge.windows(2).for_each(|p| c.line(pen, p[0], p[1]));
-            }
-        }
-        self.body.draw(c, camera);
         if !to_us {
             return;
         }
@@ -296,7 +299,7 @@ impl Figure {
         if looks > 0.0 {
             light.aside = (looks * raised_side(camera) * 8.0).round() / 8.0;
         }
-        c.with_transform(Matrix::translate(0.0, pose.nod * 5.0 - high), |c| block.draw(c, camera, &light));
+        c.with_transform(Matrix::translate(0.0, pose.nod * 5.0 - high), |c| block.draw(c, camera, &light, self.shades.then_some(&self.look)));
     }
 
     pub(super) fn draw_block_at_table(&self, c: &mut Canvas, block: &Block, camera: Camera, status: SessionStatus, time: f64) {

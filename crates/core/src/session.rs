@@ -116,9 +116,19 @@ pub struct Session {
     pub jobs: Vec<crate::Job>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// Its own turn is over, and it only goes on when its agents or its workflow are done.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub for_others: bool,
     /// Its subagents, including some that have just ended.
     #[serde(deserialize_with = "json::list")]
     pub agents: Vec<SubAgent>,
+    /// What those do, each like a session with the id of the agent, so that it has the same card. Its title is its real name, and its folder its type.
+    /// They stand beside the sessions, for the page in `RoomState::aides` and in the file in `SavedSessions::aides`.
+    #[serde(skip)]
+    pub aides: Vec<Arc<Session>>,
+    /// Only for one of those: what must be true when it is done, as it says itself or its prompt.
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
+    pub dod: String,
     /// Markdown files that it and its subagents have read, the latest first.
     #[serde(deserialize_with = "json::list")]
     pub docs: Vec<ReadDoc>,
@@ -230,6 +240,9 @@ impl Default for Session {
             jobs: Vec::new(),
             waits: false,
             agents: Vec::new(),
+            aides: Vec::new(),
+            for_others: false,
+            dod: String::new(),
             docs: Vec::new(),
             said: String::new(),
             pull: None,
@@ -534,7 +547,15 @@ impl Session {
     pub(crate) fn go_on(&mut self, now: Time) {
         self.status = SessionStatus::Working;
         self.waits = false;
-        self.activity = "Thinking".into();
+        self.activity = match self.agents.iter().filter(|a| !a.done).count() {
+            _ if !self.for_others => "Thinking".into(),
+            0 => "Waiting for a workflow".into(),
+            1 => "Waiting for 1 agent".into(),
+            count => format!("Waiting for {count} agents"),
+        };
+        if self.for_others {
+            self.action.clear();
+        }
         self.action_done = true;
         self.action_since = now;
     }
@@ -554,6 +575,7 @@ impl Session {
         self.agents.extend(team.iter().map(|s| SubAgent { id: s.session_id.clone(), name: s.name().into(), at, done: false }));
         if matches!(self.status, SessionStatus::Finished | SessionStatus::Idle) || self.waits_for_reply() {
             self.status = SessionStatus::Working;
+            self.plan.reopen_end();
             self.questions = Vec::new();
             self.activity = if team.len() == 1 { "Waiting for 1 agent".into() } else { format!("Waiting for {} agents", team.len()) };
             (self.ended_at, self.completed_at, self.last_beat) = (None, None, None);
@@ -577,8 +599,53 @@ impl Session {
         self.action = String::new();
         self.questions.retain(|q| q.error.is_some() || q.reply);
         self.show_question();
-        self.agents = Vec::new();
+        (self.agents, self.aides) = (Vec::new(), Vec::new());
         (self.jobs, self.waits) = (Vec::new(), false);
+    }
+
+    /// Keeps what one of its agents does. Returns whether that was news.
+    pub(crate) fn follow_agent(&mut self, report: &SessionReport, at: Time, now: Time) -> bool {
+        let agents = &self.agents;
+        let known = |id: &str| agents.iter().find(|a| a.id == id);
+        self.aides.retain(|aide| known(&aide.session_id).is_some());
+        let id = clean(report.agent.as_deref().unwrap_or_default(), 80);
+        if known(&id).is_none() {
+            // Nobody tells its end when somebody stops it.
+            for aide in self.aides.iter_mut().filter(|a| a.status != SessionStatus::Finished && a.failure().is_none() && known(&a.session_id).is_some_and(|a| a.done)) {
+                Arc::make_mut(aide).status = SessionStatus::Idle;
+            }
+            return false;
+        }
+        let place = self.aides.iter().position(|a| a.session_id == id).unwrap_or_else(|| {
+            if self.aides.len() >= 50 {
+                self.aides.remove(self.aides.iter().position(|a| a.status != SessionStatus::Working).unwrap_or(0));
+            }
+            self.aides.push(Arc::new(Session { session_id: id, first_seen: now, started_at: report.sent_at, ..Session::default() }));
+            self.aides.len() - 1
+        });
+        let Some(aide) = self.aides.get_mut(place).map(Arc::make_mut) else { return false };
+        let own = report.own.as_deref().cloned().unwrap_or_else(|| report.of_agent());
+        // Whatever else it says about others belongs to its Claude.
+        let own = SessionReport { sent_at: report.sent_at, rank: report.rank, beat: false, happened_at: None, agent: None, agents: None, running: None, questions: None, jobs: None, job: None, own: None, ..own };
+        if aide.task.is_empty() {
+            set(&mut aide.task, &own.task.as_deref().map(|t| plain_task(t).into_owned()), 300);
+        }
+        // Each step tells its task again, but it has only this one.
+        let mut own = SessionReport { task: None, ..own };
+        if own.is_late_after(aide.last_sent_at, aide.last_rank) {
+            for (known, news, most) in [(&mut aide.t3_title, &own.t3_title, 200), (&mut aide.dod, &own.dod, 240)] {
+                if known.is_empty() {
+                    set(known, news, most);
+                }
+            }
+            own = SessionReport { sent_at: own.sent_at, todo: own.todo, ..SessionReport::default() };
+        } else {
+            aide.set_title(&own.t3_title);
+            aide.update(&own, report.sent_at, now);
+            aide.trail.follow(&own);
+        }
+        aide.plan.follow(&own, at);
+        true
     }
 
     /// Where Claude works now. An older reporter only tells the project.
@@ -586,10 +653,18 @@ impl Session {
         if self.cwd.is_empty() { &self.folder } else { &self.cwd }
     }
 
+    /// Its own turn is over, and it only goes on when its agents or its workflow are done.
+    pub fn waits_for_others(&self) -> bool {
+        self.status == SessionStatus::Working && self.action.is_empty() && self.activity.starts_with("Waiting for ")
+    }
+
     /// Merges a report that is news.
     pub(crate) fn update(&mut self, report: &SessionReport, at: Time, now: Time) {
         let was = self.status;
         let has_wish = was == SessionStatus::Working && !self.tip.is_empty();
+        // Written in the middle of the work, it helps that along. Claude names its task anew if it has changed.
+        let is_between = report.task.is_some() && report.steers && !self.task.is_empty() && self.status_at(now) == SessionStatus::Working && !self.waits_for_others();
+        self.trail.goes_on = is_between;
         let was_asked = (has_wish || self.waits_for_reply()) && !self.task.is_empty();
         let questions = if self.ended_at.is_none() { &self.questions[..] } else { &[] };
         let (next, mut open) = Question::after(Some(was), questions, report, at);
@@ -608,7 +683,7 @@ impl Session {
         let task = report.task.as_deref().map(|t| plain_task(t).into_owned()).filter(|t| t != GO_ON && !is_boost(t) && !self.is_hint(t) || self.task.is_empty());
         // "Yes, the blue one" is an answer. A longer text or an order is a new task: many turns end with "Shall I push it?".
         // But "Show 20 results" is what a tip asked for, in the middle of the work.
-        let task = task.filter(|t| !(was_asked && len(t) <= ANSWER && (has_wish || !is_order(t))));
+        let task = task.filter(|t| !is_between && !(was_asked && len(t) <= ANSWER && (has_wish || !is_order(t))));
         set(&mut self.task, &task, 300);
         if task.is_some() {
             self.task_name.clear();
@@ -631,6 +706,7 @@ impl Session {
             self.proof.clear();
         }
         set(&mut self.proof, &report.proof, 320);
+        set(&mut self.dod, &report.dod, 240);
         if report.task_name.is_some() {
             set(&mut self.task_name, &report.task_name, MAX_NAME);
         } else if self.task_name.is_empty() {
@@ -644,7 +720,8 @@ impl Session {
             self.about = report.about.as_deref().map(|about| crate::Ask::visible(crate::text::head(about, MAX_ABOUT))).unwrap_or_default();
         }
         // Its next words say nothing about it: then it is over.
-        if report.said.is_some() || report.task.is_some() || status != SessionStatus::Working {
+        let only_asks = status == SessionStatus::NeedsYou && open.last().is_some_and(|q| q.error.is_none() && !q.reply);
+        if report.said.is_some() || report.task.is_some() || status != SessionStatus::Working && !only_asks {
             self.blocker.clear();
         }
         if report.task.is_some() || status != SessionStatus::Working {
@@ -685,17 +762,21 @@ impl Session {
         if report.is_own() && report.status.is_some() {
             self.own_sent_at = at;
             self.waits = report.waits && status == SessionStatus::Working;
+            let is_empty = report.action.as_ref().is_none_or(String::is_empty);
+            self.for_others = report.status == Some(SessionStatus::Working) && is_empty && !report.waits && report.activity.as_ref().is_some_and(|a| a.starts_with("Waiting for "));
         }
         if report.is_own() {
             self.jobs = crate::Job::after(&self.jobs, report, now);
         }
 
         let asked = open.last().filter(|_| still_waiting);
-        set(&mut self.activity, asked.map_or(&report.activity, |q| &q.activity), 200);
+        // What an agent does stands on its own card, and its Claude may do something else, or wait for it.
+        let is_own = report.is_own() || report.status != Some(SessionStatus::Working);
+        set(&mut self.activity, asked.map_or(if is_own { &report.activity } else { &None }, |q| &q.activity), 200);
         if let Some(action) = asked.and_then(|q| q.action.as_deref()) {
             self.action = clean(action, 60);
             self.action_done = false;
-        } else if let Some(action) = report.action.as_deref().filter(|_| !still_waiting) {
+        } else if let Some(action) = report.action.as_deref().filter(|_| !still_waiting && is_own) {
             let action = clean(action, 60);
             // The end of an action that is already shown must not restart its display time.
             if !(report.action_done && !self.action_done && self.action == action) {
@@ -703,6 +784,10 @@ impl Session {
             }
             self.action = action;
             self.action_done = report.action_done;
+        }
+        if was == SessionStatus::NeedsYou && status == SessionStatus::Working && !is_own {
+            // The person has answered its agent. The question is no longer what it does.
+            self.go_on(now);
         }
         if report.agent.as_ref().is_none_or(|a| a.is_empty()) {
             self.plan_mode = report.plan_mode.unwrap_or(self.plan_mode);

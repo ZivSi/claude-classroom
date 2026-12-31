@@ -331,7 +331,7 @@ mod tests {
     use classroom_core::MINUTE;
 
     fn step(state: StepState, took: Option<i64>) -> PlanStep {
-        PlanStep { words: "Run the tests".into(), why: "To see it.".into(), state, took }
+        PlanStep { words: "Run the tests".into(), why: "To see it.".into(), state, took, found: None }
     }
 
     #[test]

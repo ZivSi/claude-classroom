@@ -14,12 +14,12 @@ const SHORT: usize = 96;
 const MAX_WHOLE: usize = 6000;
 
 /// Who has written it, and what the page shows of it.
-fn message(id: &str, who: &str, at: &Value, said: &str) -> Value {
+fn message(id: &str, who: &str, at: &Value, said: &str, asks: Option<String>) -> Value {
     let whole = Ask::visible(text::head(said.trim(), MAX_WHOLE));
     let words = if who == "you" { text::clean(&whole, 200) } else { short(&whole) };
     let mut new = json!({ "id": id, "who": who, "at": at.as_str().and_then(time::parse), "words": words });
     if who != "you" {
-        new["asks"] = question_of(&whole).map(|q| plain(&q)).filter(|q| *q != words).into();
+        new["asks"] = asks.map(|q| plain(&Ask::visible(text::head(&q, 500)))).filter(|q| !q.is_empty() && *q != words).into();
     }
     if whole != words {
         new["whole"] = whole.into();
@@ -44,26 +44,31 @@ pub fn messages(projection: &Value) -> Vec<Value> {
     for item in list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).chain(for_next_turn(projection)) {
         let id = string(item, "id");
         let at = ["startedAt", "updatedAt", "completedAt"].iter().map(|name| &item[*name]).find(|at| at.is_string()).unwrap_or(&Value::Null);
-        let mut add = |who: &str, said: &str| if !said.trim().is_empty() { all.push(message(id, who, at, said)) };
+        let mut add = |who: &str, said: &str, asks: Option<String>| if !said.trim().is_empty() { all.push(message(id, who, at, said, asks)) };
         match string(item, "type") {
             "user_message" if item["idleCompaction"].is_null() && !is_from_t3(item) => {
                 let said = words(projection, item);
                 // What a program tells it is nothing that the person wrote.
                 let plain = plain_task(said);
                 if !classroom_core::is_automatic(&plain) && !said.trim_start().starts_with("<task-notification>") {
-                    add("you", &plain);
+                    add("you", &plain, None);
                     if let Some(new) = all.last_mut().filter(|_| is_unseen(item) && !plain.trim().is_empty()) {
                         new["unseen"] = true.into();
                     }
                 }
             }
-            "assistant_message" => add("claude", &hook_translator::sort_out(words(projection, item)).said),
+            "assistant_message" => {
+                let said = words(projection, item);
+                let words = hook_translator::sort_out(if item["streaming"] == true { hook_translator::without_begun(said) } else { said });
+                add("claude", &words.said, words.question());
+            }
             "user_input_request" if string(item, "status") == "completed" => {
                 for question in list(item, "questions") {
-                    add("claude", string(question, "question"));
+                    let asked = string(question, "question");
+                    add("claude", asked, question_of(asked));
                     let answer = &item["questionAnswer"]["answers"][string(question, "id")];
                     let all: Vec<&str> = answer.as_str().into_iter().chain(answer.as_array().into_iter().flatten().filter_map(Value::as_str)).collect();
-                    add("you", &all.join(", "));
+                    add("you", &all.join(", "), None);
                 }
             }
             _ => {}
@@ -164,6 +169,14 @@ mod tests {
         assert_eq!(vec![json!("you"), json!("claude"), json!("claude"), json!("you")], of("who"));
         assert_eq!(vec![json!("Which port?"), json!("Port 4242. Shall I change it?"), json!("Red or blue?"), json!("Red")], of("words"));
         assert_eq!("Shall I change it?", all[1]["asks"]);
+        for (end, asks) in [("No", json!(null)), ("Yes", json!("Shall I change it?"))] {
+            let chat = json!({ "visibleTurnItems": [item("1", "assistant_message", &format!("Port 4242. Shall I change it?\nExpecting input: {end}"))] });
+            assert_eq!((&json!("Port 4242. Shall I change it?"), &asks), (&messages(&chat)[0]["words"], &messages(&chat)[0]["asks"]));
+        }
+        // Nobody sees how that line is written.
+        let mut begun = item("1", "assistant_message", "Port 4242.\nExpecting inp");
+        begun["item"]["streaming"] = true.into();
+        assert_eq!("Port 4242.", messages(&json!({ "visibleTurnItems": [begun] }))[0]["words"]);
         let many = json!({ "visibleTurnItems": (0..100).map(|i| item(&i.to_string(), "assistant_message", "Yes.")).collect::<Vec<_>>() });
         assert_eq!((KEEP, "99"), (messages(&many).len(), string(messages(&many).last().unwrap(), "id")));
         assert!(messages(&json!(null)).is_empty());

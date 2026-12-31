@@ -29,6 +29,8 @@ const MAX_LINE: usize = 220;
 const MAX_TASK: usize = 1500;
 /// After a look that did not work, for example because the limit is used up.
 const REST: Duration = Duration::from_secs(15 * 60);
+/// T3 Code needs a moment to give the result of an agent to the one that waits for it.
+const HANDOVER: i64 = MINUTE;
 
 const RULES: &str = "Below is the diary of an AI that works alone on a task for a person: the task, its plan, and its latest steps with numbers. Judge whether the \
     person should step in now. Most of the time they should not: reading a lot at the start, some failed tries, tests that fail while something is being built, \
@@ -266,6 +268,11 @@ impl Watch {
             diary.add(at, format!("It wrote: {}", quoted(whole, MAX_TASK)));
             diary.said = said;
         }
+        // Its turn is over, and only its agents go on: from here on, only their steps are news, and no step of its own still runs.
+        if report.agent.as_deref().is_none_or(str::is_empty) && waits_for_others(report) {
+            diary.now.retain(|(call, ..)| call.starts_with("Its agent "));
+            diary.news = 0;
+        }
         let Some(action) = report.action.as_deref().filter(|a| !a.is_empty()) else { return };
         // "Bash: cargo test -p core" says more than "cargo test".
         let words = report.detail.as_deref().or(report.activity.as_deref().filter(|a| a.contains(": "))).unwrap_or(action);
@@ -293,12 +300,13 @@ impl Watch {
     pub fn next<'a>(&mut self, sessions: impl IntoIterator<Item = &'a Session>, now: Time) -> Option<Look> {
         let mut first: Option<(Time, &Session)> = None;
         let mut ended: Option<(Time, &Session)> = None;
-        let mut here = Vec::new();
-        for s in sessions {
-            here.push(s.key());
+        let all: Vec<&Session> = sessions.into_iter().collect();
+        let here: Vec<&str> = all.iter().map(|s| s.key()).collect();
+        let leaders = leaders(&all, now);
+        for s in all {
             let Some(diary) = self.diaries.get(s.key()) else { continue };
             if let Some(end) = s.completed_at.filter(|end| diary.judged != Some(*end) && diary.steps >= WORK && s.waits_to_be_seen() && !s.waits_for_reply()) {
-                if s.status_at(now) == SessionStatus::Finished && !s.is_aside() && !s.is_away() && !s.task.is_empty() && ended.is_none_or(|(at, _)| end < at) {
+                if s.status_at(now) == SessionStatus::Finished && !leaders.contains(&s.key()) && !s.is_aside() && !s.is_away() && !s.task.is_empty() && ended.is_none_or(|(at, _)| end < at) {
                     ended = Some((end, s));
                 }
             }
@@ -361,6 +369,34 @@ impl Watch {
             diary.peace_until = is_fine.then_some(now + PEACE);
         }
     }
+}
+
+/// It has ended its turn, and goes on when its agents or a workflow are done.
+fn waits_for_others(report: &SessionReport) -> bool {
+    report.status == Some(SessionStatus::Working) && report.action.as_deref() == Some("") && report.activity.as_deref().is_some_and(|a| a.starts_with("Waiting for "))
+}
+
+/// Those whose team still works. T3 Code runs agents as sessions of their own, and the store only gathers them for the picture. So a leader that waits looks
+/// finished here, and goes on with their results.
+fn leaders<'a>(all: &[&'a Session], now: Time) -> Vec<&'a str> {
+    let mut leaders = Vec::new();
+    for s in all.iter().filter(|s| s.t3_parent.is_some() && !s.is_away()) {
+        let status = s.status_at(now);
+        let asks = status == SessionStatus::NeedsYou && !s.waits_for_reply();
+        let works = matches!(status, SessionStatus::Working | SessionStatus::Quiet) || s.completed_at.is_some_and(|at| now - at < HANDOVER);
+        if !asks && (!works || s.is_aside()) {
+            continue;
+        }
+        // Agents can have agents. Not in circles, whatever the reports say.
+        let mut at = *s;
+        for _ in 0..10 {
+            let is_parent = |p: &&&Session| at.t3_parent.is_some() && p.t3_thread == at.t3_parent && p.t3_environment == at.t3_environment && p.key() != s.key();
+            let Some(parent) = all.iter().filter(is_parent).max_by_key(|p| p.last_seen) else { break };
+            leaders.push(parent.key());
+            at = parent;
+        }
+    }
+    leaders
 }
 
 /// The rules have seen something that is worth a look.
@@ -642,6 +678,64 @@ mod tests {
         assert_eq!("Fix the login and the logout", work.session().task);
         work.step("Edit: c.rs > ok");
         work.finish("Now both work.");
+        assert!(work.look().unwrap().is_end());
+    }
+
+    #[test]
+    fn a_leader_is_checked_only_when_its_team_is_done() {
+        let mut work = Work::new();
+        work.task("Fix the shop");
+        work.tell(|r| (r.t3_environment, r.t3_thread) = (Some("e".into()), Some("t-a".into())));
+        (0..3).for_each(|_| work.step("Edit: a.rs > ok"));
+        let agent = |work: &Work, id: &str, parent: &str, environment: &str, status| {
+            work.clock.add(SECOND);
+            work.store.apply(&SessionReport {
+                sent_at: work.now(), machine: "pc".into(), session_id: id.into(), status: Some(status), t3_environment: Some(environment.into()),
+                t3_thread: Some(format!("t-{id}")), t3_parent: Some(format!("t-{parent}")), ..Default::default()
+            });
+        };
+        agent(&work, "b", "a", "e", SessionStatus::Working);
+        agent(&work, "c", "b", "e", SessionStatus::Working);
+        work.finish("My agents go on.");
+        assert_eq!(SessionStatus::Finished, work.session().status, "nobody has gathered the team here");
+        assert!(work.look().is_none());
+        // An agent of its agent still works.
+        agent(&work, "b", "a", "e", SessionStatus::Finished);
+        work.clock.add(HANDOVER);
+        assert!(work.look().is_none());
+        agent(&work, "c", "b", "e", SessionStatus::NeedsYou);
+        assert!(work.look().is_none());
+        // The leader gets the result now, and may go on.
+        agent(&work, "c", "b", "e", SessionStatus::Finished);
+        assert!(work.look().is_none());
+        // Whoever works for somebody else, or in circles, holds up nobody.
+        agent(&work, "x", "a", "other", SessionStatus::Working);
+        agent(&work, "y", "z", "e", SessionStatus::Working);
+        agent(&work, "z", "y", "e", SessionStatus::Working);
+        work.clock.add(HANDOVER);
+        assert!(work.look().unwrap().is_end());
+        assert!(work.look().is_none(), "only once");
+    }
+
+    #[test]
+    fn whoever_waits_for_its_agents_is_judged_only_by_their_steps() {
+        let mut work = Work::new();
+        work.task("Fix the shop");
+        (0..5).for_each(|_| work.step("Edit: a.rs > ok"));
+        // Nobody has told the end of this one.
+        work.runs("Bash: npm test | 1");
+        work.hook(json!({ "hook_event_name": "Stop", "background_tasks": [{ "id": "x", "type": "subagent", "status": "running", "agent_type": "Explore" }] }), |_| {});
+        assert_eq!((SessionStatus::Working, "Waiting for 1 agent"), (work.session().status, &*work.session().activity));
+        for _ in 0..4 {
+            work.clock.add(5 * MINUTE);
+            work.tell(|r| (r.status, r.beat) = (None, true));
+            assert!(work.look().is_none());
+        }
+        for _ in 0..3 {
+            work.tell(|r| (r.agent, r.action, r.call, r.action_done) = (Some("x".into()), Some("ls".into()), Some("1".into()), true));
+        }
+        assert!(work.look().is_some_and(|look| !look.is_end()));
+        work.hook(json!({ "hook_event_name": "Stop", "last_assistant_message": "Done.", "background_tasks": [] }), |_| {});
         assert!(work.look().unwrap().is_end());
     }
 

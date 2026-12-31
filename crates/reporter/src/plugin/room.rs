@@ -8,6 +8,7 @@ use super::settings::{folder, Settings};
 use super::day::Day;
 use super::answers::Answers;
 use super::itself::{self, Itself};
+use super::repeats::Repeats;
 use super::watch::{self, Checks};
 use crate::guide::{self, Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
@@ -96,7 +97,7 @@ impl Written {
     /// Those who left are forgotten.
     fn update(&mut self, look: &Look) {
         let mut before = std::mem::take(&mut self.0);
-        for session in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
+        for session in look.tables.iter().chain(&look.sofa).chain(&look.helpers).chain(look.aides()) {
             let place = Arc::as_ptr(session) as usize;
             let text = before.remove(&place).unwrap_or_else(|| {
                 let json = serde_json::value::to_raw_value(&**session).unwrap_or_default();
@@ -114,7 +115,7 @@ impl Written {
         self.update(look);
         let of = |session: &Session| self.0.get(&(std::ptr::from_ref(session) as usize));
         let mut hasher = DefaultHasher::new();
-        for s in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
+        for s in look.tables.iter().chain(&look.sofa).chain(&look.helpers).chain(look.aides()) {
             (s.status_at(now) as u8, s.gone_since(now).is_some(), s.crew(now).count()).hash(&mut hasher);
         }
         serde_json::to_string(&state.with(|s| of(s).map(|text| text.looks))).unwrap_or_default().hash(&mut hasher);
@@ -181,6 +182,7 @@ pub struct Room {
     pub checks: Checks,
     /// What those on other computers say about their own work.
     itself: Itself,
+    repeats: Repeats,
     sync: Sync,
     answers: Answers,
     /// What they wait for in T3 Code.
@@ -341,7 +343,7 @@ impl Room {
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, unsettle: plugin_t3::unsettle, ask: plugin_t3::ask, guide: Desk::default(),
-            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(), sync: Sync::default(), answers: Answers::default(),
+            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(), repeats: Repeats::default(), sync: Sync::default(), answers: Answers::default(),
         }
     }
 
@@ -350,7 +352,14 @@ impl Room {
     }
 
     pub fn apply(&self, report: &SessionReport) {
-        if self.store.apply(report) && !report.beat {
+        let news = self.repeats.without(report);
+        let is_news = self.store.apply(&news);
+        let is_latest = || self.store.at_work(&text::clean(&report.session_id, 80)).is_some_and(|s| s.last_sent_at == report.sent_at);
+        if is_news && !report.beat {
+            // Whoever looks at its card sees soon what that means.
+            if (report.ended || is_latest()) && self.repeats.note(report) && self.itself.is_viewed(&report.session_id) {
+                self.ask_themselves();
+            }
             if self.checks.is_on() {
                 if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)) {
                     lock(&self.checks.watch).note(report, &session);
@@ -393,6 +402,11 @@ impl Room {
         if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
             self.answers.is_over();
         }
+    }
+
+    /// Somebody waits for the person, who looks at the room and may answer in T3 Code at any moment.
+    pub fn may_be_answered(&self) -> bool {
+        self.viewers() > 0 && self.store.look().tables.iter().any(|s| s.status == SessionStatus::NeedsYou && self.ours(s))
     }
 
     fn see_answer(&self, key: &str) {
@@ -463,10 +477,11 @@ impl Room {
         // Without a task, its computer keeps all text for itself.
         sessions.retain(|s| s.t3_environment.as_deref().is_some_and(|there| self.remote.has(there)) || self.ours(s) && !s.task.is_empty());
         let Some(question) = self.itself.next(&sessions, time::now()) else { return };
+        let unasked = question.clone();
         let room = self.me.upgrade();
         let work = move || if let Some(room) = room { room.ask_itself(&question) };
         if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
-            self.itself.is_over();
+            self.itself.ends(&unasked, true, time::now());
         }
     }
 
@@ -481,6 +496,7 @@ impl Room {
         } else {
             self.asked.here().map_err(guide::Problem::Other).and_then(|(api, _)| remote::ask_itself(&api, &question.thread, &question.text, &is_wanted))
         };
+        let went_well = !matches!(said, Err(guide::Problem::Other(_) | guide::Problem::Slow));
         match said {
             Ok(said) => {
                 let news = self.store.at_work(&question.key).map(|s| itself::learn(question, &s, hook_translator::sort_out(&said), time::now()));
@@ -490,7 +506,7 @@ impl Room {
             Err(guide::Problem::Other(words)) if words != crate::t3_api::NO_SIDE_CHATS => log(self.state_dir(), &format!("plugin: a chat was not asked about its work: {words}")),
             Err(_) => {}
         }
-        self.itself.is_over();
+        self.itself.ends(question, went_well, time::now());
     }
 
     fn check(&self, look: &watch::Look) {
@@ -1844,5 +1860,21 @@ mod tests {
         assert_eq!(0, room.viewers());
         room.stop();
         assert!(room.enter().is_none());
+    }
+
+    #[test]
+    fn what_agents_do_goes_to_the_page() {
+        let mut one = Session { session_id: "a".into(), ..Default::default() };
+        one.aides = vec![Arc::new(Session { session_id: "x".into(), dod: "All is well".into(), ..Default::default() })];
+        let mut written = Written::default();
+        let mut write = |one: &Session| {
+            let look = Look { tables: vec![Arc::new(one.clone())], ..Default::default() };
+            written.room(&look, &RoomState::new(&look, Vec::new(), String::new()), 0)
+        };
+        let (text, before) = write(&one);
+        let state: RoomState = serde_json::from_str(&text).unwrap();
+        assert_eq!("All is well", state.aides[0].dod);
+        Arc::make_mut(&mut one.aides[0]).dod = "Almost".into();
+        assert_ne!(before, write(&one).1, "that is news");
     }
 }

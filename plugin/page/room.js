@@ -550,7 +550,7 @@ function sessionCard(c) {
     all.push(lit(box));
   }
   // That it waits for the person stands above already.
-  if (c.done) all.push(doneBox(key, c, c.verdict));
+  if (c.done || c.dod) all.push(doneBox(key, c, c.verdict));
   if (c.insight && !(c.verdict && !c.insight.tip) && !((c.asks || c.reply === false) && !c.insight.say && !c.insight.tip)) all.push(howBox(key, c.insight, c.hasLink));
   if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
@@ -832,20 +832,22 @@ function lit(box) {
   return box;
 }
 
-/** A small round sign, the same everywhere, that says in three words what it means. A `title` of the browser would come late. */
-function signOf(kind, words) {
+/** A small round sign, the same everywhere, that says in three words what it means, and below which step it was. A `title` of the browser would come late. */
+function signOf(kind, words, step) {
   const sign = make('i', 'sign ' + kind);
   sign.setAttribute('role', 'img');
-  sign.setAttribute('aria-label', sign.dataset.tip = words);
+  sign.dataset.tip = step ? `${words}\n${step}` : words;
+  sign.setAttribute('aria-label', step ? `${words}: ${step}` : words);
   return sign;
 }
 
 /** Whether the definition of done was met, and then what had to be true and what the work shows. */
-function doneBox(key, { done, unchecked, hasLink }, verdict) {
-  const box = make('div', 'dod'), top = make('h4', '', 'Was DoD met?'), list = make('ul');
+function doneBox(key, { done, unchecked, hasLink, dod }, verdict) {
+  const box = make('div', 'dod'), top = make('h4', '', done ? 'Was DoD met?' : 'DoD'), list = make('ul');
   top.title = 'DoD: definition of done';
   top.append(make('b', { Yes: 'met', No: 'missing' }[done] || '', done));
   box.append(top);
+  if (dod) box.append(make('p', 'text', dod));
   if (unchecked) box.append(make('small', '', 'Switch on "Teacher checks" in Settings to know it.'));
   if (!verdict) return box;
   const { points, say } = verdict, names = { met: 'This is done', missing: 'Not done yet', open: 'Not proven yet' };
@@ -865,7 +867,7 @@ function howBox(key, how, hasLink) {
   box.setAttribute('aria-label', 'How it goes');
   marks.setAttribute('role', 'group');
   marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(wrong => wrong).length} went wrong`);
-  for (const wrong of how.steps) marks.append(wrong ? signOf('wrong', wrong) : make('i'));
+  how.steps.forEach((wrong, i) => marks.append(wrong ? signOf('wrong', wrong, how.did?.[i]) : make('i')));
   if (how.head) box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
   if (how.say) box.append(hintBox(key, how.say, hasLink, how.stop));
   if (how.tip) {
@@ -1425,7 +1427,7 @@ function foldLine(which, steps) {
   return line;
 }
 
-/** One step: a sign, its words, its time, and why behind the question mark. */
+/** One step: a sign, its words, its time, what came out of it, and why behind the question mark. */
 function stepLine(step, name, runs, running) {
   const line = make('li', 'step ' + step.state), sign = make('i', 'node'), time = make('span', 'time');
   const ask = make('button', 'ask', '?'), why = make('p', 'why');
@@ -1455,7 +1457,7 @@ function stepLine(step, name, runs, running) {
     cover();
   };
   open();
-  line.append(sign, make('b', '', step.words), time, ask, why);
+  line.append(sign, make('b', '', step.words), time, ask, ...step.found ? [make('p', 'found', step.found)] : [], why);
   return line;
 }
 /** What runs in the background, and for how long. */
@@ -2073,6 +2075,9 @@ function connect() {
     version ||= e.data;
     isOld = version !== e.data;
     hear();
+    // A new helper does not know whose card is open.
+    viewed = '';
+    tellViewed();
   });
   source.onmessage = e => {
     hear();

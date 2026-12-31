@@ -152,10 +152,10 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             let tasks: Vec<Task> = mine.iter().map(|t| Task { id: &t.0, words: &t.1, command: &t.2, is_monitor: t.3, is_awaited: t.4 }).collect();
             // Its tip is no part of what it says, and no question that it waits for.
             let last = hook.text("last_assistant_message").map(|said| sort_out(&said));
-            let question = last.as_ref().map(|words| &*words.said).and_then(asks::question_of);
+            let question = last.as_ref().and_then(Words::question);
             match running.as_ref().map_or(0, Vec::len) {
                 0 if question.is_some() && !is_agent => {
-                    let shown = question.filter(|_| include_text).map(|q| text::head(&q, 500).to_owned());
+                    let shown = question.filter(|_| include_text).map(|q| text::head(&q, 500).to_owned()).filter(|q| !q.is_empty());
                     say(NeedsYou, shown.or(words("Asked you a question")), words("question"));
                     report.about = last.as_ref().zip(report.activity.as_deref()).filter(|_| include_text).and_then(|(words, asks)| asks::around(&words.said, asks));
                     report.reply = true;
@@ -224,13 +224,13 @@ fn todo(tool: &str, hook: &Json) -> Option<Todo> {
         }
         "TaskCreate" => {
             let task = hook.get("tool_response")?.get("task")?;
-            let step = TodoStep { id: text(task, "id", 20), words: text(input, "subject", 120), why: text(input, "description", 200), state: Some(StepState::Next), gone: false };
+            let step = TodoStep { id: text(task, "id", 20), words: text(input, "subject", 120), why: text(input, "description", 200), state: Some(StepState::Next), ..TodoStep::default() };
             Some(Todo { steps: vec![step], ..Todo::default() }).filter(|t| !t.steps.iter().any(|s| s.id.is_empty()))
         }
         "TaskUpdate" => {
             let id = text(input, "taskId", 20);
             let gone = input.text("status").as_deref() == Some("deleted");
-            let step = TodoStep { id, words: text(input, "subject", 120), why: text(input, "description", 200), state: state(input), gone };
+            let step = TodoStep { id, words: text(input, "subject", 120), why: text(input, "description", 200), state: state(input), gone, ..TodoStep::default() };
             Some(Todo { steps: vec![step], ..Todo::default() }).filter(|t| !t.steps.iter().any(|s| s.id.is_empty()))
         }
         _ => None,
@@ -255,25 +255,31 @@ fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Optio
 /// For `hook`: only print `ASK_FOR_TIP`.
 pub const TIP_OPTION: &str = "--tip";
 
-/// What Claude Code gives Claude together with a prompt. It costs about 130 tokens. Nothing is too little of an answer.
+/// What Claude Code gives Claude together with a prompt. It costs about 230 tokens. Nothing is too little of an answer.
 pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom. If something that only the user can give (a decision, access, a file, \
     a missing fact) would make your current work faster or better, end one of your messages, as soon as you know it, with one line of its own: \
     \"TIP: \" and what you need, said to the user in at most 15 words. Never make one up, and never stop or wait for it. \
     If you need nothing, \"TIP: nothing, I'm good\" is a perfectly good answer, and so is leaving the line out. \
-    If something holds you up, also write a line \"BLOCKED: \" with what it is in at most 10 words.";
+    If something holds you up, also write a line \"BLOCKED: \" with what it is in at most 10 words. End the last message of each turn with one line of its own, in English, \
+    even if the answer has to be short: \"Expecting input: Yes\" if you cannot go on or finish without an answer from the user, also to an earlier question that is still open, \
+    or else \"Expecting input: No\", also after a mere offer or a TIP that you can do without. This line changes nothing about when you stop or ask.";
 
 /// Also given to Claude where Claude Code offers it no to-do list: in a session that a program has started, as T3 Code does, and for
 /// newer models everywhere (`has_list`).
-pub const ASK_FOR_STEPS: &str = " If the work takes more than two steps, also write one line \"STEPS: \" before you begin: each step in at most three words, \
+pub const ASK_FOR_STEPS: &str = " If the work takes more than two steps, also write one line \"STEPS: \" before you begin, and again when the steps change: each step in at most three words, \
     then in brackets why, with \" > \" between the steps. Before the first tool call of each later step, write a line \"STEP: \" with its words: the user sees your progress only by these lines. \
     A step that waits for something in the background is not done.";
 
+/// What stands under a step that is done. It costs about 70 tokens, and a line for each step.
+pub const ASK_FOR_FINDS: &str = " When a step is done, also write one line \"FOUND: \", before the next \"STEP: \" and at the end before your answer: the most interesting thing that came out of it for the user, \
+    in at most 20 words, such as a cause, a number, a surprise or what was hard. Not what you did, and no line if there is nothing worth it.";
+
 /// A name for the card. The prompt itself is often long.
-pub const ASK_FOR_NAME: &str = " When you begin, also write one line \"TASK: \" with a name for this task in 2 to 5 words of your own.";
+pub const ASK_FOR_NAME: &str = " When you begin, and when a message of the user changes the work, also write one line \"TASK: \" with a name for this task in 2 to 5 words of your own.";
 
 /// For a Claude on another computer, where no hook of ours can go along with a prompt: it is asked itself, in a side chat, while its work goes on.
 pub const ASK_ITSELF: &str = "The user watches your main work from another window. Say how that work stands right now: not this side chat, but the main thread. \
-    Look at the main thread once with t3_thread_read (view \"activity\", limit 20), if you have that, to see what goes on in this minute. Use no other tool, \
+    What the user can see of it already stands at the end. Only if you cannot answer from that and from what you remember, look at the main thread once with t3_thread_read (view \"activity\", limit 20). Use no other tool, \
     change nothing, and do not go on with the work here. Never make anything up: leave a line out if you do not know it. Answer with nothing but these lines, each on one line of its own, \
     with the words in capital letters exactly as here and the rest in the language of the task:\n\
     TASK: a name for the task in 2 to 5 words\n\
@@ -310,6 +316,51 @@ pub struct Words {
     pub blocker: Option<String>,
     /// Only if it was asked for that.
     pub standing: Option<Standing>,
+    /// Whether it waits for an answer, in its own words. None: it does not say.
+    pub expects: Option<bool>,
+}
+
+impl Words {
+    /// What it wants to know from the person. Claude itself knows best whether it waits. Where it does not say, its sentences tell.
+    pub fn question(&self) -> Option<String> {
+        let found = || asks::question_of(&self.said);
+        match self.expects {
+            // Held up by something, it does not simply go on.
+            Some(false) if self.blocker.as_deref().unwrap_or_default().is_empty() => None,
+            Some(true) => found().or_else(|| Some(asks::last_line(&self.said))),
+            _ => found(),
+        }
+    }
+}
+
+/// How the line begins that says whether Claude waits for an answer.
+const EXPECTS: &str = "expecting input";
+
+/// What stands behind that. Everything of the line that is there while Claude still writes it counts too, if `is_open`.
+fn after_expects(line: &str, is_open: bool) -> Option<&str> {
+    let is_sign = ['*', '`', '_', ' '];
+    let line = without_bullet(line).trim_matches(is_sign);
+    let Some((start, rest)) = line.split_at_checked(EXPECTS.len()) else {
+        return (is_open && line.len() > 3 && EXPECTS.starts_with(&line.to_ascii_lowercase())).then_some("");
+    };
+    let rest = start.eq_ignore_ascii_case(EXPECTS).then(|| rest.trim_start_matches(is_sign))?;
+    rest.strip_prefix(':').or((is_open && rest.is_empty()).then_some(rest)).map(|rest| rest.trim_matches(is_sign))
+}
+
+/// What Claude is still writing, without the beginning of that line.
+pub fn without_begun(said: &str) -> &str {
+    let (before, last) = said.trim_end().rsplit_once('\n').unwrap_or(("", said));
+    if after_expects(last, true).is_some() { before } else { said }
+}
+
+/// "Yes", "No.", "Yes, the port". None for "Yes/No".
+fn yes_or_no(said: &str) -> Option<bool> {
+    let said = said.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let (first, rest) = said.split_at(said.find(|c: char| !c.is_alphanumeric()).unwrap_or(said.len()));
+    let yes = first.eq_ignore_ascii_case("yes");
+    // "Yes/No", "yes or no"
+    let is_open = rest.trim_start().starts_with(['/', '|']) || rest.trim_start().starts_with("or ");
+    ((yes || first.eq_ignore_ascii_case("no")) && !is_open).then_some(yes)
 }
 
 /// Only in capital letters, as it was asked for: "Tip: ..." and "Steps: File > Open" are things that Claude says to the person.
@@ -341,11 +392,15 @@ fn fence(line: &str) -> Option<(char, usize, bool)> {
 
 /// What stands in a block of code is from a file or a page, and never for us.
 pub fn sort_out(said: &str) -> Words {
+    // The last words of all are ours, or "TIP: ..." is a tip in some text that Claude wrote about something else.
+    let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "FOUND", "TASK", "BLOCKED", "DOING", "STATE"].iter().any(|mark| after_mark(line, mark).is_some()) || after_expects(line, false).is_some();
+    let all: Vec<&str> = said.trim_end().split('\n').collect();
+    let ours = all.iter().rposition(|line| !is_ours(line) && after_mark(line, "TIP").is_none()).map_or(0, |at| at + 1);
+    let last_tip = all.iter().rposition(|line| !is_ours(line)).unwrap_or(0);
     let mut words = Words::default();
     let mut todo = Todo::default();
     let mut block: Option<(char, usize)> = None;
-    let mut lines = said.trim_end().split('\n');
-    while let Some(line) = lines.next() {
+    for (at, line) in all.into_iter().enumerate() {
         // A list can begin with a block, and then only its end stands alone.
         let edge = fence(if block.is_none() { without_bullet(line) } else { line });
         let is_code = block.is_some() || edge.is_some();
@@ -355,11 +410,12 @@ pub fn sort_out(said: &str) -> Words {
             _ => block,
         };
         let marked = |mark: &str| after_mark(line, mark).filter(|_| !is_code);
-        // The last words of all, or it is a tip in some text that Claude wrote about something else.
-        let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "TASK", "BLOCKED", "DOING", "STATE"].iter().any(|mark| after_mark(line, mark).is_some());
-        let tip = marked("TIP").filter(|_| lines.clone().all(is_ours)).map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
+        let tip = marked("TIP").filter(|_| at >= last_tip).map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
+        let expects = after_expects(line, false).filter(|_| !is_code && at >= ours);
         if tip.is_some() {
             words.tip = tip;
+        } else if let Some(expects) = expects {
+            words.expects = yes_or_no(expects);
         } else if let Some(name) = marked("TASK").map(clean_name).filter(|name| !name.is_empty()) {
             words.name = Some(name);
         } else if let Some(blocker) = marked("BLOCKED").map(|b| text::clean(b, 120)) {
@@ -370,6 +426,8 @@ pub fn sort_out(said: &str) -> Words {
             words.standing.get_or_insert_default().state = state;
         } else if let Some(now) = marked("DOING") {
             words.standing.get_or_insert_default().words = text::clean(now, 120);
+        } else if let Some(found) = marked("FOUND").map(|found| text::clean(found, 200)) {
+            todo.found = Some(found).filter(|found| !is_nothing(found)).or(todo.found);
         } else if let Some(now) = marked("STEP") {
             todo.now = Some(text::clean(now, 80));
         } else {
@@ -772,6 +830,47 @@ mod tests {
         let asked = t(stop);
         assert_eq!((Some(SessionStatus::NeedsYou), true, Some("nothing, I'm good")), (asked.status, asked.reply, asked.tip.as_deref()));
         assert_eq!(None, translate_text(stop, false).unwrap().tip);
+    }
+
+    #[test]
+    fn claude_says_itself_whether_it_waits_for_an_answer() {
+        let of = |said: &str| { let words = sort_out(said); (words.expects, words.question()) };
+        let some = |words: &str| Some(words.to_owned());
+        // Its word counts more than its sentences.
+        assert_eq!((Some(false), None), of("Done. I can also clean up. Shall I?\n\nExpecting input: No"));
+        assert_eq!((Some(true), some("Send me the name of the server.")), of("I looked at it.\n\nSend me the name of the server.\n\n**Expecting input: Yes**"));
+        assert_eq!((Some(true), some("Which one?")), of("Which one?\n- a.rs\n- b.rs\nExpecting input: Yes."));
+        assert_eq!((Some(true), some("Pick one.")), of("Pick one.\n1. Red\n2. Blue\nEXPECTING INPUT: yes"));
+        // Without that line, or when it says nothing, as before.
+        assert_eq!((None, some("Shall I push it?")), of("Shall I push it?"));
+        assert_eq!((None, None), of("Done."));
+        for said in ["Expecting input: No\nThat is what I will write.", "> Expecting input: Yes", "```\nExpecting input: Yes\n```", "I am expecting input: Yes"] {
+            assert_eq!((None, said), (sort_out(said).expects, &*sort_out(said).said));
+        }
+        for (line, expects) in [("Expecting Input: Yes, no rush", Some(true)), ("- **expecting input:** no", Some(false)), ("Expecting input: Yes/No", None), ("Expecting input: Nein", None), ("Expecting input:", None)] {
+            let words = sort_out(&format!("Done.\n{line}"));
+            assert_eq!(("Done.", expects), (&*words.said, words.expects), "{line}");
+        }
+        // What holds it up counts more than its "No".
+        assert_eq!((Some(false), some("Can you give me the key?")), of("Can you give me the key?\nBLOCKED: No key\nExpecting input: No"));
+        assert_eq!((Some(false), None), of("Shall I clean up?\nBLOCKED: nothing\nExpecting input: No"));
+        // Only the last sentence of a long line.
+        assert_eq!((Some(true), some("Send me the name.")), of("I looked at it. It has none. Send me the name.\nExpecting input: Yes"));
+        for (said, whole) in [("Done.\nExpec", "Done."), ("Done.\n**Expecting input", "Done."), ("Done.\nExpecting input: Y", "Done."), ("Done.\nEx", "Done.\nEx"), ("Done.\nExpect it soon", "Done.\nExpect it soon"), ("", "")] {
+            assert_eq!(whole, without_begun(said));
+        }
+        let many = "Expecting input: No\n".repeat(50_000);
+        assert_eq!(Some(false), sort_out(&many).expects, "and it is quick");
+        // It is no part of the answer, and hides no tip, wherever it stands.
+        for said in ["Done.\nTIP: Give me access\nExpecting input: No", "Done.\nExpecting input: No\nTIP: Give me access"] {
+            let words = sort_out(said);
+            assert_eq!(("Done.", Some("Give me access"), Some(false)), (&*words.said, words.tip.as_deref(), words.expects), "{said}");
+        }
+        let stop = |said: &str| t(&serde_json::json!({ "hook_event_name": "Stop", "last_assistant_message": said }).to_string());
+        assert_eq!((Some(SessionStatus::Finished), false, some("Done. Shall I push it?")), { let r = stop("Done. Shall I push it?\nExpecting input: No"); (r.status, r.reply, r.said) });
+        assert_eq!((Some(SessionStatus::NeedsYou), true, some("Send me the port.")), { let r = stop("Send me the port.\nExpecting input: Yes"); (r.status, r.reply, r.activity) });
+        assert_eq!((Some(SessionStatus::NeedsYou), some("Asked you a question")), { let r = stop("Expecting input: Yes"); (r.status, r.activity) });
+        assert!(ASK_FOR_TIP.contains("Expecting input: Yes") && ASK_FOR_TIP.contains("Expecting input: No"));
     }
 
     #[test]

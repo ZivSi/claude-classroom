@@ -57,17 +57,16 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | Arrow left or up | The one before |
 | Escape | Closes the card |
 
-The arrow keys work once you have clicked into the room, and not while you type.
+The arrow keys work after a click into the room.
 
 ## The buttons at the top
 
 - **Timeline**: who worked how long in the last hours. Blue is work, orange is waiting for you. Click a row to go there.
-- **Settings** (the gear): the look of the characters, and more. See below.
+- **Settings** (the gear): see below.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
 - **Next step**: only with advanced monitoring. Its number: so many wait for you.
-- **Whole room**: shows all again.
-- The violet **?**: ask about this program. A Claude reads this guide and answers.
+- The violet **?**: ask about this program.
 - **How can I improve?** (behind the violet ?): the Teacher says what could go better in how you lead your Claudes: what it saw in your last day, what to try, sometimes a better prompt. **Next tip** goes on. No tip comes twice.
 
 ## The card of a Claude
@@ -85,7 +84,7 @@ Click a character to see its card. From top to bottom:
 - **Why Claude thinks he is done**: at the end. What it did, what is left, its checks.
 - **Error**: why.
 - **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, tokens, and how full its conversation is. **Less** hides that.
-- **Speech bubble** beside the card: a small chat. Claude's messages have two lines, a click shows all. Below a message of yours stands "Claude did not see it yet..." until Claude takes it. **By the way** asks something on the side while Claude goes on working. Messages and **By the way** use tokens.
+- **Speech bubble** beside the card: a small chat. Claude's messages have two lines, a click shows all. Yours say "Claude did not see it yet..." until Claude takes them. **By the way** asks something on the side while Claude goes on working. Both use tokens.
 - **Send to sofa**, or on the sofa **Return to Desk** and **Delete from Classroom**.
 
 **Allow** and **Deny** count for this one time. You see all of it first. **Auto mode**: Claude decides on routine steps itself from now on (not every model can). Undo it in the chat. **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. For a question, read **What this is about**, pick or write an answer, then press **Send to Claude**.
@@ -100,7 +99,7 @@ Under **More**: what Claude wrote and newly read in that chat. The line below is
 
 ## Agents
 
-When a Claude starts agents (subagents), they sit with it as a team at one big screen. Click one for its card. An agent that is done is pulled into its Claude.
+When a Claude starts agents (subagents), they sit with it as a team at one big screen. Click one: its card shows its task, what it does now, its steps and its DoD (what must be true at the end). An agent that is done is pulled into its Claude.
 
 ## Advanced monitoring
 
@@ -108,14 +107,14 @@ Switch it on, and:
 
 - The room gets a bit darker, and the Claude who needs you most stands in a **spotlight**. The one in the light waves.
 - The **Teacher** at the top left, in a suit, says what is wrong and what to do.
-- The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, a red X is a failed step. Point at it to see why.
-- The card lists its **steps**, in at most three words each: green is done, blue is now, a turning ring still runs in the background, dashed is to come, "maybe" is a guess. "?" says why, and how long it took. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
+- The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, a red X is a failed step. Point at it: why, and which step.
+- The card lists its **steps**, in at most three words each: green is done, blue is now, a turning ring still runs in the background, dashed is to come, "maybe" is a guess. "?" says why, and how long it took. Under a done step stands what came out of it, in Claude's words. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
 
-Fixed rules work all that out, without a model.
+Fixed rules work out most of that, without a model.
 
 ### Next step
 
-It leads to the next Claude who needs you. **Green, a light runs around it**: you are done here, click it. **Gray**: nobody else needs you, or the one in view waits for your answer, help or review. Closed is done. When it is green, a click on the Teacher does the same. **Send to sofa** also takes you to the next one.
+It leads to the next Claude who needs you. **Green, a light runs around it**: you are done here, click it. **Gray**: nobody else needs you, or the one in view waits for your answer, help or review. Closed is done. **Send to sofa** also takes you to the next one.
 
 ### Tip from Claude
 
@@ -127,7 +126,7 @@ Short messages that help a Claude work better, such as "Fan out agents". "Wrap u
 
 ### Motivation boost
 
-When nobody needs you, the Teacher offers one. It says how much more got done in the last day because your Claudes worked side by side.
+When nobody needs you, the Teacher offers one. It says how much more got done in the last day by working side by side.
 
 ## Settings
 
@@ -135,7 +134,7 @@ When nobody needs you, the Teacher offers one. It says how much more got done in
 - **Start T3 Code in the classroom**: T3 Code opens with the classroom each time. Switch it off to start with a new chat.
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
 - **Boosts**: the same as **Suggestions** at the top.
-- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one circles, hangs or is off track, it lights up. Its card has a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. Nothing is sent by itself.
+- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up. Its card has a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. Nothing is sent by itself.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Sofa**: switch it off, and only the sofa goes, as in Serious mode.
 - **Other computers**: see below.
@@ -160,7 +159,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - **Notebook**: a Claude in plan mode writes in a paper notebook.
 - **Phone calls**: now and then two Claudes call each other.
 - **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on.
-- High fives, tossed things and game controllers: only for fun.
+- High fives, tossed things, game controllers and sunglasses: only for fun.
 - Mug: conversation under 25 % full. The black can with the green claw: it has been there longest with a fuller conversation.
 - Dust, cobwebs: nothing happened there for over a day.
 - From six in the evening, the room is dark and lamps are on.
@@ -175,7 +174,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## What costs tokens
 
 - Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
-- While **Advanced monitoring** is on, a short text with each prompt asks Claude for its tip and its steps. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else does.
+- While **Advanced monitoring** is on, a short text with each prompt asks Claude and its agents for their tip, steps, what came out of each, and a last line that says if it waits for you. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else does.
 - What you send yourself: an answer, a boost, "By the way", and a question behind the violet **?** (a small model). **How can I improve?** uses a bigger one.
 
 ## Privacy

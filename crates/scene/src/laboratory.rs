@@ -8,7 +8,7 @@ use crate::paint::{self, WHITE};
 use crate::robot::Kind;
 use crate::{pips, smirk};
 use crate::walk::smooth;
-use classroom_gfx::{Canvas, Color, Matrix, Point};
+use classroom_gfx::{Brush, Canvas, Color, Matrix, Point};
 use std::cell::Cell;
 
 /// Seconds until the laptop has made way for the laboratory, or the other way round.
@@ -103,16 +103,17 @@ static MODELS: [&[[i8; 8]]; 7] = [
     &[[11, -39, 25, 44, 78, 50, 29, 5], [7, -1, 26, 46, 1, 1, 26, 0], [7, -24, -25, 56, 48, 1, 5, 2]],
 ];
 /// By face, the round ones at last: how far in front it is, the height of the eyes, where a glass begins and ends, half its height,
-/// where the frame ends, and the coat.
-static FACES: [[i8; 7]; 8] = [
+/// where the frame ends, and the coat. Then those without a face, who only have sunglasses.
+static FACES: [[i8; 7]; 11] = [
     [26, 114, 2, 21, 8, 35, 3], [30, 112, 2, 20, 8, 27, 3], [24, 113, 3, 32, 13, 36, 3], [26, 98, 2, 25, 10, 32, 4], [24, 112, 3, 21, 8, 28, 5],
     [22, 106, 5, 30, 11, 36, 6], [27, 112, 3, 19, 7, 27, 5], [25, 100, 2, 21, 10, 27, 0],
+    [28, 112, 3, 28, 12, 31, 0], [24, 118, 3, 22, 8, 27, 0], [11, 117, 2, 21, 9, 23, 0],
 ];
 
 /// Its number in the list.
 fn number(face: &Face) -> usize {
     match face {
-        Face::Robot(Kind::Cube) | Face::Block(_) => 0, // A block wears nothing.
+        Face::Robot(Kind::Cube) => 0,
         Face::Robot(Kind::Helmet) => 1,
         Face::Robot(Kind::Tin) => 2,
         Face::Goof => 3,
@@ -120,6 +121,7 @@ fn number(face: &Face) -> usize {
         Face::Claude | Face::Teacher => 5,
         Face::Smirk(_) => 6,
         Face::Pip(_) => 7,
+        Face::Block(block) => 8 + block.kind as usize,
     }
 }
 
@@ -218,15 +220,15 @@ impl Now {
 }
 
 thread_local! {
-    /// What does not move is kept, from each side.
-    static KEPT: [Sprite; 7] = std::array::from_fn(|i| {
+    /// What does not move is kept, from each side. And sunglasses: dark above, lighter below.
+    static KEPT: ([Sprite; 7], Brush) = (std::array::from_fn(|i| {
         let mut all = Sprite::new();
         for b in MODELS[i] {
             let [color, x, y, z, w, d, h, r] = b.map(f64::from);
             all.box_(x, y, z, w, d, h, r, COLORS[color as usize]);
         }
         all
-    });
+    }), Brush::linear(&[(0.0, Color::hex("#F80A0C18")), (0.45, Color::hex("#F02A1E54")), (1.0, Color::hex("#D0A478EC"))], Point::new(0.0, 0.0), Point::new(0.1, 1.0)));
 }
 
 /// What whoever tests wears: the coat, before the head is drawn, and later the glasses.
@@ -234,30 +236,51 @@ pub(crate) fn wear(c: &mut Canvas, look: &Look, camera: Camera, level: f64, glas
     if level <= 0.0 {
         return;
     }
-    let (ahead, i) = (camera.facing(p3(0.0, 1.0, 0.0)), number(&look.face));
-    let [y, z, near, far, half, ear, model] = FACES[i];
     c.with_opacity(level, |c| {
-        let (sin, cos) = if i == 6 { smirk::front(camera) } else { pips::front(camera) }.sin_cos();
-        if !glasses {
+        let model = FACES[number(&look.face)][6];
+        if glasses {
+            put_on(c, look, camera, None);
+        } else if model > 0 {
             // Pips have a coat of their own.
-            if model > 0 {
-                KEPT.with(|all| all[model as usize].draw(c, camera));
-            }
-        } else if if i == 6 { cos } else { ahead } > 0.05 {
-            // On the dark screen of a robot, a dark frame would be lost.
-            let pen = paint::pen(if i < 2 { COLORS[2] } else { INK }, 2.8).round_join();
-            for side in [-1, 1] {
-                let at = |x: i8, up: i8| {
-                    let p = small([x * side, y, z + up]);
-                    // The round ones are drawn upright, and only their faces go around them.
-                    if i < 6 { camera.project(p) } else { Point::new(p.y * sin + p.x * cos, -p.z) }
-                };
-                c.line(pen, at(0, 2), at(near, 2));
-                c.line(pen, at(far, 2), at(ear, 2));
-                c.polygon(GLASS, Some(pen), &[at(near, -half), at(far, -half), at(far, half), at(near, half)]);
-            }
+            KEPT.with(|all| all.0[model as usize].draw(c, camera));
         }
     });
+}
+
+/// The square glasses of whoever tests, or sunglasses that are pushed up so far.
+#[inline(never)]
+pub(crate) fn put_on(c: &mut Canvas, look: &Look, camera: Camera, shades: Option<f64>) {
+    let i = number(&look.face);
+    let [y, z, near, far, half, ear, _] = FACES[i];
+    let (dark, round, ahead) = (shades.is_some(), matches!(i, 6 | 7), camera.facing(p3(0.0, 1.0, 0.0)));
+    let (sin, cos) = if i == 6 { smirk::front(camera) } else { pips::front(camera) }.sin_cos();
+    // On the dark screen of a robot, a dark frame would be lost.
+    let color = if dark && matches!(i, 0 | 1 | 8) { COAT } else if !dark && i < 2 { COLORS[2] } else { INK };
+    let pen = paint::pen(color, 2.8).round_join();
+    for side in [-1, 1] {
+        let at: &dyn Fn(i8, i8, i8) -> Point = &|x, y, up| {
+            let p = small([x * side, y, z + up]) + p3(0.0, 0.0, shades.unwrap_or(0.0));
+            // The round ones are drawn upright, and only their faces go around them.
+            if round { Point::new(p.y * sin + p.x * cos, -p.z) } else { camera.project(p) }
+        };
+        if dark && camera.facing(p3(side.into(), 0.0, 0.0)) > 0.05 && ahead > -0.4 {
+            c.line(paint::round_pen(INK, 3.4), at(ear, y, 3), at(ear, 0, 3));
+        }
+        if if i == 6 { cos } else { ahead } <= 0.05 {
+            continue;
+        }
+        let up = if dark { half - 3 } else { 2 };
+        c.line(pen, at(0, y, up), at(near, y, up));
+        c.line(pen, at(far, y, up), at(ear, y, up));
+        // Sunglasses are narrower below.
+        let cut = if dark { 4 } else { 0 };
+        let glass = [(near, half), (far, half), (far, 0), (far - cut, -half), (near + cut, -half), (near, 0)].map(|(x, up)| at(x, y, up));
+        c.polygon(if dark { KEPT.with(|all| all.1.clone()) } else { GLASS.into() }, Some(pen), &glass);
+        if dark {
+            // Light on it
+            c.line(paint::round_pen(Color::hex("#A0FFFFFF"), 2.2), at(near + 8 - side * 3, y, -1), at(near + 8 + side * 3, y, half - 3));
+        }
+    }
 }
 
 /// What stands on the table and what they hold. The origin is that of the seat.
@@ -304,7 +327,7 @@ impl Now {
         c.with_opacity(if stays { 1.0 } else { self.reach }, |c| {
             let at = camera.project(place);
             if thing <= PAD {
-                c.with_transform(Matrix::translate(at.x, at.y), |c| KEPT.with(|all| all[thing].draw(c, camera)));
+                c.with_transform(Matrix::translate(at.x, at.y), |c| KEPT.with(|all| all.0[thing].draw(c, camera)));
             }
             if thing == PAD {
                 // Line by line

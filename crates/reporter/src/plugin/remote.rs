@@ -10,7 +10,7 @@ use crate::guide::{readable, Job, Problem, MAX_ANSWER};
 use crate::json::Json;
 use crate::t3_api::{self, About, Answer, News, Silent, T3Api};
 use crate::waiting::{self, Task};
-use crate::{fingerprint, hook_translator, hub_link, local_files, local_name, log, plugin_t3, process};
+use crate::{crew, fingerprint, hook_translator, hub_link, local_files, local_name, log, plugin_t3, process};
 use classroom_core::room_state::Computer;
 use classroom_core::{near, text, time, Aside, SessionReport, Time, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1&compactShell=1"
 const NEWS: &str = "orchestration.subscribeShell";
 /// So the chats begin in which a Claude there answers a question about this program. They are never shown.
 pub const QUESTION: &str = "classroom-guide-";
-const QUESTION_PATIENCE: Duration = Duration::from_secs(90);
+const QUESTION_PATIENCE: Duration = Duration::from_secs(40);
 /// No question lasts so long, also when the clocks of two computers differ a little.
 const FORGOTTEN: Time = 10 * MINUTE;
 /// We look so often whether we are still needed.
@@ -664,10 +664,27 @@ struct Chat {
     heard: String,
 }
 
+/// An agent of Claude Code there. T3 Code has a chat for it, which tells its steps and belongs to nobody at a table.
+struct Aide {
+    /// The chat of its Claude.
+    parent: String,
+    id: String,
+    name: String,
+    mark: String,
+    answer: String,
+    /// The steps and the messages that the room has heard of.
+    told: HashSet<String>,
+    looked: Option<Instant>,
+    /// T3 Code cannot give it. Its start and its end are still told.
+    is_closed: bool,
+}
+
 /// Asks one computer again and again.
 struct Reader {
     environment: String,
     chats: HashMap<String, Chat>,
+    /// Those that work, by the id of their own chat.
+    aides: HashMap<String, Aide>,
     /// The number of the last change there.
     sequence: Value,
     /// So far its clock is behind ours. Each answer says it again: either clock can be corrected at any time.
@@ -767,7 +784,7 @@ fn hidden(link: &Link, thread: &str, hidden: bool, archived: bool) -> SessionRep
 
 impl Reader {
     fn new(environment: &str) -> Reader {
-        Reader { environment: environment.into(), chats: HashMap::new(), sequence: Value::Null, clock: 0, has_news: false, no_news_until: None }
+        Reader { environment: environment.into(), chats: HashMap::new(), aides: HashMap::new(), sequence: Value::Null, clock: 0, has_news: false, no_news_until: None }
     }
 
     fn run(&mut self, room: &Room) {
@@ -906,7 +923,9 @@ impl Reader {
         let watches = self.has_news && room.viewers() > 0;
         let mut is_complete = true;
         for thread in &all {
-            if !is_news && !(watches && takes_steps(thread) && self.chats.get(string(thread, "id")).is_some_and(is_due)) {
+            let id = string(thread, "id");
+            let is_aide_due = || self.aides.get(id).is_some_and(|aide| aide.looked.is_none_or(|at| at.elapsed() >= AGAIN));
+            if !is_news && !(watches && takes_steps(thread) && (self.chats.get(id).is_some_and(is_due) || is_aide_due())) {
                 continue;
             }
             let Err(problem) = self.look_at(room, link, api, thread, shell) else { continue };
@@ -953,8 +972,11 @@ impl Reader {
         let (id, lineage) = (string(thread, "id"), &thread["lineage"]);
         // The agents that Claude Code itself starts have a chat there too. They belong to their Claude, as at home.
         let is_agent = lineage["relationshipToParent"] == "subagent";
-        if id.is_empty() || id.starts_with(QUESTION) || is_agent && thread["creationSource"] == "provider" {
+        if id.is_empty() || id.starts_with(QUESTION) {
             return Ok(());
+        }
+        if is_agent && thread["creationSource"] == "provider" {
+            return self.look_at_aide(room, link, api, thread);
         }
         let archived = !thread["archivedAt"].is_null() || !thread["deletedAt"].is_null();
         let is_away = archived || thread["settledOverride"] == "settled";
@@ -1023,20 +1045,25 @@ impl Reader {
             let is_told = |e: &Event| e.at <= last && (is_over || e.kind != Kind::End);
             chat.told.extend(events.iter().take(from).filter(|e| is_told(e)).map(|e| e.name.clone()));
         }
+        let news = aides(id, projection, &chat.told);
         only_news(&mut events, &mut chat.told);
         let facts = facts(thread, projection, shell);
         let parent = lineage["parentThreadId"].as_str().filter(|_| is_agent || lineage["workflowStep"] == true || id.starts_with(Aside::THREAD));
         let mut last = chat.last;
         let mut reports = Vec::new();
+        let mut asks = Vec::new();
         for event in events {
             let hook = event.hook.to_string();
             let Some(report) = Json::parse(&hook).ok().and_then(|hook| hook_translator::translate(&hook, event.at, &link.label, true)) else { continue };
             last = event.at.max(last + 1);
             let is_agents = report.agent.as_deref().is_some_and(|a| !a.is_empty());
-            let mut report = SessionReport { sent_at: last, session_id: key.clone(), rank: 0, t3_parent: parent.map(str::to_owned), t3_title: Some(title.clone()), ..report };
+            let mut report = SessionReport { sent_at: last, session_id: key.clone(), rank: 0, t3_parent: parent.map(str::to_owned), t3_title: Some(title.clone()), steers: event.hook["steers"] == true, ..report };
             let place = about(link, id);
             (report.account_id, report.account_name, report.t3_environment, report.t3_thread) = (place.account_id, place.account_name, place.t3_environment, place.t3_thread);
-            if !is_agents {
+            if is_agents {
+                let (of, status) = (|name| string(&event.hook, name), &event.hook["status"]);
+                crew::add_told(&mut report, &crew::Told { name: of("title"), prompt: of("prompt"), said: of("last_assistant_message"), failed: status == "failed", stopped: is_stopped(status) });
+            } else {
                 (report.folder, report.cwd, report.model) = (facts.folder.clone(), facts.cwd.clone(), facts.model.clone());
                 (report.context, report.context_size) = (facts.context, facts.context_size.or(report.context_size));
             }
@@ -1047,13 +1074,13 @@ impl Reader {
             // The files are on the other computer, and nobody can read them from here.
             report.docs = None;
             // What the person wrote can be too long ago. The name of the chat says what it is about.
-            if known.is_none() && !chat.is_shown && reports.is_empty() && report.task.is_none() {
+            if known.is_none() && !chat.is_shown && reports.is_empty() && asks.is_empty() && report.task.is_none() {
                 report.task = Some(title.clone()).filter(|t| !t.is_empty());
             }
-            reports.push(report);
+            if event.kind == Kind::Asks { asks.push(report) } else { reports.push(report) }
         }
         chat.last = last;
-        chat.is_shown |= !reports.is_empty();
+        chat.is_shown |= !reports.is_empty() || !asks.is_empty();
         chat.title = title;
         reports.iter().for_each(|report| room.apply(report));
         if let Some(task) = named_task(thread, projection).filter(|task| chat.is_shown && chat.task != *task) {
@@ -1077,6 +1104,12 @@ impl Reader {
                 if_working: true, ..about(link, thread_id) });
             id.clone_into(&mut chat.heard);
         }
+        // Whoever asks does not work, and then its last words would come too late.
+        let later = if chat.last > last { chat.last + 1 - last + asks.len() as i64 } else { 0 };
+        for ask in asks {
+            chat.last = chat.last.max(ask.sent_at + later);
+            room.apply(&SessionReport { sent_at: ask.sent_at + later, ..ask });
+        }
         // The end of a turn tells them too.
         let jobs: Vec<classroom_core::Job> = tasks(thread, projection).iter().map(|t| t.job(time::now())).collect();
         let ids: Vec<String> = jobs.iter().map(|j| j.id.clone()).collect();
@@ -1085,11 +1118,94 @@ impl Reader {
             room.apply(&SessionReport { sent_at: chat.last, jobs: Some(jobs), if_working: true, ..about(link, thread_id) });
         }
         chat.jobs = ids;
+        self.aides.retain(|child, aide| aide.parent != id || !is_away && news.contains_key(child));
+        for (child, aide) in news.into_iter().filter(|_| !is_away && self.chats.get(id).is_some_and(|chat| chat.is_shown)) {
+            self.aides.entry(child).or_insert(aide);
+        }
         if is_away {
             room.apply(&hidden(link, id, true, archived));
         }
         Ok(())
     }
+
+    /// What an agent does, for its own card. Its Claude is as it was.
+    fn look_at_aide(&mut self, room: &Room, link: &Link, api: &T3Api, thread: &Value) -> Result<(), String> {
+        let id = string(thread, "id");
+        let Some(aide) = self.aides.get_mut(id).filter(|aide| !aide.is_closed) else { return Ok(()) };
+        let mark = ["updatedAt", "status", "itemCount"].map(|name| thread[name].to_string()).concat();
+        let is_due = self.has_news && takes_steps(thread) && aide.looked.is_some_and(|at| at.elapsed() >= AGAIN);
+        if aide.mark == mark && !is_due {
+            return Ok(());
+        }
+        let Some(chat) = self.chats.get_mut(&aide.parent) else { return Ok(()) };
+        aide.looked = Some(Instant::now());
+        let answer = api.get(&bounded(id), if aide.mark == mark { &aide.answer } else { "" })?;
+        if answer.status == 304 {
+            return Ok(());
+        }
+        let answer_mark = answer.mark.clone();
+        let whole = match read(answer) {
+            Ok((whole, _)) => whole,
+            Err(why) if why == ENDED => return Err(why),
+            Err(_) => {
+                aide.is_closed = true;
+                return Ok(());
+            }
+        };
+        (aide.mark, aide.answer) = (mark, answer_mark);
+        let projection = &whole["projection"];
+        let mut news: Vec<SessionReport> = Vec::new();
+        let mut events = events(thread, projection);
+        // What it asks stands in the chat of its Claude as well.
+        events.retain(|e| e.kind == Kind::Tool && aide.told.insert(e.name.clone()));
+        events.sort_by_key(|e| e.at);
+        for event in events.iter().skip(events.len().saturating_sub(MOST_STEPS)) {
+            let hook = event.hook.to_string();
+            let step = Json::parse(&hook).ok().and_then(|hook| hook_translator::translate(&hook, 0, &link.label, true));
+            news.extend(step.map(|step| SessionReport { todo: step.todo.clone(), ..step.of_agent() }));
+        }
+        let mut words = words_of_turn(thread, projection);
+        words.retain(|(id, _)| aide.told.insert((*id).to_owned()));
+        let from = words.len().saturating_sub(HEARD);
+        // Its steps stand in the first message of all.
+        news.extend(words.iter().enumerate().map(|(i, (_, said))| crew::heard(said, i >= from)).filter(|own| *own != SessionReport::default()));
+        for own in news {
+            chat.last = time::now().max(chat.last + 1);
+            let own = SessionReport { sent_at: chat.last, ..own };
+            room.apply(&SessionReport { sent_at: chat.last, agent: Some(aide.id.clone()), agent_name: Some(aide.name.clone()), own: Some(Box::new(own)), ..about(link, &aide.parent) });
+        }
+        Ok(())
+    }
+}
+
+/// The agents in a chat that work now, by the id of their own chat.
+fn aides(parent: &str, projection: &Value, told: &HashSet<String>) -> HashMap<String, Aide> {
+    // Its end is only told once, so whoever goes on after that would stay for ever.
+    let is_over = |item: &Value| told.contains(&format!("{}>", string(item, "id")));
+    let items = list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).filter(|item| item["type"] == "subagent" && item["origin"] == "provider_native" && is_running(item) && !is_over(item));
+    let aide = |item: &Value| {
+        let child = string(item, "childThreadId");
+        let aide = Aide { parent: parent.into(), id: fingerprint::of(string(item, "id"), 8), name: name_of_agent(item).into(), mark: String::new(), answer: String::new(), told: HashSet::new(), looked: None, is_closed: false };
+        (!child.is_empty()).then(|| (child.to_owned(), aide))
+    };
+    items.filter_map(aide).collect()
+}
+
+fn name_of_agent(item: &Value) -> &str {
+    Some(string(item, "title")).filter(|title| !title.is_empty()).unwrap_or("Agent")
+}
+
+/// What was said to an agent, or what it said. T3 Code sends a long text only once, and then it stands in the list of the agents.
+fn text_of_agent<'a>(projection: &'a Value, item: &'a Value, name: &str) -> &'a str {
+    match string(item, name) {
+        "" => list(projection, "subagents").iter().find(|a| a["id"] == item["subagentId"] && !a["id"].is_null()).map_or("", |a| string(a, name)),
+        text => text,
+    }
+}
+
+/// Nobody can say that it has finished.
+fn is_stopped(status: &Value) -> bool {
+    matches!(status.as_str(), Some("cancelled" | "interrupted" | "rolled_back"))
 }
 
 /// Those who have begun and not ended.
@@ -1305,6 +1421,8 @@ fn named_task(thread: &Value, projection: &Value) -> Option<(String, String)> {
 
 /// So many messages are told at most when a chat is read for the first time.
 const HEARD: usize = 3;
+/// So many steps of an agent are told at most at once.
+const MOST_STEPS: usize = 40;
 
 /// What Claude has written since the latest prompt, with the id of each message.
 fn words_of_turn<'a>(thread: &Value, projection: &'a Value) -> Vec<(&'a str, &'a str)> {
@@ -1346,19 +1464,20 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
             }
             "user_message" if item["idleCompaction"].is_null() => {
                 said.clear();
-                add(false, Kind::Prompt, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words(item) }));
+                add(false, Kind::Prompt, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words(item), "steers": item["inputIntent"] == "steer" }));
             }
             "assistant_message" => said = words(item),
             "subagent" if item["origin"] == "provider_native" => {
                 let agent = fingerprint::of(id, 8);
-                let name = item["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Agent");
+                let name = name_of_agent(item);
+                let (prompt, result) = (text_of_agent(projection, item, "prompt"), text_of_agent(projection, item, "result"));
                 names.push((name, agent.clone()));
                 if is_open {
                     agents.push(json!({ "type": "subagent", "status": "running", "id": agent, "agent_type": name }));
                 }
-                add(false, Kind::Agent, json!({ "hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": name }));
+                add(false, Kind::Agent, json!({ "hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": name, "title": item["title"], "prompt": prompt }));
                 if !is_open {
-                    add(true, Kind::Agent, json!({ "hook_event_name": "SubagentStop", "agent_id": agent, "agent_type": name }));
+                    add(true, Kind::Agent, json!({ "hook_event_name": "SubagentStop", "agent_id": agent, "agent_type": name, "title": item["title"], "prompt": prompt, "last_assistant_message": result, "status": item["status"] }));
                 }
             }
             "todo_list" => {
@@ -1824,7 +1943,8 @@ mod tests {
     fn only(room: &Room) -> Session {
         let state = state(room);
         assert_eq!(1, state.tables.len() + state.sofa.len() + state.helpers.len());
-        [state.tables, state.sofa, state.helpers].concat().remove(0)
+        let one = [state.tables, state.sofa, state.helpers].concat().remove(0);
+        Session { aides: state.aides.into_iter().map(Arc::new).collect(), ..one }
     }
 
     #[test]
@@ -2093,6 +2213,62 @@ mod tests {
         set(shell, chat("t", "failed", vec![prompt()]));
         look(&room, &mut reader).unwrap();
         assert_eq!(SessionStatus::Failed, only(&room).status_at(time::now()));
+    }
+
+    /// T3 Code has a chat of its own for each agent, with its steps, and leaves out of the chat of its Claude what stands in its list of agents.
+    #[test]
+    fn an_agent_there_has_its_name_its_task_and_its_steps() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let agent = |status: &str| json!({ "id": "a1", "type": "subagent", "origin": "provider_native", "status": status, "subagentId": "n1", "childThreadId": "child", "title": "Check the levels",
+            "prompt": "", "promptOmitted": true, "result": if status == "completed" { json!("All levels are fine.") } else { Value::Null }, "startedAt": ago(30), "completedAt": null, "updatedAt": ago(1) });
+        let step = |id: &str, command: &str, status: &str| json!({ "id": id, "type": "command_execution", "status": status, "input": command, "startedAt": ago(20), "completedAt": if status == "completed" { ago(10).into() } else { Value::Null } });
+        let says = |id: &str, text: &str| json!({ "id": id, "type": "assistant_message", "status": "completed", "text": text, "startedAt": ago(25), "completedAt": ago(25), "updatedAt": ago(25) });
+        let look_again = |reader: &mut Reader, count: i64, status: &str, items: Vec<Value>| {
+            let mut whole = chat("main-1", "running", vec![prompt(), agent(status)]);
+            whole["subagents"] = json!([{ "id": "n1", "prompt": "Look at all levels.\nDefinition of done: each level can be won" }]);
+            let mut child = thread("child", if status == "running" { "running" } else { "completed" });
+            (child["creationSource"], child["lineage"], child["itemCount"]) = ("provider".into(), json!({ "relationshipToParent": "subagent", "parentThreadId": "main-1" }), count.into());
+            let mut own = thread("main-1", "running");
+            own["itemCount"] = count.into();
+            set(&there, vec![(own, whole), (child, chat("child", "running", items))]);
+            look(&room, reader).unwrap();
+            only(&room)
+        };
+        let start = says("m1", "STEPS: Read levels > Play levels");
+        look_again(&mut reader, 1, "running", vec![start.clone(), step("c1", "ls levels", "completed")]);
+        let one = look_again(&mut reader, 2, "running", vec![start.clone(), step("c1", "ls levels", "completed"), says("m2", "Now I play.\nSTEP: Play levels"), step("c2", "npm test", "running")]);
+        assert_eq!((1, "Check the levels", SessionStatus::Working, "Make the search faster"), (one.agents.len(), &*one.agents[0].name, one.status, &*one.task));
+        assert!(!one.steps(time::now()).iter().any(|s| s.words == "Read levels"), "these are not the steps of its Claude");
+        let aide = &one.aides[0];
+        assert_eq!(("Check the levels", "Look at all levels. Definition of done: each level can be won", "each level can be won"), (aide.name(), &*aide.task.replace('\n', " "), &*aide.dod));
+        assert_eq!((SessionStatus::Working, "Now I play."), (aide.status, &*aide.said));
+        let states: Vec<_> = aide.steps(time::now()).into_iter().map(|s| (s.words, s.state)).collect();
+        assert_eq!(vec![("Read levels".to_owned(), StepState::Done), ("Play levels".to_owned(), StepState::Now)], states);
+
+        let one = look_again(&mut reader, 3, "completed", vec![start]);
+        assert_eq!((0, SessionStatus::Finished, "All levels are fine."), (one.crew_at(time::now()).len(), one.aides[0].status, &*one.aides[0].said));
+        assert!(reader.aides.is_empty(), "nobody asks for it any more");
+        let one = look_again(&mut reader, 4, "running", Vec::new());
+        assert_eq!((0, true), (one.crew_at(time::now()).len(), reader.aides.is_empty()), "its end has been told");
+    }
+
+    /// T3 Code cannot give that chat, or somebody has stopped the agent.
+    #[test]
+    fn an_agent_there_without_a_chat_or_an_end() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        for (count, status) in [(1, "running"), (2, "running"), (3, "interrupted")] {
+            let agent = json!({ "id": "a1", "type": "subagent", "origin": "provider_native", "status": status, "childThreadId": "child", "title": "Check the levels", "prompt": "Look", "startedAt": ago(30), "completedAt": null, "updatedAt": ago(1) });
+            let (mut own, mut child) = (thread("main-1", "running"), thread("child", "running"));
+            (own["itemCount"], child["itemCount"]) = (count.into(), count.into());
+            (child["creationSource"], child["lineage"]) = ("provider".into(), json!({ "relationshipToParent": "subagent" }));
+            set(&there, vec![(own, chat("main-1", "running", vec![prompt(), agent]))]);
+            lock(&there.says).shell["threads"].as_array_mut().unwrap().push(child);
+            look(&room, &mut reader).unwrap();
+        }
+        let one = only(&room);
+        assert_eq!((0, SessionStatus::Working, SessionStatus::Idle, "Look"), (one.crew_at(time::now()).len(), one.status, one.aides[0].status, &*one.aides[0].task));
     }
 
     #[test]
@@ -2728,6 +2904,24 @@ mod tests {
         lock(&there.says).environment = "somebody-else".into();
         assert!(room.act(RoomAct::Say { key: only(&room).key().to_owned(), text: "Go on".into(),
             id: "x".into(), brief: false, stop: false }).is_some_and(|words| words.contains("Nothing was sent")));
+    }
+
+    /// The first look that finds its question also finds what it wrote just before.
+    #[test]
+    fn who_asks_there_has_also_said_something() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        let says = json!({ "id": "m1", "type": "assistant_message", "status": "completed", "text": "I clean up first.", "startedAt": ago(5), "completedAt": ago(5), "updatedAt": ago(5) });
+        let asks = json!({ "id": "q1", "type": "approval_request", "requestKind": "command", "prompt": "rm old", "status": "waiting", "startedAt": ago(4), "completedAt": null, "updatedAt": ago(4) });
+        let steer = json!({ "id": "i2", "type": "user_message", "inputIntent": "steer", "status": "completed", "text": "Please leave the folder with the pictures alone", "startedAt": ago(6), "completedAt": ago(6) });
+        let mut shell = thread("t", "running");
+        shell["itemCount"] = 4.into();
+        set(&there, vec![(shell, chat("t", "running", vec![prompt(), steer, says, asks]))]);
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!((SessionStatus::NeedsYou, "I clean up first.", "Make the search faster"), (one.status, &*one.said, &*one.task));
     }
 
     /// Its clock is five hours behind, and somebody sets it while we are connected.

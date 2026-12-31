@@ -83,6 +83,22 @@ pub(crate) fn parts(action: &str) -> impl Iterator<Item = &str> {
     action.split(" · ").filter(|part| !part.is_empty())
 }
 
+/// So long is what a step was, below what went wrong in it.
+const STEP_LENGTH: usize = 40;
+
+/// The start of some words, without what nobody can see.
+pub(crate) fn few_words(words: &str) -> String {
+    text::clean(&text::head(words, 200).chars().filter(|c| !text::is_unseen(*c)).collect::<String>(), STEP_LENGTH)
+}
+
+/// What a step was, from its action: "cargo test" for "cd · cargo test · tail". Empty if that says nothing.
+pub(crate) fn step_in_short(action: &str) -> String {
+    let all = || parts(action).filter(|part| !matches!(*part, "bash" | "powershell"));
+    let weight = |part: &str| if MINOR.contains(&program(part)) { 0 } else if LOOKS.contains(&program(part)) { 1 } else { 2 };
+    let most = all().map(weight).max().unwrap_or(0);
+    few_words(&all().filter(|part| weight(part) == most).collect::<Vec<_>>().join(" · "))
+}
+
 fn program(part: &str) -> &str {
     part.split(' ').next().unwrap_or_default()
 }
@@ -227,5 +243,16 @@ mod tests {
             assert_eq!(3, short.split(' ').filter(|word| !word.is_empty()).count(), "{kind}: {short}");
         }
         assert_eq!("The tests failed", Trouble::in_short("tests"));
+    }
+
+    #[test]
+    fn a_step_is_told_in_a_few_words() {
+        for (action, words) in [("cd · cargo test · tail", "cargo test"), ("cd · grep · head", "grep · head"), ("cd", "cd"), ("edit a.rs", "edit a.rs"), ("npm ci · npm test:unit", "npm ci · npm test:unit"),
+            ("bash", ""), ("", ""), (" · ", ""), ("git\u{202E} \u{200B}push\n", "git push")] {
+            assert_eq!(words, step_in_short(action), "{action:?}");
+        }
+        for text in ["ß", "\u{1F600}", "a ", "\u{200B}"] {
+            assert!(text::len(&few_words(&text.repeat(5000))) <= STEP_LENGTH);
+        }
     }
 }

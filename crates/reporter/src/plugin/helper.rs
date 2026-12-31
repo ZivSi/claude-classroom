@@ -165,7 +165,15 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         }
         let rested = Instant::now();
         loop {
-            if room.wait_for_nudge(LOOK_EVERY, rests) {
+            let is_nudged = if rests || !room.may_be_answered() {
+                room.wait_for_nudge(LOOK_EVERY, rests)
+            } else {
+                (0..LOOK_EVERY.as_secs()).any(|_| {
+                    room.see_answers();
+                    room.wait_for_nudge(Duration::from_secs(1), false)
+                })
+            };
+            if is_nudged {
                 busy_at = Instant::now();
                 break;
             }

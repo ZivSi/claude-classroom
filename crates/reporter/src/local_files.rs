@@ -268,11 +268,25 @@ impl Transcript {
 
     /// Only the end is read, because this happens at every step. `tool_use` is the id of a call, or empty.
     pub fn last_words(&self, tool_use: &str) -> LastWords {
+        self.words(tool_use, false)
+    }
+
+    /// Whether the last turn is not over, so that a message of the person comes in the middle of it.
+    pub fn is_in_turn(&self) -> bool {
+        self.far_end().is_some_and(|end| end.rsplit(|b| *b == b'\n').find_map(goes_on_after).unwrap_or(false))
+    }
+
+    /// The same for the transcript of an agent, where each line is marked as beside the conversation.
+    pub fn words_of_agent(&self, tool_use: &str) -> LastWords {
+        self.words(tool_use, true)
+    }
+
+    fn words(&self, tool_use: &str, of_agent: bool) -> LastWords {
         const NEAR: u64 = 12 * 1024;
         let size = self.size();
         let mut has_call = false;
         for length in [NEAR, FAR] {
-            let words = self.end(size, length).and_then(|end| words_in(&end, tool_use, &mut has_call));
+            let words = self.end(size, length).and_then(|end| words_in(&end, tool_use, of_agent, &mut has_call));
             if words.is_some() || size <= length {
                 return LastWords { said: words.flatten(), has_call };
             }
@@ -349,8 +363,25 @@ fn input_in(end: &[u8], call: &str) -> Option<(String, String)> {
     })
 }
 
+/// Whether the turn goes on after this line. None: the line says nothing about it.
+fn goes_on_after(line: &[u8]) -> Option<bool> {
+    if !["\"user\"", "\"assistant\"", "\"queued_command\""].iter().any(|mark| has(line, mark)) {
+        return None;
+    }
+    let text = text_of(line);
+    let root = Json::parse(&text).ok().filter(|root| !root.is_true("isSidechain") && !root.is_true("isMeta"))?;
+    let has_part = |kind: &str| root.get("message").and_then(|m| m.list("content")).is_some_and(|parts| parts.iter().any(|p| p.text("type").as_deref() == Some(kind)));
+    match root.text("type").as_deref() {
+        Some("user") => Some(has_part("tool_result")),
+        Some("assistant") => Some(has_part("tool_use")),
+        // Claude Code writes down there what came in the middle.
+        Some("attachment") => root.get("attachment").filter(|a| a.text("type").as_deref() == Some("queued_command")).map(|_| true),
+        _ => None,
+    }
+}
+
 /// None: nothing here tells. Some(None): the turn begins here, and Claude has said nothing in it.
-fn words_in(end: &[u8], tool_use: &str, has_call: &mut bool) -> Option<Option<String>> {
+fn words_in(end: &[u8], tool_use: &str, of_agent: bool, has_call: &mut bool) -> Option<Option<String>> {
     for line in end.rsplit(|b| *b == b'\n') {
         let is_of_claude = has(line, "\"assistant\"");
         *has_call |= is_of_claude && !tool_use.is_empty() && has(line, "\"tool_use\"") && has(line, tool_use);
@@ -363,7 +394,7 @@ fn words_in(end: &[u8], tool_use: &str, has_call: &mut bool) -> Option<Option<St
         let text = text_of(line);
         let Ok(root) = Json::parse(&text) else { continue };
         let is_of_person = |a: &Json| a.text("commandMode").as_deref() == Some("prompt") && !a.is_true("isMeta");
-        if root.is_true("isSidechain") || root.is_true("isMeta") {
+        if root.is_true("isSidechain") != of_agent || root.is_true("isMeta") {
             continue;
         }
         match root.text("type").as_deref() {
@@ -491,6 +522,21 @@ mod tests {
         assert_eq!(time::parse("2026-01-01T10:00:00Z"), facts.started_at);
         assert!(read_transcript(&temp.path("missing")).is_none());
         assert!(Transcript::open(&path).unwrap().is_small() && Transcript::open("").is_none() && Transcript::open(&temp.path("")).is_none());
+    }
+
+    #[test]
+    fn a_message_in_the_middle_of_a_turn_is_known() {
+        let temp = TempDir::new();
+        let path = temp.path("t.jsonl");
+        let (call, result) = (r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{}}]}}"#, r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"x"}]}}"#);
+        let (said, prompt) = (r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}"#, r#"{"type":"user","message":{"content":"Now the menu"}}"#);
+        let stopped = r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+        let queued = r#"{"type":"attachment","attachment":{"type":"queued_command","prompt":"Also this"}}"#;
+        let (other, agent) = (r#"{"type":"queue-operation","operation":"enqueue","content":"\"user\""}"#, r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"x"}]}}"#);
+        for (is_in_turn, lines) in [(true, vec![call]), (true, vec![call, result, agent, other]), (true, vec![call, result, queued]), (false, vec![call, result, said, other]), (false, vec![said, prompt]), (false, vec![call, result, stopped]), (false, vec![other]), (false, vec![])] {
+            std::fs::write(&path, lines.join("\n") + "\n{\"type\":\"us").unwrap();
+            assert_eq!(is_in_turn, Transcript::open(&path).unwrap().is_in_turn(), "{lines:?}");
+        }
     }
 
     #[test]

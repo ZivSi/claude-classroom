@@ -77,6 +77,11 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The task stands right below the name on the card: a short name from Claude itself, not the prompt, which is only there without one or under "More".
 - The card of a character shows the .md files it has read, but only under "More". The card of one of its agents shows them at once. Clicking a file shows it as
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
+- The card of an agent is like that of a Claude: its real name, task, what it does now, steps and DoD. The DoD is only what its prompt says, or else
+  the agent itself: never made up, and never called met: a done one says "Not checked". Whoever looks at the card can still read what it reported.
+  Agents are asked for these lines only while advanced monitoring is on.
+- The card must be right and in sync above all else, also at the cost of tokens. Under each step that is done stands what came out of it, in Claude's own words
+  (its line "FOUND: ..."): a finding, a number, what was hard. Never made up: without one, the reason stands there as before.
 - "Advanced monitoring" is a switch in the header. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
@@ -148,6 +153,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   back from their browser). A closed card counts as done. Then it turns green, and a light runs around its edge (only a turning layer, no repaint). "Send to sofa" goes to the next one as well, if there is one. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
   while that is green: otherwise it does nothing. It always stands at the top left, below the title,
   whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`teacher.rs`).
+- One in four has cool sunglasses with tinted glass (`Figure::shades`), always the same ones, by the id of the session. They mean nothing. Whoever needs the person, has stopped or sleeps wears them on the forehead, so that
+  the eyes stay visible. Whoever tests has the square glasses instead, and the Teacher never has any.
 - Everyone works on a tiny computer, except whoever runs tests: a small laboratory stands there instead (`laboratory.rs`), with a white coat and square
   glasses, and the label says "testing" with moving dots. They let drops of colour fall, take notes, measure and swirl. Calm, no explosions.
   It lasts at least 20 seconds, and ends at once when somebody needs the person, has finished or is gone (`core/src/testing.rs`).
@@ -161,6 +168,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
   change to the drawing, compare a `--demo` screenshot with `docs/images/classroom.png`.
 - A turn that ends with a question to the person is not finished: it needs them (`asks.rs`), however Claude asks. Its label says "Needs acknowledgement".
+  Claude says so itself: it is asked to end each turn with "Expecting input: Yes" or "No" (`ASK_FOR_TIP`), and that decides. Only without that line do fixed rules read its sentences.
 - Whoever waits for a command in the background is not finished either (`waiting.rs`, `Session::is_waiting`): the label says "Waiting", and it looks at its
   wristwatch (`wristwatch.rs`). A step whose command still runs never gets a green tick, and the steps go on one by one, never all at the end.
 - A session that an API error or a limit stopped: lightning in its eyes, a red warning sign that floats and spins above it, the error when

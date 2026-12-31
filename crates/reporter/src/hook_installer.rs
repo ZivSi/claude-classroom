@@ -51,7 +51,8 @@ pub fn install(config_dir: &str, executable: &str, answers: bool) -> io::Result<
             }
         }
     }
-    add(&mut settings, "UserPromptSubmit", tip);
+    add(&mut settings, "UserPromptSubmit", tip.clone());
+    add(&mut settings, "SubagentStart", tip);
     // Claude Code shows its own question at the same time, and the first answer counts.
     if answers {
         add(&mut settings, "PermissionRequest", handler(executable, "ask", config_dir, ASK_TIMEOUT.as_secs(), true));
@@ -318,6 +319,26 @@ mod tests {
         std::fs::write(settings_path(&dir), r#"{"model":"x"}"#).unwrap();
         assert!(save(&dir, &Json::Object(Vec::new()), &text, true).is_err());
         assert_eq!(r#"{"model":"x"}"#, settings(&dir));
+    }
+
+    /// Beside the one that reports. Claude Code waits for it, because it reads what it prints.
+    #[test]
+    fn claude_is_asked_with_each_prompt_and_an_agent_when_it_starts() {
+        let temp = TempDir::new();
+        let dir = temp.path("");
+        let original = r#"{"hooks":{"SubagentStart":[{"hooks":[{"type":"command","command":"say hello"}]}]}}"#;
+        std::fs::write(settings_path(&dir), original).unwrap();
+        install(&dir, EXE, false).unwrap();
+        install(&dir, EXE, false).unwrap();
+        let text = settings(&dir);
+        let now = Json::parse(&text).unwrap();
+        for (event, others) in [("UserPromptSubmit", 0), ("SubagentStart", 1)] {
+            let all: Vec<&Json> = now.get("hooks").unwrap().list(event).unwrap().iter().flat_map(|group| group.list("hooks").unwrap()).skip(others).collect();
+            let how: Vec<_> = all.iter().map(|h| (h.list("args").unwrap().last() == Some(&Json::string(hook_translator::TIP_OPTION)), h.is_true("async"), h.integer("timeout").unwrap())).collect();
+            assert_eq!(vec![(false, true, 15), (true, false, 3)], how, "{event}");
+        }
+        assert!(uninstall(&dir).unwrap());
+        assert_eq!(original, Json::parse(&settings(&dir)).unwrap().compact());
     }
 
     #[test]
