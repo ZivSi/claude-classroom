@@ -256,14 +256,15 @@ fn hex(c: Color) -> String {
 
 fn how(s: &Session, now: Time) -> Option<How> {
     // "Needs you" says enough itself, but a tip from Claude still needs its box.
-    let only_tip = || (!s.tip.is_empty() && s.status_at(now) == SessionStatus::NeedsYou).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new() });
+    let only_tip = || (s.status_at(now) == SessionStatus::NeedsYou && !s.tip_now(Mood::Calm, now).is_empty()).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new() });
     s.insight(now).or_else(only_tip).map(|i| {
+        let tip = s.tip_now(i.mood, now).to_owned();
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
         // Whoever is held up does not go well, however its steps look.
         let is_held_up = !s.blocker.is_empty() && i.mood == Mood::Good && s.status_at(now) == SessionStatus::Working;
         let (sign, head, hint) = if is_held_up { ("calm", i.hint, String::new()) } else { (sign, i.head, i.hint) };
-        How { sign, head, hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip: s.tip.clone(),
-            answer: s.takes_answer(now), answered: false }
+        How { sign, head, hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip,
+            answer: s.takes_answer(now) || s.tip_answered, answered: s.tip_answered }
     })
 }
 

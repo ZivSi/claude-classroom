@@ -314,13 +314,22 @@ impl SessionStore {
     /// The person answered it in T3 Code, on the card or there. `others`: something else still waits, and the oldest question was the answered one.
     /// Otherwise nothing is left that came until `at`.
     pub fn answered_there(&self, key: &str, others: bool, at: Time) {
+        self.end_questions(key, &|q, oldest| if others { Some(q.at) == oldest } else { q.at <= at });
+    }
+
+    /// The same for the questions about these calls, and for all that came until `until`.
+    pub fn answered_calls(&self, key: &str, calls: &[String], until: Time) {
+        self.end_questions(key, &|q, _| q.at <= until || !q.call.is_empty() && calls.contains(&q.call));
+    }
+
+    /// `is_answered` gets a question that can be answered in T3 Code, and when the oldest of them came.
+    fn end_questions(&self, key: &str, is_answered: &dyn Fn(&Question, Option<Time>) -> bool) {
         let mut change = None;
         {
             let mut room = self.room();
             let Some(session) = room.sessions.get_mut(key).filter(|s| s.status == SessionStatus::NeedsYou && s.ended_at.is_none()) else { return };
-            let is_open = |q: &Question| q.error.is_none() && (!q.reply || q.call == "AskUserQuestion");
-            let oldest = session.questions.iter().filter(|q| is_open(q)).map(|q| q.at).min();
-            let is_over = |q: &Question| is_open(q) && if others { Some(q.at) == oldest } else { q.at <= at };
+            let oldest = session.questions.iter().filter(|q| q.waits_in_t3()).map(|q| q.at).min();
+            let is_over = |q: &Question| q.waits_in_t3() && is_answered(q, oldest);
             if !session.questions.iter().any(is_over) {
                 return;
             }
@@ -493,6 +502,14 @@ impl SessionStore {
     /// Whoever is at work or waits, by its key.
     pub fn at_work(&self, key: &str) -> Option<Arc<Session>> {
         self.room().sessions.get(key).cloned()
+    }
+
+    /// The person has answered this tip. Not if Claude has asked for something else since then.
+    pub fn answer_tip(&self, key: &str, tip: &str) {
+        let is_it = |s: &&mut Arc<Session>| !tip.is_empty() && s.tip == tip && !s.tip_answered;
+        if self.room().sessions.get_mut(key).filter(is_it).map(|s| Arc::make_mut(s).tip_answered = true).is_some() {
+            self.tell(None);
+        }
     }
 
     /// The person has done something about it. Its words are still known: the message can come back as a prompt. Returns whether there was one.
@@ -881,7 +898,7 @@ impl Room {
         if report.status.is_none() && !report.agent_done && at > old.task_sent_at && (report.tip.is_some() || report.todo.is_some() || report.task_name.is_some()) {
             late.name_task(&report.task_name);
             if let Some(tip) = report.tip.as_deref().filter(|_| late.tip.is_empty()) {
-                late.tip = clean(tip, 160);
+                (late.tip, late.tip_answered) = (clean(tip, 160), false);
             }
         } else if old.status == SessionStatus::NeedsYou && Question::is_answer(&old.questions, report, at) {
             // The answer to a question can be overtaken by what somebody else does.

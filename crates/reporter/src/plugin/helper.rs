@@ -145,6 +145,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         room.show_notes();
         room.look_after();
         room.ask_themselves();
+        room.see_answers();
         is_busy |= restarts.tend() | (room.viewers() > 0);
         // Only an app on another computer has to hear about its threads although nobody looks here.
         let folders = || threads.all().into_iter().map(|t| t.installed_in).collect::<BTreeSet<_>>();

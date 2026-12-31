@@ -4,6 +4,7 @@ use super::asked::{self, Asked, Way};
 use super::remote::Remote;
 use super::settings::{folder, Settings};
 use super::day::Day;
+use super::answers::Answers;
 use super::itself::{self, Itself};
 use super::watch::{self, Checks};
 use crate::guide::{self, Desk, Question};
@@ -178,6 +179,7 @@ pub struct Room {
     pub checks: Checks,
     /// What those on other computers say about their own work.
     itself: Itself,
+    answers: Answers,
     /// What they wait for in T3 Code.
     asked: Asked,
     /// The person knows what the sofa means for a chat.
@@ -336,7 +338,7 @@ impl Room {
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, unsettle: plugin_t3::unsettle, ask: plugin_t3::ask, guide: Desk::default(),
-            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(),
+            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(), answers: Answers::default(),
         }
     }
 
@@ -375,6 +377,32 @@ impl Room {
         if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
             self.checks.is_over(Err("Try again later."));
         }
+    }
+
+    /// Looks whether the person has answered in T3 Code itself. Claude Code only tells when the tool has finished, and until then the room would
+    /// say that somebody needs them. Only this computer is asked, and no Claude. Call this now and then.
+    pub fn see_answers(&self) {
+        let look = self.store.look();
+        let waiting = look.tables.iter().chain(&look.helpers).filter(|s| s.t3_link().is_some() && self.far(s).is_none() && self.is_here(s));
+        let Some(key) = self.answers.next(waiting.map(|s| &**s), time::now()) else { return };
+        let room = self.me.upgrade();
+        let work = move || if let Some(room) = room { room.see_answer(&key) };
+        if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
+            self.answers.is_over();
+        }
+    }
+
+    fn see_answer(&self, key: &str) {
+        // What goes wrong is told when the card asks for the same.
+        if let Some(Ok((thread, way))) = self.find(key).and_then(|session| self.way(&session)) {
+            let all = self.asked.pending(&thread, &way);
+            if let Some(over) = all.ok().and_then(|all| self.answers.learn(key, all, time::now())) {
+                self.store.answered_calls(key, &way.calls(&over.calls), over.until);
+                self.is_urgent.store(true, Ordering::Relaxed);
+                self.show_notes();
+            }
+        }
+        self.answers.is_over();
     }
 
     /// Asks a Claude on another computer how its work stands, if it is time. Call this now and then.
@@ -536,6 +564,7 @@ impl Room {
                 }
                 return problem;
             }
+            RoomAct::Heard { key, tip } => self.store.answer_tip(&key, &tip),
             RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, How::Aside),
             RoomAct::Respond { key, request, allow, answers } => return self.respond(&key, &request, allow, &answers),
             RoomAct::Link { text, user, password } => {

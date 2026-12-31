@@ -30,6 +30,11 @@ pub struct Question {
 const TOGETHER: i64 = 800;
 
 impl Question {
+    /// T3 Code keeps it until the person answers. Not an error, and not the end of a turn.
+    pub fn waits_in_t3(&self) -> bool {
+        self.error.is_none() && (!self.reply || self.call == "AskUserQuestion")
+    }
+
     pub(crate) fn is_about(&self, agent: &str, call: &str) -> bool {
         self.agent == agent && self.call == call
     }

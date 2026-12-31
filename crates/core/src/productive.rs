@@ -16,6 +16,10 @@ pub const SERIOUS_LESSON: &str = "Removing a Claude settles its thread. You can 
 /// After so long, a session that still waits may be shown again.
 const AGAIN_AFTER: i64 = 2 * MINUTE;
 
+/// How much one needs the person that waits for an answer, and one that works and would like something.
+const ASKS: u8 = 0;
+const WISHES: u8 = 2;
+
 /// How much one needs the person that is just finished: once seen, it needs nothing.
 const DONE: u8 = 6;
 
@@ -50,6 +54,8 @@ pub struct Productive {
     pub no_boosts: bool,
     /// Whose pull request the person has looked at.
     pub reviewed: Vec<String>,
+    /// Who has just got the answer that it waits for, and has not read it yet.
+    pub answered: Vec<String>,
 }
 
 /// A session that the person has looked at.
@@ -169,8 +175,13 @@ impl Productive {
         wanting.min().map(|(_, key)| key.to_owned())
     }
 
+    #[inline(never)]
     fn need(&self, session: &Session, now: Time) -> Option<u8> {
         let need = session.need(now).filter(|need| *need != BOOST || !self.no_boosts);
+        // An answer does not help against an error, or whoever is stuck: those are seen again.
+        if matches!(need, Some(ASKS | WISHES | REVIEW | DONE)) && self.answered.iter().any(|key| key == session.key()) {
+            return None;
+        }
         if need == Some(REVIEW) && self.is_reviewed(session) { Some(DONE) } else { need }
     }
 
@@ -217,8 +228,17 @@ impl Session {
     }
 
     /// What Claude asked for in its own words. None: it needs nothing, or has not said.
+    #[inline(never)]
     pub fn wish(&self) -> Option<&str> {
-        Some(self.tip.as_str()).filter(|tip| !tip.is_empty() && !self.is_fine())
+        Some(self.tip.as_str()).filter(|tip| !tip.is_empty() && !self.tip_answered && !self.is_fine())
+    }
+
+    /// Its tip for the card, or empty. "Nothing, I'm good" is only true while it works and nothing is wrong: not while it asks something.
+    #[inline(never)]
+    pub fn tip_now(&self, mood: Mood, now: Time) -> &str {
+        let is_at_work = self.status_at(now) == SessionStatus::Working;
+        let is_over = self.tip_answered && !is_at_work || self.is_fine() && !(is_at_work && self.blocker.is_empty() && mood != Mood::Stuck);
+        if is_over { "" } else { &self.tip }
     }
 
     /// Whether an answer to its tip can go into its chat in T3 Code. A question has its own place there.
@@ -227,18 +247,29 @@ impl Session {
     }
 
     /// Claude itself said that it needs nothing.
+    #[inline(never)]
     fn is_fine(&self) -> bool {
-        const AFTER_NO: [&str; 14] =
-            ["thanks", "thank", "need", "needs", "help", "input", "tip", "tips", "further", "more", "problem", "problems", "questions", "issues"];
-        let tip = self.tip.trim_start_matches(|c: char| !c.is_alphanumeric());
-        let (first, rest) = tip.split_at(tip.find(|c: char| !c.is_alphanumeric()).unwrap_or(tip.len()));
-        let is = |word: &str, one: &str| word.eq_ignore_ascii_case(one);
-        // "No access to the server" is a wish, "No, all good" is none.
-        let says_no = || {
-            let next = rest.trim_start().split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
-            is(first, "no") && (next.is_empty() || AFTER_NO.iter().any(|word| is(next, word)))
+        const AFTER_NO: &str = " thanks thank need needs help input tip tips further more problem problems questions issues ";
+        const AFTER_NOTHING: &str = " thanks thank needed need to right for at else more now from i all required so yet blocking specific further really ";
+        /// After these, it needs something after all.
+        const BUT: &str = " but however unless except though although please would could if until ";
+        // "I'm" is one word, and marks end one.
+        let is_in = |all: &str, word: &str| !word.is_empty() && all.split(' ').any(|one| one == word);
+        let tip = self.tip.to_ascii_lowercase().replace(['\'', '\u{2019}'], "");
+        let tip = tip.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let mut words = tip.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
+        let (first, next) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+        // "Nothing, I'm good": with a mark behind it, the word stands for itself. "No access to the server" is a wish.
+        let stands_alone = || next.is_empty() || !tip[first.len()..].trim_start_matches([' ', '*']).starts_with(char::is_alphanumeric);
+        let is_none = match first {
+            "no" => stands_alone() || is_in(AFTER_NO, next),
+            "nothing" | "none" => stands_alone() || is_in(AFTER_NOTHING, next),
+            "nope" => true,
+            "all" | "im" => is_in(" good fine set clear all ", next),
+            "n" => next == "a",
+            _ => false,
         };
-        (is(first, "nothing") || is(first, "none") || says_no()) && crate::text::len(&self.tip) < 40
+        is_none && crate::text::len(&self.tip) < 100 && !is_in(BUT, next) && !words.any(|word| is_in(BUT, word))
     }
 
     /// It is that session, or only leads it and waits for nothing but its answer.
@@ -265,10 +296,10 @@ impl Session {
     fn need(&self, now: Time) -> Option<u8> {
         let is_stuck = || self.insight(now).is_some_and(|i| i.mood == Mood::Stuck);
         match self.status_at(now) {
-            SessionStatus::NeedsYou => Some(0),
+            SessionStatus::NeedsYou => Some(ASKS),
             // Not a ghost: nobody can resume it while its computer is off.
             SessionStatus::Failed => Some(1),
-            SessionStatus::Working if self.wish().is_some() => Some(2),
+            SessionStatus::Working if self.wish().is_some() => Some(WISHES),
             SessionStatus::Working if self.waits => None,
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(if self.worry(now).is_some() { 3 } else { 4 }),
@@ -437,6 +468,7 @@ fn advice_for_error(error: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use crate::{Mood, Session, SessionStatus};
     use super::{advice_for_error, is_full};
 
     #[test]
@@ -481,5 +513,34 @@ mod tests {
         ] {
             assert!(advice_for_error(said).contains(advice) && advice_for_error(said).len() < 60, "{said}: {}", advice_for_error(said));
         }
+    }
+
+    #[test]
+    fn whoever_is_fine_is_known_by_its_words() {
+        let one = |tip: &str| Session { tip: tip.into(), ..Default::default() };
+        for fine in ["Nothing, I'm good", "nothing", "Nothing needed right now, the tests are running and all of it goes as planned.", "None", "No, all good", "No thanks", "N/A",
+            "All good, thanks", "I\u{2019}m good", "**Nothing** \u{2014} just wait", "Nope"] {
+            assert_eq!(None, one(fine).wish(), "{fine}");
+        }
+        for wish in ["No access to the server", "Nothing works without the API key", "Nothing, but a test account would help", "Give me the port", "All tests need a database",
+            "Good test data", "None of the logins work"] {
+            assert_eq!(Some(wish), one(wish).wish());
+        }
+    }
+
+    #[test]
+    fn a_tip_says_that_all_is_good_only_while_it_is() {
+        let now = 1_790_000_000_000;
+        let one = |status, tip: &str, blocker: &str| Session { status, tip: tip.into(), blocker: blocker.into(), last_seen: now, ..Default::default() };
+        let shown = |s: Session, mood| s.tip_now(mood, now).to_owned();
+        let fine = "Nothing, I'm good";
+        assert_eq!(fine, shown(one(SessionStatus::Working, fine, ""), Mood::Good));
+        assert_eq!("", shown(one(SessionStatus::NeedsYou, fine, ""), Mood::Calm), "it asks something");
+        assert_eq!("", shown(one(SessionStatus::Working, fine, "The server is down"), Mood::Good));
+        assert_eq!("", shown(one(SessionStatus::Working, fine, ""), Mood::Stuck));
+        assert_eq!("Give me the port", shown(one(SessionStatus::NeedsYou, "Give me the port", ""), Mood::Calm));
+        let heard = |status| Session { tip_answered: true, ..one(status, "Give me the port", "") };
+        assert_eq!(("Give me the port".into(), String::new()), (shown(heard(SessionStatus::Working), Mood::Good), shown(heard(SessionStatus::Finished), Mood::Good)));
+        assert_eq!(None, heard(SessionStatus::Working).wish());
     }
 }

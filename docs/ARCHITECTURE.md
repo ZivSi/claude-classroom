@@ -180,6 +180,11 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   after 20 seconds, then every 5 minutes with 5 new steps. One at a time. T3 Code before 0.1.0 has no side chats. What it does, with files and commands, still comes from T3 Code.
 - `task_name`: a short name for the task from Claude itself: its line "TASK: ..." (`ASK_FOR_NAME`), or else the first of its own sentences that says what it
   will do (`core/src/task_name.rs`), which costs no tokens and is all there is for a computer that T3 Code tells about. Without one, the card has the prompt.
+- `tip_answered`: the page tells the helper with `RoomAct::Heard` that its answer has arrived, until Claude says another tip or gets a prompt.
+  `Session::tip_now` gives the tip for the card: "Nothing, I'm good" only while it works, and nothing holds it up.
+- `plugin/answers.rs`: whether the person has answered in T3 Code itself, as Claude Code only tells when the tool has finished. While a Claude of this
+  computer waits, the helper reads its chat in T3 Code, each second at first and at most every 10 seconds later. A question is over only if it was seen
+  there and is gone. No model is asked. For other computers, their events tell the same.
 - `RoomAct::Say`: the person's answer to a tip. The helper gives it to T3 Code as its own windows do (`message.dispatch`, `deliveryIntent: auto`):
   who works gets it at once. Only for a session with a thread on this computer, and at most 2000 characters. The steps stay, because the work goes on.
   Each answer has a mark of the page (`id`), from which `plugin_t3::say` makes the id of the command. T3 Code does each id once, so whoever sends

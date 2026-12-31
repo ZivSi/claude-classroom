@@ -585,13 +585,19 @@ const PURPOSES: [(&[&str], &str); 11] = [
         "To make what you asked for."),
 ];
 
+/// Its words in small letters, without the marks.
+#[inline(never)]
+fn small_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+}
+
 /// The kind of work that a step of Claude is, as in `KINDS`, if its words say so. "Write tests" is a change, and "Run tests" a test.
 fn part_of(words: &str) -> Option<&'static str> {
     const CHANGES: [&str; 26] = ["add", "create", "write", "implement", "make", "draw", "change", "update", "edit", "refactor", "rename", "move", "improve", "replace", "fix",
         "repair", "solve", "resolve", "correct", "handle", "remove", "delete", "clean", "drop", "document", "adjust"];
     const LOOKS: [&str; 16] = ["read", "find", "look", "explore", "search", "understand", "investigate", "analyze", "analyse", "inspect", "locate", "study", "examine", "identify", "review",
         "scan"];
-    let all: Vec<String> = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    let all = small_words(words);
     let first = &**all.first()?;
     let has = |words: &[&str]| all.iter().any(|w| words.contains(&&**w));
     match () {
@@ -616,13 +622,12 @@ fn is_part(step: &str, does: &str) -> bool {
 /// Whether a prompt begins like a new task: "Now please add a contact page", but not "Yes, add it" or "The blue one".
 pub(crate) fn is_order(prompt: &str) -> bool {
     const BEFORE: [&str; 15] = ["now", "next", "then", "also", "and", "please", "ok", "okay", "great", "thanks", "good", "can", "could", "you", "let"];
-    let mut words = prompt.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).take(6).map(str::to_lowercase);
-    words.find(|w| !BEFORE.contains(&&**w)).is_some_and(|word| PURPOSES.iter().any(|p| p.0.contains(&&*word)))
+    small_words(prompt).iter().take(6).map(String::as_str).find(|w| !BEFORE.contains(w)).is_some_and(|word| PURPOSES.iter().any(|p| p.0.contains(&word)))
 }
 
 /// What a step is for if Claude has not said it: all of its words if the screen only shows some, and what such steps are for.
 fn purpose(words: &str) -> String {
-    let all: Vec<String> = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    let all = small_words(words);
     let of = |word: &str| PURPOSES.iter().find(|p| p.0.contains(&word)).map(|p| p.1);
     // "Run the tests" and "Write tests" are about tests.
     let is_test = all.iter().take(4).any(|w| w == "test" || w == "tests");

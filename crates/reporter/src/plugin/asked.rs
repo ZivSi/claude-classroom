@@ -5,7 +5,7 @@ use super::room::lock;
 use crate::json::Json;
 use crate::plugin_t3::Key;
 use crate::t3_api::{self, T3Api};
-use crate::{local_files, plugin_t3};
+use crate::{hook_translator, local_files, plugin_t3};
 use classroom_core::room_state::Reply;
 use classroom_core::{text, time, Ask, Time};
 use serde_json::{json, Value};
@@ -38,6 +38,15 @@ const INCOMPLETE: &str = "Something is not answered yet.";
 pub enum Way {
     Here { session: String, folders: Vec<PathBuf> },
     There(T3Api),
+}
+
+impl Way {
+    /// The names that our reports have for these calls: a hook that asks does not know the one of Claude Code.
+    pub fn calls(&self, ids: &[String]) -> Vec<String> {
+        let Way::Here { session, folders } = self else { return Vec::new() };
+        let known = ids.iter().filter_map(|id| local_files::tool_input(folders, session, id));
+        known.map(|(tool, input)| hook_translator::call_id(&tool, Json::parse(&input).ok().as_ref())).collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +128,15 @@ impl Asked {
             memory.shown.pop_front();
         }
         Ok(Some(page))
+    }
+
+    /// All that waits in a chat: the id of the request, and the call that it is about, if T3 Code knows it.
+    pub fn pending(&self, thread: &str, way: &Way) -> Result<Vec<(String, String)>, String> {
+        self.with(way, |api| {
+            let projection = projection(api, thread)?;
+            let asks = open_requests(&projection).into_iter().map(|r| (string(&r, "id").to_owned(), string(&r["nativeRequestRef"], "nativeId").to_owned()));
+            Ok(asks.chain(plan(&projection).map(|plan| (plan.id, String::new()))).collect())
+        })
     }
 
     /// Only an answer to what the card has shown. The error is for the person, and `log` gets what T3 Code said.

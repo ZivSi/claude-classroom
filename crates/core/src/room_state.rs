@@ -129,6 +129,8 @@ pub enum RoomAct {
     /// `id`: the page's own mark for this answer, the same one for each attempt to send it.
     /// `brief`: from the small chat, where long answers have no room.
     Say { key: String, text: String, #[serde(default)] id: String, #[serde(default)] brief: bool, #[serde(default)] stop: bool },
+    /// The answer to this tip has arrived.
+    Heard { key: String, tip: String },
     /// A question by the way, in a side chat, while it goes on with its work.
     Ask { key: String, text: String, #[serde(default)] id: String },
     /// The answer to what it waits for in T3 Code. `request`: the one that the card has shown. `allow`: only this once.
@@ -162,6 +164,7 @@ impl RoomAct {
             RoomAct::Link { .. } => "link",
             RoomAct::Unlink { .. } => "unlink",
             RoomAct::Say { .. } => "say",
+            RoomAct::Heard { .. } => "heard",
             RoomAct::Ask { .. } => "ask",
             RoomAct::Respond { .. } => "respond",
             RoomAct::Open { .. } => "open",

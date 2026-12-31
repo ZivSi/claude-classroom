@@ -119,7 +119,7 @@ It leads to the next Claude who needs you. **Green, a light runs around it**: yo
 
 ### Tip from Claude
 
-Claude itself says what it needs from you, such as a file or a decision. Answer in the line below: that goes into its chat at once. **Blocked by**: what holds it up, in its own words.
+What Claude says it needs from you, such as a file or a decision. Answer in the line below: it goes into its chat at once. **Blocked by**: what holds it up, in its own words.
 
 ### Boosts (Suggestions)
 

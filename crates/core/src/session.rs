@@ -134,6 +134,9 @@ pub struct Session {
     /// What Claude itself says that it needs from the person, since the latest prompt. Never made up here.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tip: String,
+    /// The person has answered that one.
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "std::ops::Not::not")]
+    pub tip_answered: bool,
     /// What holds it up right now, in its own words, or empty.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub blocker: String,
@@ -212,7 +215,7 @@ impl Default for Session {
             last_beat: None,
             ended_at: None,
             completed_at: None,
-            dismissed: false,
+            dismissed: false, tip_answered: false,
             last_sent_at: time::MIN,
             last_rank: 0,
             own_sent_at: time::MIN,
@@ -623,7 +626,10 @@ impl Session {
         } else if self.task_name.is_empty() {
             self.task_name = report.said.as_deref().and_then(task_name).unwrap_or_default();
         }
-        set(&mut self.tip, &report.tip, 160);
+        let tip = std::mem::take(&mut self.tip);
+        self.tip = report.tip.as_deref().map_or_else(|| tip.clone(), |news| clean(news, 160));
+        // The same words after another prompt are a new wish.
+        self.tip_answered &= self.tip == tip && report.task.is_none();
         // Its next words say nothing about it: then it is over.
         if report.said.is_some() || report.task.is_some() || status != SessionStatus::Working {
             self.blocker.clear();

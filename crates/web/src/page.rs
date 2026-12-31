@@ -215,8 +215,8 @@ pub struct Page {
     suggests: bool,
     /// Goes from one who needs the person to the next. None: the person goes where they want.
     productive: Option<Productive>,
-    /// Whose tip was answered here or who got a boost, which it was, and after which prompt Claude had asked for that.
-    answered: HashMap<String, (String, Time, Sent)>,
+    /// Who got an answer or a boost here, as they were then: whatever Claude asks or finishes later is new, also with the same words after another prompt.
+    answered: HashMap<String, (Arc<Session>, Sent)>,
     /// Whose pull request the person has looked at, and when Claude had finished then: what it pushes later is new to them.
     reviewed: HashMap<String, Option<Time>>,
     /// The switches for monitoring, suggestions, serious mode and no sofa as the helper told them last, and when the person pressed one here.
@@ -228,6 +228,11 @@ pub struct Page {
     knows_sofa: bool,
     /// A mouse button is down in the room.
     is_pressed: bool,
+}
+
+/// Its latest prompt and question, and when it has finished.
+fn stands(s: &Session) -> (Time, Time, Option<Time>) {
+    (s.task_sent_at, s.questions.last().map_or(0, |q| q.at), s.completed_at)
 }
 
 impl Page {
@@ -259,7 +264,7 @@ impl Page {
         self.follow_told(now);
         // The same words after another prompt are a new wish.
         let mut answered = std::mem::take(&mut self.answered);
-        answered.retain(|key, (tip, asked, _)| self.find(key).is_some_and(|s| s.tip == *tip && s.task_sent_at == *asked));
+        answered.retain(|key, (old, _)| self.find(key).is_some_and(|s| stands(s) == stands(old) && s.tip == old.tip));
         self.answered = answered;
         let mut reviewed = std::mem::take(&mut self.reviewed);
         reviewed.retain(|key, done| self.find(key).is_some_and(|s| s.completed_at == *done));
@@ -366,6 +371,7 @@ impl Page {
         if let Some(mode) = &mut self.productive {
             mode.no_boosts = !self.suggests;
             mode.reviewed = self.reviewed.keys().cloned().collect();
+            mode.answered = self.answered.iter().filter(|(_, a)| a.1 == Sent::Answer).map(|(key, _)| key.clone()).collect();
             mode.answers(|key, _| self.answered.contains_key(key));
         }
         self.scene.update_light();
@@ -464,7 +470,8 @@ impl Page {
         let shown = if let Shown::Session(key, _) = &self.shown { self.find(key) } else { None };
         // In an empty room, there is something else to read.
         let is_empty = self.look.tables.is_empty() && self.look.sofa.is_empty();
-        self.offers = !is_empty && self.productive.as_ref().is_some_and(|p| p.offers(shown.map(|s| &**s), &self.look.tables, now));
+        let is_sent = shown.is_some_and(|s| self.answered.contains_key(s.key()));
+        self.offers = !is_empty && !is_sent && self.productive.as_ref().is_some_and(|p| p.offers(shown.map(|s| &**s), &self.look.tables, now));
         self.scene.teacher_leads = invites || self.offers;
         let Some(mode) = &self.productive else {
             self.scene.teacher = None;
@@ -476,7 +483,7 @@ impl Page {
                 let words = |s: &Arc<Session>| match self.answered.contains_key(s.key()) {
                     _ if invites => Productive::GO_ON.to_owned(),
                     // It has the message, but nothing has changed yet.
-                    true if s.status_at(now) == SessionStatus::Working => Productive::SENT.to_owned(),
+                    true if !matches!(s.status_at(now), SessionStatus::Failed | SessionStatus::Quiet) => Productive::SENT.to_owned(),
                     _ => mode.advice(s, now),
                 };
                 self.find(key).map(words)
@@ -536,7 +543,7 @@ impl Page {
                 }
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
-                let sent = self.answered.get(s.key()).map(|a| a.2);
+                let sent = self.answered.get(s.key()).map(|a| a.1);
                 let on = card::Switches { monitoring: self.monitoring, suggests: self.suggests, watches: self.watch.0, is_bare: self.is_bare() };
                 agent.map_or_else(|| card::session(s, rests, self.naming, self.more, on, now).sent(sent), |a| card::agent(s, a))
             }),
@@ -773,7 +780,11 @@ impl Page {
             Command::Answered { key, tip } => {
                 let sent = if tip.is_some() { Sent::Answer } else { Sent::Boost };
                 if let Some(s) = self.find(&key).filter(|s| tip.is_none_or(|tip| s.tip == tip)) {
-                    let about = (s.tip.clone(), s.task_sent_at, sent);
+                    let about = (s.clone(), sent);
+                    if sent == Sent::Answer && !s.tip.is_empty() {
+                        // The helper remembers it for a page that is opened later.
+                        self.news.acts.push(RoomAct::Heard { key: key.clone(), tip: s.tip.clone() });
+                    }
                     self.answered.insert(key, about);
                     self.refresh();
                 }
@@ -1292,6 +1303,24 @@ mod tests {
     }
 
     #[test]
+    fn whoever_was_answered_does_not_call_again() {
+        let asks = |at: i64| json!({ "sessionId": "a", "status": "NeedsYou", "lastSeen": iso(now()), "t3Environment": "e", "t3Thread": "a",
+            "questions": [{ "at": iso(now() / MINUTE * MINUTE - at * SECOND), "activity": "Shall I push it?", "action": "question", "reply": true }] });
+        let state = |at: i64| json!({ "monitoring": true, "tables": [asks(at)] }).to_string();
+        let mut page = Page::new();
+        assert!(page.set_state(state(50).as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        assert_eq!(Some("Answer its question."), page.scene.teacher.as_deref());
+        page.command(br#"{"do":"answered","key":"a","tip":""}"#);
+        assert!(page.set_state(state(50).as_bytes()));
+        assert_eq!(Some(Productive::SENT), page.scene.teacher.as_deref(), "it has not read it yet");
+        page.command(br#"{"do":"close"}"#);
+        assert!(page.header.next == NextStep::Nobody && page.scene.teacher.as_deref() != Some("Somebody needs you. Click me."));
+        assert!(page.set_state(state(10).as_bytes()));
+        assert_eq!(Some("Somebody needs you. Click me."), page.scene.teacher.as_deref(), "that is another question");
+    }
+
+    #[test]
     fn an_answer_counts_until_claude_asks_after_another_prompt() {
         let at = |minutes: i64| iso(now() / MINUTE * MINUTE - minutes * MINUTE);
         let one = |id: &str, asked: i64| json!({ "sessionId": id, "status": "Working", "lastSeen": iso(now()), "taskSentAt": at(asked),
@@ -1414,12 +1443,12 @@ mod tests {
         page.command(br#"{"do":"close"}"#);
         assert!(page.header.next == NextStep::Go);
         page.command(br#"{"do":"answered","key":"a","tip":"Give me a card"}"#);
-        assert!(page.header.next == NextStep::Later && page.shown == Shown::Nothing, "it has what it needs");
+        assert!(page.header.next == NextStep::Nobody && page.shown == Shown::Nothing, "it has what it needs");
         // Switched off and on again, it is not taken for somebody who waits.
         for on in [false, true] {
             page.command(json!({ "do": "monitoring", "on": on }).to_string().as_bytes());
         }
-        assert!(page.header.next == NextStep::Later && page.shown == Shown::Nothing);
+        assert!(page.header.next == NextStep::Nobody && page.shown == Shown::Nothing);
     }
 
     #[test]
