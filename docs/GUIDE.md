@@ -76,7 +76,7 @@ Click a character to see its card. From top to bottom:
 
 - **Open in T3 Code**: opens its chat. Red when it needs you. Missing if the session was not started in T3 Code.
 - Its name and status.
-- **Task**: a short name in Claude's own words, or your prompt. **More** shows both. Below it, **Current task**: what it does now.
+- **Task**: a short name in Claude's own words, or your prompt. **More** shows both. Below it, **Current sub task**: what it does now.
 - What it needs from you.
 - With advanced monitoring: how it goes, tip, boosts (closed until one fits).
 - **Claude wrote**: its latest words while it works.

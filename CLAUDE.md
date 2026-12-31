@@ -104,7 +104,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   does not have it. Only Latin letters, 400 to 700; others come from Segoe UI. The notes on the Windows desktop have the font of Windows.
 - The card folds the boosts until one fits now. A click of the person wins until that changes.
 - Every X on the card is the same red sign (`signOf`), and says in exactly three words what went wrong (`Trouble::in_short`).
-- What it does now stands below the task as "Current task". A finished one says "Was DoD met?", and "Not checked" if no check has been made: never claim one.
+- What it does now stands below the task as "Current sub task". A finished one says "Was DoD met?", and "Not checked" if no check has been made: never claim one.
 - "Suggestions" is a second switch beside it, with a "?" that explains it, and only there while advanced monitoring is on. It turns the boosts
   (`boost.rs`, `docs/BOOSTS.md`) on and off: on the card, in what the teacher says, and as a reason for "Next step". Several can be sent as one
   message: they are chips, and an outline says which are picked, no check boxes. All are in view until "Show less" folds them away. "Wrap up" and
