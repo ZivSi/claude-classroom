@@ -3131,7 +3131,7 @@ mod tests {
         shell["itemCount"] = 9.into();
         set(&there, vec![(shell, chat("t", "completed", items))]);
         look(&room, &mut reader).unwrap();
-        assert_eq!((SessionStatus::Finished, 0, vec![StepState::Done; 3]), (only(&room).status, only(&room).jobs.len(), states()));
+        assert_eq!((SessionStatus::Finished, 0, vec![StepState::Done, StepState::Done, StepState::Next]), (only(&room).status, only(&room).jobs.len(), states()));
     }
 
     /// With a real server of T3 Code, of any version. REAL_LINK is a pairing link, and its chat "t1" belongs to a made-up Claude that no model is behind:

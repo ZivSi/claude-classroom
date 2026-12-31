@@ -485,7 +485,7 @@ impl Plan {
     /// in between only helps it along. `sent_at`: by the clock of the reporter.
     fn next_task(&mut self, sent_at: Time) {
         self.leave_out_pause(sent_at);
-        let stays = self.told && self.todo.iter().any(|s| s.state != State::Done);
+        let stays = self.told && self.present().is_some();
         let told = self.told;
         self.todo.retain(|s| stays || !told && s.state != State::Done);
         self.told = stays;
@@ -505,7 +505,9 @@ impl Plan {
         if self.told && is_stopped {
             self.todo.retain(|s| s.state == State::Done);
         }
-        for step in self.todo.iter_mut().filter(|s| self.told && s.state != State::Done) {
+        // What it never began is not done.
+        let begun = self.todo.iter().rposition(|s| s.state == State::Now).map_or(0, |at| at + 1);
+        for step in self.todo.iter_mut().take(begun).filter(|s| self.told && s.state != State::Done) {
             (step.state, step.until) = (State::Done, Some(at));
         }
     }
@@ -513,7 +515,7 @@ impl Plan {
     /// The turn is over, and this app did not hear of it at that moment, or of the steps of a quick turn only now. Returns whether
     /// that was news.
     pub(crate) fn missed_end(&mut self, is_stopped: bool, sent_at: Time, at: Time) -> bool {
-        let is_open = self.told && self.todo.iter().any(|s| s.state != State::Done);
+        let is_open = self.told && self.present().is_some();
         if self.is_empty() || self.over_at.is_some() && !is_open {
             return false;
         }

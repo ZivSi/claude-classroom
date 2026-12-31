@@ -108,7 +108,7 @@ Switch it on, and:
 - The room gets a bit darker, and the Claude who needs you most stands in a **spotlight**. The one in the light waves.
 - The **Teacher** at the top left, in a suit, says what is wrong and what to do.
 - The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, a red X is a failed step. Point at it: why, and which step.
-- The card lists its **steps**, in at most three words each: green is done, blue is now, a turning ring still runs in the background, dashed is to come, "maybe" is a guess. "?" says why, and how long it took. Under a done step stands what came out of it, in Claude's words. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
+- The card lists its **steps**, in at most three words each: green is done, blue is now, a turning ring still runs in the background, dashed is to come (at the end: never begun), "maybe" is a guess. "?" says why, and how long it took. Under a done step stands what came out of it, in Claude's words. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
 
 Fixed rules work out most of that, without a model.
 

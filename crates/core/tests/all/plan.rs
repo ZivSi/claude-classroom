@@ -153,7 +153,7 @@ fn the_steps_that_claude_told() {
     assert_eq!(vec![Done, Now, Next], states(), "an answer while it works changes nothing");
     t.clock.add(SECOND);
     t.store.apply(&t.report(Some(Finished), 0));
-    assert_eq!(vec![Done, Done, Done], states());
+    assert_eq!(vec![Done, Done, Next], states(), "what it never began is not done");
     prompt(&t);
     assert!(!t.only().has_plan(), "told for one task only");
 }
@@ -264,7 +264,7 @@ fn an_end_that_the_app_missed_also_ends_the_steps() {
     let happened = t.now();
     t.clock.add(20 * SECOND);
     t.store.apply(&SessionReport { status: Some(Finished), happened_at: Some(happened), ..t.beat() });
-    assert_eq!((Finished, vec![Done, Done, Done]), (t.status(), steps_of(&t)));
+    assert_eq!((Finished, vec![Done, Next, Next]), (t.status(), steps_of(&t)));
     prompt(&t);
     assert!(!t.only().has_plan());
 }
@@ -313,14 +313,14 @@ fn a_list_that_comes_after_the_end_of_a_quick_turn_is_done() {
     let told = ["Read it", "Fix it"].map(|words| TodoStep { words: words.into(), ..TodoStep::default() }).to_vec();
     t.clock.add(10 * SECOND);
     t.store.apply(&SessionReport { status: Some(Finished), happened_at: Some(end), todo: Some(Todo { all: true, told: true, steps: told, now: None, found: None }), ..t.beat() });
-    assert_eq!((Finished, vec![Done, Done]), (t.status(), steps_of(&t)));
+    assert_eq!((Finished, vec![Done, Next]), (t.status(), steps_of(&t)));
 }
 
 /// The hook looks for them 0.6 seconds after the start of the step, which is over by then.
 #[test]
 fn words_in_front_of_a_quick_last_step_are_not_lost() {
     // Stopped by the person, only what it did is left, as if it had told no steps.
-    for (end, states) in [(Working, vec![Now, Next]), (Finished, vec![Done, Done]), (Idle, vec![Done])] {
+    for (end, states) in [(Working, vec![Now, Next]), (Finished, vec![Done, Next]), (Idle, vec![Done])] {
         let t = test();
         prompt(&t);
         t.clock.add(SECOND);
@@ -399,7 +399,7 @@ fn a_step_whose_command_still_runs_is_not_done() {
     assert_eq!(vec![Done, Now, Next], steps_of(&t));
     t.clock.add(SECOND);
     t.apply(Some(Finished), 0);
-    assert_eq!(vec![Done, Done, Done], steps_of(&t));
+    assert_eq!(vec![Done, Done, Next], steps_of(&t));
 }
 
 #[test]

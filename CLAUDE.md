@@ -82,6 +82,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   Agents are asked for these lines only while advanced monitoring is on.
 - The card must be right and in sync above all else, also at the cost of tokens. Under each step that is done stands what came out of it, in Claude's own words
   (its line "FOUND: ..."): a finding, a number, what was hard. Never made up: without one, the reason stands there as before.
+  At the end, only the steps that it began get a tick. The others stay open, so that the person sees what may be missing.
 - "Advanced monitoring" is a switch in the header. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
