@@ -80,8 +80,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - "Advanced monitoring" is a switch in the header. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
-  Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?", or while
-  "Teacher checks" is on.
+  Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?", while
+  "Teacher checks" is on, or when it asks a Claude on another computer about its own work (below).
 - "Teacher checks" in Settings is off until the person switches it on. About every 3 minutes, and for a step that runs for 5 or 15, a Claude without tools (`plugin/watch.rs`, `WATCH`)
   reads the latest steps of each Claude that works and has news, with those of its agents. The person said that tokens don't matter for this. It has to name the step that shows the problem, and be sure or say it twice. Then that Claude lights up (`Worry`), and the card
   has a message to send, or "No need". Nothing is sent by itself. False alarms are worse than a miss: after a change of its question, run the ignored test
@@ -119,7 +119,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The one who gives advice is called Teacher, with that name above its words, big round glasses, a dark suit with a purple tie and a pointer stick (`teacher.rs`).
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). With "Teacher checks" off, this is the only
-  thing in the program that costs tokens by itself, so keep it short.
+  thing in the program that costs tokens by itself, together with the question to a Claude on another computer, so keep it short.
+- A Claude on another computer is asked itself, in a side chat in the same fixed lines (`plugin/itself.rs`): the user wanted that. Never write into its real chat for it. It may do
+  nothing without permission, and only while it works, has news and the room is open: waiting costs no tokens.
 - Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
 - With T3 Code, a permission or question is answered right on the card (`plugin/asked.rs`). Always the whole command or change, else no "Allow".

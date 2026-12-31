@@ -527,6 +527,7 @@ function sessionCard(c) {
     all.push(task);
   }
   if (c.doing) all.push(part(['Current task', c.doing]));
+  if (c.blocked) all.push(part(['Blocked by', c.blocked]));
   all.push(...errors);
   if (c.asks) all.push(lit(asksBox(key, c.asks, c.wants)));
   else if (c.reply !== null) {

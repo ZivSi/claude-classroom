@@ -3,6 +3,7 @@
 //! This way in is not a promise of T3 Code. So everything here may fail at any time, and nobody may depend on it.
 
 mod old;
+pub use old::NO_SIDE_CHATS;
 
 use crate::gunzip::gunzip;
 use crate::json::Json;

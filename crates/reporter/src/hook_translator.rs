@@ -174,7 +174,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             }
             if include_text && !is_agent {
                 let words = last.unwrap_or_default();
-                (report.tip, report.todo, report.task_name) = (words.tip, words.todo, words.name);
+                (report.tip, report.todo, report.task_name, report.blocker) = (words.tip, words.todo, words.name, words.blocker);
                 if !report.reply {
                     (report.said, report.doubt, report.proof) = (in_short(&words.said), classroom_core::doubt(&words.said), classroom_core::proof(&words.said));
                     report.pull = classroom_core::pull_opened(&words.said);
@@ -254,11 +254,12 @@ fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Optio
 /// For `hook`: only print `ASK_FOR_TIP`.
 pub const TIP_OPTION: &str = "--tip";
 
-/// What Claude Code gives Claude together with a prompt. It costs about 110 tokens. Nothing is too little of an answer.
+/// What Claude Code gives Claude together with a prompt. It costs about 130 tokens. Nothing is too little of an answer.
 pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom. If something that only the user can give (a decision, access, a file, \
     a missing fact) would make your current work faster or better, end one of your messages, as soon as you know it, with one line of its own: \
     \"TIP: \" and what you need, said to the user in at most 15 words. Never make one up, and never stop or wait for it. \
-    If you need nothing, \"TIP: nothing, I'm good\" is a perfectly good answer, and so is leaving the line out.";
+    If you need nothing, \"TIP: nothing, I'm good\" is a perfectly good answer, and so is leaving the line out. \
+    If something holds you up, also write a line \"BLOCKED: \" with what it is in at most 10 words.";
 
 /// Also given to Claude where Claude Code offers it no to-do list: in a session that a program has started, as T3 Code does, and for
 /// newer models everywhere (`has_list`).
@@ -268,6 +269,16 @@ pub const ASK_FOR_STEPS: &str = " If the work takes more than two steps, also wr
 
 /// A name for the card. The prompt itself is often long.
 pub const ASK_FOR_NAME: &str = " When you begin, also write one line \"TASK: \" with a name for this task in 2 to 5 words of your own.";
+
+/// For a Claude on another computer, where no hook of ours can go along with a prompt: it is asked itself, in a side chat, while its work goes on.
+pub const ASK_ITSELF: &str = "The user watches your main work from another window. Say how that work stands right now: not this side chat, but the main thread. \
+    Use no tool, change nothing, and do not go on with the work here. Never make anything up: leave a line out if you do not know it. Answer with nothing but these lines, each on one line of its own, \
+    with the words in capital letters exactly as here and the rest in the language of the task:\n\
+    TASK: a name for the task in 2 to 5 words\n\
+    STEPS: all steps of the work, also those that are done, each in at most three words, then in brackets why, with \" > \" between the steps and no other marks\n\
+    STEP: the step of these that goes on now, with the same words\n\
+    BLOCKED: what holds the work up right now, in at most 10 words, or nothing. A command that simply runs is nothing\n\
+    TIP: what only the user could give (a decision, access, a file, a missing fact) that would make the work faster or better, said to the user in at most 15 words, or: nothing, I'm good";
 
 /// Whether Claude Code offers this model a to-do list. Version 2.1.358 does so up to Claude 4.7. A model without a number is most likely new.
 pub fn has_list(model: &str) -> bool {
@@ -285,6 +296,8 @@ pub struct Words {
     /// The task in a few words.
     pub name: Option<String>,
     pub todo: Option<Todo>,
+    /// What holds it up. Empty: it says that nothing does.
+    pub blocker: Option<String>,
 }
 
 /// Only in capital letters, as it was asked for: "Tip: ..." and "Steps: File > Open" are things that Claude says to the person.
@@ -331,12 +344,14 @@ pub fn sort_out(said: &str) -> Words {
         };
         let marked = |mark: &str| after_mark(line, mark).filter(|_| !is_code);
         // The last words of all, or it is a tip in some text that Claude wrote about something else.
-        let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "TASK"].iter().any(|mark| after_mark(line, mark).is_some());
+        let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "TASK", "BLOCKED"].iter().any(|mark| after_mark(line, mark).is_some());
         let tip = marked("TIP").filter(|_| lines.clone().all(is_ours)).map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
         if tip.is_some() {
             words.tip = tip;
         } else if let Some(name) = marked("TASK").map(clean_name).filter(|name| !name.is_empty()) {
             words.name = Some(name);
+        } else if let Some(blocker) = marked("BLOCKED").map(|b| text::clean(b, 120)) {
+            words.blocker = Some(if is_nothing(&blocker) { String::new() } else { blocker });
         } else if let Some(steps) = marked("STEPS").map(told_steps).filter(|steps| steps.len() > 1) {
             (todo.all, todo.told, todo.steps) = (true, true, steps);
         } else if let Some(now) = marked("STEP") {
@@ -351,11 +366,19 @@ pub fn sort_out(said: &str) -> Words {
     words
 }
 
+/// "nothing", "None.", "no blocker"
+fn is_nothing(said: &str) -> bool {
+    let words = said.trim_matches(|c: char| !c.is_alphanumeric()).to_ascii_lowercase();
+    ["nothing", "none", "no", "n/a", "no blocker", "no blockers", "not blocked"].contains(&&*words) || words.starts_with("nothing ") && words.len() < 24
+}
+
 /// "Read code (to see how it works) > Fix bug (it crashes)"
 fn told_steps(line: &str) -> Vec<TodoStep> {
     let step = |part: &str| {
         let part = part.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | ' '));
         let (words, why) = part.split_once('(').unwrap_or((part, ""));
+        // "Fix bug [done]"
+        let words = words.split(" [").next().unwrap_or(words);
         TodoStep { words: text::clean(words, 80), why: text::clean(why.trim_end_matches([')', ' ', '.']), 160), ..TodoStep::default() }
     };
     // What stands in brackets separates nothing, unless Claude forgot to close them.
@@ -779,8 +802,13 @@ mod tests {
         let steps: Vec<_> = todo.steps.iter().map(|s| (&*s.words, &*s.why, s.state)).collect();
         assert_eq!(vec![("Read code", "to see how it works", None), ("Fix bug", "", None), ("Run tests", "to be sure", None)], steps);
         assert_eq!((true, true, "I will fix it."), (todo.all, todo.told, &*words.said));
+        for (said, blocker) in [("BLOCKED: No disk space", Some("No disk space")), ("BLOCKED: nothing", Some("")), ("BLOCKED: None.", Some("")), ("Blocked: x", None)] {
+            assert_eq!(blocker, sort_out(&format!("I look.\n{said}\nTIP: Give me access")).blocker.as_deref(), "{said}");
+        }
+        assert!(sort_out("BLOCKED: No key\nTIP: Give me one").said.is_empty());
         let next = sort_out("Found it.\n**STEP: Fix bug**");
         assert_eq!(("Found it.", Some("Fix bug".to_owned()), false), (&*next.said, next.todo.as_ref().unwrap().now.clone(), next.todo.unwrap().all));
+        assert_eq!("Fix bug", sort_out("STEPS: Read code [done] > Fix bug [running] (it fails)").todo.unwrap().steps[1].words);
         assert_eq!(None, sort_out("STEPS: one\nNothing else").todo, "one step is no plan");
     }
 

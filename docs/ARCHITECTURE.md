@@ -167,12 +167,17 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
 - `job.rs`: the commands in the background (`jobs`: the whole list, `job`: one more, `job_done`). A step whose command still runs is `Background`, not done.
   For another computer they come from `pendingBackgroundTasks`: in the list of chats once the turn is over, and in `providerThreads` of the chat while
   it works. T3 Code 0.0.45 only says "monitoring", without the command.
-- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 110 tokens, and
+- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 130 tokens, and
   about 80 more with the steps and 30 with the name of the task. Only while "Advanced monitoring" is on in the app or in
   T3 Code: the app answers a report with 202 instead of 204 while it is off, and the reporter remembers that for each app in a file `no-tips-*`. It may
   answer "nothing, I'm good", or not at all. `sort_out` takes these lines out of its message. We never make one up. Not for scripts
   (`claude -p`, also those that a session in T3 Code starts: `works_for_another`), not with `--no-text`. The marks only count in capitals, and
   never in a quote (`>`) or a block of code: that is somebody else's text.
+- `blocker`: what holds Claude up, its line "BLOCKED: ...". It goes with its next message without one, and at the end of the turn. The card says "Blocked by".
+- `plugin/itself.rs`: a Claude on another computer gets no hook of ours, so it is asked itself (`ASK_ITSELF`), in a side chat (`Remote::ask_itself`: `thread.fork`,
+  `thread.runtime-mode.set` to "approval-required", the question, `thread.delete`). T3 Code tells a side chat what the main thread has done since, so also a turn that still
+  runs is known. It answers in the same lines (TASK, STEPS, STEP, BLOCKED, TIP), read by `sort_out`. When: advanced monitoring is on, a page is open, it works, 2 steps
+  after 20 seconds, then every 5 minutes with 5 new steps. One at a time. T3 Code before 0.1.0 has no side chats. What it does, with files and commands, still comes from T3 Code.
 - `task_name`: a short name for the task from Claude itself: its line "TASK: ..." (`ASK_FOR_NAME`), or else the first of its own sentences that says what it
   will do (`core/src/task_name.rs`), which costs no tokens and is all there is for a computer that T3 Code tells about. Without one, the card has the prompt.
 - `RoomAct::Say`: the person's answer to a tip. The helper gives it to T3 Code as its own windows do (`message.dispatch`, `deliveryIntent: auto`):
@@ -546,7 +551,7 @@ A plan is such a request too, `What::Plan`, though T3 Code has it as an item of 
   the same. A session is `t3-` and a hash, and its account is the environment. Its clock can be wrong: each answer has its date, which is compared with ours.
 - **A bad line.** No answer may be silent for more than 5 seconds or last longer than 30, and one that is cut short counts as a broken line. After 3 quiet seconds
   it asks whether T3 Code is still there. A chat that fails twice in a row is left alone for a minute, so the others go on.
-- **Differences.** There are no hooks there, so no tip from Claude, no text of files and no tokens so far (T3 Code gives only snapshots). A computer that does
+- **Differences.** There are no hooks there, so no text of files and no tokens so far (T3 Code gives only snapshots). A computer that does
   not answer makes no ghosts: whoever sat there stays as last seen.
 - **Writing** (`say`, `ask`, `settle`) goes to the T3 Code of that computer: `Room::far`. If the line breaks, `Room::insist` sends it once more with the same
   id, which T3 Code takes only once.

@@ -119,7 +119,7 @@ It leads to the next Claude who needs you. **Green, a light runs around it**: yo
 
 ### Tip from Claude
 
-Claude itself says what it needs from you, such as a file or a decision. If it asks for something, answer in the line below: that goes into its chat at once.
+Claude itself says what it needs from you, such as a file or a decision. Answer in the line below: that goes into its chat at once. **Blocked by**: what holds it up, in its own words.
 
 ### Boosts (Suggestions)
 
@@ -150,20 +150,20 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 - The classroom logs in with SSH, as T3 Code does, and has T3 Code there make a key for 30 days. Without a password it renews that itself. Otherwise connect again. **Remove** ends it here, and "Sharing & access" in T3 Code there.
 - Without SSH: in T3 Code, open Settings, **Sharing & access**, click **Create link** for that computer, and paste the link instead of the name.
-- "Does not answer": connect to it in T3 Code again, and it comes back.
+- "Does not answer": connect to it in T3 Code again.
 - Only computers in your own network work. If an address looks strange to it, press **Connect** once more, but never for one on the internet.
-- They do nearly all that others do. Missing are the tip from Claude, the text of .md files and the tokens so far. Chats done more than a day before you connected stay away.
+- They do nearly all that others do. Missing are the text of .md files and the tokens so far. Tip and steps need T3 Code 0.1 or newer there. Chats done more than a day before you connected stay away.
 
 ## What is only for fun, and what has a meaning
 
-- **Laboratory**: while a Claude runs tests, its computer is replaced by test tubes. Its label says "testing".
-- **Notebook**: a Claude in plan mode writes with a pencil in a paper notebook, and scratches its head.
+- **Laboratory**: a Claude runs tests. Its label says "testing".
+- **Notebook**: a Claude in plan mode writes in a paper notebook.
 - **Phone calls**: now and then two Claudes call each other.
 - **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on meanwhile.
 - High fives, tossed things and game controllers: only for fun.
-- Mug: conversation less than 25 % full. The black can with the green claw: it has been there longest with a fuller conversation. One can per table.
-- Dust, then cobwebs: nothing happened there for more than a day.
-- The room gets dark from six in the evening, with lamps on, and light again in the morning.
+- Mug: conversation under 25 % full. The black can with the green claw: it has been there longest with a fuller conversation.
+- Dust, cobwebs: nothing happened there for over a day.
+- From six in the evening, the room is dark and lamps are on.
 
 ## Classroom in T3 Code's list
 
@@ -175,13 +175,13 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## What costs tokens
 
 - Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
-- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else uses tokens by itself.
+- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. A Claude on another computer is asked in a side chat instead, at most every 5 minutes, while it works and the room is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else uses tokens by itself.
 - What you send yourself: an answer, a boost, "By the way", and a question behind the violet **?** (a small model). **How can I improve?** uses a bigger one.
 
 ## Privacy
 
 - The page and its helper talk only to this computer (127.0.0.1), and to the other computers that you added yourself. No website, no telemetry, no update check.
-- A model is asked only for **Ask**, **How can I improve?** and **Teacher checks**, by your own Claude Code. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude. If this computer has no Claude Code that can answer, an AI on a computer that you connected does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted right away.
+- For **Ask**, **How can I improve?** and **Teacher checks**, your own Claude Code asks a model. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude. If this computer has no Claude Code that can answer, an AI on a computer that you connected does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted right away.
 - Your sign-in is never read.
 
 ## Install, update, remove

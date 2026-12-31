@@ -1,5 +1,5 @@
-//! Questions about the program itself, behind the "?" of the page: a new Claude reads docs/GUIDE.md and answers. This is the only place that
-//! asks a model: when the person clicks "Ask" or "How can I improve?", and for the "Teacher checks", a switch in Settings that is off at first
+//! Questions about the program itself, behind the "?" of the page: a new Claude reads docs/GUIDE.md and answers. This place
+//! asks a model when the person clicks "Ask" or "How can I improve?", and for the "Teacher checks", a switch in Settings that is off at first
 //! (`plugin/watch.rs`). The program itself opens no connection for it: it starts Claude Code, which has its own.
 //!
 //! That Claude has no tools, no MCP servers and none of the person's settings and hooks. So it can touch nothing, costs little and does not

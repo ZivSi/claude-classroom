@@ -13,6 +13,7 @@ mod room;
 mod server;
 mod settings;
 pub mod ssh;
+mod itself;
 mod watch;
 #[cfg(test)]
 mod tests;

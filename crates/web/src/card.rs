@@ -82,6 +82,8 @@ pub struct Details {
     said: String,
     /// What it does right now. It stands below the task.
     doing: String,
+    /// What holds it up, in its own words.
+    blocked: String,
     /// Right below its name.
     task: Option<TaskPart>,
     /// Titles with a text each.
@@ -257,7 +259,10 @@ fn how(s: &Session, now: Time) -> Option<How> {
     let only_tip = || (!s.tip.is_empty() && s.status_at(now) == SessionStatus::NeedsYou).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new() });
     s.insight(now).or_else(only_tip).map(|i| {
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
-        How { sign, head: i.head, hint: i.hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip: s.tip.clone(),
+        // Whoever is held up does not go well, however its steps look.
+        let is_held_up = !s.blocker.is_empty() && i.mood == Mood::Good && s.status_at(now) == SessionStatus::Working;
+        let (sign, head, hint) = if is_held_up { ("calm", i.hint, String::new()) } else { (sign, i.head, i.hint) };
+        How { sign, head, hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip: s.tip.clone(),
             answer: s.takes_answer(now), answered: false }
     })
 }
@@ -327,6 +332,9 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     };
     if on.monitoring {
         (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| on.suggests && !s.is_waiting(now)));
+    }
+    if on.monitoring && s.status_at(now) == SessionStatus::Working {
+        card.blocked.clone_from(&s.blocker);
     }
     // That is a switch of its own.
     if !on.monitoring && s.worry(now).is_some() {

@@ -129,6 +129,9 @@ pub struct SessionReport {
     /// What Claude itself says that it needs from the person, or that it needs nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip: Option<String>,
+    /// What holds Claude up right now, in its own words. Empty: nothing does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<String>,
     /// A short name for the task, from Claude itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_name: Option<String>,

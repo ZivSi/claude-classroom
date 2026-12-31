@@ -4,10 +4,11 @@ use super::asked::{self, Asked, Way};
 use super::remote::Remote;
 use super::settings::{folder, Settings};
 use super::day::Day;
+use super::itself::{self, Itself};
 use super::watch::{self, Checks};
 use crate::guide::{self, Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
-use crate::{failures, local_files, log, plugin_t3, process, t3_api, t3_threads};
+use crate::{failures, hook_translator, local_files, log, plugin_t3, process, t3_api, t3_threads};
 use classroom_core::room_state::{hash_without_beats, LookAt, Reply, RoomAct, RoomState};
 use crate::t3_api::T3Api;
 use classroom_core::links::{self, Opened};
@@ -175,6 +176,8 @@ pub struct Room {
     pub guide: Desk,
     /// The teacher looks at the work of the Claudes, if the person wants that.
     pub checks: Checks,
+    /// What those on other computers say about their own work.
+    itself: Itself,
     /// What they wait for in T3 Code.
     asked: Asked,
     /// The person knows what the sofa means for a chat.
@@ -333,7 +336,7 @@ impl Room {
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, unsettle: plugin_t3::unsettle, ask: plugin_t3::ask, guide: Desk::default(),
-            asked: Asked::default(), knows_sofa, checks,
+            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(),
         }
     }
 
@@ -372,6 +375,38 @@ impl Room {
         if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
             self.checks.is_over(Err("Try again later."));
         }
+    }
+
+    /// Asks a Claude on another computer how its work stands, if it is time. Call this now and then.
+    pub fn ask_themselves(&self) {
+        if !self.wants_to_know() || self.remote.is_empty() {
+            return;
+        }
+        let mut sessions = self.store.snapshot();
+        sessions.retain(|s| s.t3_environment.as_deref().is_some_and(|there| self.remote.has(there)));
+        let Some(question) = self.itself.next(&sessions, time::now()) else { return };
+        let room = self.me.upgrade();
+        let work = move || if let Some(room) = room { room.ask_itself(&question) };
+        if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
+            self.itself.is_over();
+        }
+    }
+
+    fn wants_to_know(&self) -> bool {
+        self.monitoring.load(Ordering::Relaxed) && self.viewers() > 0 && !self.is_stopping()
+    }
+
+    fn ask_itself(&self, question: &itself::Question) {
+        match self.remote.ask_itself(&question.environment, &question.thread, &|| self.wants_to_know()) {
+            Ok(said) => {
+                let news = self.store.at_work(&question.key).map(|s| itself::learn(question, &s, hook_translator::sort_out(&said), time::now()));
+                news.iter().flatten().for_each(|report| self.apply(report));
+            }
+            // An older T3 Code cannot do that, and says so each time.
+            Err(guide::Problem::Other(words)) if words != crate::t3_api::NO_SIDE_CHATS => log(self.state_dir(), &format!("plugin: a chat was not asked about its work: {words}")),
+            Err(_) => {}
+        }
+        self.itself.is_over();
     }
 
     fn check(&self, look: &watch::Look) {

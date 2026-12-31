@@ -598,6 +598,17 @@ impl Remote {
         })
     }
 
+    /// Asks a chat there about its own work, in a side chat that is gone again afterwards. T3 Code tells that one what the chat has done until now, and its work goes on.
+    pub fn ask_itself(&self, environment: &str, thread: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+        let link = self.find(environment).ok_or(Problem::Left)?;
+        let (api, _) = self.reach(&link).map_err(Problem::Other)?;
+        let side = format!("{QUESTION}{}", plugin_t3::new_id());
+        let asked = plugin_t3::ask_aside(&api, thread, &side, hook_translator::ASK_ITSELF);
+        let answer = asked.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &side, is_wanted));
+        let _ = plugin_t3::delete_question(&api, &side);
+        answer
+    }
+
     /// Forgets a computer and its key. The error is for the person.
     pub fn unlink(&self, environment: &str) -> Result<(), &'static str> {
         let mut links = lock(&self.links);
@@ -1063,7 +1074,7 @@ impl Reader {
         for (id, said) in words.into_iter().skip(from).filter(|_| chat.is_shown) {
             chat.last += 1;
             let sorted = hook_translator::sort_out(said);
-            room.apply(&SessionReport { sent_at: chat.last, said: hook_translator::in_short(&sorted.said), doubt: classroom_core::doubt(&sorted.said), tip: sorted.tip, todo: sorted.todo,
+            room.apply(&SessionReport { sent_at: chat.last, said: hook_translator::in_short(&sorted.said), doubt: classroom_core::doubt(&sorted.said), tip: sorted.tip, todo: sorted.todo, blocker: sorted.blocker,
                 if_working: true, ..about(link, thread_id) });
             id.clone_into(&mut chat.heard);
         }
@@ -2053,6 +2064,34 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_is_asked_about_its_own_work_and_nothing_stays() {
+        let (there, temp) = (There::new(), TempDir::new());
+        lock(&there.says).tells = true;
+        let (room, mut reader) = connected(&there, &temp);
+        let said = json!({ "id": "i9", "type": "assistant_message", "status": "completed", "text": "TASK: Login fix\nBLOCKED: No key", "startedAt": ago(1), "completedAt": ago(1), "updatedAt": ago(1) });
+        lock(&there.says).chats.insert(QUESTION.into(), chat(QUESTION, "completed", vec![prompt(), said]));
+        let answer = room.remote().ask_itself("env-far", "t 1", &|| true).map_err(|_| "failed");
+        assert_eq!(Ok("TASK: Login fix\nBLOCKED: No key".to_owned()), answer);
+        let sent = |there: &There| lock(&there.says).asked.iter().filter_map(|a| serde_json::from_str(a.strip_prefix("ws ")?).ok()).map(|mut c: Value| c["payload"].take()).filter(|c| c["type"].is_string()).collect::<Vec<Value>>();
+        let all = sent(&there);
+        let side = string(&all[0], "targetThreadId").to_owned();
+        assert!(side.starts_with(QUESTION));
+        assert_eq!((json!("t 1"), json!(true)), (all[0]["sourceThreadId"].clone(), all[0]["sideChat"].clone()));
+        let kinds: Vec<_> = all.iter().map(|c| string(c, "type")).collect();
+        assert_eq!(vec!["thread.fork", "thread.runtime-mode.set", "message.dispatch", "thread.delete"], kinds, "it may do nothing, before it is asked");
+        assert_eq!("approval-required", string(&all[1], "runtimeMode"));
+        assert!(all[1..].iter().all(|c| string(c, "threadId") == side), "nothing goes into the chat itself");
+        // It has no character meanwhile.
+        lock(&there.says).shell = json!({ "projects": [], "threads": [thread(&side, "running")] });
+        look(&room, &mut reader).unwrap();
+        assert!(state(&room).tables.is_empty());
+        assert!(matches!(room.remote().ask_itself("gone", "t 1", &|| true), Err(Problem::Left)));
+        lock(&there.says).is_old = true;
+        let old = room.remote().ask_itself("env-far", "t 1", &|| true);
+        assert!(matches!(&old, Err(Problem::Other(words)) if words == t3_api::NO_SIDE_CHATS), "{:?}", old.is_ok());
+    }
+
+    #[test]
     fn only_new_work_comes() {
         let (there, temp) = (There::new(), TempDir::new());
         let (room, mut reader) = connected(&there, &temp);
@@ -2935,6 +2974,30 @@ mod tests {
         println!("question about the program: {:?}", room.remote().answer("What is this?", &crate::guide::HELP, &|| true).map(|a| a.map_err(|_| "failed")));
         println!("settled: {:?}", plugin_t3::settle_to(&api(), "t1"));
         until("on the sofa", &|now| !now.tables.iter().any(|s| s.t3_thread.as_deref() == Some("t1")));
+    }
+
+    /// A real Claude that works there tells about its own work. REAL_LINK is a pairing link. This uses a few tokens.
+    #[test]
+    #[ignore = "needs a server of T3 Code and a Claude"]
+    fn real_itself() {
+        let temp = TempDir::new();
+        let room = room(&temp);
+        assert_eq!(Ok(()), room.remote().link(&std::env::var("REAL_LINK").unwrap(), "", ""));
+        room.act(classroom_core::room_state::RoomAct::Monitoring { on: true });
+        let _page = room.enter().unwrap();
+        room.follow_computers();
+        let start = Instant::now();
+        loop {
+            room.ask_themselves();
+            let now = state(&room);
+            if let Some(s) = now.tables.first().filter(|s| !s.tip.is_empty()) {
+                let steps: Vec<_> = s.steps(time::now()).into_iter().map(|p| (p.words, p.state)).collect();
+                println!("after {:?}: {:?}", start.elapsed(), (s.status, &s.task_name, &s.action, &s.blocker, &s.tip, steps, now.tables.len()));
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(50), "{:?} {}", now.tables, std::fs::read_to_string(temp.path("reporter.log")).unwrap_or_default());
+            std::thread::sleep(A_BIT);
+        }
     }
 
     /// The same with the T3 Code of this computer, started as its desktop app does. T3CODE_HOME is its home.

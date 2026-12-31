@@ -134,6 +134,9 @@ pub struct Session {
     /// What Claude itself says that it needs from the person, since the latest prompt. Never made up here.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tip: String,
+    /// What holds it up right now, in its own words, or empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub blocker: String,
     /// A short name that Claude itself has given to its task. See `task_name`.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub task_name: String,
@@ -223,6 +226,7 @@ impl Default for Session {
             pull: None,
             proof: String::new(),
             tip: String::new(),
+            blocker: String::new(),
             task_name: String::new(),
             trail: Trail::default(),
             worry: None,
@@ -620,6 +624,11 @@ impl Session {
             self.task_name = report.said.as_deref().and_then(task_name).unwrap_or_default();
         }
         set(&mut self.tip, &report.tip, 160);
+        // Its next words say nothing about it: then it is over.
+        if report.said.is_some() || report.task.is_some() || status != SessionStatus::Working {
+            self.blocker.clear();
+        }
+        set(&mut self.blocker, &report.blocker, 120);
         self.agents = clean_agents(&SubAgent::after(&self.agents, report, at));
         set(&mut self.model, &report.model, 80);
         self.started_at = report.started_at.unwrap_or(self.started_at);

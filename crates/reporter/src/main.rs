@@ -774,7 +774,7 @@ fn add_words(report: &mut SessionReport, transcript: &Transcript, tool_use: &str
     if let Some(said) = last.said {
         let words = hook_translator::sort_out(&said);
         (report.said, report.doubt) = (hook_translator::in_short(&words.said), classroom_core::doubt(&words.said));
-        (report.tip, report.task_name) = (words.tip, words.name);
+        (report.tip, report.task_name, report.blocker) = (words.tip, words.name, words.blocker);
         report.todo = report.todo.take().or(words.todo);
     }
     last.has_call

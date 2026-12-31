@@ -210,14 +210,7 @@ pub fn ask(t3_home: &Path, thread: &str, words: &str, mark: &str) -> Result<(), 
 pub fn ask_to(api: &T3Api, thread: &str, words: &str, mark: &str) -> Result<(), String> {
     let (mark, side_of) = (mark_or_new(mark), |id: &str| format!("{}{id}", Aside::THREAD));
     // First only the side chat. If its message has to be sent again, that one is used again, and no empty one is left behind.
-    let id = dispatch(api, thread, words, &mark, |id| {
-        let members = [("type", "thread.fork"), ("sourceThreadId", thread), ("targetThreadId", &side_of(id)), ("commandId", &format!("{id}-fork")),
-            ("title", "By the way"), ("createdBy", "user"), ("creationSource", "web")];
-        let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
-        members.push(("sourcePoint".into(), Json::Object(vec![("type".into(), Json::string("latest_stable"))])));
-        members.push(("sideChat".into(), Json::Bool(true)));
-        Json::Object(members)
-    })?;
+    let id = dispatch(api, thread, words, &mark, |id| fork(thread, &side_of(id), &format!("{id}-fork"), "By the way"))?;
     let (side, prompt) = (side_of(&id), Aside::prompt(words));
     dispatch(api, &side, words, &mark, |id| message(&side, &prompt, id)).map(drop)
 }
@@ -280,6 +273,25 @@ pub fn start_question(api: &T3Api, thread: &str, project: &str, instance: &str, 
     members.push(("modelSelection".into(), Json::Object(vec![("instanceId".into(), Json::string(instance)), ("model".into(), Json::string(model))])));
     api.call("orchestration.dispatchCommand", Json::Object(members))?;
     api.call("orchestration.dispatchCommand", message(thread, text, thread)).map(drop)
+}
+
+/// A side chat of this thread that answers one question. What it may do without asking is nothing, whatever the thread itself may.
+pub fn ask_aside(api: &T3Api, thread: &str, side: &str, text: &str) -> Result<(), String> {
+    let send = |command: Json| api.call("orchestration.dispatchCommand", command).map(drop);
+    send(fork(thread, side, &format!("{side}-fork"), "Question from the classroom"))?;
+    let mode = [("type", "thread.runtime-mode.set"), ("threadId", side), ("runtimeMode", "approval-required"), ("commandId", &format!("{side}-mode"))];
+    send(Json::Object(mode.map(|(name, value)| (Cow::from(name), Json::string(value))).into()))?;
+    send(message(side, text, side))
+}
+
+/// The start of a side chat. It knows all that the thread knows.
+fn fork(thread: &str, side: &str, command: &str, title: &str) -> Json<'static> {
+    let members = [("type", "thread.fork"), ("sourceThreadId", thread), ("targetThreadId", side), ("commandId", command), ("title", title),
+        ("createdBy", "user"), ("creationSource", "web")];
+    let mut members: Vec<(Cow<str>, Json)> = members.into_iter().map(|(name, value)| (name.into(), Json::string(value))).collect();
+    members.push(("sourcePoint".into(), Json::Object(vec![("type".into(), Json::string("latest_stable"))])));
+    members.push(("sideChat".into(), Json::Bool(true)));
+    Json::Object(members)
 }
 
 pub fn delete_question(api: &T3Api, thread: &str) -> Result<(), String> {

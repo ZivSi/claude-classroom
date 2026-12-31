@@ -185,6 +185,11 @@ fn is_change(word: &str) -> bool {
 }
 
 impl Trail {
+    /// So many steps since the task began.
+    pub fn steps(&self) -> u32 {
+        self.steps
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         *self == Trail::default()
     }
