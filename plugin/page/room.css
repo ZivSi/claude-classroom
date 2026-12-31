@@ -346,7 +346,8 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 #card.chat button.msg:hover { color: var(--accent) }
 #card.chat .msg.btw { border-color: #B79CF0 }
 #card.chat .msg.you.btw { background: #EDE5FD }
-#card.chat .msg.late { opacity: .6 }
+#card.chat .msg.late .two { opacity: .6 }
+#card.chat .msg small { color: #4B5568 }
 .msgs .thinking { font-size: 13px; color: var(--muted); padding-left: 15px }
 #card.chat > .dock:not(.asks) { padding: 12px 14px; border-top: 1px solid var(--line) }
 .write { position: relative; gap: 7px }

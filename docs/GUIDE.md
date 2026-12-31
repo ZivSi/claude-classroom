@@ -1,12 +1,12 @@
 # Guide to Claude Classroom
 
 Claude Classroom shows your Claude Code sessions as small characters in a classroom, inside of T3 Code. You see at a glance who works, who needs you and who is done.
-"A Claude" here is one Claude Code session, which is one chat in T3 Code.
+"A Claude" here is one Claude Code session: one chat in T3 Code.
 
 ## The room
 
 - Each Claude has a seat at a big table. Each account has its own table, with the part of its email address before the @.
-- A new session takes a seat by itself. A session that was open before the installation appears after its next prompt.
+- A new session takes a seat by itself. One that was open before the installation appears after its next prompt.
 - A session keeps its character for ever. Its label shows its name and what it does right now.
 - The line below the title counts: working, waiting for you, stopped, finished today.
 - The furthest corner has a sofa with beanbags, for those whose work is done and seen.
@@ -85,7 +85,7 @@ Click a character to see its card. From top to bottom:
 - **Why Claude thinks he is done**: at the end. What it did, what is left, its checks.
 - **Error**: why.
 - **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, tokens, and how full its conversation is. **Less** hides that.
-- **Speech bubble** beside the card: a small chat. Claude's messages have two lines at most, click one for all of it. **By the way** there asks something while it goes on working. Both use tokens.
+- **Speech bubble** beside the card: a small chat. Claude's messages have two lines, a click shows all. Below a message of yours stands "Claude did not see it yet..." until Claude takes it. **By the way** asks something on the side while Claude goes on working. Messages and **By the way** use tokens.
 - **Send to sofa**, or on the sofa **Return to Desk** and **Delete from Classroom**.
 
 **Allow** and **Deny** count for this one time. You see all of it first. **Auto mode**: Claude decides on routine steps itself from now on (not every model can). Undo it in the chat. **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. For a question, read **What this is about**, pick or write an answer, then press **Send to Claude**.
@@ -96,7 +96,7 @@ Right-click a character, write a name (up to 40 letters) and press **Save name**
 
 ### New tokens
 
-Under **More**: what Claude wrote and newly read in that chat. The line below is the old chat, which goes along again at every step and costs much less.
+Under **More**: what Claude wrote and newly read in that chat. The line below is the old chat: it goes along again at every step and costs much less.
 
 ## Agents
 
@@ -123,7 +123,7 @@ What Claude says it needs from you, such as a file or a decision. Answer in the 
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card has picked the one that fits best. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
+Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card picks the one that fits best. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
 
 ### Motivation boost
 
@@ -132,7 +132,7 @@ When nobody needs you, the Teacher offers one. It says how much more got done in
 ## Settings
 
 - The characters: Cubes (at first), Orbs, Slabs, Robots, Smirks, Goofs, Ninjas, Pips or Claude.
-- **Start T3 Code in the classroom**: T3 Code shows the classroom each time you open it. Switch it off to start with a new chat.
+- **Start T3 Code in the classroom**: T3 Code opens with the classroom each time. Switch it off to start with a new chat.
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
 - **Boosts**: the same as **Suggestions** at the top.
 - **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one circles, hangs or is off track, it lights up. Its card has a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. Nothing is sent by itself.
@@ -142,10 +142,10 @@ When nobody needs you, the Teacher offers one. It says how much more got done in
 
 ## Other computers
 
-Chats that T3 Code runs on another computer, such as a Linux server, sit here too, whichever AI they use, at a table of their own with its name. Nothing is installed there.
+Chats that T3 Code runs on another computer, such as a Linux server, sit here too, with any AI, at a table of their own with its name. Nothing is installed there.
 
 1. Connect to that computer in T3 Code first, as always (Settings, Environments).
-2. In the classroom, open **Settings**. Under **Other computers**, type its name or IP address, such as `gpu-box` or `me@192.168.1.7`, and press **Connect**. If it stands there already, just press its **Connect**.
+2. In the classroom, open **Settings**. Under **Other computers**, type its name or IP address, such as `gpu-box` or `me@192.168.1.7`, and press **Connect**. If it is there already, press its **Connect**.
 3. If it asks, type your user name and password there. The password is not saved.
 
 - The classroom logs in with SSH, as T3 Code does, and has T3 Code there make a key for 30 days. Without a password it renews that itself. Otherwise connect again. **Remove** ends it here, and "Sharing & access" in T3 Code there.
@@ -154,12 +154,12 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - Only computers in your own network work. If an address looks strange to it, press **Connect** once more, but never for one on the internet.
 - They do nearly all that others do. Missing are the text of .md files and the tokens so far. Tip and steps need T3 Code 0.1 or newer there. Chats done more than a day before you connected stay away.
 
-## What is only for fun, and what has a meaning
+## What is for fun, and what has a meaning
 
 - **Laboratory**: a Claude runs tests. Its label says "testing".
 - **Notebook**: a Claude in plan mode writes in a paper notebook.
 - **Phone calls**: now and then two Claudes call each other.
-- **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on meanwhile.
+- **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on.
 - High fives, tossed things and game controllers: only for fun.
 - Mug: conversation under 25 % full. The black can with the green claw: it has been there longest with a fuller conversation.
 - Dust, cobwebs: nothing happened there for over a day.
@@ -175,21 +175,21 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## What costs tokens
 
 - Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
-- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else does.
+- While **Advanced monitoring** is on, a short text with each prompt asks Claude for its tip and its steps. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else does.
 - What you send yourself: an answer, a boost, "By the way", and a question behind the violet **?** (a small model). **How can I improve?** uses a bigger one.
 
 ## Privacy
 
-- The page and its helper talk only to this computer (127.0.0.1), and to the other computers that you added yourself. No website, no telemetry, no update check.
-- For **Ask**, **How can I improve?** and **Teacher checks**, your own Claude Code asks a model. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude. If this computer has no Claude Code that can answer, an AI on a computer that you connected does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted right away.
+- The page and its helper talk only to this computer (127.0.0.1), and to other computers that you added. No website, no telemetry, no update check.
+- For **Ask**, **How can I improve?** and **Teacher checks**, your own Claude Code asks a model. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude. If this computer has no Claude Code that can answer, an AI on a connected computer does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted at once.
 - Your sign-in is never read.
 
 ## Install, update, remove
 
-- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then in T3 Code, click **Classroom** at the top, and once **Open the classroom**. If the setup asks to fill the window: say No if you have a theme of your own in T3 Code. Windows 10 (1809 or newer) and 11. Windows may warn: it is not signed.
+- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then in T3 Code, click **Classroom** at the top, and once **Open the classroom**. If the setup asks to fill the window: say No if you have your own theme in T3 Code. Windows 10 (1809 or newer) and 11. Windows may warn: it is not signed.
 - **Mac and Linux:** run `claude-reporter plugin install`, then `claude-reporter plugin look on` for the full window.
 - **Update:** run the new setup, or the install command, again. Names, sofa and settings stay.
-- **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code has to be open.
+- **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code must be open.
 
 ## When something does not work
 

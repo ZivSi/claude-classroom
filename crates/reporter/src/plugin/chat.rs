@@ -27,9 +27,21 @@ fn message(id: &str, who: &str, at: &Value, said: &str) -> Value {
     new
 }
 
+/// T3 Code still holds this message: Claude takes it after its present command, or in its next turn.
+fn is_unseen(item: &Value) -> bool {
+    string(item, "type") == "user_message" && string(item, "status") == "pending"
+}
+
+/// What waits for the next turn is not among the visible items yet.
+fn for_next_turn(projection: &Value) -> impl Iterator<Item = &Value> {
+    let is_queued = |item: &Value| list(projection, "runs").iter().any(|r| r["id"] == item["runId"] && string(r, "status") == "queued");
+    let is_visible = |item: &Value| list(projection, "visibleTurnItems").iter().any(|v| v["item"]["id"] == item["id"]);
+    list(projection, "turnItems").iter().filter(move |item| is_unseen(item) && is_queued(item) && !is_visible(item))
+}
+
 pub fn messages(projection: &Value) -> Vec<Value> {
     let mut all = Vec::new();
-    for item in list(projection, "visibleTurnItems").iter().map(|v| &v["item"]) {
+    for item in list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).chain(for_next_turn(projection)) {
         let id = string(item, "id");
         let at = ["startedAt", "updatedAt", "completedAt"].iter().map(|name| &item[*name]).find(|at| at.is_string()).unwrap_or(&Value::Null);
         let mut add = |who: &str, said: &str| if !said.trim().is_empty() { all.push(message(id, who, at, said)) };
@@ -40,6 +52,9 @@ pub fn messages(projection: &Value) -> Vec<Value> {
                 let plain = plain_task(said);
                 if !classroom_core::is_automatic(&plain) && !said.trim_start().starts_with("<task-notification>") {
                     add("you", &plain);
+                    if let Some(new) = all.last_mut().filter(|_| is_unseen(item) && !plain.trim().is_empty()) {
+                        new["unseen"] = true.into();
+                    }
                 }
             }
             "assistant_message" => add("claude", &hook_translator::sort_out(words(projection, item)).said),
@@ -152,5 +167,20 @@ mod tests {
         let many = json!({ "visibleTurnItems": (0..100).map(|i| item(&i.to_string(), "assistant_message", "Yes.")).collect::<Vec<_>>() });
         assert_eq!((KEEP, "99"), (messages(&many).len(), string(messages(&many).last().unwrap(), "id")));
         assert!(messages(&json!(null)).is_empty());
+    }
+
+    #[test]
+    fn a_message_says_if_claude_has_not_seen_it() {
+        let item = |id: &str, status: &str, text: &str| json!({ "id": id, "runId": format!("run-{id}"), "type": "user_message", "status": status, "text": text });
+        let seen = |chat: &Value| messages(chat).iter().map(|m| (string(m, "words").to_owned(), m["unseen"] == true)).collect::<Vec<_>>();
+        let of = |words: &str, unseen: bool| (words.to_owned(), unseen);
+        let mut chat = json!({ "visibleTurnItems": [{ "item": item("1", "completed", "Fix it") }, { "item": item("2", "pending", "And the docs") }, { "item": item("3", "pending", " ") }] });
+        assert_eq!(vec![of("Fix it", false), of("And the docs", true)], seen(&chat));
+        // T3 Code keeps some for the next turn. One that was taken back never comes.
+        chat["turnItems"] = json!([item("1", "completed", "Fix it"), item("2", "pending", "And the docs"), item("4", "pending", "Then the tests"), item("5", "pending", "Never mind")]);
+        chat["runs"] = json!([{ "id": "run-2", "status": "queued" }, { "id": "run-4", "status": "queued" }, { "id": "run-5", "status": "cancelled" }]);
+        assert_eq!(vec![of("Fix it", false), of("And the docs", true), of("Then the tests", true)], seen(&chat));
+        chat["visibleTurnItems"][1]["item"]["status"] = "completed".into();
+        assert_eq!(vec![of("Fix it", false), of("And the docs", false), of("Then the tests", true)], seen(&chat));
     }
 }

@@ -1129,6 +1129,41 @@ mod tests {
     }
 
     #[test]
+    fn what_the_teacher_wants_to_be_given_stands_on_the_card() {
+        const WISH: &str = "Send me the folder of the project.";
+        // Without a step there is nothing else to tell, and the same while a command runs.
+        for (status, steps, waits) in [(SessionStatus::Working, 0, false), (SessionStatus::Finished, 0, false), (SessionStatus::Working, 3, true), (SessionStatus::Working, 3, false)] {
+            let at = iso(now());
+            let session = |tip: &str| json!({ "monitoring": true, "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at,
+                "lastSentAt": at, "completedAt": at, "tip": tip, "waits": waits, "trail": { "steps": steps } }] });
+            let card = |tip: &str| {
+                let mut page = page(&session(tip));
+                page.command(br#"{"do":"select","key":"a"}"#);
+                (page.find("a").unwrap().advice(now()), said(&mut page)["card"]["insight"]["tip"].clone())
+            };
+            assert_eq!(("Give it what it asks for.".to_owned(), json!(WISH)), card(WISH), "{status:?} {steps} {waits}");
+            assert_ne!("Give it what it asks for.", card("").0);
+        }
+    }
+
+    #[test]
+    fn thinking_is_never_what_it_does_now() {
+        let doing = |activity: &str, status: SessionStatus, words: &str| {
+            let at = iso(now());
+            let mut page = page(&json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "activity": activity,
+                "plan": { "todo": [{ "id": "1", "words": words, "state": "now", "from": at }] } }] }));
+            page.command(br#"{"do":"select","key":"a"}"#);
+            said(&mut page)["card"]["doing"].clone()
+        };
+        // In as few words as in the list of its steps.
+        assert_eq!("Fix bug", doing("Thinking", SessionStatus::Working, "Fix the bug"));
+        assert_eq!("Fix bug", doing("Subagent · Thinking", SessionStatus::Working, "Fix the bug"));
+        assert_eq!("", doing("Thinking", SessionStatus::Working, ""));
+        assert_eq!("", doing("Thinking", SessionStatus::Idle, "Fix the bug"));
+        assert_eq!("Edit: a.rs", doing("Edit: a.rs", SessionStatus::Working, "Fix the bug"));
+    }
+
+    #[test]
     fn advanced_monitoring_shows_how_it_goes_and_the_steps() {
         let (at, began) = (iso(now() - 5 * MINUTE), iso(now() - 2 * MINUTE));
         let state = |on: bool, status: SessionStatus| {

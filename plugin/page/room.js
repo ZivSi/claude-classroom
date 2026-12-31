@@ -537,7 +537,7 @@ function sessionCard(c) {
   }
   if (c.busyWith || c.doing) {
     const row = part(['Current sub task', c.busyWith || c.doing]);
-    if (c.busyWith && c.doing && c.doing !== 'Thinking') row.append(make('small', 'text', c.doing));
+    if (c.busyWith && c.doing) row.append(make('small', 'text', c.doing));
     all.push(row);
   }
   if (c.blocked) all.push(part(['Blocked by', c.blocked]));
@@ -696,7 +696,7 @@ function loadChat(mine, isUrgent) {
     if (mine.sent && !mine.isBusy && (timesOf(mine, mine.sent.words) > mine.sent.times || Date.now() - mine.sent.at > 60000)) mine.sent = null;
     if (chatting === mine.key) drawChat(mine);
     // News of the card come at once. This is for what the card does not tell.
-    mine.timer = setTimeout(() => { if (isSeen()) loadChat(mine); }, mine.sent ? 1500 : 8000);
+    mine.timer = setTimeout(() => { if (isSeen()) loadChat(mine); }, mine.sent ? 1500 : mine.all?.some(m => m.unseen) ? 3000 : 8000);
   })();
 }
 /** `m.whole`: there is more than its two lines. */
@@ -704,6 +704,7 @@ function bubble(mine, m, name = '') {
   const isOpen = m.whole && mine.open.has(m.id), box = make(m.whole ? 'button' : 'p', `msg ${m.who} ${name}` + (isOpen ? ' whole-msg read' : ''));
   if (isOpen) box.append(...paragraphs(m.whole));
   else box.append(make('span', 'two', m.words));
+  if (m.unseen) box.append(make('small', '', 'Claude did not see it yet...'));
   box.again = () => bubble(mine, { ...m, id: m.id || 'sent', whole: m.words }, name);
   if (m.whole) {
     [box.type, box.title, box.dataset.name] = ['button', isOpen ? 'Show less' : 'Show all of it', 'msg ' + m.id];
@@ -723,21 +724,23 @@ function drawChat(mine) {
   const now = JSON.stringify([all, mine.sent, mine.problem, [...mine.open], c.aside, asks, isWorking && c.doing]);
   if (now !== mine.shown) {
     mine.shown = now;
-    const parts = (all || []).flatMap((m, i) => {
-      const isLast = i === all.length - 1;
+    // What Claude has not seen yet comes after the last thing that was said.
+    const said = all?.findLast(m => !m.unseen);
+    const parts = (all || []).flatMap(m => {
+      const isLast = m === said;
       // The question that waits stands right above the line for the answer.
       if (isLast && asks && plainLine(asks).startsWith(m.words.replace(/…$/, ''))) return [];
       return [m.id, bubble(mine, m.asks && !(isLast && asks) ? { ...m, words: m.asks, whole: m.whole || m.words } : m)];
     });
-    if (mine.sent) parts.push(bubble(mine, { who: 'you', words: mine.sent.words }, 'late'));
-    const last = all?.at(-1)?.id;
+    if (mine.sent && timesOf(mine, mine.sent.words) <= mine.sent.times) parts.push(bubble(mine, { who: 'you', words: mine.sent.words, unseen: true }, 'late'));
+    const last = said?.id;
     // A side question stays where it was asked.
     if (c.aside && all && asides.get(c.key)?.question !== c.aside.question) asides.set(c.key, { question: c.aside.question, after: last });
     const after = c.aside ? parts.indexOf(asides.get(c.key)?.after) : -1, later = after < 0 || asides.get(c.key).after === last ? [] : parts.splice(after + 2);
     if (c.aside) {
       if (c.aside.question) parts.push(bubble(mine, { who: 'you', words: c.aside.question }, 'btw'));
-      const said = c.aside.answer || 'The answer is in its side chat in T3 Code.';
-      parts.push(c.aside.busy ? thinking('btw', 'Answering') : bubble(mine, { who: 'claude', id: 'aside', words: plainLine(said), whole: said.length > 96 && said }, 'btw'));
+      const answer = c.aside.answer || 'The answer is in its side chat in T3 Code.';
+      parts.push(c.aside.busy ? thinking('btw', 'Answering') : bubble(mine, { who: 'claude', id: 'aside', words: plainLine(answer), whole: answer.length > 96 && answer }, 'btw'));
     }
     parts.push(...later);
     if (isWorking) parts.push(thinking('', c.doing || 'Working'));

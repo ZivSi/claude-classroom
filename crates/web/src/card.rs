@@ -260,8 +260,10 @@ fn hex(c: Color) -> String {
 }
 
 fn how(s: &Session, now: Time) -> Option<How> {
-    // "Needs you" says enough itself, but a tip from Claude still needs its box.
-    let only_tip = || (s.status_at(now) == SessionStatus::NeedsYou && !s.tip_now(Mood::Calm, now).is_empty()).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new() });
+    // There can be nothing to tell about how it goes: it has made no step yet, or waits for a command. But a tip from Claude always needs its box, or
+    // the teacher says "Give it what it asks for" and nobody sees what that is.
+    let has_tip = matches!(s.status_at(now), SessionStatus::NeedsYou | SessionStatus::Working | SessionStatus::Finished);
+    let only_tip = || (has_tip && !s.tip_now(Mood::Calm, now).is_empty()).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new() });
     s.insight(now).or_else(only_tip).map(|i| {
         let tip = s.tip_now(i.mood, now).to_owned();
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
@@ -271,6 +273,16 @@ fn how(s: &Session, now: Time) -> Option<How> {
         How { sign, head, hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip,
             answer: s.takes_answer(now) || s.tip_answered, answered: s.tip_answered }
     })
+}
+
+/// What it does right now. Between two actions it only thinks, which says nothing: then it is the step that it is at, or nothing.
+fn doing(s: &Session, now: Time) -> String {
+    // "Subagent · Thinking" as well.
+    if s.activity.rsplit(" · ").next() != Some("Thinking") {
+        return s.activity.clone();
+    }
+    let runs = s.status_at(now) == SessionStatus::Working;
+    s.steps(now).into_iter().find(|p| runs && p.state == StepState::Now).map(|p| p.words).unwrap_or_default()
 }
 
 /// Which questions wait in T3 Code.
@@ -333,7 +345,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else { words };
     let is_quiet = failed || s.is_waiting(now);
     let mut card = Details {
-        key: s.key().to_owned(), name: s.name().to_owned(), status: words.to_owned(), doing: if is_quiet { String::new() } else { s.activity.clone() }, color: hex(color), naming, named: !s.nickname.is_empty(),
+        key: s.key().to_owned(), name: s.name().to_owned(), status: words.to_owned(), doing: if is_quiet { String::new() } else { doing(s, now) }, color: hex(color), naming, named: !s.nickname.is_empty(),
         has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), aside: s.aside.clone(), ..Details::default()
     };
     if on.monitoring {
