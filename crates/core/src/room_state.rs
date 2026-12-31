@@ -139,6 +139,8 @@ pub enum RoomAct {
     Auto { key: String, request: String },
     /// Its thread in T3 Code. The helper opens it.
     Open { key: String },
+    /// Its card is open, so what stands there has to be new. Empty: none is.
+    Viewed { key: String },
     /// Its pull request, in the browser of the person.
     Review { key: String },
     /// Closes this page where it stands beside that thread in T3 Code: a maximized page hides the chat.
@@ -171,6 +173,7 @@ impl RoomAct {
             RoomAct::Respond { .. } => "respond",
             RoomAct::Auto { .. } => "auto",
             RoomAct::Open { .. } => "open",
+            RoomAct::Viewed { .. } => "viewed",
             RoomAct::Review { .. } => "review",
             RoomAct::Uncover { .. } => "uncover",
         }

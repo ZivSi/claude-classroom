@@ -300,6 +300,10 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 .naming { padding: 0 8px 6px 0 }
 .status { display: flex; align-items: baseline; gap: 8px; font-size: 14px; color: var(--muted) }
 .status b { flex: none; font-weight: 600; color: var(--own) }
+.state { padding: 1px 9px; border-radius: 9px; font-size: 12.5px; font-weight: 600; background: #E6EEFC; color: #2457D6 }
+.state.Waiting { background: #EEF1F5; color: var(--muted) }
+.state.Guessing { background: #FEF3C7; color: #92400E }
+.state.Stuck { background: #FDE8E8; color: #B91C1C }
 .status.gold b { color: var(--ink); font-weight: 700 }
 .dot { position: relative; flex: none; width: 9px; height: 9px; margin: 0 3px 0 4px; border-radius: 50%; background: var(--own) }
 .dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; background: var(--own); opacity: .14 }

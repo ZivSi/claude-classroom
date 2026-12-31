@@ -1,6 +1,9 @@
 //! Claude Classroom inside of T3 Code: `claude-reporter plugin ...`. One small background process, the helper, knows the sessions and serves
 //! the page on this computer only. docs/plugin/PLAN.md says what the page and the helper say to each other.
 
+/// The start of the name of a chat in which the classroom itself asks something.
+pub use remote::QUESTION as OWN_QUESTION;
+
 mod answers;
 mod asked;
 mod autostart;
@@ -15,6 +18,7 @@ mod server;
 mod settings;
 pub mod ssh;
 mod itself;
+mod sync;
 mod watch;
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,9 @@
 //! Who is in the room, for everybody who looks at the page.
 
 use super::asked::{self, Asked, Way};
-use super::remote::Remote;
+use super::remote::{self, Remote};
+use super::sync::{Really, Sync};
+use crate::json::Json;
 use super::settings::{folder, Settings};
 use super::day::Day;
 use super::answers::Answers;
@@ -179,6 +181,7 @@ pub struct Room {
     pub checks: Checks,
     /// What those on other computers say about their own work.
     itself: Itself,
+    sync: Sync,
     answers: Answers,
     /// What they wait for in T3 Code.
     asked: Asked,
@@ -338,7 +341,7 @@ impl Room {
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, unsettle: plugin_t3::unsettle, ask: plugin_t3::ask, guide: Desk::default(),
-            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(), answers: Answers::default(),
+            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(), sync: Sync::default(), answers: Answers::default(),
         }
     }
 
@@ -405,13 +408,60 @@ impl Room {
         self.answers.is_over();
     }
 
-    /// Asks a Claude on another computer how its work stands, if it is time. Call this now and then.
+    /// The Claudes of this computer that T3 Code has started.
+    fn ours(&self, s: &Session) -> bool {
+        s.t3_link().is_some() && self.far(s).is_none() && self.is_here(s)
+    }
+
+    /// Corrects the status of those on this computer, if T3 Code keeps saying something else. Call this now and then.
+    pub fn compare(&self) {
+        if self.viewers() == 0 || self.is_stopping() || !self.store.snapshot().iter().any(|s| self.ours(s)) || !self.sync.begins(time::now()) {
+            return;
+        }
+        let room = self.me.upgrade();
+        let work = move || if let Some(room) = room { room.correct() };
+        if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
+            self.sync.is_over();
+        }
+    }
+
+    fn correct(&self) {
+        // Without T3 Code there is nothing to compare, and others say that already.
+        if let Ok((api, shell)) = self.asked.here() {
+            remote::tidy_up(&api, &shell);
+            let mut sessions = self.store.snapshot();
+            sessions.retain(|s| self.ours(s));
+            for (session, thread, really) in self.sync.compare(&sessions, shell["threads"].as_array().map_or(&[], Vec::as_slice), time::now()) {
+                let about = SessionReport { sent_at: time::now(), machine: session.machine.clone(), session_id: session.key().into(), ..Default::default() };
+                let report = match really {
+                    Really::Works => Some(SessionReport { status: Some(SessionStatus::Working), activity: Some("Thinking".into()), goes_on: true, ..about }),
+                    Really::IsOver => remote::end_of(&api, thread).ok().flatten().and_then(|hook| {
+                        let hook = hook.to_string();
+                        let end = hook_translator::translate(&Json::parse(&hook).ok()?, about.sent_at, &about.machine, true)?;
+                        Some(SessionReport { session_id: about.session_id, ..end })
+                    }),
+                };
+                // It has said something itself meanwhile.
+                let is_same = || self.store.at_work(session.key()).is_some_and(|s| s.last_sent_at == session.last_sent_at);
+                if let Some(report) = report.filter(|_| is_same()) {
+                    log(self.state_dir(), &format!("plugin: T3 Code knew better how a chat stands: {really:?}"));
+                    self.apply(&report);
+                    self.is_urgent.store(true, Ordering::Relaxed);
+                    self.show_notes();
+                }
+            }
+        }
+        self.sync.is_over();
+    }
+
+    /// Asks a Claude how its work stands, if it is time. Call this now and then.
     pub fn ask_themselves(&self) {
-        if !self.wants_to_know() || self.remote.is_empty() {
+        if !self.wants_to_know() {
             return;
         }
         let mut sessions = self.store.snapshot();
-        sessions.retain(|s| s.t3_environment.as_deref().is_some_and(|there| self.remote.has(there)));
+        // Without a task, its computer keeps all text for itself.
+        sessions.retain(|s| s.t3_environment.as_deref().is_some_and(|there| self.remote.has(there)) || self.ours(s) && !s.task.is_empty());
         let Some(question) = self.itself.next(&sessions, time::now()) else { return };
         let room = self.me.upgrade();
         let work = move || if let Some(room) = room { room.ask_itself(&question) };
@@ -425,7 +475,13 @@ impl Room {
     }
 
     fn ask_itself(&self, question: &itself::Question) {
-        match self.remote.ask_itself(&question.environment, &question.thread, &|| self.wants_to_know()) {
+        let is_wanted = || self.wants_to_know();
+        let said = if self.remote.has(&question.environment) {
+            self.remote.ask_itself(&question.environment, &question.thread, &question.text, &is_wanted)
+        } else {
+            self.asked.here().map_err(guide::Problem::Other).and_then(|(api, _)| remote::ask_itself(&api, &question.thread, &question.text, &is_wanted))
+        };
+        match said {
             Ok(said) => {
                 let news = self.store.at_work(&question.key).map(|s| itself::learn(question, &s, hook_translator::sort_out(&said), time::now()));
                 news.iter().flatten().for_each(|report| self.apply(report));
@@ -563,6 +619,11 @@ impl Room {
                     self.forget_worry(&key, false);
                 }
                 return problem;
+            }
+            RoomAct::Viewed { key } => {
+                self.itself.view(key);
+                self.nudge();
+                return None;
             }
             RoomAct::Heard { key, tip } => self.store.answer_tip(&key, &tip),
             RoomAct::Ask { key, text, id } => return self.say(&key, &text, &id, How::Aside),

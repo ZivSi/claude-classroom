@@ -6,7 +6,7 @@ use crate::checks;
 use crate::fingerprint;
 use crate::json::Json;
 use crate::waiting::{self, Task};
-use classroom_core::{clean_name, plain_task, shorten, text, Job, ReadDoc, SessionReport, SessionStatus, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
+use classroom_core::{clean_name, plain_task, shorten, text, Job, ReadDoc, SessionReport, SessionStatus, Standing, StepState, SubAgent, Time, Todo, TodoStep, Trouble};
 
 /// Events registered in settings.json. True means the hook must finish before Claude Code goes on:
 /// SessionEnd and Interrupt, because Claude Code may exit or ignores "async" there.
@@ -273,13 +273,22 @@ pub const ASK_FOR_NAME: &str = " When you begin, also write one line \"TASK: \" 
 
 /// For a Claude on another computer, where no hook of ours can go along with a prompt: it is asked itself, in a side chat, while its work goes on.
 pub const ASK_ITSELF: &str = "The user watches your main work from another window. Say how that work stands right now: not this side chat, but the main thread. \
-    Use no tool, change nothing, and do not go on with the work here. Never make anything up: leave a line out if you do not know it. Answer with nothing but these lines, each on one line of its own, \
+    Look at the main thread once with t3_thread_read (view \"activity\", limit 20), if you have that, to see what goes on in this minute. Use no other tool, \
+    change nothing, and do not go on with the work here. Never make anything up: leave a line out if you do not know it. Answer with nothing but these lines, each on one line of its own, \
     with the words in capital letters exactly as here and the rest in the language of the task:\n\
     TASK: a name for the task in 2 to 5 words\n\
     STEPS: all steps of the work, also those that are done, each in at most three words, then in brackets why, with \" > \" between the steps and no other marks\n\
     STEP: the step of these that goes on now, with the same words\n\
+    DOING: what you do in this very moment and what for, in at most 12 words and without times\n\
+    STATE: one of these words: working, testing, waiting (for something that runs), guessing (you build on something that you do not know for sure), stuck (you have tried the same more than once, or do not know how to go on). Be honest: the user only wants to help\n\
     BLOCKED: what holds the work up right now, in at most 10 words, or nothing. A command that simply runs is nothing\n\
     TIP: what only the user could give (a decision, access, a file, a missing fact) that would make the work faster or better, said to the user in at most 15 words, or: nothing, I'm good";
+
+/// The question to one that was asked before. Without its last answer, it would say the same in other words each time.
+pub fn ask_itself(known: &[(&str, &str)]) -> String {
+    let known: String = known.iter().filter(|(_, words)| !words.is_empty()).map(|(mark, words)| format!("\n{mark}: {words}")).collect();
+    if known.is_empty() { ASK_ITSELF.into() } else { format!("{ASK_ITSELF}\n\nYou were asked before, and said this. Where it is still true, use the same words again. Where not, say what is true now:{known}") }
+}
 
 /// Whether Claude Code offers this model a to-do list. Version 2.1.358 does so up to Claude 4.7. A model without a number is most likely new.
 pub fn has_list(model: &str) -> bool {
@@ -299,6 +308,8 @@ pub struct Words {
     pub todo: Option<Todo>,
     /// What holds it up. Empty: it says that nothing does.
     pub blocker: Option<String>,
+    /// Only if it was asked for that.
+    pub standing: Option<Standing>,
 }
 
 /// Only in capital letters, as it was asked for: "Tip: ..." and "Steps: File > Open" are things that Claude says to the person.
@@ -345,7 +356,7 @@ pub fn sort_out(said: &str) -> Words {
         };
         let marked = |mark: &str| after_mark(line, mark).filter(|_| !is_code);
         // The last words of all, or it is a tip in some text that Claude wrote about something else.
-        let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "TASK", "BLOCKED"].iter().any(|mark| after_mark(line, mark).is_some());
+        let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "TASK", "BLOCKED", "DOING", "STATE"].iter().any(|mark| after_mark(line, mark).is_some());
         let tip = marked("TIP").filter(|_| lines.clone().all(is_ours)).map(|tip| text::clean(tip, 160)).filter(|tip| !tip.is_empty());
         if tip.is_some() {
             words.tip = tip;
@@ -355,6 +366,10 @@ pub fn sort_out(said: &str) -> Words {
             words.blocker = Some(if is_nothing(&blocker) { String::new() } else { blocker });
         } else if let Some(steps) = marked("STEPS").map(told_steps).filter(|steps| steps.len() > 1) {
             (todo.all, todo.told, todo.steps) = (true, true, steps);
+        } else if let Some(state) = marked("STATE").and_then(Standing::state_of) {
+            words.standing.get_or_insert_default().state = state;
+        } else if let Some(now) = marked("DOING") {
+            words.standing.get_or_insert_default().words = text::clean(now, 120);
         } else if let Some(now) = marked("STEP") {
             todo.now = Some(text::clean(now, 80));
         } else {

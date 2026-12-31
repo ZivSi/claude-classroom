@@ -44,6 +44,7 @@ const MAX_ANSWER: u64 = 8 << 20;
 const JSON: &str = "application/json";
 pub const OTHER_VERSION: &str = "This version of T3 Code speaks another protocol.";
 
+#[derive(Clone)]
 pub struct T3Api {
     address: SocketAddr,
     token: String,

@@ -239,6 +239,11 @@ impl Asked {
         self.with(way, |api| Ok(json!(super::chat::messages(&projection(api, thread)?)).to_string()))
     }
 
+    /// The key for this computer that T3 Code has just taken, and the list of its chats.
+    pub fn here(&self) -> Result<(T3Api, Value), String> {
+        self.with(&Way::Here { session: String::new(), folders: Vec::new() }, |api| Ok((api.clone(), super::remote::shell(api)?)))
+    }
+
     fn with<T>(&self, way: &Way, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<T, String> {
         match way {
             Way::There(api) => work(api),

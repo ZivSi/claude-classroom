@@ -143,6 +143,9 @@ pub struct Session {
     /// What holds it up right now, in its own words, or empty.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub blocker: String,
+    /// What it said when it was asked how its work stands. Use `standing()` to know whether that still counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<crate::Standing>,
     /// A short name that Claude itself has given to its task. See `task_name`.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub task_name: String,
@@ -233,6 +236,7 @@ impl Default for Session {
             proof: String::new(),
             tip: String::new(),
             blocker: String::new(),
+            standing: None,
             task_name: String::new(),
             trail: Trail::default(),
             worry: None,
@@ -642,6 +646,12 @@ impl Session {
         // Its next words say nothing about it: then it is over.
         if report.said.is_some() || report.task.is_some() || status != SessionStatus::Working {
             self.blocker.clear();
+        }
+        if report.task.is_some() || status != SessionStatus::Working {
+            self.standing = None;
+        }
+        if let Some(news) = &report.standing {
+            self.standing = Some(crate::Standing { words: clean(&news.words, 120), at: now, ..news.clone() });
         }
         set(&mut self.blocker, &report.blocker, 120);
         self.agents = clean_agents(&SubAgent::after(&self.agents, report, at));

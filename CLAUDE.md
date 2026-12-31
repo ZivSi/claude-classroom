@@ -121,9 +121,10 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The one who gives advice is called Teacher, with that name above its words, big round glasses, a dark suit with a purple tie and a pointer stick (`teacher.rs`).
 - The tip is never guessed: Claude itself is asked with each prompt what it needs from the person, and "nothing, I'm good" is a fine answer
   (`ASK_FOR_TIP`). Where Claude has no to-do list, as in T3 Code, it is asked for its steps too (`ASK_FOR_STEPS`). With "Teacher checks" off, this is the only
-  thing in the program that costs tokens by itself, together with the question to a Claude on another computer, so keep it short.
-- A Claude on another computer is asked itself, in a side chat in the same fixed lines (`plugin/itself.rs`): the user wanted that. Never write into its real chat for it. It may do
-  nothing without permission, and only while it works, has news and the room is open: waiting costs no tokens.
+  thing in the program that costs tokens by itself, together with the invisible question below, so keep it short.
+- The card has to match what a Claude really does. Each Claude in T3 Code, here or on another computer, is asked itself every minute, and sooner while its card is open, in a
+  side chat in fixed lines (`plugin/itself.rs`): the user wanted that, also if it costs tokens. Never write into its real chat for it. It may do nothing without permission,
+  and only while it works, has news and the room is open: waiting costs no tokens. What it said goes from the card once it is old.
 - Under a tip that asks for something is one line to answer it, and nothing under "nothing, I'm good". In T3 Code the answer goes into that chat at
   once, also while Claude works (`plugin_t3::say`). In the app it goes through `PromptDesk`, for T3 Code sessions of a computer with `--allow-prompts`.
 - With T3 Code, a permission or question is answered right on the card (`plugin/asked.rs`). Always the whole command or change, else no "Allow".

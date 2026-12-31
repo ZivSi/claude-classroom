@@ -26,8 +26,10 @@ const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1&compactShell=1"
 /// T3 Code tells its own windows with this what changes in the list, as soon as it happens.
 const NEWS: &str = "orchestration.subscribeShell";
 /// So the chats begin in which a Claude there answers a question about this program. They are never shown.
-const QUESTION: &str = "classroom-guide-";
+pub const QUESTION: &str = "classroom-guide-";
 const QUESTION_PATIENCE: Duration = Duration::from_secs(90);
+/// No question lasts so long, also when the clocks of two computers differ a little.
+const FORGOTTEN: Time = 10 * MINUTE;
 /// We look so often whether we are still needed.
 const A_BIT: Duration = Duration::from_millis(250);
 const FILE: &str = "computers.json";
@@ -598,15 +600,11 @@ impl Remote {
         })
     }
 
-    /// Asks a chat there about its own work, in a side chat that is gone again afterwards. T3 Code tells that one what the chat has done until now, and its work goes on.
-    pub fn ask_itself(&self, environment: &str, thread: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    /// See the function of this name.
+    pub fn ask_itself(&self, environment: &str, thread: &str, text: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
         let link = self.find(environment).ok_or(Problem::Left)?;
         let (api, _) = self.reach(&link).map_err(Problem::Other)?;
-        let side = format!("{QUESTION}{}", plugin_t3::new_id());
-        let asked = plugin_t3::ask_aside(&api, thread, &side, hook_translator::ASK_ITSELF);
-        let answer = asked.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &side, is_wanted));
-        let _ = plugin_t3::delete_question(&api, &side);
-        answer
+        ask_itself(&api, thread, text, is_wanted)
     }
 
     /// Forgets a computer and its key. The error is for the person.
@@ -732,7 +730,7 @@ pub fn list<'a>(from: &'a Value, name: &str) -> &'a [Value] {
     from[name].as_array().map_or(&[], Vec::as_slice)
 }
 
-fn is_busy(status: &str) -> bool {
+pub fn is_busy(status: &str) -> bool {
     matches!(status, "preparing" | "queued" | "starting" | "running" | "waiting")
 }
 
@@ -925,6 +923,7 @@ impl Reader {
                 room.apply(&hidden(link, &id, true, true));
                 self.chats.remove(&id);
             }
+            tidy_up(api, shell);
             self.sequence = if is_complete { sequence } else { Value::Null };
         }
         for thread in all.into_iter().filter(|t| is_at_work(t)) {
@@ -1098,6 +1097,39 @@ fn open_agents(events: &[Event]) -> Vec<(String, String)> {
     let of = |name: &'static str| events.iter().filter(move |e| e.kind == Kind::Agent && e.hook["hook_event_name"] == name);
     let is_open = |e: &&Event| !of("SubagentStop").any(|end| end.hook["agent_id"] == e.hook["agent_id"]);
     of("SubagentStart").filter(is_open).map(|e| (string(&e.hook, "agent_id").into(), string(&e.hook, "agent_type").into())).collect()
+}
+
+/// Asks a chat about its own work, in a side chat that is gone again afterwards. T3 Code tells that one what the chat has done until now, and its work goes on.
+pub fn ask_itself(api: &T3Api, thread: &str, text: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    let side = format!("{QUESTION}{}", plugin_t3::new_id());
+    let asked = plugin_t3::ask_aside(api, thread, &side, text);
+    let answer = asked.map_err(Problem::Other).and_then(|()| wait_for_answer(api, &side, is_wanted));
+    let _ = plugin_t3::delete_question(api, &side);
+    answer
+}
+
+/// Deletes the side chats of questions whose helper was closed before the answer came.
+pub fn tidy_up(api: &T3Api, shell: &Value) {
+    let is_forgotten = |t: &&Value| string(t, "id").starts_with(QUESTION) && t["deletedAt"].is_null() && moment(t, "updatedAt").is_some_and(|at| time::now() - at > FORGOTTEN);
+    for thread in list(shell, "threads").iter().filter(is_forgotten) {
+        let _ = plugin_t3::delete_question(api, string(thread, "id"));
+    }
+}
+
+/// The list of all chats there.
+pub fn shell(api: &T3Api) -> Result<Value, String> {
+    let (mut shell, _) = read(api.get(SHELL, "")?)?;
+    fill_in(&mut shell);
+    Ok(shell)
+}
+
+/// How the last turn of a chat has ended, as a hook of Claude Code would tell it. None: it is not over.
+pub fn end_of(api: &T3Api, thread: &Value) -> Result<Option<Value>, String> {
+    let (whole, _) = read(api.get(&bounded(string(thread, "id")), "")?)?;
+    let projection = &whole["projection"];
+    let said = list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).rfind(|i| matches!(string(i, "type"), "user_message" | "assistant_message"));
+    let said = said.filter(|i| i["type"] == "assistant_message").map_or("", |item| words(projection, item));
+    Ok(end_of_turn(thread, projection, said, Vec::new()).map(|end| end.hook))
 }
 
 fn wait_for_answer(api: &T3Api, thread: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
@@ -2070,7 +2102,7 @@ mod tests {
         let (room, mut reader) = connected(&there, &temp);
         let said = json!({ "id": "i9", "type": "assistant_message", "status": "completed", "text": "TASK: Login fix\nBLOCKED: No key", "startedAt": ago(1), "completedAt": ago(1), "updatedAt": ago(1) });
         lock(&there.says).chats.insert(QUESTION.into(), chat(QUESTION, "completed", vec![prompt(), said]));
-        let answer = room.remote().ask_itself("env-far", "t 1", &|| true).map_err(|_| "failed");
+        let answer = room.remote().ask_itself("env-far", "t 1", hook_translator::ASK_ITSELF, &|| true).map_err(|_| "failed");
         assert_eq!(Ok("TASK: Login fix\nBLOCKED: No key".to_owned()), answer);
         let sent = |there: &There| lock(&there.says).asked.iter().filter_map(|a| serde_json::from_str(a.strip_prefix("ws ")?).ok()).map(|mut c: Value| c["payload"].take()).filter(|c| c["type"].is_string()).collect::<Vec<Value>>();
         let all = sent(&there);
@@ -2085,9 +2117,16 @@ mod tests {
         lock(&there.says).shell = json!({ "projects": [], "threads": [thread(&side, "running")] });
         look(&room, &mut reader).unwrap();
         assert!(state(&room).tables.is_empty());
-        assert!(matches!(room.remote().ask_itself("gone", "t 1", &|| true), Err(Problem::Left)));
+        // Another one was forgotten there, because the helper was closed.
+        let mut old = thread(&format!("{QUESTION}old"), "completed");
+        old["updatedAt"] = ago(700).into();
+        lock(&there.says).shell = json!({ "projects": [], "threads": [thread(&side, "running"), old], "snapshotSequence": 99 });
+        look(&room, &mut reader).unwrap();
+        let gone: Vec<_> = sent(&there).split_off(4).iter().map(|c| (string(c, "type").to_owned(), string(c, "threadId").to_owned())).collect();
+        assert_eq!(vec![("thread.delete".to_owned(), format!("{QUESTION}old"))], gone);
+        assert!(matches!(room.remote().ask_itself("gone", "t 1", "x", &|| true), Err(Problem::Left)));
         lock(&there.says).is_old = true;
-        let old = room.remote().ask_itself("env-far", "t 1", &|| true);
+        let old = room.remote().ask_itself("env-far", "t 1", hook_translator::ASK_ITSELF, &|| true);
         assert!(matches!(&old, Err(Problem::Other(words)) if words == t3_api::NO_SIDE_CHATS), "{:?}", old.is_ok());
     }
 

@@ -144,6 +144,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         room.follow_computers();
         room.show_notes();
         room.look_after();
+        room.compare();
         room.ask_themselves();
         room.see_answers();
         is_busy |= restarts.tend() | (room.viewers() > 0);

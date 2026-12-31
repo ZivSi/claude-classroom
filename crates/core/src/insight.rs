@@ -482,6 +482,13 @@ impl Session {
         if let Some((file, times)) = trail.files.iter().max_by_key(|f| f.1).filter(|f| f.1 >= 6 && is_lost) {
             return say(Mood::Stuck, ONE_FILE, format!("{}, {times} times.", clean(file, 24)));
         }
+        // Asked how it goes, it was honest.
+        let says_so = || "It says so itself.".to_owned();
+        match self.state_word(now) {
+            "Stuck" => return say(Mood::Stuck, HAS_NO_IDEA, says_so()),
+            "Guessing" => return say(Mood::Calm, GUESSES, says_so()),
+            _ => {}
+        }
         if let Some((mood, head, hint)) = trail.in_doubt() {
             return say(mood, head, hint);
         }

@@ -135,6 +135,9 @@ pub struct SessionReport {
     /// What holds Claude up right now, in its own words. Empty: nothing does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocker: Option<String>,
+    /// How it says that its work stands, after it was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<crate::Standing>,
     /// A short name for the task, from Claude itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_name: Option<String>,

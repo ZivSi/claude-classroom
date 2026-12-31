@@ -82,6 +82,9 @@ pub struct Details {
     said: String,
     /// What it does right now. It stands below the task.
     doing: String,
+    /// The same in its own words, with what for, and how that goes: a word such as "Stuck".
+    busy_with: String,
+    state: String,
     /// What holds it up, in its own words.
     blocked: String,
     /// Right below its name.
@@ -338,6 +341,10 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     }
     if on.monitoring && s.status_at(now) == SessionStatus::Working {
         card.blocked.clone_from(&s.blocker);
+        if let Some(standing) = s.standing(now) {
+            card.busy_with.clone_from(&standing.words);
+            card.state = s.state_word(now).to_owned();
+        }
     }
     // That is a switch of its own.
     if !on.monitoring && s.worry(now).is_some() {

@@ -445,9 +445,17 @@ function showCard(news) {
   fitTexts();
   cardBox.scrollTop = top;
   if (!same) showAsks();
+  tellViewed();
   if (chatting) drawChat(chatOf(chatting));
   showChatButton();
   cover();
+}
+
+/** Whose card is open is asked more often how its work stands. */
+let viewed = '';
+function tellViewed() {
+  const key = card?.kind === 'session' && !card.leader ? card.key : '';
+  if (key !== viewed) answerAsk({ act: 'viewed', key: viewed = key });
 }
 
 /** In a small window, what waits for an answer can be below the edge when a card opens. */
@@ -511,6 +519,7 @@ function sessionCard(c) {
   dot.style.setProperty('--begun', -(Date.now() % 1600) + 'ms');
   status.style.setProperty('--own', c.color);
   status.append(dot, make('b', '', words));
+  if (c.state) status.append(make('span', 'state ' + c.state, c.state));
   head.append(status);
   if (c.leader) head.append(make('p', 'agent', 'Agent of ' + c.leader));
   const part = ([name, value]) => {
@@ -526,7 +535,11 @@ function sessionCard(c) {
     if (c.task.name && c.task.words) task.append(make('small', 'text', c.task.words));
     all.push(task);
   }
-  if (c.doing) all.push(part(['Current sub task', c.doing]));
+  if (c.busyWith || c.doing) {
+    const row = part(['Current sub task', c.busyWith || c.doing]);
+    if (c.busyWith && c.doing && c.doing !== 'Thinking') row.append(make('small', 'text', c.doing));
+    all.push(row);
+  }
   if (c.blocked) all.push(part(['Blocked by', c.blocked]));
   all.push(...errors);
   if (c.asks) all.push(lit(asksBox(key, c.asks, c.wants, c)));

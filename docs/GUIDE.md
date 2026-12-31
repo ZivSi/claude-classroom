@@ -175,7 +175,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## What costs tokens
 
 - Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
-- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. A Claude on another computer is asked in a side chat instead, at most every 5 minutes, while it works and the room is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else uses tokens by itself.
+- While **Advanced monitoring** is on, a short text goes along with each prompt that asks Claude for its tip and its steps. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else does.
 - What you send yourself: an answer, a boost, "By the way", and a question behind the violet **?** (a small model). **How can I improve?** uses a bigger one.
 
 ## Privacy

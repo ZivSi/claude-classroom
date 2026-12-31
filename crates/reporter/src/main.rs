@@ -440,6 +440,9 @@ impl Program {
         // In the middle of a turn, it still is where it was.
         let place = place.filter(|(_, thread)| !is_turn && variable("T3CODE_THREAD_ID").is_some_and(|now| now.trim() == thread));
         if let Some((environment, thread)) = place.or_else(|| if is_turn { local_files::t3_place_for(&report.session_id) } else { local_files::t3_place() }) {
+            if thread.starts_with(plugin::OWN_QUESTION) {
+                return Ok(()); // The classroom asks something there, and that is nobody at a table.
+            }
             if matches!(&*event, "SessionStart" | "UserPromptSubmit") {
                 if let Some(known) = t3_threads::look_up(&local_files::t3_home(), &thread) {
                     (report.t3_parent, report.t3_title) = (known.parent, config.include_text.then_some(known.title));
@@ -557,6 +560,9 @@ impl Program {
         let session = hook.text("session_id").unwrap_or_default();
         let place = local_files::t3_place_for(&session);
         let watcher = Watcher::new(&self.state_dir);
+        if place.as_ref().is_some_and(|(_, thread)| thread.starts_with(plugin::OWN_QUESTION)) {
+            return Ok(());
+        }
         let is_in_t3 = place.is_some_and(|(_, thread)| !is_script || !watcher.works_for_another(&session, &thread));
         if is_own_news || is_script && !is_from_app && !is_in_t3 {
             return Ok(());

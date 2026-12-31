@@ -174,10 +174,16 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   (`claude -p`, also those that a session in T3 Code starts: `works_for_another`), not with `--no-text`. The marks only count in capitals, and
   never in a quote (`>`) or a block of code: that is somebody else's text.
 - `blocker`: what holds Claude up, its line "BLOCKED: ...". It goes with its next message without one, and at the end of the turn. The card says "Blocked by".
-- `plugin/itself.rs`: a Claude on another computer gets no hook of ours, so it is asked itself (`ASK_ITSELF`), in a side chat (`Remote::ask_itself`: `thread.fork`,
+- `plugin/itself.rs`: each Claude in T3 Code is asked itself (`ASK_ITSELF`, with its last answer), in a side chat (`remote::ask_itself`: `thread.fork`,
   `thread.runtime-mode.set` to "approval-required", the question, `thread.delete`). T3 Code tells a side chat what the main thread has done since, so also a turn that still
-  runs is known. It answers in the same lines (TASK, STEPS, STEP, BLOCKED, TIP), read by `sort_out`. When: advanced monitoring is on, a page is open, it works, 2 steps
-  after 20 seconds, then every 5 minutes with 5 new steps. One at a time. T3 Code before 0.1.0 has no side chats. What it does, with files and commands, still comes from T3 Code.
+  runs is known. It answers in the same lines (TASK, STEPS, STEP, DOING, STATE, BLOCKED, TIP), read by `sort_out`. When: advanced monitoring is on, a page is open, it works, 1 step (one that still runs counts too)
+  after 15 seconds, then every minute with 2 new steps, or every 20 seconds with 1 while its card is open (`RoomAct::Viewed`). One at a time. Our hooks do nothing in
+  such a side chat (`OWN_QUESTION`), or it would sit at a table. One that a closed helper left behind is deleted after 10 minutes (`tidy_up`). T3 Code before 0.1.0 has no side chats. What it does, with files and commands, still comes from T3 Code.
+- `standing` (`core/src/standing.rs`): its lines DOING and STATE (working, testing, waiting, guessing, stuck). The card shows them for 2 minutes or 4 steps at most;
+  "Testing" and "Waiting" only until the next step. "Stuck" and "Guessing"
+  also count for how it goes, and light up the boosts that fit. What the tool does right now stands below, from the hooks.
+- `plugin/sync.rs`: a hook can get lost, and then a status would stay wrong. While somebody looks, the room compares its Claudes with the list of T3 Code every 5
+  seconds. If both say the same two different things for 8 seconds, and nothing new came, T3 Code is right. A question that waits is left to `answers.rs`.
 - `task_name`: a short name for the task from Claude itself: its line "TASK: ..." (`ASK_FOR_NAME`), or else the first of its own sentences that says what it
   will do (`core/src/task_name.rs`), which costs no tokens and is all there is for a computer that T3 Code tells about. Without one, the card has the prompt.
 - **Auto mode** beside Allow and Deny (`asked.rs` `auto`): T3 Code changes the mode only between two turns, so the turn is stopped, `runtimeMode` set to `auto`,
@@ -414,7 +420,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,200,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,210,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
