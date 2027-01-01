@@ -507,6 +507,7 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 .tokens small { margin-top: 8px }
 .session .foot { align-items: center; gap: 8px; padding: 14px 20px }
 .session .foot button.unfold { margin-right: auto; padding: 7px 0; text-decoration: none }
+.session .docs .unfold { text-decoration: none }
 
 /* The high contrast of Windows takes away all colours, and most of these are nothing else. */
 @media (forced-colors: active) {
