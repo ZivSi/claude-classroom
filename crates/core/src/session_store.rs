@@ -576,6 +576,17 @@ impl SessionStore {
         is_news
     }
 
+    /// Takes the questions of this rule from everybody, also from those on the sofa. None: all questions.
+    pub fn clear_nudges(&self, rule: Option<&str>) {
+        let mut room = self.room();
+        let room = &mut *room;
+        for session in room.sessions.values_mut().chain(room.lost.values_mut()).chain(room.completed.values_mut()) {
+            if session.nudge.as_ref().is_some_and(|nudge| rule.is_none_or(|rule| nudge.rule == rule)) {
+                Arc::make_mut(session).nudge = None;
+            }
+        }
+    }
+
     /// The person has done something about what is missing.
     pub fn end_verdict(&self, key: &str) -> bool {
         let verdict = self.at_work(key).and_then(|s| s.verdict.clone()).filter(|v| !v.is_over);

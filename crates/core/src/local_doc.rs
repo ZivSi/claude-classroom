@@ -20,7 +20,7 @@ pub fn find(path: &str) -> Option<PathBuf> {
 }
 
 /// A full path on a drive. Two slashes at the start, of any kind, lead to another computer or to a device.
-fn is_plain_local(path: &str) -> bool {
+pub fn is_plain_local(path: &str) -> bool {
     let b = path.as_bytes();
     if cfg!(windows) {
         matches!(b, [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() && !is_of_another_computer(*drive))
