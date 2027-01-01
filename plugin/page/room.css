@@ -454,6 +454,10 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
   white-space: pre-wrap; font: 12.5px/18px "Cascadia Mono", Consolas, ui-monospace, Menlo, "DejaVu Sans Mono", monospace; user-select: text }
 .whole.old_string { background: #FDE8E8 }
 .whole:is(.new_string, .content) { background: #E3F5E9 }
+/* A long line goes on below its own start, so nothing in it looks like a sign. */
+.whole > div { padding-left: 2ch; text-indent: -2ch }
+.whole > div::before { content: "+ " }
+.old_string > div::before { content: "- " }
 
 .way ol { list-style: none; padding: 0 }
 .step { display: grid; grid-template-columns: 18px 1fr auto 22px; gap: 0 10px; align-items: center; padding: 6px 0; font-size: 14px }
