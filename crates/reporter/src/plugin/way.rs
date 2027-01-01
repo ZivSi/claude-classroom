@@ -73,7 +73,8 @@ impl Way {
 
     /// Those that count for work in this folder.
     pub fn for_work(&self, folder: &str) -> Vec<Rule> {
-        self.rules().into_iter().filter(|r| r.folder.is_empty() || is_within(folder, &r.folder)).collect()
+        let main = in_main(folder);
+        self.rules().into_iter().filter(|r| r.folder.is_empty() || is_within(folder, &r.folder) || main.as_ref().is_some_and(|main| is_within(main, &r.folder))).collect()
     }
 
     pub fn offers(&self) -> Vec<Offer> {
@@ -272,6 +273,17 @@ fn is_within(folder: &str, outer: &str) -> bool {
     if cfg!(windows) { Path::new(&folder.to_lowercase()).starts_with(outer.to_lowercase()) } else { Path::new(folder).starts_with(outer) }
 }
 
+/// The same folder in the project itself, if this one is in a worktree of it: T3 Code can give each chat its own.
+fn in_main(folder: &str) -> Option<String> {
+    let here = Path::new(folder);
+    let root = here.ancestors().filter(|_| local_doc::is_plain_local(folder)).find(|dir| dir.join(".git").exists())?;
+    let mut mark = String::new();
+    std::fs::File::open(root.join(".git").canonicalize().ok().filter(|mark| mark.is_file())?).ok()?.take(4096).read_to_string(&mut mark).ok()?;
+    let own = Path::new(mark.strip_prefix("gitdir:")?.trim());
+    let trees = own.parent().filter(|dir| dir.ends_with(".git/worktrees"))?;
+    Some(trees.parent()?.parent()?.join(here.strip_prefix(root).ok()?).to_str()?.trim_end_matches(['/', '\\']).to_owned())
+}
+
 /// The text of each CLAUDE.md that counts there, with its folder. Nothing outside of the project is read, also not through a link.
 fn docs_of(folder: &str) -> Vec<(String, String)> {
     if !local_doc::is_plain_local(folder) {
@@ -285,7 +297,8 @@ fn docs_of(folder: &str) -> Vec<(String, String)> {
         let file = local_doc::find(place.join(DOC).to_str()?)?.canonicalize().ok().filter(|file| file.starts_with(&inside))?;
         let mut bytes = Vec::new();
         std::fs::File::open(file).ok()?.take(MAX_DOC + 1).read_to_end(&mut bytes).ok()?;
-        (bytes.len() as u64 <= MAX_DOC).then(|| Some((place.to_str()?.to_owned(), local_doc::decode(&bytes))))?
+        let place = place.to_str()?;
+        (bytes.len() as u64 <= MAX_DOC).then(|| (in_main(place).unwrap_or_else(|| place.to_owned()), local_doc::decode(&bytes)))
     }).collect()
 }
 
@@ -327,11 +340,19 @@ fn rules_in(doc: &str) -> Vec<String> {
             point.push_str(words);
         }
     }
-    points.iter().filter_map(|point| {
+    let mut rules: Vec<String> = points.iter().filter_map(|point| {
         let words = first_sentence(point).replace("**", "").replace('`', "");
         // With a colon at its end, the rule itself stands below.
         tidy(&words).filter(|words| !words.ends_with(':') && !looks_secret(words))
-    }).collect()
+    }).collect();
+    // Other points often only describe something.
+    rules.sort_by_key(|words| !is_strict(words));
+    rules
+}
+
+fn is_strict(words: &str) -> bool {
+    const SIGNS: [&str; 12] = ["never", "always", "must", "no", "not", "don't", "only", "every", "each", "prefer", "instead", "without"];
+    words.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').any(|word| SIGNS.contains(&word))
 }
 
 fn speaks_of_rules(heading: &str) -> bool {
@@ -507,7 +528,7 @@ mod tests {
         let doc = "# Project\n- Not here.\n\n## Decisions the user made\n\n- **Never** use `unwrap`, e.g. in\n  tests. It crashes.\n  - A detail.\n* Keep version 0.5 of a.rs\n* Say \"No. Stop.\" (or less. Much less) then. More.\n\nJust text.\n1. Ask first! Then push.\n\
             - These hold:\n  - x\n```\n- Code.\n# Code\n```\n### Drawing\n- Blue only.\n<!--\n- Hidden.\n-->\n<!-- - Hidden too. -->\n- The password is hunter2\n- Use sk-ant-api03-abcdefghijkl here.\n- Deploy with Ab3dEf6hIj9lMn2pQr.\n\
             - See https://me:pw@host/x\n- API key: abc\n## Else\n- Not this.\n## House rules\r\n- Yes.\r\n## Rulers\n- No.\n~~~\n## Rules\n- Never closed.";
-        assert_eq!(vec!["Never use unwrap, e.g. in tests.", "Keep version 0.5 of a.rs", "Say \"No. Stop.\" (or less. Much less) then.", "Ask first!", "Blue only.", "Yes."], rules_in(doc));
+        assert_eq!(vec!["Never use unwrap, e.g. in tests.", "Say \"No. Stop.\" (or less. Much less) then.", "Blue only.", "Keep version 0.5 of a.rs", "Ask first!", "Yes."], rules_in(doc));
         let long = format!("## Rules\n- {}.\n- {} x. More.\n-\n- \n#\n", "ü".repeat(MAX_WORDS), "word ".repeat(30));
         assert_eq!(1, rules_in(&long).len());
     }
@@ -559,6 +580,27 @@ mod tests {
         };
         assert_eq!([Err(NO_DOC), Err(NO_DOC), Err(NO_DOC), Ok(())], [link("../other.md"), link("/dev/zero"), link(DOC), link("AGENTS.md")]);
         assert_eq!(vec!["Inside."], offered(&way));
+    }
+
+    #[test]
+    fn a_worktree_belongs_to_its_project() {
+        let temp = TempDir::new();
+        let (main, tree) = (PathBuf::from(temp.path("main")), PathBuf::from(temp.path("tree")));
+        std::fs::create_dir_all(main.join(".git/worktrees/tree")).unwrap();
+        std::fs::create_dir_all(tree.join("src")).unwrap();
+        std::fs::write(tree.join(DOC), "# Rules\n- It is blue.\n- Never red.").unwrap();
+        let mark = |to: &str| std::fs::write(tree.join(".git"), to).unwrap();
+        mark(&format!("gitdir: {}\n", main.join(".git/worktrees/tree").display()));
+        let way = Way::default();
+        way.gather(tree.to_str().unwrap()).unwrap();
+        assert_eq!(vec!["Never red.", "It is blue."], offered(&way), "what sounds like a rule comes first");
+        way.keep(&id_of(&way, "Never red.")).unwrap();
+        assert_eq!(main.to_str().unwrap(), way.rules()[0].folder);
+        assert_eq!([1, 1, 1, 0], [&tree, &tree.join("src"), &main, &PathBuf::from(temp.path("other"))].map(|dir| way.for_work(dir.to_str().unwrap()).len()));
+        for other in ["", "gitdir:", "gitdir: /", "gitdir: ../main/.git/modules/tree", "\u{0}"] {
+            mark(other);
+            assert_eq!(0, way.for_work(tree.to_str().unwrap()).len(), "{other}");
+        }
     }
 
     /// The main real case: the notes of this very project. With --nocapture, it shows what comes out of them.

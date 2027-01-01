@@ -28,7 +28,7 @@ pub fn of_file(folder: &str, file: &str) -> Result<String, &'static str> {
     }
     let answer = |words: &[&str]| git(place, words).filter(|said| said.is_fine).ok_or(SILENT);
     let new = answer(&["ls-files", "--others", "--exclude-standard", "--", &only])?.words;
-    let mut is_cut = false;
+    let is_cut;
     let words = if new.trim().is_empty() {
         // Before the first commit there is no HEAD, and then everything that is added counts as new.
         let from = if git(place, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok_or(SILENT)?.is_fine { "HEAD" } else { "--cached" };
