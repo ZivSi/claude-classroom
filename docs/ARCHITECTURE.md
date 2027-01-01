@@ -441,7 +441,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,210,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,220,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
