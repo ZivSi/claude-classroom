@@ -236,7 +236,7 @@ impl SessionStore {
                 if applied || has_more || report.action_done || report.own.is_some() {
                     let at = now - (now - report.sent_at).clamp(0, 5 * SECOND);
                     let session = Arc::make_mut(session);
-                    has_more |= session.trail.follow(report);
+                    has_more |= session.trail.follow(report, &session.folder);
                     has_more |= session.follow_pull(report);
                     has_more |= session.plan.follow(report, at);
                     has_more |= session.follow_agent(report, at, now);

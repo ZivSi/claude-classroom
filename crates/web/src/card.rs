@@ -1,7 +1,8 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Aside, Boost, DonePoint, Insight, Job, Mood, PlanStep, Proof, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
+use classroom_core::text::clean;
+use classroom_core::{in_view, without_own, Aside, Boost, DonePoint, Insight, Job, Mood, PlanStep, Proof, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
     HOUR, MINUTE};
 use classroom_gfx::Color;
 use classroom_scene::label;
@@ -38,6 +39,8 @@ pub struct Themes {
     pub serious: bool,
     pub sofa: bool,
     pub suggestions: bool,
+    /// The switch for the button with the changed files.
+    pub files: bool,
     /// The switch for the checks of the teacher, and what came of them.
     pub watch: bool,
     pub watched: String,
@@ -91,6 +94,9 @@ pub struct Details {
     task: Option<TaskPart>,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
+    /// How many files it has changed, and their names. Only if the person wants that, and the script shows the names only after a click.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<(String, String)>,
     /// What only matters now and then: names with what they are.
     facts: Vec<(String, String)>,
     /// It waits in T3 Code for an answer that can be given here. The script asks the helper what it is, and again when this text changes.
@@ -173,7 +179,7 @@ impl Details {
             self.done = "";
         }
         self.dod.clone_from(&own.dod);
-        (self.unchecked, self.more, self.boosts) = (false, None, None);
+        (self.unchecked, self.more, self.boosts, self.changed) = (false, None, None, None);
         self.way = self.way.take().filter(|way| !way.steps.is_empty());
         self.rows.retain(|row| row.0 == "Error");
         (self.leave, self.to_sofa) = ("", false);
@@ -366,6 +372,8 @@ pub struct Switches {
     pub watches: bool,
     /// There is no sofa.
     pub is_bare: bool,
+    /// Also the changed files.
+    pub files: bool,
 }
 
 /// Whether the definition of done was met, as far as the teacher knows. Nothing after the person has answered that.
@@ -454,6 +462,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
         card.read(s, &s.docs.iter().collect::<Vec<_>>(), "");
         card.add_more(s, now);
     }
+    card.changed = s.trail.changed().filter(|_| on.files);
     card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
     card.leave = if card.to_sofa { if on.is_bare { "Remove Claude" } else { "Send to sofa" } } else if rests { "Delete from Classroom" } else { "" };
     card.can_return = rests;
@@ -536,6 +545,9 @@ impl Details {
 
     /// What only matters now and then.
     fn add_more(&mut self, s: &Session, now: Time) {
+        if s.goal != s.task {
+            self.fact("First asked", &clean(&s.goal, 200));
+        }
         let crew = s.crew_at(now);
         if !crew.is_empty() {
             let names: Vec<&str> = crew.iter().map(|a| if a.name.is_empty() { "agent" } else { &a.name }).collect();
@@ -559,15 +571,6 @@ impl Details {
 
 fn split_path(path: &str) -> (&str, &str) {
     path.rfind(['/', '\\']).and_then(|at| Some((path.get(..at)?, path.get(at + 1..)?))).unwrap_or(("", path))
-}
-
-/// A folder without the part that is the folder of the session.
-fn without_own<'a>(folder: &'a str, own: &str) -> &'a str {
-    const SLASHES: [char; 2] = ['/', '\\'];
-    match folder.split_at_checked(own.len()) {
-        Some((start, rest)) if !own.is_empty() && start.eq_ignore_ascii_case(own) && (rest.is_empty() || rest.starts_with(SLASHES)) => rest.trim_start_matches(SLASHES),
-        _ => folder,
-    }
 }
 
 fn month(month: u32) -> &'static str {

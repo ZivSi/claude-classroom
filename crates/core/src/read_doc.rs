@@ -51,3 +51,14 @@ impl ReadDoc {
         Cow::Owned(all.into_iter().cloned().collect())
     }
 }
+
+pub(crate) const SLASHES: [char; 2] = ['/', '\\'];
+
+/// A path without the part that is the folder of the session.
+pub fn without_own<'a>(path: &'a str, own: &str) -> &'a str {
+    let own = own.trim_end_matches(SLASHES);
+    match path.split_at_checked(own.len()) {
+        Some((start, rest)) if !own.is_empty() && start.eq_ignore_ascii_case(own) && (rest.is_empty() || rest.starts_with(SLASHES)) => rest.trim_start_matches(SLASHES),
+        _ => path,
+    }
+}

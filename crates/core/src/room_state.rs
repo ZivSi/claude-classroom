@@ -48,6 +48,9 @@ pub struct RoomState<S = Session> {
     /// Without a sofa, and otherwise as always.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_sofa: bool,
+    /// The cards have a button for the files that a Claude has changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed_files: bool,
     /// The teacher looks at the work of the Claudes, now and then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watch: bool,
@@ -120,6 +123,8 @@ pub enum RoomAct {
     Serious { on: bool },
     /// Whoever is done rests on the sofa. Without it, they leave the room.
     Sofa { on: bool },
+    /// The cards have a button for the files that a Claude has changed.
+    Files { on: bool },
     /// The teacher looks at the work of the Claudes, now and then.
     Watch { on: bool },
     /// The teacher was wrong about this one.
@@ -166,6 +171,7 @@ impl RoomAct {
             RoomAct::Start { .. } => "start",
             RoomAct::Serious { .. } => "serious mode",
             RoomAct::Sofa { .. } => "sofa",
+            RoomAct::Files { .. } => "changed files",
             RoomAct::Watch { .. } => "teacher checks",
             RoomAct::Fine { .. } => "fine",
             RoomAct::Link { .. } => "link",
@@ -204,6 +210,7 @@ impl<'a> RoomState<&'a Session> {
             knows_sofa: false,
             serious: false,
             no_sofa: false,
+            changed_files: false,
             watch: false,
             watched: String::new(),
             computers: Vec::new(),
@@ -229,7 +236,7 @@ impl<S> RoomState<S> {
             no_start: self.no_start,
             look_at: self.look_at.clone(),
             knows_sofa: self.knows_sofa,
-            serious: self.serious, no_sofa: self.no_sofa, watch: self.watch, watched: self.watched.clone(),
+            serious: self.serious, no_sofa: self.no_sofa, changed_files: self.changed_files, watch: self.watch, watched: self.watched.clone(),
             computers: self.computers.clone(),
         }
     }

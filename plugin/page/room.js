@@ -426,6 +426,7 @@ function showCard(news) {
   const active = document.activeElement, focused = same && active !== old && cardBox.contains(active) ? nameOf(active) : '';
   const chosen = same && news ? chosenWords() : null;
   if (!same || !canChat(news)) chatting = '';
+  listed &&= same;
   card = news;
   cardBox.hidden = !news;
   cardBox.className = (/^(session|doc)$/.test(news?.kind) ? 'session' : '') + (chatting ? ' chat' : '');
@@ -487,6 +488,8 @@ function title(words) {
   return line;
 }
 
+// The person has opened the list of changed files on this card.
+let listed = false;
 // T3 Code can take seconds, so the button itself says that the click has counted.
 const OPEN = 'Open in T3 Code', OPENING = 'Opening…';
 function sessionCard(c) {
@@ -575,6 +578,18 @@ function sessionCard(c) {
       docs.append(doc);
     }
     all.push(docs);
+  }
+  if (c.changed) {
+    const box = make('div', 'part docs'), b = control(`Changed files (${c.changed[0]})`, 0, 'unfold');
+    b.dataset.name = 'files';
+    b.setAttribute('aria-expanded', listed);
+    b.onclick = () => {
+      listed = !listed;
+      // With the news that came while the button was down.
+      showCard(waiting ?? card);
+    };
+    box.append(b, listed ? make('p', 'text', c.changed[1]) : '');
+    all.push(box);
   }
   if (c.facts.length) {
     const facts = make('dl', 'part');
@@ -1824,6 +1839,7 @@ function themesCard(c) {
   const serious = [turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".')];
   // Serious mode has none anyway.
   if (!c.serious) serious.push(turn('sofa', c.sofa, 'Sofa', 'Whoever is done rests on the sofa. Without it, "Remove Claude" takes the place of "Send to sofa", and they leave the room.'));
+  serious.push(turn('files', c.files, 'Changed files', 'A button on the card shows them.'));
   const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
   const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. With Suggestions on, it can also have a tip for that work. Each look costs a few thousand tokens. Nothing is sent without you.');
   if (c.watched) watch.append(make('small', '', c.watched));
