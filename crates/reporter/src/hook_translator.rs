@@ -83,6 +83,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             let prompt = hook.text("prompt");
             report.goes_on = prompt.as_ref().is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
             report.job_done = prompt.as_ref().filter(|p| report.goes_on && p.contains("<status>")).and_then(|p| Some(p.split_once("<task-id>")?.1.split_once('<')?.0.trim().to_owned()));
+            report.not_typed = prompt.as_ref().is_some_and(|p| p.starts_with("[T3 Code: "));
             let prompt = prompt.filter(|_| include_text && !report.goes_on);
             report.detail = prompt.as_ref().map(|p| both_ends(&plain_task(p), MAX_PROMPT));
             report.task = prompt.map(|p| text::head(&plain_task(&p), 300).to_owned());
@@ -859,6 +860,8 @@ mod tests {
         ] {
             assert_eq!(plain_task(prompt), task);
         }
+        let prompt = |words: &str| t(&serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": words }).to_string());
+        assert!(prompt("[T3 Code: the agent in T3 thread \"a\" sent this message, not the user.]\n\nFix it").not_typed && !prompt("Fix it").not_typed);
     }
 
     #[test]

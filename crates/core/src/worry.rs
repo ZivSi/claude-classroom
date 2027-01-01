@@ -28,9 +28,14 @@ impl Worry {
 impl Session {
     /// The message of the teacher helps with the task that it has, and is no new one.
     pub(crate) fn is_hint(&self, prompt: &str) -> bool {
-        let said = [self.worry.as_ref().map(|w| &w.say), self.verdict.as_ref().map(|v| &v.say), self.idea.as_ref().map(|i| &i.say)];
+        let said = [self.worry.as_ref().map(|w| &w.say), self.verdict.as_ref().map(|v| &v.say), self.idea.as_ref().map(|i| &i.say), self.nudge.as_ref().map(|n| &n.say)];
         let prompt = crate::text::clean(prompt, 300);
         prompt == crate::resume::PICK_UP || !prompt.is_empty() && said.into_iter().flatten().any(|say| *say == prompt)
+    }
+
+    /// Whether the classroom has worded this prompt: a hint or a boost. So it says nothing about what the person likes.
+    pub fn is_from_here(&self, prompt: &str) -> bool {
+        self.is_hint(prompt) || crate::boost::is_boost(prompt)
     }
 
     /// Whether the message of the teacher helps only once the command is stopped.
