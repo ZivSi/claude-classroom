@@ -864,7 +864,7 @@ fn is_t3_id(id: &str) -> bool {
 }
 
 /// What it does while a workflow goes on.
-const WORKFLOW: &str = "Waiting for a workflow";
+pub(crate) const WORKFLOW: &str = "Waiting for a workflow";
 
 fn waiting_for(agents: usize) -> String {
     match agents {

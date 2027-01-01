@@ -84,6 +84,8 @@ impl Question {
             Some(Working) if report.goes_on => open.retain(|q| q.agent != agent),
             // Claude Code starts again. What its last turn ended with waits for the next prompt.
             Some(Idle) if report.activity.as_deref() == Some("") => open.retain(|q| q.reply || q.error.is_some()),
+            // The end of a turn while a workflow goes on, whose agents may still wait for an answer.
+            Some(Working) if report.activity.as_deref() == Some(crate::session::WORKFLOW) => open.retain(|q| q.agent != agent),
             // A prompt or an interruption.
             _ => open.clear(),
         }

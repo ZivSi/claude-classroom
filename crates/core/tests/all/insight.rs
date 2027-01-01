@@ -69,9 +69,9 @@ fn the_files_that_it_changed() {
     act("edit d.rs", Some("Edit: /code/shopping/d.rs"), "/code/shop", None);
     act("notebookedit", Some("NotebookEdit: e.ipynb"), "/code/shop", None);
     act("edit f.rs", None, "/code/shop", None);
-    act("edit g.rs", Some(&format!("Edit: {}/g.rs", "long".repeat(40))), "/code/shop", None);
+    act("edit g.rs", Some(&format!("Edit: {}/g.rs", "long".repeat(80))), "/code/shop", None);
     act("edit h.rs", Some("Edit: \u{202E}x/h.rs"), "/code/shop", None);
-    assert_eq!("x/h.rs\ng.rs\nf.rs\ne.ipynb\n/code/shopping/d.rs\nc.rs\nsrc/new/b.rs\nsrc/a.rs", changed());
+    assert_eq!("x/h.rs\n…/g.rs\nf.rs\ne.ipynb\n/code/shopping/d.rs\nc.rs\nsrc/new/b.rs\nsrc/a.rs", changed());
     act("edit a.rs", Some("Edit: a.rs"), "/code/shop/src", None);
     assert!(changed().starts_with("src/a.rs\nx/h.rs\n"), "the latest first, and each only once");
     assert_eq!([2, 1], [found().unwrap().1[0].1, found().unwrap().1[1].1], "how often");
@@ -437,4 +437,30 @@ fn a_search_that_may_never_have_run_hides_nothing() {
         assert!(Trouble::of_failed_step(action, said).is_some(), "{action}: {said}");
     }
     assert_eq!(None, Trouble::of_failed_step("npm run lint · grep", "Exit code 1"), "nothing says that something went wrong");
+}
+
+#[test]
+fn what_hides_a_real_problem_is_told() {
+    // Nothing at all works: one missing program after the other is no progress then.
+    let t = test();
+    prompt(&t);
+    for name in ["cargo", "gcc", "make", "cmake", "ninja", "clang", "zig"] {
+        step(&t, name, Some(&format!("Exit code 127\nbash: {name}: command not found")));
+    }
+    assert_eq!((Mood::Stuck, "Several steps went wrong / 6 of the last 6."), (mood(&t), &*words(&t)));
+    // The tests did not ask for a sign-in, the push did. But a test about it can say anything.
+    let kind = |action: &str| Trouble::of_failed_step(action, "Exit code 128\nfatal: Authentication failed for 'https://github.com/a/b'").unwrap().kind;
+    assert_eq!("login", kind("cargo test · git push"));
+    assert_ne!("login", kind("cargo test"));
+}
+
+#[test]
+fn the_question_of_an_agent_outlives_the_turn_while_a_workflow_runs() {
+    let t = test();
+    prompt(&t);
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { agent: some("a"), call: some("c"), activity: some("Allow Bash: rm?"), ..t.report(Some(NeedsYou), 0) });
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { activity: some("Waiting for a workflow"), ..t.report(Some(Working), 0) });
+    assert_eq!((NeedsYou, "Allow Bash: rm?"), (t.only().status_at(t.now()), &*t.only().activity));
 }

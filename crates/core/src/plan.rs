@@ -370,9 +370,9 @@ impl Plan {
     /// A heartbeat tells what this app has missed while it was closed: the whole list as it is now.
     pub(crate) fn catch_up(&mut self, report: &SessionReport, at: Time) -> bool {
         let Some(todo) = &report.todo else { return false };
-        // Only this app guesses, and that is no proof that it missed anything.
-        let is_guessed = |now: &TodoStep| self.todo.iter().any(|s| s.guessed && s.state == State::Done && s.words == now.words);
-        if self.told && todo.told && todo.steps.iter().any(|s| s.state == Some(State::Now) && is_guessed(s)) {
+        // What is done here was not missed: this app has guessed it, or only its side chat was told.
+        let is_past = |now: &TodoStep| self.todo.iter().any(|s| s.state == State::Done && s.words == now.words);
+        if self.told && todo.told && todo.steps.iter().any(|s| s.state == Some(State::Now) && is_past(s)) {
             return false;
         }
         if report.status == Some(SessionStatus::Working) {

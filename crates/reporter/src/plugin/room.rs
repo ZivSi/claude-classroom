@@ -887,6 +887,9 @@ impl Room {
         if !self.is_here(&session) {
             return Err("This file is on another computer. Open the chat in T3 Code to see it.");
         }
+        if file.starts_with('…') {
+            return Err("The path of this file is too long to look it up here.");
+        }
         changes::of_file(&session.folder, file)
     }
 

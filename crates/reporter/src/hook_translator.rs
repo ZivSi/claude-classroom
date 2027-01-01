@@ -239,12 +239,19 @@ fn todo(tool: &str, hook: &Json) -> Option<Todo> {
     }
 }
 
+/// With "timeout" and at most half a minute. With more, it was to be done by then.
+fn is_a_try(command: &str) -> bool {
+    let words = command.split("timeout ").nth(1).unwrap_or_default().split_whitespace();
+    let limit = words.take(6).find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default();
+    limit.trim_end_matches('s').parse::<f64>().is_ok_and(|seconds| seconds <= 30.0)
+}
+
 /// What went wrong in a step. A command such as "git log | head" counts as fine and only its output tells.
 fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Option<Trouble> {
     let found = if failed {
         let error = hook.text("error").unwrap_or_default();
         // "timeout 5 node server.js" ends it on purpose, to see how it starts.
-        let is_planned = error.starts_with("Exit code 124") && hook.get("tool_input").and_then(|input| input.text("command")).is_some_and(|command| command.contains("timeout "));
+        let is_planned = error.starts_with("Exit code 124") && hook.get("tool_input").and_then(|input| input.text("command")).is_some_and(|command| is_a_try(&command));
         Trouble::of_failed_step(action, &error).filter(|trouble| !is_planned || !trouble.kind.is_empty())
     } else {
         let result = hook.get("tool_response").filter(|r| r.is_object())?;
@@ -1033,5 +1040,12 @@ mod tests {
         assert_eq!(Some((true, vec![(String::new(), "A".into(), String::new(), Some(StepState::Now), false)])), one(&all));
         assert_eq!(None, translate_text(&all, false).unwrap().todo);
         assert_eq!(None, one(&format!(r#"{start}"TaskCreate","tool_input":{{}}}}"#)));
+    }
+
+    #[test]
+    fn only_a_short_time_limit_is_a_try() {
+        for (command, is) in [("timeout 5 node server.js", true), ("cd a && timeout -k 2 10s ./x", true), ("timeout 300 ./deploy.sh", false), ("timeout 5m ./x", false), ("timeout", false), ("./x 5", false)] {
+            assert_eq!(is, is_a_try(command), "{command}");
+        }
     }
 }

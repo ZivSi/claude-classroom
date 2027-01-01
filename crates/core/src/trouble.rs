@@ -107,6 +107,12 @@ pub(crate) fn program(part: &str) -> &str {
     part.split(' ').next().unwrap_or_default()
 }
 
+/// It tests, and nothing in it signs in anywhere. In "cargo test && git push", the push can be what was refused.
+fn only_tests(action: &str) -> bool {
+    const SIGN_IN: [&str; 13] = ["git", "gh", "glab", "docker", "podman", "aws", "az", "gcloud", "kubectl", "ssh", "scp", "curl", "wget"];
+    crate::is_test(action) && !parts(action).any(|part| SIGN_IN.contains(&program(part)) || part.ends_with(" publish") || part.ends_with(" login"))
+}
+
 fn is_search(part: &str) -> bool {
     SEARCHES.contains(&program(part)) || matches!(part, "git diff" | "git grep")
 }
@@ -173,7 +179,7 @@ impl Trouble {
         let is_silent = kind_of(action) == "edit" || !said.trim().is_empty() && !said.trim().starts_with(PAUSED) && !parts(action).any(is_search);
         let mut trouble = Self::of_failure(said).or_else(|| is_silent.then(Trouble::default))?;
         // "got 401 Unauthorized, want 200": the test is about it.
-        if trouble.kind.is_empty() || trouble.kind == "login" && crate::is_test(action) {
+        if trouble.kind.is_empty() || trouble.kind == "login" && only_tests(action) {
             trouble.kind = kind_of(action).into();
         }
         Some(trouble)
@@ -214,7 +220,7 @@ impl Trouble {
     pub fn of_good_step(action: &str, said: &str) -> Option<Trouble> {
         let tells = |part: &str| ![&LOOKS[..], &MINOR[..], &["curl", "wget"]].iter().any(|names| names.contains(&program(part)));
         // Tests that passed can have any name.
-        let fits = |trouble: &Trouble| trouble.kind != "login" || !crate::is_test(action);
+        let fits = |trouble: &Trouble| trouble.kind != "login" || !only_tests(action);
         if parts(action).any(tells) { Self::of_success(said).filter(fits) } else { None }
     }
 

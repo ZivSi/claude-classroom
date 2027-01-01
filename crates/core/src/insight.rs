@@ -183,7 +183,7 @@ const FORGOTTEN_AFTER: u32 = 6;
 const SHOWN: u32 = 8;
 /// So many of those files are remembered, and so long is a path at most.
 const FILES: usize = 30;
-const PATH: usize = 120;
+const PATH: usize = 300;
 const LONG: i64 = 3 * MINUTE;
 /// Claude Code itself stops a command after ten minutes, so one that takes longer may hang.
 const VERY_LONG: i64 = 10 * MINUTE;
@@ -241,7 +241,12 @@ fn changed_file(report: &SessionReport, tool: &str, name: &str, folder: &str) ->
     } else {
         [below, if cwd.contains('\\') { "\\" } else { "/" }, told].concat()
     };
-    if is_path && !told.is_empty() && text::len(&path) <= PATH { clean(&path, PATH) } else { name.to_owned() }
+    match is_path && !told.is_empty() {
+        true if text::len(&path) <= PATH => clean(&path, PATH),
+        // Its name alone could be that of another file.
+        true => format!("…/{name}"),
+        false => name.to_owned(),
+    }
 }
 
 impl Trail {
@@ -629,7 +634,9 @@ impl Session {
         }
         // Not what went wrong before the last problem was solved. Tests and builds fail all the time at work, and have more patience above. Nor one missing thing after the other.
         let failed = (trail.recent & 0b11_1111).count_ones();
-        let failed = trail.kinds.iter().rev().take(failed as usize).filter(|kind| !matches!(&***kind, "tests" | "build" | "program" | "package")).count();
+        // But if nothing at all goes well, something is wrong.
+        let is_all = failed == 6;
+        let failed = trail.kinds.iter().rev().take(failed as usize).filter(|kind| !matches!(&***kind, "tests" | "build") && (is_all || !matches!(&***kind, "program" | "package"))).count();
         if failed >= 3 && trail.steps.saturating_sub(trail.solved_at) >= 6 {
             return say(Mood::Stuck, FAILS_OFTEN, format!("{failed} of the last 6."));
         }

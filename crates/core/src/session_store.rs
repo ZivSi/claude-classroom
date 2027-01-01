@@ -678,6 +678,8 @@ impl SessionStore {
                     s = s.followed_by(news);
                 }
                 s.nickname = room.name_of(s.key());
+                // An older app did not save this by itself.
+                s.for_workflow |= s.for_others && s.activity == crate::session::WORKFLOW;
                 // Heartbeats could not arrive while the app was off, but ghosts stay ghosts.
                 if s.last_beat.is_some() && s.gone_since(saved.saved_at).is_none() {
                     s.last_beat = Some(now);
