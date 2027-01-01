@@ -213,6 +213,13 @@ fn what_went_wrong() {
         ("Exit code 101\ntest result: FAILED. 3 passed; 1 failed", "tests", ""),
         ("CONFLICT (content): Merge conflict in a.rs", "conflict", ""),
         ("File does not exist.", "file", ""),
+        ("Exit code 101\nerror: could not find `Cargo.toml` in `/home/me` or any parent directory", "folder", ""),
+        ("npm error enoent Could not read package.json: Error: ENOENT: no such file or directory", "folder", ""),
+        ("Exit code 101\nerror[E0432]: unresolved import `crate::net`", "build", ""),
+        ("npm error network request to https://x failed, reason: getaddrinfo ENOTFOUND x", "internet", ""),
+        ("Exit code 1\n1 failed, 30 passed in 0.41s", "tests", ""),
+        ("Failed to establish a new connection: [Errno -3] Temporary failure in name resolution", "internet", ""),
+        ("Exit code 4\nTo get started with GitHub CLI, please run:  gh auth login", "login", ""),
         ("Exit code 1\nfatal: Authentication failed for 'https://x'", "login", ""),
         ("Exit code 3\nI am İ odd ß \u{1F600}", "", ""),
     ] {
@@ -360,6 +367,23 @@ fn fixes_that_do_not_work() {
         step(&t, "cargo test", None);
     }
     assert_eq!(Mood::Good, mood(&t));
+}
+
+#[test]
+fn fewer_errors_each_time_is_progress() {
+    let fix = |left: &[u32]| {
+        let t = test();
+        prompt(&t);
+        for left in left {
+            step(&t, "edit a.rs", None);
+            t.clock.add(SECOND);
+            t.store.apply(&SessionReport { action: some("cargo check"), action_done: true, left: Some(*left), trouble: Trouble::of_failure("error[E1]"), ..t.report(Some(Working), 0) });
+        }
+        words(&t)
+    };
+    assert_eq!("Going well / 1 file changed", fix(&[41, 23, 9, 2, 1]));
+    assert_eq!("Its fixes don't work / Still wrong after 3 changes.", fix(&[2, 2, 2]));
+    assert_eq!("Its fixes don't work / Still wrong after 4 changes.", fix(&[3, 2, 3, 2, 3, 2]), "there and back is none");
 }
 
 #[test]

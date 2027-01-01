@@ -84,7 +84,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             report.goes_on = prompt.as_ref().is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
             report.job_done = prompt.as_ref().filter(|p| report.goes_on && p.contains("<status>")).and_then(|p| Some(p.split_once("<task-id>")?.1.split_once('<')?.0.trim().to_owned()));
             let prompt = prompt.filter(|_| include_text && !report.goes_on);
-            report.detail = prompt.as_ref().map(|p| text::head(&plain_task(p), MAX_PROMPT).to_owned());
+            report.detail = prompt.as_ref().map(|p| both_ends(&plain_task(p), MAX_PROMPT));
             report.task = prompt.map(|p| text::head(&plain_task(&p), 300).to_owned());
         }
         "PreToolUse" if tool == "AskUserQuestion" => say(NeedsYou, words("Asked you a question"), action()),
@@ -115,6 +115,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             report.action_done = true;
             report.detail = detail();
             report.trouble = trouble(hook, report.action.as_deref().unwrap_or_default(), event == "PostToolUseFailure", include_text);
+            report.left = report.trouble.as_ref().and_then(|_| checks::left_in(&hook.text("error")?));
             if include_text {
                 (report.tests, report.looks) = checks::of_step(tool, hook, event == "PostToolUseFailure");
             }
@@ -181,7 +182,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                     (report.said, report.doubt, report.proof) = (in_short(&words.said), classroom_core::doubt(&words.said), classroom_core::proof(&words.said));
                     report.pull = classroom_core::pull_opened(&words.said);
                     // The teacher compares all of it with what was asked for.
-                    report.detail = (report.status == Some(Finished)).then(|| text::head(&words.said, MAX_PROMPT).to_owned()).filter(|said| !said.is_empty());
+                    report.detail = (report.status == Some(Finished)).then(|| both_ends(&words.said, MAX_PROMPT)).filter(|said| !said.is_empty());
                 }
             }
         }
@@ -241,7 +242,10 @@ fn todo(tool: &str, hook: &Json) -> Option<Todo> {
 /// What went wrong in a step. A command such as "git log | head" counts as fine and only its output tells.
 fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Option<Trouble> {
     let found = if failed {
-        Trouble::of_failed_step(action, &hook.text("error").unwrap_or_default())
+        let error = hook.text("error").unwrap_or_default();
+        // "timeout 5 node server.js" ends it on purpose, to see how it starts.
+        let is_planned = error.starts_with("Exit code 124") && hook.get("tool_input").and_then(|input| input.text("command")).is_some_and(|command| command.contains("timeout "));
+        Trouble::of_failed_step(action, &error).filter(|trouble| !is_planned || !trouble.kind.is_empty())
     } else {
         let result = hook.get("tool_response").filter(|r| r.is_object())?;
         if result.is_true("outputIndicatesFailure") {
@@ -570,6 +574,20 @@ pub fn call_id(tool: &str, input: Option<&Json>) -> String {
 /// So much of a prompt goes along for the teacher: what must not be done often stands at its end.
 const MAX_PROMPT: usize = 1500;
 
+/// Limits often stand at the end of a long prompt, and "git push" at the end of a long command, so the middle goes.
+pub fn both_ends(words: &str, most: usize) -> String {
+    const GAP: &str = " [...] ";
+    if text::len(words) <= most {
+        return words.to_owned();
+    }
+    let (mut left, mut from) = (most / 3, words.len());
+    for (at, c) in words.char_indices().rev() {
+        let Some(rest) = left.checked_sub(c.len_utf16()) else { break };
+        (left, from) = (rest, at);
+    }
+    [text::head(words, most.saturating_sub(most / 3 + GAP.len())), GAP, &words[from..]].concat()
+}
+
 /// What a step really does. Its description can be anything, and several files have the same name.
 fn detail(tool: &str, hook: &Json) -> Option<String> {
     let input = hook.get("tool_input").filter(|i| i.is_object())?;
@@ -579,7 +597,7 @@ fn detail(tool: &str, hook: &Json) -> Option<String> {
     });
     let what = path("file_path").or_else(|| path("notebook_path"));
     let what = what.or_else(|| ["command", "pattern", "query", "url", "description"].iter().find_map(|part| owned(input, part)))?;
-    Some(format!("{}: {}", tool.rsplit("__").next().unwrap_or(tool), text::head(&what, 300)))
+    Some(format!("{}: {}", tool.rsplit("__").next().unwrap_or(tool), both_ends(&what, 300)))
 }
 
 fn describe(tool: &str, hook: &Json, include_text: bool) -> String {
@@ -631,6 +649,17 @@ mod tests {
         assert_eq!(Some(false), mode(r#","permission_mode":"acceptEdits""#));
         assert_eq!(None, mode(""));
         assert_eq!(None, mode(r#","permission_mode":"plan","agent_id":"x""#));
+    }
+
+    #[test]
+    fn of_long_words_only_the_middle_goes() {
+        assert_eq!("short", both_ends("short", 5));
+        assert_eq!("aaaaaaaaaaaaa [...] bbbbbbbbbb", both_ends(&format!("{}{}", "a".repeat(50), "b".repeat(50)), 30));
+        for odd in ["\u{1F600}", "\u{df}", "a\u{1F600}"] {
+            for most in [11, 20, 31] {
+                assert!(text::len(&both_ends(&odd.repeat(90), most)) <= most);
+            }
+        }
     }
 
     #[test]

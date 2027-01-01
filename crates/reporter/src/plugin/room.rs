@@ -376,7 +376,10 @@ impl Room {
             }
             if self.checks.is_on() {
                 if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)) {
-                    lock(&self.checks.watch).note(report, &session);
+                    let is_over = lock(&self.checks.watch).note(report, &session);
+                    if is_over && session.has_to_stop(time::now()) {
+                        self.store.set_worry(session.key(), None);
+                    }
                 }
             }
             if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)).filter(|s| !s.is_aside()) {

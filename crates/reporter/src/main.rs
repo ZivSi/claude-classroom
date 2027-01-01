@@ -30,6 +30,8 @@ mod t3_api;
 mod t3_threads;
 mod waiting;
 #[cfg(test)]
+mod teacher_cases;
+#[cfg(test)]
 mod testing;
 mod watcher;
 

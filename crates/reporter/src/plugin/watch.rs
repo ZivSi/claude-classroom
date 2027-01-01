@@ -2,7 +2,7 @@
 //! For that, the helper keeps a short diary of the latest steps, and another Claude reads it (`guide.rs`), on the computer where the work goes on.
 //! It is a hint and no proof: an opinion only counts if it names the step that shows it, and only if it is sure or says the same twice.
 
-use crate::guide::Desk;
+use crate::{guide::Desk, hook_translator};
 use super::room::lock;
 use super::tips::{self, Told, TIPS};
 use classroom_core::{duration, text, DonePoint, Insight, Mood, Proof, Session, SessionReport, SessionStatus, StepState, Time, Verdict, Worry, MINUTE, SECOND};
@@ -109,6 +109,8 @@ struct Diary {
     tips: Told,
     /// The session has a warning or a verdict that nobody has answered.
     is_open: bool,
+    /// What ran when the person was told that it hangs: the calls.
+    hangs: Vec<(String, Time)>,
 }
 
 impl Diary {
@@ -120,8 +122,12 @@ impl Diary {
         }
     }
 
-    /// A step that goes on is over.
-    fn finish(&mut self, call: &str, at: Time, how: &str) {
+    fn still_runs(&self, calls: &[(String, Time)]) -> bool {
+        self.now.iter().any(|(call, since, _)| calls.iter().any(|(one, at)| one == call && at == since))
+    }
+
+    /// A step that goes on is over. `tests`: whether those that it ran passed.
+    fn finish(&mut self, call: &str, at: Time, how: &str, tests: Option<bool>) {
         let Some(place) = self.now.iter().position(|(one, ..)| one == call) else { return };
         let (_, since, words) = self.now.remove(place);
         let took = Some(at - since).filter(|t| *t >= MINUTE).map_or(String::new(), |t| format!(", took {}", duration(t)));
@@ -141,8 +147,8 @@ impl Diary {
             self.tests = None;
             let more = self.changed.len().saturating_sub(MAX_FILES);
             self.changed.drain(..more);
-        } else if how.starts_with(" -> tests ") {
-            self.tests = Some(how.ends_with("passed"));
+        } else if tests.is_some() {
+            self.tests = tests;
         }
         self.add(at, format!("{words}{how}{took}"));
     }
@@ -176,6 +182,8 @@ pub struct Look {
     task_sent_at: Time,
     at: Time,
     steps: usize,
+    /// What still ran then.
+    running: Vec<(String, Time)>,
     /// It is asked for a tip as well.
     tips: bool,
     /// It has finished then, and this is about the whole task.
@@ -302,8 +310,19 @@ impl Watch {
         }
     }
 
-    /// Call this with every report, after the store has taken it. `session`: how it is then.
-    pub fn note(&mut self, report: &SessionReport, session: &Session) {
+    /// Call this with every report, after the store has taken it. `session`: how it is then. Returns whether the command has ended that the person was told of,
+    /// so that the hint can go.
+    pub fn note(&mut self, report: &SessionReport, session: &Session) -> bool {
+        self.write(report, session);
+        let Some(diary) = self.diaries.get_mut(session.key()).filter(|d| d.told == Worry::HANGS && !d.hangs.is_empty()) else { return false };
+        let is_over = !diary.still_runs(&diary.hangs);
+        if is_over {
+            (diary.told, diary.hangs) = ("", Vec::new());
+        }
+        is_over
+    }
+
+    fn write(&mut self, report: &SessionReport, session: &Session) {
         let is_new = !self.diaries.contains_key(session.key());
         let diary = self.diaries.entry(session.key().to_owned()).or_default();
         let at = report.sent_at;
@@ -364,18 +383,19 @@ impl Watch {
             if diary.now.len() >= 16 {
                 diary.now.remove(0);
             }
-            diary.now.push((call.clone(), at, format!("{who}{}", text::clean(words, MAX_LINE))));
+            diary.now.push((call.clone(), at, format!("{who}{}", hook_translator::both_ends(&text::clean(words, 2 * MAX_LINE), MAX_LINE))));
         }
         if !report.action_done {
             return;
         }
-        let how = match (&report.trouble, report.tests.and_then(|t| t.passed)) {
-            (Some(trouble), _) => format!(" -> FAILED ({})", text::clean(&trouble.head(), 60)),
+        let tests = report.tests.and_then(|t| t.passed);
+        let how = match (&report.trouble, tests) {
+            (Some(trouble), _) => format!(" -> FAILED ({}{})", text::clean(&trouble.head(), 60), report.left.map_or(String::new(), |left| format!(", {left} left"))),
             (None, Some(false)) => " -> tests FAILED".into(),
             (None, Some(true)) => " -> tests passed".into(),
             (None, None) => " -> ok".into(),
         };
-        diary.finish(&call, at, &how);
+        diary.finish(&call, at, &how, tests);
     }
 
     /// Whom to look at now: one at a time, and whoever has waited longest first. The question is asked at once.
@@ -426,7 +446,8 @@ impl Watch {
             diary.tips.is_settled();
         }
         let (text, steps) = question(session, diary, now, ended.is_some(), tips);
-        Some(Look { key: session.key().into(), text, task_sent_at: diary.task_sent_at, at: now, steps, tips, ended })
+        let running = diary.now.iter().map(|(call, since, _)| (call.clone(), *since)).collect();
+        Some(Look { key: session.key().into(), text, task_sent_at: diary.task_sent_at, at: now, steps, running, tips, ended })
     }
 
     /// What came of it. None: nothing changes, for example because the person has written something new meanwhile.
@@ -438,6 +459,8 @@ impl Watch {
                 (diary.doubt, diary.told) = ("", "");
                 Some(None)
             }
+            // It has ended meanwhile.
+            Opinion::StepIn { head, .. } if head == Worry::HANGS && !look.running.is_empty() && !diary.still_runs(&look.running) => None,
             // The person may be reading it, or about to press the button. The same again is no news.
             Opinion::StepIn { head, .. } if head == diary.told => None,
             Opinion::StepIn { head, is_sure, .. } if !is_sure && diary.doubt != head => {
@@ -446,6 +469,7 @@ impl Watch {
             }
             Opinion::StepIn { head, seen, say, .. } => {
                 (diary.doubt, diary.told) = ("", head);
+                diary.hangs = if head == Worry::HANGS { look.running.clone() } else { Vec::new() };
                 Some(Some(Worry { head: head.into(), seen, say, task_sent_at: look.task_sent_at, is_over: false }))
             }
         })
@@ -524,13 +548,7 @@ fn done_steps(s: &Session, now: Time) -> usize {
 
 /// Limits often stand at the end of a long prompt, so its middle goes first.
 fn whole_task(task: &str) -> String {
-    let task = text::clean(task, MAX_TASK * 40);
-    if task.chars().count() <= MAX_TASK {
-        return quoted(&task, MAX_TASK);
-    }
-    let end: Vec<char> = task.chars().rev().take(MAX_TASK / 3).collect();
-    let start: String = task.chars().take(MAX_TASK - MAX_TASK / 3).collect();
-    format!("{} [...] {}", quoted(&start, MAX_TASK), quoted(&end.into_iter().rev().collect::<String>(), MAX_TASK))
+    quoted(&hook_translator::both_ends(&text::clean(task, MAX_TASK * 40), MAX_TASK), MAX_TASK)
 }
 
 /// And how many steps it has.
@@ -630,12 +648,14 @@ mod tests {
         store: SessionStore,
         watch: Watch,
         calls: u32,
+        /// What `note` said last.
+        is_over: bool,
     }
 
     impl Work {
         fn new() -> Work {
             let clock = Arc::new(FakeClock::new(START));
-            Work { store: SessionStore::new(clock.clone()), clock, watch: Watch::default(), calls: 0 }
+            Work { store: SessionStore::new(clock.clone()), clock, watch: Watch::default(), calls: 0, is_over: false }
         }
 
         fn now(&self) -> Time {
@@ -647,7 +667,7 @@ mod tests {
             let mut report = SessionReport { sent_at: self.now(), machine: "pc".into(), session_id: "a".into(), status: Some(SessionStatus::Working), ..Default::default() };
             change(&mut report);
             self.store.apply(&report);
-            self.watch.note(&report, &self.session());
+            self.is_over = self.watch.note(&report, &self.session());
         }
 
         fn session(&self) -> Arc<Session> {
@@ -931,6 +951,47 @@ mod tests {
         (0..8).for_each(|_| work.step("Bash: npm test > tests FAILED | 3"));
         let look = work.look().unwrap();
         assert!(look.text.contains("npm test") && !look.text.contains("The person wrote"), "{}", look.text);
+    }
+
+    #[test]
+    fn a_hint_about_a_command_goes_when_that_command_ends() {
+        let stuck = sure(STEPS_IN).replace("circles", "stuck").replace(": 3", ": 2");
+        let mut work = Work::new();
+        work.task("Start the shop");
+        work.runs("Bash: npm run dev | 6");
+        let look = work.look().unwrap();
+        let worry = work.watch.learn(&look, &stuck).unwrap().unwrap();
+        assert_eq!(Worry::HANGS, worry.as_ref().unwrap().head);
+        // Another step is not that command.
+        work.hook(json!({ "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": { "file_path": "/home/me/app/a" } }), |r| r.call = Some("other".into()));
+        assert!(!work.is_over);
+        let ends = |work: &mut Work| work.hook(json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": { "command": "npm run dev" } }), |r| r.call = Some("runs".into()));
+        ends(&mut work);
+        assert!(work.is_over);
+        work.step("Read: a.rs > ok");
+        assert!(!work.is_over, "only once");
+        // It ended while the teacher was still thinking.
+        work.runs("Bash: npm run dev | 6");
+        let look = work.look().unwrap();
+        ends(&mut work);
+        assert_eq!(Ok(None), work.watch.learn(&look, &stuck));
+    }
+
+    #[test]
+    fn it_reads_how_tests_failed_and_the_end_of_what_is_long() {
+        let mut work = Work::new();
+        work.task(&format!("{} Never touch the checkout.", "Make it fast. ".repeat(300)));
+        work.step("Edit: a.rs > ok");
+        work.step("Bash: npm test > tests passed");
+        let long = format!("git commit -m \"{}\" && git push --force", "Many words. ".repeat(40));
+        work.step(&format!("Bash: {long} > ok"));
+        let test = json!({ "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_input": { "command": "npm test" }, "error": "Exit code 1\n  40 passing (1s)\n  5 failing" });
+        work.hook(test, |r| r.call = Some("t".into()));
+        work.clock.add(EVERY);
+        let text = work.look().unwrap().text;
+        for words in ["Never touch the checkout.", "&& git push --force -> ok", "Tests since then: failed", "Bash: npm test -> FAILED (The tests fail, 5 left)"] {
+            assert!(text.contains(words), "{words}: {text}");
+        }
     }
 
     #[test]
