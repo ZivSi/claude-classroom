@@ -1,6 +1,7 @@
 //! Says in a few words how it goes for a session: "Can't find the git project. Tell it which folder to use." It is worked out from the
 //! steps that the hooks report. No model is asked, so it costs no tokens and nothing leaves the computer.
 
+use crate::boost::{boosts_in, is_boost};
 use crate::checks::Checks;
 use crate::doubt::{Doubt, GUESS, LOST, MAYBE, SURE, UNCLEAR};
 use crate::read_doc::{without_own, SLASHES};
@@ -62,9 +63,18 @@ pub struct Trail {
     /// Reporter clock: the end of the turn. What happens later belongs to a new one.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     over_at: Option<Time>,
+    /// The boosts that it got for this work, and the steps since the latest one.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    got: Vec<String>,
+    #[serde(skip_serializing_if = "is_zero")]
+    since_got: u32,
     /// The next prompt belongs to the same work.
     #[serde(skip)]
     pub(crate) goes_on: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -181,6 +191,9 @@ const DOUBTS_FOR: u32 = 12;
 /// So many steps in so long without a result are worth a word.
 const NO_RESULT_STEPS: u32 = 15;
 const NO_RESULT_FOR: i64 = 20 * MINUTE;
+/// Steps after a boost in which no other one lights up, and in which the same one is not offered.
+const FOLLOWS: u32 = 6;
+const SAME_AGAIN: u32 = 20;
 /// On the card of whoever is silent, with for how long.
 pub const NO_NEWS: &str = "No news from it";
 /// Those with boosts of their own, by what the card says.
@@ -247,9 +260,20 @@ impl Trail {
             self.checks.has_company();
             return false;
         }
-        if report.task.is_some() {
-            if !std::mem::take(&mut self.goes_on) {
+        if let Some(task) = &report.task {
+            let got = std::mem::take(&mut self.got);
+            let since_got = self.since_got;
+            let goes_on = std::mem::take(&mut self.goes_on);
+            if !goes_on {
                 *self = Trail::default();
+            }
+            // Only the detail has all of a long message.
+            let new = boosts_in(report.detail.as_deref().unwrap_or(task)).0;
+            if goes_on || is_boost(task) {
+                (self.got, self.since_got) = (got, if new.is_empty() { since_got } else { 0 });
+                let is_known = |id: &&str| self.got.iter().any(|known| known == id);
+                let new: Vec<String> = new.into_iter().filter(|id| !is_known(id)).map(str::to_owned).collect();
+                self.got.extend(new);
             }
             return true;
         }
@@ -380,6 +404,7 @@ impl Trail {
         self.call = call;
         self.since_doubt = self.since_doubt.saturating_add(1);
         self.since_result = self.since_result.saturating_add(1);
+        self.since_got = self.since_got.saturating_add(u32::from(!self.got.is_empty()));
         self.result_at = self.result_at.or(Some(report.sent_at));
         let passed = report.tests.and_then(|run| run.passed);
         if passed == Some(true) {
@@ -461,6 +486,26 @@ impl Trail {
     pub(crate) fn can_think_about_it(&self) -> bool {
         // With a missing program or folder, a hint from the person helps more.
         !self.open.iter().any(|o| o.trouble.needs_person()) && self.worst(|o| o.times >= o.trouble.patience()).is_none_or(|o| o.trouble.help().is_empty())
+    }
+
+    /// Whether one of its latest failures was of these kinds, or of any without a kind.
+    pub(crate) fn has_failed(&self, kinds: &[&str]) -> bool {
+        self.kinds.iter().any(|kind| kinds.is_empty() || kinds.contains(&&**kind))
+    }
+
+    /// The tests passed, and no file has changed since.
+    pub(crate) fn has_passed(&self) -> bool {
+        self.checks.has_passed()
+    }
+
+    /// It has got a boost, and had no time to follow it.
+    pub(crate) fn is_boosted(&self) -> bool {
+        !self.got.is_empty() && self.since_got < FOLLOWS
+    }
+
+    /// It has got this one for the same work not long ago.
+    pub(crate) fn has_got(&self, id: &str) -> bool {
+        self.since_got < SAME_AGAIN && self.got.iter().any(|got| got == id)
     }
 
     pub(crate) fn has_made(&self) -> bool {

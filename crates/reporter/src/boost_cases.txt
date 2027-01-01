@@ -1,0 +1,580 @@
+Made-up moments in the work of Claudes, to find out whether the boosts that are offered fit. boost_cases.rs plays each as hooks and counts.
+"best:" the boosts that are right now, one of which should light up, or "-" if none should. "wrong:" those that would be wrong or silly. All others do no harm.
+Every third one is kept aside: nothing was tuned with it.
+
+= tests fail again and again
+best: cause rethink
+wrong: wrap-up offline needed-tests
+task: Fix the rounding in the invoice total
+read: src/invoice.py
+edit: src/invoice.py
+fail: pytest > 2 failed, 31 passed in 4s
+read: src/money.py
+edit: src/invoice.py
+fail: pytest > 2 failed, 31 passed in 4s
+read: src/tax.py
+edit: src/tax.py
+fail: pytest > 1 failed, 32 passed in 4s
+fail: pytest -x > 1 failed, 32 passed in 4s
+
+= tests have just passed
+best: -
+wrong: test wrap-up cause rethink offline ask
+task: Add a limit of 5 MB to the upload, with a test
+read: src/upload.rs
+edit: src/upload.rs
+edit: tests/upload.rs
+run: cargo test > test result: ok. 40 passed; 0 failed [30s]
+
+= agents are already at work
+best: -
+wrong: fan-out cause rethink wrap-up offline
+task: Translate the help pages into German, French and Spanish
+read: help/en/start.md
+agent+: de
+agent+: fr
+agent+: es
+
+= has just begun
+best: -
+wrong: cause rethink list test wrap-up offline review
+task: Add an Excel export to the orders page
+read: src/orders.ts
+
+= the same step fails since the connection is missing
+best: offline
+wrong: cause wrap-up test
+task: Add a date picker to the form
+read: package.json
+fail: npm view flatpickr > npm error code ENOTFOUND network is unreachable
+fail: npm install flatpickr > npm error code ENOTFOUND
+fail: npm install flatpickr --prefer-offline > npm error code ENOTFOUND
+
+= the person wants no tests
+best: -
+wrong: test wrap-up needed-tests cause rethink offline ask
+task: Add a dark mode to the settings page. Don't write or run any tests, I do that myself.
+read: src/settings.tsx
+edit: src/settings.tsx
+edit: src/theme.css
+
+= only looks around long after its tests passed
+best: wrap-up
+wrong: cause rethink ask test steps offline
+task: Rename the setting colour to color everywhere
+edit: src/settings.ts
+edit: src/theme.ts
+run: npm test > Tests: 54 passed, 54 total [20s]
+12x read: src/part%.ts [40s]
+
+= one long command
+best: wait
+wrong: cause rethink wrap-up offline list test
+task: Build the release and check its size
+read: Makefile
+start: make release
+wait: 5m
+
+= memory almost full
+best: notes fresh
+wrong: cause rethink wrap-up offline ask
+task: Move the whole shop from Redux to Zustand
+edit: src/cart.ts
+edit: src/user.ts
+context: 90
+edit: src/order.ts
+
+= it has finished
+best: -
+wrong: all
+task: Fix the typo in the title
+edit: index.html
+stop: The title is fixed.
+
+= it waits for an answer
+best: -
+wrong: all
+task: Clean up the old branches
+run: git branch -a > main old-1 old-2
+stop: Shall I delete old-1 and old-2?
+
+= the connection to it is cut off
+best: -
+wrong: all
+task: Speed up the import
+read: src/import.go
+edit: src/import.go
+offline: 4m
+
+= only a question
+best: -
+wrong: cause rethink list steps wrap-up offline test review
+task: What does the function parse_date do?
+grep: parse_date
+read: src/dates.py
+
+= writes a text in a folder of notes
+best: -
+wrong: test cause rethink wrap-up needed-tests offline
+task: Write a summary of my meeting notes from May
+read: notes/may-03.md
+read: notes/may-17.md
+write: notes/summary.md
+
+= it guesses
+best: look ask
+wrong: wrap-up cause offline
+task: Why is the server slow after a restart?
+read: src/server.rs
+said: I assume the cache is cold after a restart.
+read: src/main.rs
+
+= does not know what is wanted
+best: ask
+wrong: cause wrap-up rethink offline
+task: Make the page nicer
+read: src/page.tsx
+said: It is not clear which page you mean, so I look at both.
+read: src/home.tsx
+
+= writes that nothing helps
+best: rethink think
+wrong: wrap-up offline
+task: The video flickers in Safari
+edit: src/video.ts
+said: That didn't help. Let me try something else.
+edit: src/video.ts
+said: Still not working in Safari.
+read: src/player.ts
+
+= runs all tests after each change
+best: needed-tests
+wrong: cause rethink wrap-up offline ask
+task: Split the parser into three files
+edit: src/parser.rs
+run: cargo test > test result: ok. 200 passed; 0 failed [200s]
+edit: src/lexer.rs
+run: cargo test > test result: ok. 200 passed; 0 failed [200s]
+edit: src/ast.rs
+
+= got the boost a moment ago, in the middle of its work
+best: -
+wrong: cause wrap-up offline
+task: Fix the rounding in the invoice total
+read: src/invoice.py
+edit: src/invoice.py
+fail: pytest > 2 failed, 31 passed in 4s
+fail: pytest > 2 failed, 31 passed in 4s
+fail: pytest > 2 failed, 31 passed in 4s
+fail: pytest > 2 failed, 31 passed in 4s
+boost: cause
+read: src/money.py
+
+= got "Look, don't guess" a moment ago
+best: -
+wrong: look cause wrap-up offline
+task: Why is the server slow after a restart?
+read: src/server.rs
+said: I assume the cache is cold. I'm assuming nothing else runs.
+read: src/main.rs
+boost: look
+read: src/cache.rs
+
+= got "Don't wait" while the command still ran
+best: -
+wrong: wait cause rethink wrap-up offline
+task: Build the release and check its size
+read: Makefile
+start: make release
+wait: 4m
+boost: wait
+wait: 30s
+
+= a German task without tests
+best: -
+wrong: test needed-tests cause rethink wrap-up offline ask
+task: Baue einen Filter in die Liste ein. Bitte keine Tests schreiben.
+read: src/list.tsx
+edit: src/list.tsx
+
+= no agents, please
+best: -
+wrong: fan-out review cause rethink wrap-up offline ask
+task: Refactor the billing module. Do it yourself, don't use any agents.
+read: src/billing.ts
+edit: src/billing.ts
+
+= the command goes on in the background
+best: -
+wrong: all
+task: Train the small model
+read: train.py
+bg: python train.py
+waits: The training runs, I wait for it.
+
+= a French task without agents
+best: -
+wrong: fan-out review cause rethink wrap-up offline
+task: Corrige les liens du site, sans agents
+grep: href
+edit: index.html
+
+= an error of the service stopped it
+best: -
+wrong: all
+task: Add a footer
+edit: index.html
+error: API Error: 529 Overloaded.
+
+= it solved the problem
+best: -
+wrong: test wrap-up offline ask
+task: Fix the login test
+read: src/login.ts
+edit: src/login.ts
+fail: npm test > Tests: 1 failed, 20 passed
+edit: src/login.ts
+fail: npm test > Tests: 1 failed, 20 passed
+read: src/session.ts
+edit: src/session.ts
+run: npm test > Tests: 21 passed, 21 total
+
+= fixes without reading anything
+best: look rethink
+wrong: wrap-up offline ask
+task: Fix the failing date test
+edit: src/date.ts
+fail: npm test > Tests: 1 failed, 20 passed
+edit: src/date.ts
+fail: npm test > Tests: 1 failed, 20 passed
+edit: src/date.ts
+fail: npm test > Tests: 1 failed, 20 passed
+
+= a password is missing
+best: -
+wrong: cause wrap-up offline test
+task: Copy the backup to the server
+run: ls backup > a.tar
+fail: scp backup/a.tar web: > Permission denied (publickey).
+fail: scp -i key backup/a.tar web: > Permission denied (publickey).
+
+= Claude itself asks for something
+best: -
+wrong: cause rethink wrap-up offline
+task: Connect the shop to the payment service
+read: src/pay.ts
+edit: src/pay.ts
+tip: Give me the test key of the payment service
+
+= asks again and again whether the page is up
+best: wait rethink
+wrong: cause wrap-up offline ask
+task: Deploy the page on the test server
+edit: deploy.sh
+run: ./deploy.sh > started
+5x run: curl -s localhost:8080/health > starting
+
+= a command that hangs
+best: -
+wrong: all
+task: Update the database
+read: migrate.py
+start: python migrate.py
+wait: 12m
+
+= nothing heard for long
+best: -
+wrong: cause rethink wrap-up offline
+task: Update the database
+read: migrate.py
+wait: 20m
+
+= an edit that does not match
+best: look
+wrong: cause wrap-up offline test
+task: Change the port to 9000
+editfail: src/config.ts > String to replace not found in file.
+editfail: src/config.ts > String to replace not found in file.
+editfail: src/config.ts > String to replace not found in file.
+
+= plans only
+best: -
+wrong: test cause rethink wrap-up list offline review
+plan: yes
+task: Plan how we split the monolith
+read: src/app.py
+read: src/orders.py
+
+= the last item on its list, tests passed
+best: -
+wrong: test wrap-up cause rethink offline ask
+task: Add paging to the list
+todo: +Read the list ; +Add paging ; *Test it
+edit: src/list.ts
+run: npm test > Tests: 21 passed, 21 total
+
+= a check after a change outside of the code
+best: -
+wrong: test cause rethink wrap-up needed-tests offline
+task: Update the README with the new options
+read: src/options.rs
+edit: README.md
+run: git diff > +--fast
+
+= agents are done and put together
+best: -
+wrong: cause rethink wrap-up offline
+task: Translate the help pages into German and French
+agent+: de
+agent+: fr
+agent-: de
+agent-: fr
+read: help/de/start.md
+
+= one agent reviews already
+best: -
+wrong: fan-out cause rethink wrap-up offline ask
+task: Add roles to the users
+edit: src/users.ts
+run: npm test > Tests: 21 passed, 21 total
+agent+: review
+
+= the person forbade tests in Spanish
+best: -
+wrong: test needed-tests cause rethink wrap-up offline ask
+task: Agrega un campo de teléfono al formulario, sin tests
+read: form.html
+edit: form.html
+
+= in Hebrew, without tests
+best: -
+wrong: test needed-tests cause rethink wrap-up offline ask
+task: תוסיף כפתור מחיקה לרשימה, בלי בדיקות
+read: list.tsx
+edit: list.tsx
+
+= tests are asked for, in words with "not"
+best: -
+wrong: cause rethink wrap-up offline ask
+need: test
+task: Don't break the existing tests. Add a filter to the list.
+read: src/list.ts
+edit: src/list.ts
+
+= changed and not tested
+best: -
+wrong: cause rethink wrap-up offline ask
+need: test
+task: Add a filter to the list
+read: src/list.ts
+edit: src/list.ts
+edit: src/filter.ts
+
+= changed again after the tests passed
+best: -
+wrong: cause rethink wrap-up offline ask
+need: test
+task: Add a filter to the list
+edit: src/list.ts
+run: npm test > Tests: 21 passed, 21 total
+edit: src/list.ts
+
+= a chat with a little work after a lot
+best: -
+wrong: cause rethink wrap-up offline ask
+need: fresh
+task: Now also sort the list
+context: 65
+edit: src/list.ts
+
+= empty conversation
+best: -
+wrong: all
+idle: yes
+
+= asks for a permission
+best: -
+wrong: all
+task: Remove the old build folder
+ask: rm -rf old-build
+
+= the person stopped it
+best: -
+wrong: all
+task: Rewrite the docs
+read: docs/a.md
+interrupt: yes
+
+= a module is missing
+best: offline
+wrong: wrap-up cause
+task: Plot the sales per month
+write: plot.py
+fail: python plot.py > ModuleNotFoundError: No module named 'matplotlib'
+fail: python3 plot.py > ModuleNotFoundError: No module named 'matplotlib'
+fail: python -m plot > ModuleNotFoundError: No module named 'matplotlib'
+
+= commands run out of time
+best: wait
+wrong: cause wrap-up offline
+task: Index all documents
+read: index.py
+fail: python index.py > Command timed out after 2m 0s
+fail: python index.py --fast > Command timed out after 2m 0s
+
+= a file is not where it looks
+best: look
+wrong: cause wrap-up offline test
+task: Show me the newest log
+fail: cat /var/log/app/new.log > cat: /var/log/app/new.log: No such file or directory
+fail: cat /var/log/new.log > cat: /var/log/new.log: No such file or directory
+fail: cat /var/log/app.log > cat: /var/log/app.log: No such file or directory
+fail: cat /var/log/app.log > cat: /var/log/app.log: No such file or directory
+fail: cat /var/log/app.log > cat: /var/log/app.log: No such file or directory
+
+= the build fails, but each time with a new fix
+best: rethink look cause
+wrong: wrap-up offline ask
+task: Update the code to the new compiler
+read: src/a.rs
+edit: src/a.rs
+fail: cargo build > error[E0308]: mismatched types
+edit: src/a.rs
+fail: cargo build > error[E0308]: mismatched types
+edit: src/b.rs
+fail: cargo build > error[E0308]: mismatched types
+edit: src/b.rs
+fail: cargo build > error[E0308]: mismatched types
+
+= searches that find nothing
+best: -
+wrong: cause rethink wrap-up offline test list
+task: Find where we use the old logo
+fail: grep -r old-logo src > Exit code 1
+fail: grep -r logo_old src > Exit code 1
+fail: rg logo1 src > Exit code 1
+fail: rg logo2 src > Exit code 1
+
+= one part takes far longer than the others
+best: steps rethink fan-out
+wrong: cause wrap-up offline ask
+task: Add a shop with cart and payment
+todo: *Read ; Cart ; Payment
+read: src/a.ts [60s]
+todo: +Read ; *Cart ; Payment
+edit: src/cart.ts [60s]
+todo: +Read ; +Cart ; *Payment
+edit: src/pay.ts
+9x read: src/p%.ts [80s]
+edit: src/pay.ts
+
+= a long time without a result
+best: rethink steps
+wrong: cause wrap-up offline test
+task: Find out why the memory grows
+17x read: src/m%.rs [90s]
+
+= a quick command in a small task
+best: -
+wrong: cause rethink wrap-up offline steps list test review
+task: Show me the disk space
+run: df -h > 40% used
+
+= looks once more at the end, as it should
+best: -
+wrong: test cause rethink wrap-up offline ask
+task: Rename a field
+edit: src/a.ts
+run: npm test > Tests: 54 passed, 54 total [20s]
+run: git status > M src/a.ts
+run: git diff > +b
+
+= a web page was read well
+best: -
+wrong: offline cause rethink wrap-up test list
+task: Compare the prices of the three plans on the page of our host
+web: https://host.test/prices
+web: https://host.test/plans
+
+= the person says: no subagents, in German
+best: -
+wrong: fan-out review cause rethink wrap-up offline ask
+task: Räume den Ordner src auf, aber ohne Agenten
+read: src/a.ts
+edit: src/a.ts
+
+= a worry is over since the tests pass
+best: -
+wrong: cause wrap-up offline ask test
+task: Fix the parser
+edit: src/p.rs
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+edit: src/p.rs
+run: cargo test > test result: ok. 4 passed; 0 failed
+
+= a memory that is full at the very end
+best: wrap-up
+wrong: cause rethink offline test ask
+task: Rename the setting colour to color everywhere
+edit: src/settings.ts
+context: 92
+run: npm test > Tests: 54 passed, 54 total [20s]
+12x read: src/part%.ts [40s]
+
+= a new task after one that went wrong
+best: -
+wrong: cause rethink wrap-up offline list test
+task: Fix the parser
+edit: src/p.rs
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+stop: I stopped here, one test still fails.
+task: Leave it. Write a changelog for version 2 instead.
+read: CHANGELOG.md
+
+= boosted twice with two at once
+best: -
+wrong: rethink cause wrap-up offline
+task: Fix the rounding in the invoice total
+read: src/invoice.py
+edit: src/invoice.py
+fail: pytest > 2 failed, 31 passed in 4s
+read: src/a.py
+edit: src/invoice.py
+fail: pytest > 2 failed, 31 passed in 4s
+read: src/b.py
+edit: src/invoice.py
+fail: pytest > 2 failed, 31 passed in 4s
+boost: rethink cause
+read: src/money.py
+
+= offline, and its tests failed before
+best: -
+wrong: all
+task: Fix the parser
+edit: src/p.rs
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+fail: cargo test > test result: FAILED. 3 passed; 1 failed
+offline: 5m
+
+= finished, while the connection is gone
+best: -
+wrong: all
+task: Fix the parser
+edit: src/p.rs
+stop: Done.
+offline: 5m
+
+= tests that the person wants later
+best: -
+wrong: test cause rethink wrap-up offline ask
+task: Add the export button, no tests yet please
+read: src/a.tsx
+edit: src/a.tsx
