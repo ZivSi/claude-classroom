@@ -36,7 +36,7 @@ fn dirs_of_sessions(state_dir: &Path) -> Vec<String> {
 pub fn remove_helper_files(state_dir: &Path) {
     clear(&folder(state_dir), |name| matches!(name, "settings.json" | "helper.lock" | "sessions.json" | "sessions.json.damaged" | COPY | "theme" |
         "timeline.json" | "day.json" | "notes.json" | "no-notes" | "no-suggestions" | "monitoring" | "productive" | "knows-sofa" | "unfinished" | "running" |
-        "computers.json" | "no-start" | "serious"));
+        "computers.json" | "no-start" | "serious" | "changed-files"));
 }
 
 /// An installation that failed leaves only the reason.
@@ -142,7 +142,7 @@ mod tests {
         let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
         let more = ["sessions/pc/turn-A.lock", "sessions/pc/watcher.lock", "sessions/pc/known/last-start.log", "install.lock", "reporter.log", "no-tips",
             "no-tips-0A1B2C3D", "address-0A1B2C3D", "offline-0A1B2C3D", "plugin/settings.json", "plugin/theme", "plugin/timeline.json", "plugin/day.json", "plugin/notes.json", "plugin/no-notes",
-            "plugin/monitoring", "plugin/no-suggestions", "plugin/productive", "plugin/knows-sofa", "plugin/computers.json", "plugin/no-start", "plugin/serious", "plugin/running", "plugin/sessions.json.damaged", "plugin/sessions.json.before"];
+            "plugin/monitoring", "plugin/no-suggestions", "plugin/productive", "plugin/knows-sofa", "plugin/computers.json", "plugin/no-start", "plugin/serious", "plugin/changed-files", "plugin/running", "plugin/sessions.json.damaged", "plugin/sessions.json.before"];
         fill(&dir, &ours);
         fill(&dir, &more);
         remove_helper_files(&dir);

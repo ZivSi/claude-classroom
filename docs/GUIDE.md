@@ -64,7 +64,7 @@ The arrow keys work after a click into the room.
 - **Timeline**: who worked how long in the last hours. Blue is work, orange is waiting for you. Click a row to go there.
 - **Settings** (the gear): see below.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
-- **Suggestions**: a switch, only there while advanced monitoring is on. The small "?" beside it explains it.
+- **Suggestions**: a switch, only there while advanced monitoring is on. The "?" beside it explains it.
 - **Next step**: only with advanced monitoring. Its number: so many wait for you.
 - The violet **?**: ask about this program.
 - **How can I improve?** (behind the violet ?): the Teacher says what could go better in how you lead your Claudes: what it saw in your last day, what to try, sometimes a better prompt. **Next tip** goes on. No tip comes twice.
@@ -73,7 +73,7 @@ The arrow keys work after a click into the room.
 
 Click a character to see its card. From top to bottom:
 
-- **Open in T3 Code**: opens its chat. Red when it needs you. Missing if it was not started in T3 Code.
+- **Open in T3 Code**: opens its chat. Red when it needs you. Missing if not started in T3 Code.
 - Its name and status.
 - **Task**: a short name in Claude's own words, or your prompt. **More** shows both. **Current sub task**: what it does now.
 - What it needs from you.
@@ -83,23 +83,23 @@ Click a character to see its card. From top to bottom:
 - **Was DoD met?** (definition of done), at the end: Yes, No or Not proven, and each point you asked for. "Not checked" without **Teacher checks**.
 - **Why Claude thinks he is done**: at the end. What it did, what is left, its checks.
 - **Error**: why.
-- **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, tokens, and how full its conversation is. **Less** hides that.
-- **Speech bubble** beside the card: a small chat. Claude's messages have two lines, a click shows all. Yours say "Claude did not see it yet..." until it does. **By the way** asks something on the side while it works. Both use tokens.
+- **More**: your first prompt, the .md files it read (click one), its agents, computer, folder, model, tokens, how full its conversation is. **Less** hides that.
+- **Speech bubble** beside the card: a small chat. Messages are short, a click shows all. Yours say "Claude did not see it yet..." until it does. **By the way** asks something on the side while it works. Both use tokens.
 - **Send to sofa**, or on the sofa **Return to Desk** and **Delete from Classroom**.
 
 **Allow** and **Deny** count for this one time. **Auto mode**: Claude now decides on routine steps itself (not every model can). **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. For a question, read **What this is about**, pick or write an answer, then press **Send to Claude**. If two answers stand above the line, a click sends one.
 
 ### Names
 
-Right-click a character, write a name (up to 40 letters) and press **Save name**. **Use its own name** takes it away. Without a name from you, it has the title of its chat in T3 Code, or else the name of its folder.
+Right-click a character, write a name (up to 40 letters), press **Save name**. **Use its own name** removes it. Without one, it has the title of its chat in T3 Code, or else its folder's name.
 
 ### New tokens
 
-Under **More**: what Claude wrote and newly read in that chat. The line below is the old chat: it goes along again at every step and costs much less.
+Under **More**: what Claude wrote and newly read in that chat. The line below is the old chat: sent again at every step, it costs much less.
 
 ## Agents
 
-When a Claude starts agents (subagents), they sit with it as a team at one big screen. Click one: its card shows its task, what it does now, its steps and its DoD (what must be true at the end). An agent that is done is pulled into its Claude.
+When a Claude starts agents (subagents), they sit with it as a team at one big screen. Click one: its card shows its task, what it does now, steps and DoD (what must be true at the end). An agent that is done is pulled into its Claude.
 
 ## Advanced monitoring
 
@@ -131,12 +131,13 @@ When nobody needs you, the Teacher offers one. It says how much more got done in
 ## Settings
 
 - The characters: Cubes (at first), Orbs, Slabs, Robots, Smirks, Goofs, Ninjas, Pips or Claude.
-- **Start T3 Code in the classroom**: T3 Code opens with the classroom each time. Switch it off to start with a new chat.
+- **Start T3 Code in the classroom**: T3 Code opens with the classroom each time, or else with a new chat.
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
 - **Boosts**: the same as **Suggestions** at the top.
 - **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
-- **Sofa**: switch it off, and only the sofa goes, as in Serious mode.
+- **Sofa**: switched off, only the sofa goes.
+- **Changed files** (off at first): a button on the card lists what changed since your last message.
 - **Other computers**: see below.
 
 ## Other computers

@@ -50,6 +50,45 @@ fn a_session_that_does_not_find_the_repository() {
 }
 
 #[test]
+fn the_files_that_it_changed() {
+    let t = test();
+    t.store.apply(&SessionReport { task: some("Fix it"), folder: some("/code/shop/"), ..t.report(Some(Working), 0) });
+    let act = |action: &str, detail: Option<&str>, cwd: &str, trouble: Option<Trouble>| {
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { action: some(action), action_done: true, detail: detail.map(Into::into), cwd: some(cwd), trouble, ..t.report(Some(Working), 0) });
+    };
+    let found = || t.only().trail.changed();
+    let changed = || found().map_or(String::new(), |found| found.1);
+    act("read a.rs", Some("Read: a.rs"), "/code/shop", None);
+    act("edit a.rs", Some("Edit: a.rs"), "/code/shop", Trouble::of_failed_step("edit a.rs", ""));
+    act("edit", Some("Edit: May I change a.rs?"), "/code/shop", None);
+    assert_eq!(None, found(), "it only read, failed or asked");
+    act("edit a.rs", Some("Edit: src/a.rs"), "/code/shop", None);
+    act("write b.rs", Some("Write: b.rs"), "/code/shop/src/new", None);
+    act("edit c.rs", Some("Edit: /code/shop/c.rs"), "/code/shop/src", None);
+    act("edit d.rs", Some("Edit: /code/shopping/d.rs"), "/code/shop", None);
+    act("notebookedit", Some("NotebookEdit: e.ipynb"), "/code/shop", None);
+    act("edit f.rs", None, "/code/shop", None);
+    act("edit g.rs", Some(&format!("Edit: {}/g.rs", "long".repeat(40))), "/code/shop", None);
+    act("edit h.rs", Some("Edit: \u{202E}x/h.rs"), "/code/shop", None);
+    assert_eq!("x/h.rs\ng.rs\nf.rs\ne.ipynb\n/code/shopping/d.rs\nc.rs\nsrc/new/b.rs\nsrc/a.rs", changed());
+    act("edit a.rs", Some("Edit: a.rs"), "/code/shop/src", None);
+    assert!(changed().starts_with("src/a.rs\nx/h.rs\n"), "the latest first, and each only once");
+    // The same after a restart of the app
+    let other = t.another();
+    other.load(&t.store.save());
+    assert_eq!(found(), other.snapshot()[0].trail.changed());
+    act("edit i.rs", None, "/code/shop", None);
+    assert!(changed().ends_with("\nc.rs\nand 1 more"));
+    assert_eq!("9", found().unwrap().0);
+    (0..50).for_each(|i| act(&format!("edit {i}.rs"), None, "/code/shop", None));
+    assert!(changed().ends_with("\n42.rs\nand more"), "nobody knows how many");
+    assert_eq!("30+", found().unwrap().0);
+    prompt(&t);
+    assert_eq!(None, found());
+}
+
+#[test]
 fn a_failed_step_says_what_it_was() {
     let t = test();
     prompt(&t);

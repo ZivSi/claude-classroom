@@ -154,6 +154,8 @@ pub struct Room {
     serious: AtomicBool,
     /// Only without a sofa.
     no_sofa: AtomicBool,
+    /// The cards have a button for the files that a Claude has changed.
+    changed_files: AtomicBool,
     /// Who worked and who waited, and when that was saved last.
     timeline: Mutex<(Timeline, Instant)>,
     /// What the teacher knows about the last day, and which tips it has given.
@@ -211,6 +213,8 @@ const NO_START: &str = "no-start";
 const SERIOUS: &str = "serious";
 /// This file is there if the person wants no sofa.
 const NO_SOFA: &str = "no-sofa";
+/// This file is there while the cards have a button for changed files.
+const CHANGED_FILES: &str = "changed-files";
 /// This file is there while the teacher checks on the Claudes. Without it, no model is ever asked by itself.
 const WATCHES: &str = "teacher-checks";
 /// So long a page that comes late still goes to whom the person has clicked on the screen: T3 Code may have to start first.
@@ -336,9 +340,10 @@ impl Room {
         let no_start = AtomicBool::new(folder.join(NO_START).exists());
         let serious = AtomicBool::new(folder.join(SERIOUS).exists());
         let no_sofa = AtomicBool::new(folder.join(NO_SOFA).exists());
+        let changed_files = AtomicBool::new(folder.join(CHANGED_FILES).exists());
         let checks = Checks::new(folder.join(WATCHES).exists());
         Room {
-            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious, no_sofa,
+            me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious, no_sofa, changed_files,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
@@ -697,6 +702,7 @@ impl Room {
             RoomAct::Start { on } => self.switch(&self.no_start, NO_START, !on),
             RoomAct::Serious { on } => self.switch(&self.serious, SERIOUS, on),
             RoomAct::Sofa { on } => self.switch(&self.no_sofa, NO_SOFA, !on),
+            RoomAct::Files { on } => self.switch(&self.changed_files, CHANGED_FILES, on),
             RoomAct::Watch { on } => {
                 self.switch(&self.checks.is_on, WATCHES, on);
                 if !on {
@@ -1118,6 +1124,7 @@ impl Room {
             state.look_at = lock(&self.look_at).clone().filter(|to| (0..LOOK_AT_FOR).contains(&(time::now() - to.at)));
             state.serious = self.is_serious();
             state.no_sofa = self.no_sofa.load(Ordering::Relaxed);
+            state.changed_files = self.changed_files.load(Ordering::Relaxed);
             state.watch = self.checks.is_on();
             if state.watch {
                 state.watched = self.checks.words();
@@ -1501,6 +1508,19 @@ mod tests {
         assert_eq!(ASKED.load(Ordering::Relaxed), 4, "it rests after a problem");
         room.act(RoomAct::Watch { on: false });
         assert!(!state(&room).watch && !state(&Room::load(&dir, Weak::new())).watch);
+    }
+
+    #[test]
+    fn changed_files_are_off_at_first_and_remembered() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let room = Room::load(&dir, Weak::new());
+        assert!(!state(&room).changed_files && !room.latest().1.contains("changedFiles"), "an older page gets what it knows");
+        for on in [true, false] {
+            room.act(serde_json::from_str(&format!(r#"{{"act":"files","on":{on}}}"#)).unwrap());
+            assert_eq!((on, on), (state(&room).changed_files, state(&Room::load(&dir, Weak::new())).changed_files));
+        }
     }
 
     #[test]

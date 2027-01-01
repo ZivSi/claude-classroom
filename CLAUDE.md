@@ -77,6 +77,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The task stands right below the name on the card: a short name from Claude itself, not the prompt, which is only there without one or under "More".
 - The card of a character shows the .md files it has read, but only under "More". The card of one of its agents shows them at once. Clicking a file shows it as
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
+- "Changed files" in Settings is off until the person switches it on. Then the card has a button of its own that opens the list, never by itself and never under "More": names only, because
+  the card stays clean and easy to read.
 - The card of an agent is like that of a Claude: its real name, task, what it does now, steps and DoD. The DoD is only what its prompt says, or else
   the agent itself: never made up, and never called met: a done one says "Not checked". Whoever looks at the card can still read what it reported.
   Agents are asked for these lines only while advanced monitoring is on.

@@ -822,6 +822,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_was_not_changed_is_never_called_changed() {
+        let failed = r#"{"hook_event_name":"PostToolUseFailure","tool_name":"Edit","cwd":"/a","tool_input":{"file_path":"/a/src/b.rs"},"error":"String to replace not found in file."}"#;
+        for hook in [failed.to_owned(), failed.replace("String to replace not found in file.", ""), failed.replace("Edit", "Write")] {
+            assert_eq!("edit", t(&hook).trouble.unwrap().kind, "{hook}");
+        }
+        let done = failed.replace("Failure", "");
+        assert_eq!((None, Some("edit b.rs".into()), Some("Edit: src/b.rs".into())), { let r = t(&done); (r.trouble, r.action, r.detail) });
+        let private = translate_text(&done, false).unwrap();
+        assert_eq!((Some("edit"), None), (private.action.as_deref(), private.detail));
+    }
+
+    #[test]
     fn a_step_that_failed_says_why() {
         let failed = r#"{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"jq ."},"error":"Exit code 127\nbash: jq: command not found"}"#;
         assert_eq!(Some(Trouble { kind: "program".into(), about: "jq".into() }), t(failed).trouble);

@@ -158,7 +158,8 @@ impl Trouble {
         if Self::found_nothing(action, said.trim()) {
             return None;
         }
-        let is_silent = !said.trim().is_empty() && !said.trim().starts_with(PAUSED) && !parts(action).any(is_search);
+        // Whatever it says: that file was not changed.
+        let is_silent = kind_of(action) == "edit" || !said.trim().is_empty() && !said.trim().starts_with(PAUSED) && !parts(action).any(is_search);
         let mut trouble = Self::of_failure(said).or_else(|| is_silent.then(Trouble::default))?;
         if trouble.kind.is_empty() {
             trouble.kind = kind_of(action).into();

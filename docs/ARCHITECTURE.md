@@ -468,7 +468,7 @@ last 24 hours in `day.json`: each prompt with its work, waits and problems, and 
 not if most of its words are in an earlier one. It is asked in the same way as a question, but with the model of `TEACH`.
 
 With "Teacher checks" on (the file `teacher-checks`, off at first), `plugin/watch.rs` keeps a diary of the last 90 steps of each session and its agents, in memory only. It takes the whole
-command, path or prompt from `detail` of a report, which no file keeps and the old app never gets. The helper's
+command, path or prompt from `detail` of a report, which the old app never gets and no file keeps, except for the paths of changed files (`Trail::changed`). The helper's
 loop calls `Room::look_after`: one look at a time, 3 minutes after the last one (1 if the rules see a problem or it was unsure), only for who works and has 3 new steps (1 if it was unsure). A step that runs for 5 minutes gets a look of its own, and another one after 15. If a
 command hangs (`Worry::HANGS`), the button sends with `stop`: T3 Code ends the command first (`deliveryIntent: restart`, or `thread.turn.interrupt` up to 0.0.45, where a
 message would wait for the command). The answer is strict
@@ -523,7 +523,7 @@ as `docs/plugin/PLAN.md` says.
 | `%APPDATA%\ClaudeClassroom\notes.json` | Which notes were put away |
 | `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |
 | `~/.claude-classroom/` | Reporter: installed program (`bin/`) and beside it `failures.txt`, `address-*`, and the watcher's `sessions/` |
-| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes`, `no-suggestions` and `no-start` (switched off), `monitoring` and `serious` (switched on) and `knows-sofa` (explained). `t3/` and `t3-room.json` beside it: its place in T3 Code |
+| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes`, `no-suggestions` and `no-start` (switched off), `monitoring`, `serious` and `changed-files` (switched on) and `knows-sofa` (explained). `t3/` and `t3-room.json` beside it: its place in T3 Code |
 
 On Linux, the app uses `~/.config/ClaudeClassroom`. A `settings.json` that cannot be read is kept as `settings.json.damaged`.
 

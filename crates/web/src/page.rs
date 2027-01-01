@@ -53,6 +53,7 @@ pub enum Command {
     Start { on: bool },
     Serious { on: bool },
     Sofa { on: bool },
+    Files { on: bool },
     Watch { on: bool },
     /// The teacher was wrong about this one.
     Fine { key: String },
@@ -111,6 +112,7 @@ impl TryFrom<Said> for Command {
             "start" => Command::Start { on: on? },
             "serious" => Command::Serious { on: on? },
             "sofa" => Command::Sofa { on: on? },
+            "files" => Command::Files { on: on? },
             "watch" => Command::Watch { on: on? },
             "fine" => Command::Fine { key: key? },
             "monitoring" => Command::Monitoring { on: on? },
@@ -211,6 +213,8 @@ pub struct Page {
     computers: Vec<Computer>,
     /// The teacher checks on the Claudes, and what came of it.
     watch: (bool, String),
+    /// The cards have a button for changed files.
+    files: bool,
     /// The cards say how it goes, and with which steps.
     monitoring: bool,
     /// The boosts too.
@@ -242,7 +246,7 @@ impl Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), aides: Vec::new(), resting: Default::default(), serious: false, no_sofa: false, shown: Shown::Nothing, doc: None, more: false, naming: false, head: TOP, refreshed: time::MIN,
-            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), monitoring: false, suggests: true,
+            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), files: false, monitoring: false, suggests: true,
             productive: None, answered: Default::default(), reviewed: Default::default(), told: (false, true, false, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
@@ -277,6 +281,7 @@ impl Page {
         self.start = !state.no_start;
         self.computers = state.computers;
         self.watch = (state.watch, state.watched);
+        self.files = state.changed_files;
         self.knows_sofa |= state.knows_sofa;
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
@@ -539,7 +544,7 @@ impl Page {
             Shown::Nothing => None,
             Shown::Finished => Some(card::finished(&self.look.sofa)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
-            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, watch: self.watch.0, watched: self.watch.1.clone(), computers: self.computers.clone() })),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, files: self.files, watch: self.watch.0, watched: self.watch.1.clone(), computers: self.computers.clone() })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
                 if let Some(path) = &self.doc {
                     return card::doc(s, path);
@@ -547,7 +552,7 @@ impl Page {
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
                 let sent = self.answered.get(s.key()).map(|a| a.1);
-                let on = card::Switches { monitoring: self.monitoring, suggests: self.suggests, watches: self.watch.0, is_bare: self.is_bare() };
+                let on = card::Switches { monitoring: self.monitoring, suggests: self.suggests, watches: self.watch.0, is_bare: self.is_bare(), files: self.files };
                 let nobody = Session::default();
                 let who = agent.map_or(&**s, |a| self.aides.iter().find(|s| s.session_id == a.id).unwrap_or(&nobody));
                 let card = card::session(who, rests, self.naming, self.more, on, now);
@@ -759,6 +764,7 @@ impl Page {
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
             Command::Start { on } => self.news.acts.push(RoomAct::Start { on }),
             Command::Watch { on } => self.news.acts.push(RoomAct::Watch { on }),
+            Command::Files { on } => self.news.acts.push(RoomAct::Files { on }),
             Command::Fine { key } => self.news.acts.push(RoomAct::Fine { key }),
             Command::Serious { on } => {
                 self.switched = now();
@@ -1793,6 +1799,52 @@ mod tests {
         assert_eq!((json!("doc"), Value::Null), { let c = &said(&mut page)["card"]; (c["kind"].clone(), c["n"].clone()) });
         page.command(br#"{"do":"closeDoc"}"#);
         assert_eq!(json!("session"), said(&mut page)["card"]["kind"]);
+    }
+
+    #[test]
+    fn what_it_was_first_asked_is_under_more() {
+        let at = iso(now());
+        let state = |goal: &str| json!({ "tables": [{ "sessionId": "a", "task": "Fix the menu", "goal": goal, "firstSeen": at, "lastSeen": at }] });
+        let mut page = page(&state("Make a shop"));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        assert_eq!(json!([]), said(&mut page)["card"]["facts"], "only behind \"More\"");
+        page.command(br#"{"do":"more"}"#);
+        assert_eq!(json!([["First asked", "Make a shop"]]), said(&mut page)["card"]["facts"]);
+        assert!(page.set_state(state("Fix the menu").to_string().as_bytes()));
+        assert_eq!(json!([]), said(&mut page)["card"]["facts"], "that stands on the card already");
+    }
+
+    #[test]
+    fn changed_files_are_only_told_while_the_person_wants_them() {
+        let at = iso(now());
+        // An older helper does not know the switch.
+        let state = |files: Value| json!({ "tables": [{ "sessionId": "a", "firstSeen": at, "lastSeen": at, "trail": { "files": files }, "agents": [{ "id": "x", "at": at }] }] });
+        let with = |on: bool, files: Value| { let mut state = state(files); state["changedFiles"] = on.into(); state.to_string() };
+        let some = || json!([["src/a.rs", 2], ["b.rs", 1]]);
+        let mut page = page(&state(some()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.command(br#"{"do":"more"}"#);
+        let before = said(&mut page)["card"].clone();
+        assert!(before.get("changed").is_none() && !before.to_string().contains("b.rs"), "off at first, and then there is no trace of it");
+        page.command(br#"{"do":"showThemes"}"#);
+        assert_eq!(json!(false), said(&mut page)["card"]["files"]);
+        page.command(br#"{"do":"files","on":true}"#);
+        assert_eq!(json!([{ "act": "files", "on": true }]), said(&mut page)["acts"]);
+        assert!(page.set_state(with(true, some()).as_bytes()));
+        assert_eq!(json!(true), said(&mut page)["card"]["files"]);
+        // Everything else on the card stays as it was. The script shows the list only after a click.
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.command(br#"{"do":"more"}"#);
+        let mut card = said(&mut page)["card"].clone();
+        assert_eq!(Some(json!(["2", "b.rs\nsrc/a.rs"])), card.as_object_mut().unwrap().remove("changed"));
+        assert_eq!(before, card);
+        for (on, files) in [(true, json!([])), (false, some())] {
+            assert!(page.set_state(with(true, some()).as_bytes()) && page.set_state(with(on, files).as_bytes()));
+            assert_eq!(before, said(&mut page)["card"]);
+        }
+        assert!(page.set_state(with(true, some()).as_bytes()));
+        page.select(Shown::Session("a".into(), Some("x".into())));
+        assert!(said(&mut page)["card"].get("changed").is_none());
     }
 
     #[test]

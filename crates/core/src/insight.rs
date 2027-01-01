@@ -3,7 +3,8 @@
 
 use crate::checks::Checks;
 use crate::doubt::{Doubt, GUESS, LOST, MAYBE, SURE, UNCLEAR};
-use crate::text::clean;
+use crate::read_doc::{without_own, SLASHES};
+use crate::text::{self, clean};
 use crate::trouble::{few_words, parts, step_in_short, LOOKS, MINOR};
 use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, DAY, HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
@@ -27,7 +28,7 @@ pub struct Trail {
     /// The step at which something went well at last, and how often it had gone wrong.
     solved_at: u32,
     solved_after: u32,
-    /// Files that were changed, with how often.
+    /// Files that were changed, with how often, the latest last. Within the folder of the session, without that folder.
     #[serde(deserialize_with = "json::list")]
     files: Vec<(String, u32)>,
     /// What went wrong in the latest steps that failed, the newest last.
@@ -164,8 +165,11 @@ impl Open {
 
 /// After so many steps that went well, an old problem does not matter any more.
 const FORGOTTEN_AFTER: u32 = 6;
-/// So many of the latest steps are on the card.
+/// So many of the latest steps are on the card, and of the files that it changed.
 const SHOWN: u32 = 8;
+/// So many of those files are remembered, and so long is a path at most.
+const FILES: usize = 30;
+const PATH: usize = 120;
 const LONG: i64 = 3 * MINUTE;
 /// Claude Code itself stops a command after ten minutes, so one that takes longer may hang.
 const VERY_LONG: i64 = 10 * MINUTE;
@@ -205,6 +209,22 @@ fn is_change(word: &str) -> bool {
     matches!(word, "edit" | "write" | "multiedit" | "notebookedit")
 }
 
+/// The file that a step has changed: its place in the folder of the session, or else its whole path. Only its name if nobody tells more.
+fn changed_file(report: &SessionReport, tool: &str, name: &str, folder: &str) -> String {
+    let told = report.detail.as_deref().and_then(|d| d.split_once(": ")).filter(|(by, _)| by.eq_ignore_ascii_case(tool)).map_or("", |(_, path)| path);
+    // The answer to "May I change this?" has no file, and its words can be anything.
+    let is_path = if name.is_empty() { !matches!(tool, "edit" | "write") } else { told.rsplit(SLASHES).next().is_some_and(|last| last.starts_with(name.trim_end_matches('…'))) };
+    // The reporter leaves out where Claude is now. After a "cd", that is not the folder of the session.
+    let cwd = report.cwd.as_deref().unwrap_or_default().trim_end_matches(SLASHES);
+    let below = without_own(cwd, folder);
+    let path = if below.is_empty() || told.starts_with(SLASHES) || told.get(1..2) == Some(":") {
+        without_own(told, folder).to_owned()
+    } else {
+        [below, if cwd.contains('\\') { "\\" } else { "/" }, told].concat()
+    };
+    if is_path && !told.is_empty() && text::len(&path) <= PATH { clean(&path, PATH) } else { name.to_owned() }
+}
+
 impl Trail {
     /// So many steps since the task began.
     pub fn steps(&self) -> u32 {
@@ -215,8 +235,8 @@ impl Trail {
         *self == Trail::default()
     }
 
-    /// Follows a report of the session itself. Returns whether that was news.
-    pub(crate) fn follow(&mut self, report: &SessionReport) -> bool {
+    /// Follows a report of the session itself. `folder`: that of the session. Returns whether that was news.
+    pub(crate) fn follow(&mut self, report: &SessionReport, folder: &str) -> bool {
         let is_own = report.agent.as_ref().is_none_or(String::is_empty);
         if report.beat || report.happened_at.is_some() {
             return false;
@@ -254,7 +274,7 @@ impl Trail {
             self.hear(report);
         }
         if report.action_done {
-            self.add(report);
+            self.add(report, folder);
         } else {
             self.checks.begins(report);
             self.begins(report);
@@ -340,7 +360,7 @@ impl Trail {
         (self.result_at, self.since_result) = (Some(at), 0);
     }
 
-    fn add(&mut self, report: &SessionReport) {
+    fn add(&mut self, report: &SessionReport, folder: &str) {
         let action = clean(report.action.as_deref().unwrap_or_default(), 60);
         self.steps = self.steps.saturating_add(1);
         self.recent = self.recent << 1 | u16::from(report.trouble.is_some());
@@ -377,7 +397,8 @@ impl Trail {
             self.has_result(report.sent_at);
         }
         let Some(trouble) = &report.trouble else {
-            self.went_well(&action);
+            let (tool, name) = action.split_once(' ').unwrap_or((&action, ""));
+            self.went_well(&action, if is_change { changed_file(report, tool, name, folder) } else { String::new() });
             return;
         };
         if matches!(&*trouble.kind, "tests" | "build") {
@@ -392,15 +413,16 @@ impl Trail {
         }
     }
 
-    fn went_well(&mut self, action: &str) {
-        let (word, rest) = action.split_once(' ').unwrap_or((action, ""));
+    /// `file`: the one that it changed.
+    fn went_well(&mut self, action: &str, file: String) {
+        let word = action.split(' ').next().unwrap_or_default();
         if is_change(word) {
             self.changes = self.changes.saturating_add(1);
-            let times = self.files.iter().position(|f| f.0 == rest).map_or(0, |at| self.files.remove(at).1);
-            if !rest.is_empty() {
-                self.files.push((rest.into(), times.saturating_add(1)));
+            let times = self.files.iter().position(|f| f.0 == file).map_or(0, |at| self.files.remove(at).1);
+            if !file.is_empty() {
+                self.files.push((file, times.saturating_add(1)));
             }
-            if self.files.len() > 12 {
+            if self.files.len() > FILES {
                 self.files.remove(0);
             }
         } else if LOOKS.contains(&word) {
@@ -445,6 +467,19 @@ impl Trail {
 
     pub(crate) fn changed_files(&self) -> usize {
         self.files.len()
+    }
+
+    /// How many files it changed since the latest prompt, and a line for each, the latest first. Never one where that failed. None: it changed none.
+    pub fn changed(&self) -> Option<(String, String)> {
+        let all = self.files.len();
+        let mut lines: Vec<String> = self.files.iter().rev().take(SHOWN as usize).map(|f| f.0.clone()).collect();
+        let more = all - lines.len();
+        // Earlier ones are forgotten, so nobody knows how many there were.
+        let is_full = all >= FILES;
+        if more > 0 {
+            lines.push(if is_full { "and more".to_owned() } else { format!("and {more} more") });
+        }
+        (all > 0).then(|| (format!("{all}{}", if is_full { "+" } else { "" }), lines.join("\n")))
     }
 
     /// What went wrong in each of the latest steps, the newest last, and what the step was. None: it went well.
@@ -533,7 +568,8 @@ impl Session {
         }
         let is_lost = trail.open.iter().any(|o| matches!(&*o.trouble.kind, "tests" | "build"));
         if let Some((file, times)) = trail.files.iter().max_by_key(|f| f.1).filter(|f| f.1 >= 6 && is_lost) {
-            return say(Mood::Stuck, ONE_FILE, format!("{}, {times} times.", clean(file, 24)));
+            let name = file.rsplit(SLASHES).next().unwrap_or_default();
+            return say(Mood::Stuck, ONE_FILE, format!("{}, {times} times.", clean(name, 24)));
         }
         // Asked how it goes, it was honest.
         let says_so = || "It says so itself.".to_owned();
