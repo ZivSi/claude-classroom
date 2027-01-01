@@ -788,9 +788,11 @@ impl Page {
             }
             Command::Answered { key, tip } => {
                 let sent = if tip.is_some() { Sent::Answer } else { Sent::Boost };
-                if let Some(s) = self.find(&key).filter(|s| tip.is_none_or(|tip| s.tip == tip)) {
+                // A card without the tip, such as "nothing, I'm good", can still have a question.
+                let is_it = |s: &&Arc<Session>| tip.as_ref().is_none_or(|tip| s.tip == *tip || tip.is_empty() && s.waits_for_reply());
+                if let Some(s) = self.find(&key).filter(is_it) {
                     let about = (s.clone(), sent);
-                    if sent == Sent::Answer && !s.tip.is_empty() {
+                    if tip.is_some_and(|tip| !tip.is_empty()) {
                         // The helper remembers it for a page that is opened later.
                         self.news.acts.push(RoomAct::Heard { key: key.clone(), tip: s.tip.clone() });
                     }
@@ -1375,6 +1377,23 @@ mod tests {
         assert_eq!(Some("b"), page.scene.selected_key.as_deref());
         page.command(br#"{"do":"answered","key":"b","tip":""}"#);
         assert!(page.header.next == NextStep::Later, "the first one does not come again");
+    }
+
+    #[test]
+    fn an_answer_counts_also_if_the_card_hides_the_tip() {
+        for (tip, monitoring) in [("nothing, I'm good", true), ("Give me the port", false)] {
+            let mut page = Page::new();
+            let state = json!({ "monitoring": monitoring, "tables": [{ "sessionId": "a", "status": "NeedsYou", "lastSeen": iso(now()), "t3Environment": "e", "t3Thread": "t", "tip": tip, "answers": ["Yes", "No"],
+                "questions": [{ "text": "Shall I go on?", "reply": true }] }] });
+            assert!(page.set_state(state.to_string().as_bytes()));
+            page.command(br#"{"do":"select","key":"a"}"#);
+            let reply = |page: &Page| serde_json::to_value(&page.card).unwrap()["reply"].clone();
+            assert_eq!(json!(false), reply(&page));
+            page.command(br#"{"do":"answered","key":"a","tip":"What it asked before"}"#);
+            assert_eq!(json!(false), reply(&page));
+            page.command(br#"{"do":"answered","key":"a","tip":""}"#);
+            assert_eq!(json!(true), reply(&page), "a second click must not send another one");
+        }
     }
 
     #[test]

@@ -29,7 +29,7 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 
 **Ghosts** leave after 10 minutes, or when you press their ×. Whoever is stopped, waits for an answer or has finished is no ghost, even if its Claude Code is closed.
 
-**Stopped:** click it, then **Open in T3 Code**, and write "continue" there. If the chat is full, write "/compact". If a limit is used up, wait until it resets. If it is signed out, sign in first.
+**Stopped:** click it. After an error, its card offers a message to go on: **Send to Claude**. After a used-up limit, that comes once it has reset, if the time is known. The same after an hour of silence. If the chat is full, write "/compact" in T3 Code. If it is signed out, sign in first.
 
 ## The sofa
 
@@ -122,7 +122,7 @@ What Claude says it needs from you, such as a file or a decision. Answer in the 
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Fan out agents". "Wrap up" comes when tests passed and it only looks on, "Only needed tests" when slow tests repeat. The card picks the one that fits best. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
+Short messages that help a Claude work better, such as "Fan out agents". The card picks the one that fits best. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
 
 ### Motivation boost
 
@@ -131,10 +131,10 @@ When nobody needs you, the Teacher offers one. It says how much more got done in
 ## Settings
 
 - The characters: Cubes (at first), Orbs, Slabs, Robots, Smirks, Goofs, Ninjas, Pips or Claude.
-- **Start T3 Code in the classroom**: T3 Code opens with the classroom each time. Switch it off to start with a new chat.
-- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
+- **Start T3 Code in the classroom**: T3 Code opens with the classroom each time.
+- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away.
 - **Boosts**: the same as **Suggestions** at the top.
-- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself.
+- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself. Without tokens, a tip also says if a program is missing for two Claudes on one computer: install it once.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Sofa**: switch it off, and only the sofa goes, as in Serious mode.
 - **Other computers**: see below.
@@ -157,12 +157,11 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 - **Laboratory**: a Claude runs tests. Its label says "testing".
 - **Notebook**: a Claude in plan mode writes in a paper notebook.
-- **Phone calls**: now and then two Claudes call each other.
 - **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on.
-- High fives, tossed things, game controllers and sunglasses: only for fun.
+- Phone calls, high fives, tossed things, game controllers and sunglasses: only for fun.
 - Mug: conversation under 25 % full. The black can with the green claw: it has been there longest with a fuller conversation.
 - Dust, cobwebs: nothing happened there for over a day.
-- From six in the evening, the room is dark and lamps are on.
+- From six in the evening, lamps are on.
 
 ## Classroom in T3 Code's list
 

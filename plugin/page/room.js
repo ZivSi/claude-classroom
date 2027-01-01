@@ -663,7 +663,7 @@ function chatOf(key) {
       mine.sent = null;
       [words.textContent, words.className] = [problem, 'wrong'];
     } else {
-      input.value = '';
+      [input.value, form.draft] = [form.draft || '', ''];
       id = newId();
       if (!aside) command({ do: 'answered', key, tip: mine.c.insight?.tip || '' });
     }
@@ -925,6 +925,8 @@ function answered(answers, form) {
     chip.onclick = () => {
       if (input.readOnly) return;
       form.querySelector('.side[aria-pressed=true]')?.click();
+      // What stands in the line is no part of it, and comes back.
+      form.draft = input.value;
       input.value = words;
       form.requestSubmit();
     };
@@ -970,10 +972,10 @@ function replyBox(key, tip, hint = 'Answer Claude…') {
     words.textContent = problem || 'Sent to Claude';
     words.className = problem ? 'wrong' : '';
     if (!problem) {
-      input.value = '';
+      [input.value, box.draft] = [box.draft || '', ''];
       id = newId();
       // Claude can have asked for something else since then.
-      if (mine.tip === tip) replies.delete(key);
+      if (mine.tip === tip && !input.value) replies.delete(key);
       command({ do: 'answered', key, tip });
     }
   };

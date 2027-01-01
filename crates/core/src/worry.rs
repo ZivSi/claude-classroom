@@ -30,7 +30,7 @@ impl Session {
     pub(crate) fn is_hint(&self, prompt: &str) -> bool {
         let said = [self.worry.as_ref().map(|w| &w.say), self.verdict.as_ref().map(|v| &v.say), self.idea.as_ref().map(|i| &i.say)];
         let prompt = crate::text::clean(prompt, 300);
-        !prompt.is_empty() && said.into_iter().flatten().any(|say| *say == prompt)
+        prompt == crate::resume::PICK_UP || !prompt.is_empty() && said.into_iter().flatten().any(|say| *say == prompt)
     }
 
     /// Whether the message of the teacher helps only once the command is stopped.
@@ -38,9 +38,14 @@ impl Session {
         self.worry(now).is_some_and(|w| w.head == Worry::HANGS)
     }
 
-    /// Only while it works, and only about the task that it has now.
+    /// Only while it works, and only about the task that it has now. Whoever was cut off gets nothing but the message to go on.
     pub fn worry(&self, now: Time) -> Option<&Worry> {
-        self.worry.as_ref().filter(|w| !w.is_over && w.task_sent_at == self.task_sent_at && matches!(self.status_at(now), SessionStatus::Working | SessionStatus::Quiet))
+        let fits = |w: &Worry| match self.status_at(now) {
+            SessionStatus::Working | SessionStatus::Quiet => true,
+            SessionStatus::Failed => w.say == crate::resume::PICK_UP,
+            _ => false,
+        };
+        self.worry.as_ref().filter(|w| !w.is_over && w.task_sent_at == self.task_sent_at && fits(w))
     }
 }
 

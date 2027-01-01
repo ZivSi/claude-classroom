@@ -1057,6 +1057,7 @@ impl Room {
         }
         self.lost.retain(|_, s| s.last_heard() >= cutoff);
         self.ended.retain(|_, e| e.at >= cutoff - SessionStore::FORGET_AFTER);
+        self.sessions.values_mut().for_each(|s| Session::offer_to_go_on(s, now));
         let mut all: Vec<Arc<Session>> = self.sessions.values().cloned().collect();
         all.sort_by_key(|s| s.first_seen); // They come sorted by key.
         for s in &all {

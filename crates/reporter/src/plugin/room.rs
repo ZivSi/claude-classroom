@@ -8,6 +8,7 @@ use super::settings::{folder, Settings};
 use super::day::Day;
 use super::answers::Answers;
 use super::itself::{self, Itself};
+use super::missing::{self, Place, Programs};
 use super::repeats::Repeats;
 use super::watch::{self, Checks};
 use crate::guide::{self, Desk, Question};
@@ -183,6 +184,8 @@ pub struct Room {
     /// What those on other computers say about their own work.
     itself: Itself,
     repeats: Repeats,
+    /// What several Claudes needed and did not find.
+    programs: Mutex<Programs>,
     sync: Sync,
     answers: Answers,
     /// What they wait for in T3 Code.
@@ -337,14 +340,19 @@ impl Room {
         let serious = AtomicBool::new(folder.join(SERIOUS).exists());
         let no_sofa = AtomicBool::new(folder.join(NO_SOFA).exists());
         let checks = Checks::new(folder.join(WATCHES).exists());
-        Room {
+        let room = Room {
             me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious, no_sofa,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, unsettle: plugin_t3::unsettle, ask: plugin_t3::ask, guide: Desk::default(),
-            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(), repeats: Repeats::default(), sync: Sync::default(), answers: Answers::default(),
+            asked: Asked::default(), knows_sofa, checks, itself: Itself::default(), repeats: Repeats::default(), sync: Sync::default(), answers: Answers::default(), programs: Mutex::default(),
+        };
+        let look = room.store.look();
+        for session in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
+            lock(&room.programs).recall(session, &room.place(session), time::now());
         }
+        room
     }
 
     pub fn is_clock_acceptable(&self, report: &SessionReport) -> bool {
@@ -365,6 +373,10 @@ impl Room {
                     lock(&self.checks.watch).note(report, &session);
                 }
             }
+            if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)).filter(|s| !s.is_aside()) {
+                lock(&self.programs).note(report, &session, &self.place(&session));
+            }
+            self.tell_what_is_missing();
             self.unsaved.store(true, Ordering::Relaxed);
             if report.ended {
                 self.is_urgent.store(true, Ordering::Relaxed);
@@ -378,12 +390,28 @@ impl Room {
         }
     }
 
+    /// On whose computer it works.
+    fn place(&self, session: &Session) -> Place {
+        Place::of(session, session.t3_environment.as_deref().is_some_and(|id| self.remote.has(id)))
+    }
+
+    /// Puts the hint about a program on a card, or takes it away. No model is asked, so it needs no checks of the teacher.
+    fn tell_what_is_missing(&self) {
+        let mut programs = lock(&self.programs);
+        for (key, hint) in programs.tend(&self.store.snapshot(), self.wants_tips(), time::now()) {
+            if self.store.set_idea(&key, hint) {
+                self.is_urgent.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// Lets the teacher look at whoever is next, if it is time. Call this now and then.
     pub fn look_after(&self) {
+        self.tell_what_is_missing();
         if !self.checks.is_on() {
             return;
         }
-        for s in self.store.snapshot().iter().filter(|s| s.idea.as_ref().is_some_and(|idea| !idea.is_over)) {
+        for s in self.store.snapshot().iter().filter(|s| s.idea.as_ref().is_some_and(|idea| !idea.is_over && missing::program_of(idea).is_none())) {
             if (!self.wants_tips() || lock(&self.checks.watch).has_old_tip(s.key(), time::now())) && self.store.set_idea(s.key(), None) {
                 self.ring(|state| state.news += 1);
             }
@@ -499,7 +527,7 @@ impl Room {
         let said = if self.remote.has(&question.environment) {
             self.remote.ask_itself(&question.environment, &question.thread, &question.text, &is_wanted)
         } else {
-            self.asked.here().map_err(guide::Problem::Other).and_then(|(api, _)| remote::ask_itself(&api, &question.thread, &question.text, &is_wanted))
+            self.asked.key().map_err(guide::Problem::Other).and_then(|api| remote::ask_itself(&api, &question.thread, &question.text, &is_wanted))
         };
         let went_well = !matches!(said, Err(guide::Problem::Other(_) | guide::Problem::Slow));
         match said {
@@ -1501,6 +1529,33 @@ mod tests {
         assert_eq!(ASKED.load(Ordering::Relaxed), 4, "it rests after a problem");
         room.act(RoomAct::Watch { on: false });
         assert!(!state(&room).watch && !state(&Room::load(&dir, Weak::new())).watch);
+    }
+
+    #[test]
+    fn a_program_that_two_chats_miss_is_told_on_a_card() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let room = Room::load(&dir, Weak::new());
+        let step = |id: &str, event: &str, more: &str| {
+            let hook = format!(r#"{{"hook_event_name":"{event}","session_id":"{id}","cwd":"/w","tool_name":"Bash","tool_input":{{"command":"jq .key secret.json"}}{more}}}"#);
+            room.apply(&hook_translator::translate(&Json::parse(&hook).unwrap(), time::now(), &process::machine_name(), true).unwrap());
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let miss = |id: &str| step(id, "PostToolUseFailure", r#","error":"Exit code 127\nbash: jq: command not found""#);
+        let heads = |room: &Room| state(room).tables.iter().filter_map(|s| Some(s.idea(time::now())?.head.clone())).collect::<Vec<_>>();
+        ["a", "b"].iter().for_each(|id| miss(id));
+        assert!(heads(&room).is_empty(), "the person wants no monitoring");
+        room.act(RoomAct::Monitoring { on: true });
+        // Also with the teacher, who takes away old tips of its own.
+        room.act(RoomAct::Watch { on: true });
+        room.look_after();
+        let hint = heads(&room);
+        assert!(hint.len() == 1 && hint[0].starts_with("jq is missing ") && !room.latest().1.contains("secret"), "{hint:?}");
+        room.save(true).unwrap();
+        assert_eq!(hint, heads(&Room::load(&dir, Weak::new())), "after a restart");
+        step("c", "PostToolUse", r#","tool_response":{"stdout":"1","stderr":""}"#);
+        assert!(heads(&room).is_empty());
     }
 
     #[test]

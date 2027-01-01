@@ -29,6 +29,7 @@ mod prompt;
 mod pull_request;
 mod question;
 mod read_doc;
+mod resume;
 pub mod room_state;
 mod session;
 mod session_report;

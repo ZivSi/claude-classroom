@@ -19,6 +19,7 @@ mod server;
 mod settings;
 pub mod ssh;
 mod itself;
+mod missing;
 mod sync;
 mod watch;
 mod tips;
