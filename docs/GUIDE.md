@@ -8,7 +8,7 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 - Each Claude has a seat at a big table. Each account has its own table, with the part of its email address before the @.
 - A new session sits down by itself. One from before the installation appears after its next prompt.
 - It keeps its character. Its label shows its name and what it does now.
-- Below the title: how many are working, waiting for you, stopped, finished today.
+- Below the title: how many work, wait for you, stopped or finished today.
 - The furthest corner has a sofa with beanbags, for those whose work is done and seen.
 
 ## What the states mean
