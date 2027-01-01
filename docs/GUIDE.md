@@ -37,10 +37,10 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 
 - The character walks to the sofa and rests there.
 - Its chat is also **settled** in T3 Code: put away in its list, not deleted.
-- To take it back, press **Return to Desk** on its card, or un-settle the chat in T3 Code or write in it.
-- The newest sits nearest to the tables. Up to 20 rest there, for up to 7 days.
-- Click the sofa to see all who rest there. **Clear the sofa** sends all away, on a card, **Delete from Classroom** only one. Their chats stay.
-- If you settle or archive a chat in T3 Code itself, its character just leaves the room. When the chat goes on, it is back.
+- To take it back, press **Return to Desk** on its card, un-settle the chat in T3 Code or write in it.
+- The newest sits nearest to the tables. Up to 20 rest there, for 7 days.
+- Click the sofa to see who rests there, by day, and what came of it. **Clear the sofa** sends all away, **Delete from Classroom** on a card only one. Their chats stay.
+- If you settle or archive a chat in T3 Code itself, its character leaves the room until the chat goes on.
 
 ## Mouse and keys
 

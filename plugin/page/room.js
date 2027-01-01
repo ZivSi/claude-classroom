@@ -1611,7 +1611,9 @@ function finishedCard(c) {
   const tasks = make('div', 'tasks');
   for (const t of c.all) {
     const b = control(undefined, { do: 'select', key: t.key }, 'task');
-    b.append(make('b', '', t.name), make('span', '', t.task), make('small', '', t.when));
+    b.append(make('small', '', t.when), make('b', '', t.name), make('span', '', t.task));
+    if (t.result) b.append(make('small', 'two', t.result));
+    if (t.day) tasks.append(make('h4', '', t.day));
     tasks.append(b);
   }
   return [title('Settled'), tasks, control('Clear the sofa', { do: 'clearSofa' })];

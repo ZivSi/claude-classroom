@@ -537,7 +537,7 @@ impl Page {
     fn update_card(&mut self, now: Time) {
         let card = match &self.shown {
             Shown::Nothing => None,
-            Shown::Finished => Some(card::finished(&self.look.sofa)),
+            Shown::Finished => Some(card::finished(&self.look.sofa, now)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
             Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, watch: self.watch.0, watched: self.watch.1.clone(), computers: self.computers.clone() })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
@@ -1879,6 +1879,92 @@ mod tests {
         let mut page = page(&json!({ "sofa": [{ "sessionId": "a" }, { "sessionId": "b" }] }));
         page.command(br#"{"do":"clearSofa"}"#);
         assert_eq!(json!([{ "act": "clearSofa" }]), said(&mut page)["acts"]);
+    }
+
+    /// The rows of the card: what came of it, the time, and the day above it.
+    fn rows(sofa: &[Arc<Session>], now: Time) -> Vec<(String, String, String)> {
+        let card = serde_json::to_value(card::finished(sofa, now)).unwrap();
+        let text = |task: &Value, part: &str| task[part].as_str().unwrap().to_owned();
+        card["all"].as_array().unwrap().iter().map(|t| (text(t, "result"), text(t, "when"), text(t, "day"))).collect()
+    }
+
+    fn rested(more: Value) -> Arc<Session> {
+        let mut all = json!({ "sessionId": "a", "status": "Finished", "dismissed": true });
+        all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        Arc::new(serde_json::from_value(all).unwrap())
+    }
+
+    #[test]
+    fn finished_tasks_stand_below_their_day() {
+        let noon = {
+            let at = local(1_790_000_000_000);
+            1_790_000_000_000 - i64::from(at.hour) * 60 * MINUTE - i64::from(at.minute) * MINUTE - i64::from(at.second) * SECOND - i64::from(at.ms) + 12 * 60 * MINUTE
+        };
+        let midnight = noon - 12 * 60 * MINUTE;
+        let sofa: Vec<_> = [noon, midnight, midnight - MINUTE, midnight - 24 * 60 * MINUTE, midnight - 24 * 60 * MINUTE - MINUTE].map(|at| rested(json!({ "completedAt": iso(at) }))).into();
+        let days = |now: Time| -> Vec<(String, String)> { rows(&sofa, now).into_iter().map(|(_, when, day)| (when, day)).collect() };
+        let before = { let at = local(midnight - 30 * 60 * MINUTE); format!("{} {} {}", time::WEEKDAYS[at.weekday as usize], at.day, time::MONTHS[at.month as usize - 1]) };
+        let row = |when: &str, day: &str| (when.to_owned(), day.to_owned());
+        assert_eq!(vec![row("12:00", "Today"), row("00:00", ""), row("23:59", "Yesterday"), row("00:00", ""), row("23:59", &before)], days(noon + MINUTE));
+        // One minute changes the day.
+        assert_eq!(["Today", "Yesterday"], [midnight - MINUTE, midnight].map(|now| days(now)[2].1.clone()).each_ref().map(|d| &**d));
+        assert_eq!(vec![(String::new(), String::new(), String::new())], rows(&[rested(json!({}))], noon));
+    }
+
+    #[test]
+    fn a_finished_task_says_what_came_of_it_or_nothing() {
+        let at = now();
+        let point = |proof: &str, words: &str| json!({ "words": words, "proof": proof, "seen": "" });
+        let verdict = |completed: Time, over: bool, points: Value| json!({ "points": points, "say": "", "completedAt": iso(completed), "isOver": over });
+        let missing = json!([point("met", "The page is blue"), point("missing", "The logout works"), point("missing", "The tests pass")]);
+        let proof = "The page is blue.";
+        for (more, result) in [
+            (json!({ "proof": proof, "said": "Done." }), proof),
+            (json!({ "said": "Now I run the tests." }), ""),
+            (json!({}), ""),
+            (json!({ "proof": proof, "verdict": verdict(at, false, missing.clone()) }), "Not done: The logout works, The tests pass"),
+            (json!({ "proof": proof, "verdict": verdict(at, true, missing.clone()) }), proof),
+            (json!({ "proof": proof, "verdict": verdict(at - MINUTE, false, missing) }), proof),
+            (json!({ "proof": proof, "verdict": verdict(at, false, json!([point("open", "The tests pass")])) }), proof),
+        ] {
+            let mut more = more;
+            more["completedAt"] = json!(iso(at));
+            assert_eq!(result, rows(&[rested(more.clone())], at)[0].0, "{more}");
+        }
+    }
+
+    #[test]
+    fn what_came_of_it_is_still_there_after_the_sofa_and_a_restart() {
+        use classroom_core::{FakeClock, SessionReport, SessionStore, StepState, Todo, TodoStep};
+        let clock = Arc::new(FakeClock::new(now()));
+        let store = SessionStore::new(clock.clone());
+        let tell = |id: &str, report: SessionReport| {
+            clock.add(SECOND);
+            store.apply(&SessionReport { sent_at: classroom_core::Clock::now(&*clock), machine: "pc".into(), session_id: id.into(), ..report })
+        };
+        let list = || Todo { all: true, steps: vec![TodoStep { words: "Read the code".into(), state: Some(StepState::Done), found: Some("3 old links".into()), ..Default::default() }], ..Default::default() };
+        for (id, proof) in [("old", None), ("found", None), ("long", Some("é tests pass ".repeat(500)))] {
+            tell(id, SessionReport { status: Some(SessionStatus::Working), task: Some("Fix it".into()), ..Default::default() });
+            tell(id, SessionReport { status: Some(SessionStatus::Working), todo: Some(list()), ..Default::default() });
+            tell(id, SessionReport { status: Some(SessionStatus::Finished), said: Some("Done.".into()), proof, ..Default::default() });
+            if id == "old" {
+                // What it found was for another task.
+                tell(id, SessionReport { status: Some(SessionStatus::Working), task: Some("Write the letter".into()), ..Default::default() });
+                tell(id, SessionReport { status: Some(SessionStatus::Finished), said: Some("Done.".into()), ..Default::default() });
+            }
+            store.dismiss(id);
+        }
+        let again = SessionStore::new(clock.clone());
+        again.load(&store.save());
+        let now = classroom_core::Clock::now(&*clock) + 60 * MINUTE;
+        for store in [&store, &again] {
+            let look = store.look();
+            let sent = serde_json::to_string(&RoomState::new(&look, Vec::new(), String::new())).unwrap();
+            let rows = rows(&serde_json::from_str::<RoomState>(&sent).unwrap().look().sofa, now);
+            assert_eq!(3, rows.len());
+            assert!(rows[0].0.starts_with("é tests pass") && rows[0].0.chars().count() <= 320, "{}", rows[0].0);
+            assert_eq!(("3 old links", ""), (&*rows[1].0, &*rows[2].0));
+        }
     }
 
     #[test]
