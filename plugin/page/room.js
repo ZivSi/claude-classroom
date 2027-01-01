@@ -1122,7 +1122,7 @@ function askParts(key, mine, news) {
       auto.title = 'From now on, Claude decides on routine steps itself. It can still ask about others.';
       line.append(auto);
     }
-    else all.push(make('p', '', 'Not all of it is known here, so look at it there first.'));
+    if (!news.isWhole) all.push(make('p', '', 'Not all of it is known here, so look at it there first.'));
   } else if (news.kind === 'plan') {
     const plan = make('div', 'whole plan read'), more = make('small', '', 'Scroll in it to see all of it.');
     plan.append(...paragraphs(news.plan));
