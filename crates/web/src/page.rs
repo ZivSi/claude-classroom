@@ -241,6 +241,10 @@ fn stands(s: &Session) -> (Time, Time, Option<Time>) {
     (s.task_sent_at, s.questions.last().map_or(0, |q| q.at), s.completed_at)
 }
 
+fn is_from(s: &Session, day: i64) -> bool {
+    s.completed_at.is_some_and(|at| local(at).day_number == day)
+}
+
 impl Page {
     pub fn new() -> Page {
         Page {
@@ -511,13 +515,17 @@ impl Page {
         }
     }
 
+    /// Who has finished today and is still at the table. Somebody who finished yesterday can sit there too.
+    fn sitting_today(&self, now: Time) -> impl Iterator<Item = &Arc<Session>> {
+        let today = local(now).day_number;
+        self.look.tables.iter().filter(move |s| s.status_at(now) == SessionStatus::Finished && is_from(s, today))
+    }
+
     fn update_header(&mut self, now: Time) {
         let look = &self.look;
         let count = |status| look.tables.iter().filter(|s| s.status_at(now) == status).count();
         let today = local(now).day_number;
-        // Somebody who finished yesterday can still sit at the table.
-        let sitting = look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Finished);
-        let finished = sitting.chain(&look.sofa).chain(&self.resting.0).filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
+        let finished = self.sitting_today(now).count() + look.sofa.iter().chain(&self.resting.0).filter(|s| is_from(s, today)).count();
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
         let empty = look.tables.is_empty() && look.sofa.is_empty();
@@ -542,7 +550,7 @@ impl Page {
     fn update_card(&mut self, now: Time) {
         let card = match &self.shown {
             Shown::Nothing => None,
-            Shown::Finished => Some(card::finished(&self.look.sofa, now)),
+            Shown::Finished => Some(card::finished(&self.look.sofa, self.sitting_today(now), now)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
             Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, files: self.files, watch: self.watch.0, watched: self.watch.1.clone(), computers: self.computers.clone() })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
@@ -1920,9 +1928,35 @@ mod tests {
         assert_eq!(json!([{ "act": "clearSofa" }]), said(&mut page)["acts"]);
     }
 
+    #[test]
+    fn the_list_has_all_work_of_today_also_from_the_tables() {
+        let now = now();
+        // Milliseconds apart, so that midnight is hardly ever between them.
+        let today = |order: i64| iso(now - order);
+        let one = |id: &str, status: &str, at: String| json!({ "sessionId": id, "status": status, "completedAt": at, "firstSeen": at, "lastSeen": at, "lastSentAt": at });
+        let old = iso(now - 24 * 60 * MINUTE);
+        let mut late = one("late", "Finished", old.clone());
+        late["lastSeen"] = json!(iso(now));
+        let tables = json!([one("third", "Finished", today(2)), one("first", "Finished", today(0)), one("works", "Working", today(0)), late]);
+        let sofa = json!([one("second", "Finished", today(1)), one("old", "Finished", old)]);
+        let mut page = page(&json!({ "tables": tables, "sofa": sofa }));
+        page.select(Shown::Finished);
+        let news = said(&mut page);
+        let all: Vec<_> = news["card"]["all"].as_array().unwrap().iter().map(|t| (t["key"].as_str().unwrap(), t["day"].as_str().unwrap())).collect();
+        let key = |id: &str| page.look.tables.iter().chain(&page.look.sofa).find(|s| s.session_id == id).unwrap().key().to_owned();
+        let keys = ["first", "second", "third", "old"].map(key);
+        assert_eq!(vec![(&*keys[0], "Today"), (&*keys[1], ""), (&*keys[2], ""), (&*keys[3], "Yesterday")], all);
+        // A click leads to the one at its table, and the sofa is cleared as before: the list goes, and nobody at the tables.
+        page.command(json!({ "do": "select", "key": keys[0] }).to_string().as_bytes());
+        assert!(matches!(&page.shown, Shown::Session(key, _) if *key == keys[0]));
+        page.select(Shown::Finished);
+        page.command(br#"{"do":"clearSofa"}"#);
+        assert_eq!((json!([{ "act": "clearSofa" }]), 4), (said(&mut page)["acts"].clone(), page.look.tables.len()));
+    }
+
     /// The rows of the card: what came of it, the time, and the day above it.
     fn rows(sofa: &[Arc<Session>], now: Time) -> Vec<(String, String, String)> {
-        let card = serde_json::to_value(card::finished(sofa, now)).unwrap();
+        let card = serde_json::to_value(card::finished(sofa, [].iter(), now)).unwrap();
         let text = |task: &Value, part: &str| task[part].as_str().unwrap().to_owned();
         card["all"].as_array().unwrap().iter().map(|t| (text(t, "result"), text(t, "when"), text(t, "day"))).collect()
     }

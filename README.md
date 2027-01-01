@@ -177,6 +177,7 @@ settles no chat that is still running or waits for an answer: then settle it the
 
 The latest sits nearest to the tables, and who finished longest ago sits furthest away. At most 20 rest there, for up to 7 days: then the
 oldest leaves first. Click a sleeper for its details or to start it again, or click the sofa to see all of them and to clear them.
+That list also has whoever finished today and is still at its table, and **Copy** takes the work of today as text.
 
 Click someone who walks to the sofa: they stop, turn to you and wait until you close their card or click somebody else. Someone who
 hurries back to work only looks up for three seconds.

@@ -472,8 +472,13 @@ pub fn doc(s: &Session, path: &str) -> Card {
     Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: s.docs.iter().position(|d| d.path == path) })
 }
 
-/// All finished tasks, the latest first, with the day above the first one of each.
-pub fn finished(sofa: &[Arc<Session>], now: Time) -> Card {
+/// All finished tasks, the latest first, with the day above the first one of each: those on the sofa, which are in that order, and `sitting`, who
+/// finished today and are still at their table.
+pub fn finished<'a>(sofa: &'a [Arc<Session>], sitting: impl Iterator<Item = &'a Arc<Session>>, now: Time) -> Card {
+    let mut all: Vec<_> = sofa.iter().collect();
+    for s in sitting {
+        all.insert(all.iter().position(|other| other.completed_at < s.completed_at).unwrap_or(all.len()), s);
+    }
     let today = local(now).day_number;
     let mut above = None;
     let mut heading = |at: Time| {
@@ -491,7 +496,7 @@ pub fn finished(sofa: &[Arc<Session>], now: Time) -> Card {
         key: s.key().to_owned(), name: s.name().to_owned(), task: s.task_in_short().to_owned(), result: result(s, now),
         when: s.completed_at.map(clock).unwrap_or_default(), day: s.completed_at.map(&mut heading).unwrap_or_default(),
     };
-    Card::Finished { all: sofa.iter().map(task).collect() }
+    Card::Finished { all: all.into_iter().map(task).collect() }
 }
 
 /// What came of its task: what is missing, as far as the teacher knows, or else Claude's own words about the end or about its last step. Never what it

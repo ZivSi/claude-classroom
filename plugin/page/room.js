@@ -1623,15 +1623,20 @@ function inline(words) {
 }
 
 function finishedCard(c) {
-  const tasks = make('div', 'tasks');
+  const tasks = make('div', 'tasks'), take = control('Copy');
+  take.onclick = async () => take.textContent = await copy(today) ? 'Not copied' : 'Copied';
+  let day, today = '';
   for (const t of c.all) {
     const b = control(undefined, { do: 'select', key: t.key }, 'task');
     b.append(make('small', '', t.when), make('b', '', t.name), make('span', '', t.task));
     if (t.result) b.append(make('small', 'two', t.result));
-    if (t.day) tasks.append(make('h4', '', t.day));
+    if (t.day) tasks.append(make('h4', '', day = t.day));
+    if (t.day === 'Today') tasks.lastChild.append(take);
+    // One line each, for a standup or a journal
+    if (day === 'Today') today += `${t.name}${t.task && ': ' + t.task}${t.result && ' - ' + t.result}`.replace(/\s+/g, ' ') + '\n';
     tasks.append(b);
   }
-  return [title('Settled'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
+  return [title('Finished'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
 }
 
 /**

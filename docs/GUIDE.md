@@ -1,13 +1,13 @@
 # Guide to Claude Classroom
 
-Claude Classroom shows your Claude Code sessions as small characters in a classroom, inside of T3 Code. You see at a glance who works, who needs you and who is done.
+Claude Classroom shows your Claude Code sessions as small characters in a classroom, inside T3 Code. You see at a glance who works, needs you or is done.
 "A Claude" here is one Claude Code session: one chat in T3 Code.
 
 ## The room
 
 - Each Claude has a seat at a big table. Each account has its own table, with the part of its email address before the @.
-- A new session takes a seat by itself. One that was open before the installation appears after its next prompt.
-- A session keeps its character for ever. Its label shows its name and what it does right now.
+- A new session sits down by itself. One that was open before the installation appears after its next prompt.
+- A session keeps its character for ever. Its label shows its name and what it does now.
 - The line below the title counts: working, waiting for you, stopped, finished today.
 - The furthest corner has a sofa with beanbags, for those whose work is done and seen.
 
@@ -27,20 +27,20 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | No signal | gray | It was working, but was silent for 15 minutes. It may hang |
 | Gone | a ghost | It closed or died before its work was done |
 
-**Ghosts** leave after 10 minutes, or when you press their ×. Whoever is stopped, waits for an answer or has finished is no ghost, even if its Claude Code is closed.
+**Ghosts** leave after 10 minutes, or with a click on their ×. Whoever is stopped, waits for an answer or has finished is no ghost, even if its Claude Code is closed.
 
 **Stopped:** click it, then **Open in T3 Code**, and write "continue" there. If the chat is full, write "/compact". If a limit is used up, wait until it resets. If it is signed out, sign in first.
 
 ## The sofa
 
-"**Send to sofa**" means: I have seen this, it is done. Press it on the card of a finished Claude, or the × on its label.
+"**Send to sofa**" means: I have seen this. Press it on the card of a finished Claude, or the × on its label.
 
-- The character walks to the sofa and rests there.
-- Its chat is also **settled** in T3 Code: put away in its list, not deleted.
-- To take it back, press **Return to Desk** on its card, un-settle the chat in T3 Code or write in it.
+- The character walks there and rests. Its chat is **settled** in T3 Code: put away, not deleted.
+- To take it back: **Return to Desk** on its card, or un-settle it in T3 Code or write in it.
 - The newest sits nearest to the tables. Up to 20 rest there, for 7 days.
-- Click the sofa to see who rests there, by day, and what came of it. **Clear the sofa** sends all away, **Delete from Classroom** on a card only one. Their chats stay.
-- If you settle or archive a chat in T3 Code itself, its character leaves the room until the chat goes on.
+- Click the sofa to see finished work by day, and what came of it. Today also has those still at their table: **Copy** takes it as text.
+- **Clear the sofa** sends those on it away, **Delete from Classroom** on a card only one. Their chats stay.
+- If you settle or archive a chat in T3 Code itself, its character leaves the room until it goes on.
 
 ## Mouse and keys
 
