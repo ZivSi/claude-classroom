@@ -157,6 +157,8 @@ pub struct Figure {
     pub(crate) lab: Lab,
     pub(crate) notebook: Notebook,
     pub(crate) wristwatch: Wristwatch,
+    /// One in four has sunglasses.
+    shades: bool,
 }
 
 impl Figure {
@@ -164,18 +166,20 @@ impl Figure {
         // The same session always gets the same look, also after a restart.
         let hash = session_key.encode_utf16().fold(2166136261u32, |h, c| (h ^ c as u32).wrapping_mul(16777619));
         let mut choices = hash ^ (hash >> 15);
+        // Mixed in another way, so that nothing else depends on it.
+        let shades = choices.wrapping_mul(0x9E3779B1) >> 30 == 0;
         let phase = (choices % 1000) as f64 / 1000.0 * typing::ROUND; // They slam at different moments, too.
         let mut picks: Picks = [0; 5];
         for (pick, count) in picks.iter_mut().zip(theme.choices()) {
             *pick = (choices % count) as usize;
             choices /= count;
         }
-        Figure { phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default(), wristwatch: Wristwatch::default() }
+        Figure { shades, phase, look: Figure::look(theme, picks), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default(), wristwatch: Wristwatch::default() }
     }
 
     /// The one that gives advice (`teacher.rs`). It has a look of its own, so that its images are not those of somebody in the room.
     pub(crate) fn teacher() -> Figure {
-        Figure { phase: 0.0, look: Rc::new(critters::teacher()), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default(), wristwatch: Wristwatch::default() }
+        Figure { shades: false, phase: 0.0, look: Rc::new(critters::teacher()), reach: Cell::new(None), has_mouse: Cell::new(false), greets: Cell::new(0.0), phone: Cell::new(None), lit: Cell::new(0.0), lab: Lab::default(), notebook: Notebook::default(), wristwatch: Wristwatch::default() }
     }
 
     fn look(theme: FigureTheme, picks: Picks) -> Rc<Look> {
@@ -499,6 +503,11 @@ impl Figure {
                 }
             }
             wear(c, camera, true);
+            if self.shades && !self.is_testing() {
+                // Whoever wants something or sleeps has them on the forehead, or nobody would see the eyes.
+                let up = if matches!(face, SessionStatus::Working | SessionStatus::Finished) { 0.0 } else { 24.0 };
+                laboratory::put_on(c, &self.look, camera, Some(up));
+            }
         });
     }
 
@@ -769,6 +778,55 @@ mod tests {
         assert!(all.windows(2).all(|p| (p[1].x - p[0].x).abs() < 0.1 && (p[1].y - p[0].y).abs() < 0.1), "no jumps");
         for (x, y) in [(-1.0, 0.1), (1.0, 0.1), (0.0, 1.0)] {
             assert!(all.iter().any(|p| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01), "{x} {y}");
+        }
+    }
+
+    /// How somebody looks from one side, with or without sunglasses. `lab`: runs tests.
+    fn picture(theme: FigureTheme, shades: bool, lab: bool, status: SessionStatus, turn: f64) -> Vec<u32> {
+        let (figure, camera) = (Figure { shades, ..Figure::create(theme, "a") }, Camera::new(turn));
+        for time in [1.0, 2.0] {
+            figure.dress(lab, camera, time, 0);
+        }
+        let (mut surface, mut pixels) = (classroom_gfx::Surface::new(), vec![0; 40_000]);
+        surface.begin(200, 200, 1.0).with_transform(Matrix::translate(100.0, 180.0), |c| figure.draw_at_table(c, camera, status, 2.0));
+        surface.finish(&mut pixels, false);
+        pixels
+    }
+
+    #[test]
+    fn some_always_have_sunglasses() {
+        for theme in FigureTheme::ALL {
+            let wears = |key: &str| Figure::create(theme, key).shades;
+            assert!((900..1100).contains(&(0..4000).filter(|i| wears(&format!("session-{i}"))).count()), "one in four");
+            // The same ones for ever
+            let first: Vec<i32> = (0..30).filter(|i| wears(&format!("session-{i}"))).collect();
+            assert_eq!([1, 12, 14, 18, 21, 23], first[..], "{}", theme.name());
+        }
+        assert!(!Figure::teacher().shades);
+    }
+
+    #[test]
+    fn whoever_tests_has_only_one_pair() {
+        use SessionStatus::{NeedsYou, Working};
+        for theme in FigureTheme::ALL {
+            let differs = |lab, status, turn| picture(theme, true, lab, status, turn) != picture(theme, false, lab, status, turn);
+            assert!(differs(false, Working, 0.0) && differs(false, NeedsYou, 0.0), "{}", theme.name());
+            // Those without a face get no others.
+            assert_eq!(Figure::create(theme, "a").floats(), differs(true, Working, 0.0), "{}", theme.name());
+        }
+        for theme in [FigureTheme::Orbs, FigureTheme::Smirks, FigureTheme::Pips] {
+            assert!(picture(theme, true, false, Working, 3.1) == picture(theme, false, false, Working, 3.1), "from behind: {}", theme.name());
+        }
+    }
+
+    #[test]
+    fn sunglasses_do_not_hide_the_line() {
+        for theme in [FigureTheme::Cubes, FigureTheme::Orbs, FigureTheme::Slabs] {
+            let red = |shades| {
+                let is_red = |p: &&u32| matches!(p.to_be_bytes(), [_, r, g, b] if r > 200 && g < 90 && b < 110);
+                picture(theme, shades, false, SessionStatus::Failed, 0.0).iter().filter(is_red).count()
+            };
+            assert!(red(false) > 50 && red(true) * 10 >= red(false) * 9, "{}: {} {}", theme.name(), red(true), red(false));
         }
     }
 

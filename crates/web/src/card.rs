@@ -103,8 +103,12 @@ pub struct Details {
     question: String,
     /// What it wrote around that.
     about: String,
+    /// Two answers to click, or none.
+    answers: Vec<String>,
     /// Whether it is really done, in a word, once it has finished. Empty: there is nothing to say.
     done: &'static str,
+    /// For an agent: what must be true then.
+    dod: String,
     /// The teacher does not check, so nobody knows that.
     unchecked: bool,
     /// The same, point by point.
@@ -135,20 +139,48 @@ pub struct Running {
     since: Time,
 }
 
-impl Card {
+impl Details {
     /// What the person has sent to it since its latest prompt.
-    pub fn sent(mut self, sent: Option<Sent>) -> Card {
-        if let Card::Session(card) = &mut self {
-            match sent {
-                Some(Sent::Answer) => {
-                    card.insight.iter_mut().for_each(|how| how.answered = true);
-                    card.boosts = None;
-                    card.reply.iter_mut().for_each(|sent| *sent = true);
-                }
-                Some(Sent::Boost) => card.boosts.iter_mut().for_each(|help| help.sent = true),
-                None => {}
+    pub fn sent(mut self, sent: Option<Sent>) -> Details {
+        match sent {
+            Some(Sent::Answer) => {
+                self.insight.iter_mut().for_each(|how| how.answered = true);
+                self.boosts = None;
+                self.reply.iter_mut().for_each(|sent| *sent = true);
             }
+            Some(Sent::Boost) => self.boosts.iter_mut().for_each(|help| help.sent = true),
+            None => {}
         }
+        self
+    }
+
+    /// The card of an agent is like that of a session, as far as anything is known about it. Nobody checks its work. `own`: what it does.
+    pub fn of_agent(mut self, s: &Session, agent: &SubAgent, own: &Session) -> Details {
+        // Nobody told its end.
+        let is_stopped = agent.done && own.status == SessionStatus::Idle && !own.session_id.is_empty();
+        if is_stopped {
+            "Ended".clone_into(&mut self.status);
+        } else if own.status != SessionStatus::NeedsYou {
+            let (status, color) = if agent.done { ("Done", "#15803D") } else { ("Working", "#2457D6") };
+            (self.status, self.color) = (status.to_owned(), color.to_owned());
+        }
+        s.key().clone_into(&mut self.key);
+        if agent.name.is_empty() { "Agent" } else { &agent.name }.clone_into(&mut self.name);
+        s.name().clone_into(&mut self.leader);
+        self.has_link = s.t3_link().is_some();
+        self.task = (!own.task.is_empty()).then(|| TaskPart { name: String::new(), words: own.task.clone() });
+        if own.dod.is_empty() {
+            self.done = "";
+        }
+        self.dod.clone_from(&own.dod);
+        (self.unchecked, self.more, self.boosts) = (false, None, None);
+        self.way = self.way.take().filter(|way| !way.steps.is_empty());
+        self.rows.retain(|row| row.0 == "Error");
+        (self.leave, self.to_sofa) = ("", false);
+        if own.folder != agent.name {
+            self.fact("Type", &own.folder);
+        }
+        self.read(s, &s.docs.iter().filter(|d| d.agent == agent.id).collect::<Vec<_>>(), &agent.id);
         self
     }
 }
@@ -190,9 +222,13 @@ pub struct How {
     hint: String,
     /// What went wrong in each of the latest ones, or nothing.
     steps: Vec<Option<&'static str>>,
+    /// What each of those was, or empty.
+    did: Vec<String>,
     /// The message that the teacher would send, and whether a command has to be stopped for it.
     say: String,
     stop: bool,
+    /// What is open, if that message is only a tip and nothing is wrong. Or empty.
+    idea: String,
     /// What Claude itself asked for, or that it needs nothing.
     tip: String,
     /// The tip can be answered here.
@@ -222,6 +258,9 @@ pub struct Step {
     since: Option<Time>,
     /// How long it took, in milliseconds.
     took: Option<i64>,
+    /// What came out of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    found: Option<String>,
 }
 
 /// The last of its steps: the pull request that it has opened. A click shows it in the browser.
@@ -259,18 +298,32 @@ fn hex(c: Color) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
-fn how(s: &Session, now: Time) -> Option<How> {
-    // "Needs you" says enough itself, but a tip from Claude still needs its box.
-    let only_tip = || (s.status_at(now) == SessionStatus::NeedsYou && !s.tip_now(Mood::Calm, now).is_empty()).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new() });
+fn how(s: &Session, suggests: bool, now: Time) -> Option<How> {
+    // There can be nothing to tell about how it goes: it has made no step yet, or waits for a command. But a tip from Claude always needs its box, or
+    // the teacher says "Give it what it asks for" and nobody sees what that is.
+    let has_tip = matches!(s.status_at(now), SessionStatus::NeedsYou | SessionStatus::Working | SessionStatus::Finished);
+    let only_tip = || (has_tip && (!s.tip_now(Mood::Calm, now).is_empty() || s.idea(now).is_some())).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new(), did: Vec::new() });
     s.insight(now).or_else(only_tip).map(|i| {
         let tip = s.tip_now(i.mood, now).to_owned();
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
         // Whoever is held up does not go well, however its steps look.
         let is_held_up = !s.blocker.is_empty() && i.mood == Mood::Good && s.status_at(now) == SessionStatus::Working;
         let (sign, head, hint) = if is_held_up { ("calm", i.hint, String::new()) } else { (sign, i.head, i.hint) };
-        How { sign, head, hint, steps: i.steps, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip,
+        let idea = s.idea(now).filter(|_| suggests);
+        let say = s.worry(now).map(|w| &w.say).or(idea.map(|i| &i.say)).cloned().unwrap_or_default();
+        How { sign, head, hint, steps: i.steps, did: i.did, say, idea: idea.map(|i| i.head.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip,
             answer: s.takes_answer(now) || s.tip_answered, answered: s.tip_answered }
     })
+}
+
+/// What it does right now. Between two actions it only thinks, which says nothing: then it is the step that it is at, or nothing.
+fn doing(s: &Session, now: Time) -> String {
+    // "Subagent · Thinking" as well.
+    if s.activity.rsplit(" · ").next() != Some("Thinking") {
+        return s.activity.clone();
+    }
+    let runs = s.status_at(now) == SessionStatus::Working;
+    s.steps(now).into_iter().find(|p| runs && p.state == StepState::Now).map(|p| p.words).unwrap_or_default()
 }
 
 /// Which questions wait in T3 Code.
@@ -291,7 +344,7 @@ fn way(s: &Session, now: Time) -> Way {
         let goes_on = p.state == StepState::Now && runs || p.state == StepState::Background;
         let since = p.took.filter(|_| goes_on).map(|took| now.saturating_sub(took));
         let took = p.took.filter(|_| since.is_none());
-        Step { words: p.words, why: p.why, state: p.state, since, took }
+        Step { words: p.words, why: p.why, state: p.state, since, took, found: p.found.filter(|_| p.state == StepState::Done) }
     };
     let steps = s.steps(now);
     let view = in_view(&steps);
@@ -323,7 +376,7 @@ fn done(s: &Session) -> &'static str {
     }
 }
 
-pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches, now: Time) -> Card {
+pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches, now: Time) -> Details {
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
     let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
@@ -333,14 +386,17 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else { words };
     let is_quiet = failed || s.is_waiting(now);
     let mut card = Details {
-        key: s.key().to_owned(), name: s.name().to_owned(), status: words.to_owned(), doing: if is_quiet { String::new() } else { s.activity.clone() }, color: hex(color), naming, named: !s.nickname.is_empty(),
+        key: s.key().to_owned(), name: s.name().to_owned(), status: words.to_owned(), doing: if is_quiet { String::new() } else { doing(s, now) }, color: hex(color), naming, named: !s.nickname.is_empty(),
         has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), aside: s.aside.clone(), ..Details::default()
     };
     if on.monitoring {
-        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| on.suggests && !s.is_waiting(now)));
+        (card.insight, card.way, card.boosts) = (how(s, on.suggests, now), Some(way(s, now)), help(s, now).filter(|_| on.suggests && !s.is_waiting(now)));
     }
-    if on.monitoring && s.status_at(now) == SessionStatus::Working {
+    // What held it up counts also when it stops because of that.
+    if on.monitoring && matches!(status, SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Finished) {
         card.blocked.clone_from(&s.blocker);
+    }
+    if on.monitoring && status == SessionStatus::Working {
         if let Some(standing) = s.standing(now) {
             card.busy_with.clone_from(&standing.words);
             card.state = s.state_word(now).to_owned();
@@ -348,7 +404,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     }
     // That is a switch of its own.
     if !on.monitoring && s.worry(now).is_some() {
-        card.insight = how(s, now);
+        card.insight = how(s, false, now);
     }
     if status == SessionStatus::NeedsYou && card.has_link {
         card.asks = asks(s);
@@ -361,6 +417,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
             // It stands right above the line for the answer, and nowhere else.
             card.doing = String::new();
             card.about.clone_from(&s.about);
+            card.answers.clone_from(&s.answers);
             card.question = s.questions.last().and_then(|q| q.activity.clone()).unwrap_or_default();
         }
     }
@@ -396,17 +453,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
     card.leave = if card.to_sofa { if on.is_bare { "Remove Claude" } else { "Send to sofa" } } else if rests { "Delete from Classroom" } else { "" };
     card.can_return = rests;
-    Card::Session(Box::new(card))
-}
-
-pub fn agent(s: &Session, agent: &SubAgent) -> Card {
-    let (status, color) = if agent.done { ("Done", "#15803D") } else { ("Working", "#2457D6") };
-    let name = if agent.name.is_empty() { "Agent" } else { &agent.name };
-    let mut card = Details {
-        key: s.key().to_owned(), name: name.to_owned(), status: status.to_owned(), color: color.to_owned(), leader: s.name().to_owned(), has_link: s.t3_link().is_some(), ..Details::default()
-    };
-    card.read(s, &s.docs.iter().filter(|d| d.agent == agent.id).collect::<Vec<_>>(), &agent.id);
-    Card::Session(Box::new(card))
+    card
 }
 
 pub fn doc(s: &Session, path: &str) -> Card {

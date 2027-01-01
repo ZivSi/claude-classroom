@@ -762,6 +762,23 @@ fn a_question_at_the_end_of_a_turn_waits_for_a_prompt() {
     }
 }
 
+#[test]
+fn an_answer_that_claude_offered_is_no_new_task() {
+    let offers = |answers: &[&str]| SessionReport { reply: true, answers: Some(answers.iter().map(|a| (*a).to_owned()).collect()), ..SessionReport::default() };
+    for (words, task) in [("Remove the old files now", "Repair the login"), ("Remove the new files now", "Remove the new files now")] {
+        let t = test();
+        t.store.apply(&SessionReport { task: some("Repair the login"), ..t.by(Some(Working), "") });
+        t.clock.add(SECOND);
+        let asks = SessionReport { activity: some("Remove them?"), action: some("question"), ..t.by(Some(NeedsYou), "") };
+        let offer = offers(&["Remove the old files now", "\u{202e} ", "Third"]);
+        t.store.apply(&SessionReport { reply: offer.reply, answers: offer.answers, ..asks });
+        assert_eq!(["Remove the old files now"], *t.only().answers, "at most two, and none that nobody can see");
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { task: some(words), ..t.by(Some(Working), "") });
+        assert_eq!((task, 0), (t.only().task.as_str(), t.only().answers.len()));
+    }
+}
+
 /// A session of T3 Code in its own thread, maybe started by that of another one.
 fn in_t3(t: &Test, id: &str, status: SessionStatus, parent: Option<&str>) -> SessionReport {
     SessionReport {

@@ -537,7 +537,7 @@ function sessionCard(c) {
   }
   if (c.busyWith || c.doing) {
     const row = part(['Current sub task', c.busyWith || c.doing]);
-    if (c.busyWith && c.doing && c.doing !== 'Thinking') row.append(make('small', 'text', c.doing));
+    if (c.busyWith && c.doing) row.append(make('small', 'text', c.doing));
     all.push(row);
   }
   if (c.blocked) all.push(part(['Blocked by', c.blocked]));
@@ -546,11 +546,11 @@ function sessionCard(c) {
   else if (c.reply !== null) {
     const box = make('div', 'asks');
     if (c.reply) box.append(make('small', '', SENT));
-    else box.append(...aboutParts(key, c.about, c), make('h4', '', 'Claude asks'), make('p', 'question', c.question), replyBox(key, c.insight?.tip || ''));
+    else box.append(...aboutParts(key, c.about, c), make('h4', '', 'Claude asks'), make('p', 'question', c.question), ...answered(c.answers, replyBox(key, c.insight?.tip || '', c.answers.length ? OTHER : undefined)));
     all.push(lit(box));
   }
   // That it waits for the person stands above already.
-  if (c.done) all.push(doneBox(key, c, c.verdict));
+  if (c.done || c.dod) all.push(doneBox(key, c, c.verdict));
   if (c.insight && !(c.verdict && !c.insight.tip) && !((c.asks || c.reply === false) && !c.insight.say && !c.insight.tip)) all.push(howBox(key, c.insight, c.hasLink));
   if (c.boosts) all.push(boostBox(key, c.boosts));
   if (c.said) {
@@ -622,7 +622,7 @@ function chatOf(key) {
   words.setAttribute('role', 'status');
   mine.hint = () => {
     const isPlan = waits.get(key)?.box.dataset.kind === 'plan';
-    input.placeholder = isAside() ? 'Ask a quick question…' : isPlan ? 'Or write what to change…' : 'Write to Claude…';
+    input.placeholder = isAside() ? 'Ask a quick question…' : isPlan ? 'Or write what to change…' : mine.c?.reply === false && mine.c.answers.length ? OTHER : 'Write to Claude…';
     input.setAttribute('aria-label', input.placeholder);
   };
   const show = isAside => {
@@ -663,7 +663,7 @@ function chatOf(key) {
       mine.sent = null;
       [words.textContent, words.className] = [problem, 'wrong'];
     } else {
-      input.value = '';
+      [input.value, form.draft] = [form.draft || '', ''];
       id = newId();
       if (!aside) command({ do: 'answered', key, tip: mine.c.insight?.tip || '' });
     }
@@ -696,7 +696,7 @@ function loadChat(mine, isUrgent) {
     if (mine.sent && !mine.isBusy && (timesOf(mine, mine.sent.words) > mine.sent.times || Date.now() - mine.sent.at > 60000)) mine.sent = null;
     if (chatting === mine.key) drawChat(mine);
     // News of the card come at once. This is for what the card does not tell.
-    mine.timer = setTimeout(() => { if (isSeen()) loadChat(mine); }, mine.sent ? 1500 : 8000);
+    mine.timer = setTimeout(() => { if (isSeen()) loadChat(mine); }, mine.sent ? 1500 : mine.all?.some(m => m.unseen) ? 3000 : 8000);
   })();
 }
 /** `m.whole`: there is more than its two lines. */
@@ -704,6 +704,7 @@ function bubble(mine, m, name = '') {
   const isOpen = m.whole && mine.open.has(m.id), box = make(m.whole ? 'button' : 'p', `msg ${m.who} ${name}` + (isOpen ? ' whole-msg read' : ''));
   if (isOpen) box.append(...paragraphs(m.whole));
   else box.append(make('span', 'two', m.words));
+  if (m.unseen) box.append(make('small', '', 'Claude did not see it yet...'));
   box.again = () => bubble(mine, { ...m, id: m.id || 'sent', whole: m.words }, name);
   if (m.whole) {
     [box.type, box.title, box.dataset.name] = ['button', isOpen ? 'Show less' : 'Show all of it', 'msg ' + m.id];
@@ -723,21 +724,23 @@ function drawChat(mine) {
   const now = JSON.stringify([all, mine.sent, mine.problem, [...mine.open], c.aside, asks, isWorking && c.doing]);
   if (now !== mine.shown) {
     mine.shown = now;
-    const parts = (all || []).flatMap((m, i) => {
-      const isLast = i === all.length - 1;
+    // What Claude has not seen yet comes after the last thing that was said.
+    const said = all?.findLast(m => !m.unseen);
+    const parts = (all || []).flatMap(m => {
+      const isLast = m === said;
       // The question that waits stands right above the line for the answer.
       if (isLast && asks && plainLine(asks).startsWith(m.words.replace(/…$/, ''))) return [];
       return [m.id, bubble(mine, m.asks && !(isLast && asks) ? { ...m, words: m.asks, whole: m.whole || m.words } : m)];
     });
-    if (mine.sent) parts.push(bubble(mine, { who: 'you', words: mine.sent.words }, 'late'));
-    const last = all?.at(-1)?.id;
+    if (mine.sent && timesOf(mine, mine.sent.words) <= mine.sent.times) parts.push(bubble(mine, { who: 'you', words: mine.sent.words, unseen: true }, 'late'));
+    const last = said?.id;
     // A side question stays where it was asked.
     if (c.aside && all && asides.get(c.key)?.question !== c.aside.question) asides.set(c.key, { question: c.aside.question, after: last });
     const after = c.aside ? parts.indexOf(asides.get(c.key)?.after) : -1, later = after < 0 || asides.get(c.key).after === last ? [] : parts.splice(after + 2);
     if (c.aside) {
       if (c.aside.question) parts.push(bubble(mine, { who: 'you', words: c.aside.question }, 'btw'));
-      const said = c.aside.answer || 'The answer is in its side chat in T3 Code.';
-      parts.push(c.aside.busy ? thinking('btw', 'Answering') : bubble(mine, { who: 'claude', id: 'aside', words: plainLine(said), whole: said.length > 96 && said }, 'btw'));
+      const answer = c.aside.answer || 'The answer is in its side chat in T3 Code.';
+      parts.push(c.aside.busy ? thinking('btw', 'Answering') : bubble(mine, { who: 'claude', id: 'aside', words: plainLine(answer), whole: answer.length > 96 && answer }, 'btw'));
     }
     parts.push(...later);
     if (isWorking) parts.push(thinking('', c.doing || 'Working'));
@@ -757,8 +760,8 @@ function chatParts(c) {
   const mine = chatOf(c.key), dock = make('div', c.reply === false ? 'asks dock' : 'dock');
   mine.c = c;
   heardAside = asideMark(c) || heardAside;
-  if (c.reply === false) dock.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question));
-  dock.append(mine.form);
+  if (c.reply === false) dock.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question), ...answered(c.answers, mine.form));
+  else dock.append(mine.form);
   loadChat(mine);
   return [mine.list, ...c.asks ? [lit(asksBox(c.key, c.asks, c.wants, c))] : [], lit(dock)];
 }
@@ -799,11 +802,12 @@ function tokenBox({ new: fresh, parts, again }) {
 
 /** How it goes: a few words, one short line, the latest steps as marks, and what Claude asks for. */
 let hinted = { about: '', id: '', said: '' }; // The message of the teacher that is shown, and what became of it
-function hintBox(key, text, hasLink, stop) {
+/** `idea`: what is open, if it is only a tip. Then nothing is wrong. */
+function hintBox(key, text, hasLink, stop, idea) {
   const about = key + text, box = make('div', 'hint'), line = make('div', 'line'), said = make('small');
   if (hinted.about !== about) hinted = { about, id: `${Date.now()} ${Math.random()}`, said: '' };
   const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = control('No need', { do: 'fine', key });
-  fine.title = 'The teacher is wrong. It leaves this Claude alone for a while.';
+  fine.title = idea ? 'You do not want this tip.' : 'The teacher is wrong. It leaves this Claude alone for a while.';
   if (stop && hasLink) send.title = 'Stops the command that hangs, then sends the message.';
   said.setAttribute('role', 'status');
   said.textContent = hinted.said;
@@ -819,7 +823,7 @@ function hintBox(key, text, hasLink, stop) {
     if (!problem) command({ do: 'answered', key, tip: card?.insight?.tip || '' });
   };
   line.append(send, fine);
-  box.append(make('h4', '', 'What the teacher would write'), make('p', 'text', text), line, said);
+  box.append(make('h4', '', idea ? 'Tip from the teacher' : 'What the teacher would write'), ...idea ? [make('b', '', idea)] : [], make('p', 'text', text), line, said);
   return box;
 }
 
@@ -829,20 +833,22 @@ function lit(box) {
   return box;
 }
 
-/** A small round sign, the same everywhere, that says in three words what it means. A `title` of the browser would come late. */
-function signOf(kind, words) {
+/** A small round sign, the same everywhere, that says in three words what it means, and below which step it was. A `title` of the browser would come late. */
+function signOf(kind, words, step) {
   const sign = make('i', 'sign ' + kind);
   sign.setAttribute('role', 'img');
-  sign.setAttribute('aria-label', sign.dataset.tip = words);
+  sign.dataset.tip = step ? `${words}\n${step}` : words;
+  sign.setAttribute('aria-label', step ? `${words}: ${step}` : words);
   return sign;
 }
 
 /** Whether the definition of done was met, and then what had to be true and what the work shows. */
-function doneBox(key, { done, unchecked, hasLink }, verdict) {
-  const box = make('div', 'dod'), top = make('h4', '', 'Was DoD met?'), list = make('ul');
+function doneBox(key, { done, unchecked, hasLink, dod }, verdict) {
+  const box = make('div', 'dod'), top = make('h4', '', done ? 'Was DoD met?' : 'DoD'), list = make('ul');
   top.title = 'DoD: definition of done';
   top.append(make('b', { Yes: 'met', No: 'missing' }[done] || '', done));
   box.append(top);
+  if (dod) box.append(make('p', 'text', dod));
   if (unchecked) box.append(make('small', '', 'Switch on "Teacher checks" in Settings to know it.'));
   if (!verdict) return box;
   const { points, say } = verdict, names = { met: 'This is done', missing: 'Not done yet', open: 'Not proven yet' };
@@ -862,9 +868,9 @@ function howBox(key, how, hasLink) {
   box.setAttribute('aria-label', 'How it goes');
   marks.setAttribute('role', 'group');
   marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(wrong => wrong).length} went wrong`);
-  for (const wrong of how.steps) marks.append(wrong ? signOf('wrong', wrong) : make('i'));
+  how.steps.forEach((wrong, i) => marks.append(wrong ? signOf('wrong', wrong, how.did?.[i]) : make('i')));
   if (how.head) box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
-  if (how.say) box.append(hintBox(key, how.say, hasLink, how.stop));
+  if (how.say) box.append(hintBox(key, how.say, hasLink, how.stop, how.idea));
   if (how.tip) {
     const tip = make('p', 'tip');
     tip.append(make('b', '', 'TIP from Claude'), how.tip);
@@ -907,11 +913,33 @@ function blurOnEscape(e) {
   e.stopPropagation(); // Only the choice of letters, or only the writing ends
   if (!e.isComposing) e.target.blur();
 }
+const OTHER = 'Or something else…';
+/** Two answers of Claude above the line `form`: a click sends one like something typed there. The line is for any other answer. */
+function answered(answers, form) {
+  const input = form.querySelector('input, textarea');
+  if (!answers.length) return [form];
+  const chips = make('div', 'ways');
+  for (const words of answers) {
+    const chip = make('button', '', words);
+    [chip.type, chip.dataset.name] = ['button', 'answer ' + words];
+    chip.onclick = () => {
+      if (input.readOnly) return;
+      form.querySelector('.side[aria-pressed=true]')?.click();
+      // What stands in the line is no part of it, and comes back.
+      form.draft = input.value;
+      input.value = words;
+      form.requestSubmit();
+    };
+    chips.append(chip);
+  }
+  return [chips, form];
+}
 function replyBox(key, tip, hint = 'Answer Claude…') {
   const old = replies.get(key);
   if (old) {
     if (old.tip !== tip) old.words.hidden = true;
-    old.tip = tip;
+    [old.tip, old.input.placeholder] = [tip, hint];
+    old.input.setAttribute('aria-label', hint);
     return old.box;
   }
   // Only what somebody has written is worth keeping.
@@ -944,10 +972,10 @@ function replyBox(key, tip, hint = 'Answer Claude…') {
     words.textContent = problem || 'Sent to Claude';
     words.className = problem ? 'wrong' : '';
     if (!problem) {
-      input.value = '';
+      [input.value, box.draft] = [box.draft || '', ''];
       id = newId();
       // Claude can have asked for something else since then.
-      if (mine.tip === tip) replies.delete(key);
+      if (mine.tip === tip && !input.value) replies.delete(key);
       command({ do: 'answered', key, tip });
     }
   };
@@ -1422,7 +1450,7 @@ function foldLine(which, steps) {
   return line;
 }
 
-/** One step: a sign, its words, its time, and why behind the question mark. */
+/** One step: a sign, its words, its time, what came out of it, and why behind the question mark. */
 function stepLine(step, name, runs, running) {
   const line = make('li', 'step ' + step.state), sign = make('i', 'node'), time = make('span', 'time');
   const ask = make('button', 'ask', '?'), why = make('p', 'why');
@@ -1452,7 +1480,7 @@ function stepLine(step, name, runs, running) {
     cover();
   };
   open();
-  line.append(sign, make('b', '', step.words), time, ask, why);
+  line.append(sign, make('b', '', step.words), time, ask, ...step.found ? [make('p', 'found', step.found)] : [], why);
   return line;
 }
 /** What runs in the background, and for how long. */
@@ -1792,7 +1820,7 @@ function themesCard(c) {
   // Serious mode has none anyway.
   if (!c.serious) serious.push(turn('sofa', c.sofa, 'Sofa', 'Whoever is done rests on the sofa. Without it, "Remove Claude" takes the place of "Send to sofa", and they leave the room.'));
   const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
-  const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. Each look costs a few thousand tokens. Nothing is sent without you.');
+  const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. With Suggestions on, it can also have a tip for that work. Each look costs a few thousand tokens. Nothing is sent without you.');
   if (c.watched) watch.append(make('small', '', c.watched));
   return [title('Settings'), group('look', 'Look', choice, ...serious), group('suggest', 'Suggestions', suggests, watch), group('start', 'Start and reminders', ...turns),
     group('far', 'Other computers', ...computers(c.computers)), group('trouble', 'When something went wrong', ...failuresPart())];
@@ -2070,6 +2098,9 @@ function connect() {
     version ||= e.data;
     isOld = version !== e.data;
     hear();
+    // A new helper does not know whose card is open.
+    viewed = '';
+    tellViewed();
   });
   source.onmessage = e => {
     hear();

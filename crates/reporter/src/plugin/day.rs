@@ -272,17 +272,20 @@ const COMMON: [&str; 16] = ["claude", "claudes", "prompt", "prompts", "write", "
 
 /// Whether two tips say the same: most of the words that matter are in both.
 fn is_like(one: &Tip, other: &Tip) -> bool {
-    let words = |tip: &Tip| {
-        let all = format!("{} {}", tip.title, tip.r#do).to_lowercase();
+    let words = |tip: &Tip| format!("{} {}", tip.title, tip.r#do);
+    text::clean(&one.title, 60).eq_ignore_ascii_case(&text::clean(&other.title, 60)) || has_same_words(&words(one), &words(other))
+}
+
+/// Most of the words that matter are in both.
+pub fn has_same_words(one: &str, other: &str) -> bool {
+    let words = |all: &str| {
+        let all = all.to_lowercase();
         let mut all: Vec<String> = all.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3 && !COMMON.contains(w))
             .map(|w| w.trim_end_matches("ing").trim_end_matches('s').to_owned()).collect();
         all.sort_unstable();
         all.dedup();
         all
     };
-    if text::clean(&one.title, 60).eq_ignore_ascii_case(&text::clean(&other.title, 60)) {
-        return true;
-    }
     let (a, b) = (words(one), words(other));
     let both = a.iter().filter(|w| b.contains(w)).count();
     // One or two words in common are chance.

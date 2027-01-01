@@ -67,11 +67,16 @@ Section
   ${EndIf}
   ${If} $R7 == ""
     StrCpy $R7 "The list in this window says why."
+    ; It says why itself, unless it could not even start.
+    ${If} $0 == "error"
+      StrCpy $R7 "Windows did not start $INSTDIR\${REPORTER}. Perhaps a virus scanner blocks it."
+      DetailPrint "$R7"
+    ${ElseIf} $0 < 0
+      StrCpy $R7 "$INSTDIR\${REPORTER} crashed (code $0). This setup is broken: get another one."
+      DetailPrint "$R7"
+    ${EndIf}
   ${EndIf}
   StrCpy $R9 $0
-  ${If} $0 == "error"
-    DetailPrint "Windows did not start $INSTDIR\${REPORTER}. Perhaps a virus scanner blocks it."
-  ${EndIf}
   ${If} $0 = 2
     StrCpy $Title "Almost done: the classroom has not started yet"
     MessageBox MB_OK|MB_ICONINFORMATION "Everything is installed, but the classroom has not started yet. If its page stays empty, restart the computer." /SD IDOK

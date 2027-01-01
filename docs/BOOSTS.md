@@ -8,6 +8,9 @@ they fit: at any other time they would be wrong.
 
 Only a Claude that works gets boosts. Whoever has finished gets none: its card says why it thinks that its work is right.
 
+If its last message says that it has not checked its own work ("I haven't run the setup"), the Teacher says so and what to ask: "It says itself that it did not
+run this. Ask it to run it now." `crates/core/src/unchecked.rs` reads that sentence. Only after a changed file or a build, and not if a check of the Teacher knows more.
+
 "Next step" also leads to a Claude who needs nothing but would work better with a boost. Those come last, and only once.
 
 Boosts are a part of advanced monitoring. While that is off, nothing of them is shown, and "Next step" is not there either.
@@ -50,6 +53,8 @@ only say where an idea comes from, and the table says what matters from each sou
 - **This part takes long**: ten minutes, and three times as long as its other parts usually took. With nothing to compare: 20 minutes. The time in which it
   waits for the person does not count.
 - **No result for a while**: 15 steps in 20 minutes without a changed file, tests that pass, a commit or a finished part.
+- **Several steps went wrong**: three of the last six. A search that found nothing (exit code 1 of `grep`, `which` or `git diff`) and a tool that stands still
+  because the person uses the screen do not count (`trouble.rs`).
 - **One step takes long**: three minutes. After ten it may hang, and then no boost comes, because Claude reads nothing before that command is over.
 
 All these numbers are our own and not from a paper.

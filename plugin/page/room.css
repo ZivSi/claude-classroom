@@ -346,7 +346,8 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 #card.chat button.msg:hover { color: var(--accent) }
 #card.chat .msg.btw { border-color: #B79CF0 }
 #card.chat .msg.you.btw { background: #EDE5FD }
-#card.chat .msg.late { opacity: .6 }
+#card.chat .msg.late .two { opacity: .6 }
+#card.chat .msg small { color: #4B5568 }
 .msgs .thinking { font-size: 13px; color: var(--muted); padding-left: 15px }
 #card.chat > .dock:not(.asks) { padding: 12px 14px; border-top: 1px solid var(--line) }
 .write { position: relative; gap: 7px }
@@ -385,7 +386,7 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 .sign.good::before { content: "✓" }
 .sign.wrong { background: var(--bad) }
 .sign.wrong::before { content: ""; inset: 4px; background: linear-gradient(45deg, #0000 40%, #FFF 40% 60%, #0000 60%), linear-gradient(-45deg, #0000 40%, #FFF 40% 60%, #0000 60%) }
-.sign:hover::after { content: attr(data-tip); position: absolute; z-index: 3; left: -6px; bottom: calc(100% + 6px); padding: 5px 9px; border-radius: 7px; background: #1D2430; color: #FFF; font-weight: 500; font-size: 13px; line-height: 18px; font-style: normal; white-space: nowrap; pointer-events: none }
+.sign:hover::after { content: attr(data-tip); position: absolute; z-index: 3; left: -6px; bottom: calc(100% + 6px); padding: 5px 9px; border-radius: 7px; background: #1D2430; color: #FFF; font-weight: 500; font-size: 13px; line-height: 18px; font-style: normal; width: max-content; max-width: calc(var(--card) - 200px); white-space: pre-line; overflow-wrap: anywhere; pointer-events: none }
 /* What had to be true, and whether it is. */
 #card.session .dod h4 { margin-bottom: 12px }
 .dod h4 > b { text-transform: none; margin-left: 8px; padding: 2px 8px; border-radius: 99px; background: #EEF1F6; color: var(--muted); font-size: 12px; letter-spacing: 0 }
@@ -487,6 +488,8 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 .step .time { margin: 0 }
 .session .step .ask { width: 22px; height: 22px; padding: 0; line-height: 20px; border-radius: 50%; font-size: 12px; color: var(--muted) }
 .session .step .ask[aria-expanded=true] { color: #FFF; border-color: var(--accent); background: var(--accent) }
+.found { grid-column: 2 / -1; font-size: 13px; line-height: 18px; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; user-select: text }
+.ask[aria-expanded=true] + .found { display: block }
 .why { grid-column: 2 / -1; font-size: 13px; line-height: 18px; padding-top: 3px; color: var(--muted); user-select: text }
 .fold button { grid-column: 1 / -1; justify-self: start }
 

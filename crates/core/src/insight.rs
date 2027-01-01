@@ -4,11 +4,11 @@
 use crate::checks::Checks;
 use crate::doubt::{Doubt, GUESS, LOST, MAYBE, SURE, UNCLEAR};
 use crate::text::clean;
-use crate::trouble::{parts, LOOKS, MINOR};
+use crate::trouble::{few_words, parts, step_in_short, LOOKS, MINOR};
 use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, DAY, HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
 
-/// What is remembered of the steps since the latest prompt. Never grows beyond a few hundred bytes.
+/// What is remembered of the steps since the latest prompt. Never grows beyond a few thousand bytes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Trail {
@@ -16,6 +16,9 @@ pub struct Trail {
     /// Steps that only read or searched, and those that changed a file.
     looks: u32,
     changes: u32,
+    /// It has made something that can be tried: a changed file, but no text for people, or a build.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    made: bool,
     /// The last 16 steps, the latest in the lowest bit. 1 is one that failed.
     recent: u16,
     /// What is not solved yet, the latest last.
@@ -30,6 +33,12 @@ pub struct Trail {
     /// What went wrong in the latest steps that failed, the newest last.
     #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
     kinds: Vec<String>,
+    /// What each of those steps was, in a few words or empty. An older helper has not saved them.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    did: Vec<String>,
+    /// The latest calls that have begun, each with a second line that says what Claude does it for: their end does not tell it.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    begun: Vec<String>,
     /// The latest call, and how often it came in a row.
     pub(crate) call: String,
     in_a_row: u32,
@@ -52,6 +61,9 @@ pub struct Trail {
     /// Reporter clock: the end of the turn. What happens later belongs to a new one.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     over_at: Option<Time>,
+    /// The next prompt belongs to the same work.
+    #[serde(skip)]
+    pub(crate) goes_on: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -107,6 +119,8 @@ pub struct Insight {
     pub hint: String,
     /// The latest steps, up to 8, the newest last: what went wrong in each, in three words. None: it went well.
     pub steps: Vec<Option<&'static str>>,
+    /// What each of them was, in a few words. Empty: it went well, or nobody knows.
+    pub did: Vec<String>,
 }
 
 impl Open {
@@ -180,6 +194,13 @@ pub(crate) const REPEATS: &str = "Repeats the same step";
 pub(crate) const TESTS_PASSED: &str = "Tests passed a while ago";
 pub(crate) const ALL_TESTS: &str = "Runs all tests after each change";
 
+/// What Claude itself says that a command is for. Never the command, which can hold a secret: without the whole one, nobody knows which it is.
+fn purpose(report: &SessionReport) -> Option<String> {
+    let (tool, words) = report.activity.as_deref()?.split_once(": ")?;
+    let is_told = matches!(tool, "Bash" | "PowerShell") && !report.detail.as_deref()?.contains(words);
+    Some(few_words(words)).filter(|words| is_told && !words.is_empty())
+}
+
 fn is_change(word: &str) -> bool {
     matches!(word, "edit" | "write" | "multiedit" | "notebookedit")
 }
@@ -205,7 +226,9 @@ impl Trail {
             return false;
         }
         if report.task.is_some() {
-            *self = Trail::default();
+            if !std::mem::take(&mut self.goes_on) {
+                *self = Trail::default();
+            }
             return true;
         }
         if matches!(report.status, Some(SessionStatus::Finished | SessionStatus::Idle)) && !report.if_working {
@@ -234,8 +257,23 @@ impl Trail {
             self.add(report);
         } else {
             self.checks.begins(report);
+            self.begins(report);
         }
         is_new || has_heard || report.action_done
+    }
+
+    fn begins(&mut self, report: &SessionReport) {
+        let call = clean(report.call.as_deref().unwrap_or_default(), 40);
+        let Some(words) = purpose(report).filter(|_| !call.is_empty()) else { return };
+        self.take_purpose(&call);
+        self.begun.push(format!("{call}\n{words}"));
+        let too_many = self.begun.len().saturating_sub(SHOWN as usize);
+        self.begun.drain(..too_many);
+    }
+
+    fn take_purpose(&mut self, call: &str) -> Option<String> {
+        let at = self.begun.iter().position(|b| b.split('\n').next() == Some(call))?;
+        self.begun.remove(at).split_once('\n').map(|(_, words)| words.to_owned())
     }
 
     /// What it has just written. Returns whether that was new.
@@ -306,12 +344,16 @@ impl Trail {
         let action = clean(report.action.as_deref().unwrap_or_default(), 60);
         self.steps = self.steps.saturating_add(1);
         self.recent = self.recent << 1 | u16::from(report.trouble.is_some());
+        let call = clean(report.call.as_deref().unwrap_or_default(), 40);
+        let purpose = self.take_purpose(&call);
         if let Some(trouble) = &report.trouble {
             self.kinds.push(clean(&trouble.kind, 20));
-            let too_many = self.kinds.len().saturating_sub(SHOWN as usize);
-            self.kinds.drain(..too_many);
+            self.did.push(purpose.unwrap_or_else(|| step_in_short(&action)));
+            for list in [&mut self.kinds, &mut self.did] {
+                let too_many = list.len().saturating_sub(SHOWN as usize);
+                list.drain(..too_many);
+            }
         }
-        let call = clean(report.call.as_deref().unwrap_or_default(), 40);
         self.in_a_row = if !call.is_empty() && call == self.call { self.in_a_row.saturating_add(1) } else { 1 };
         self.call = call;
         self.since_doubt = self.since_doubt.saturating_add(1);
@@ -327,6 +369,9 @@ impl Trail {
 
         let is_change = report.trouble.is_none() && action.split(' ').next().is_some_and(is_change);
         self.checks.ends(report, is_change, self.changes > 0);
+        // "cat" can write a file as well, and the reporter knows when it does not.
+        let makes = |part: &str| matches!(part, "cat" | "tee" | "sed") && !report.looks || part.split(' ').any(|word| word == "build");
+        self.made |= if is_change { ![".md", ".txt"].iter().any(|end| action.ends_with(end)) } else { report.trouble.is_none() && parts(&action).any(makes) };
         if is_change {
             self.tries.has_changed = true;
             self.has_result(report.sent_at);
@@ -394,17 +439,24 @@ impl Trail {
         !self.open.iter().any(|o| o.trouble.needs_person()) && self.worst(|o| o.times >= o.trouble.patience()).is_none_or(|o| o.trouble.help().is_empty())
     }
 
+    pub(crate) fn has_made(&self) -> bool {
+        self.made
+    }
+
     pub(crate) fn changed_files(&self) -> usize {
         self.files.len()
     }
 
-    /// What went wrong in each of the latest steps, the newest last. None: it went well.
-    fn latest(&self) -> Vec<Option<&'static str>> {
-        let mut kinds = self.kinds.iter().rev();
-        // The kinds are only those of the steps that failed. An older helper has not saved them.
-        let mut all: Vec<_> = (0..self.steps.min(SHOWN)).map(|i| (self.recent >> i & 1 == 1).then(|| Trouble::in_short(kinds.next().map_or("", |k| k)))).collect();
+    /// What went wrong in each of the latest steps, the newest last, and what the step was. None: it went well.
+    fn latest(&self) -> (Vec<Option<&'static str>>, Vec<String>) {
+        let (mut kinds, mut did) = (self.kinds.iter().rev(), self.did.iter().rev());
+        // Both are only those of the steps that failed. An older helper has not saved them.
+        let mut all: Vec<(Option<&'static str>, String)> = (0..self.steps.min(SHOWN)).map(|i| match self.recent >> i & 1 {
+            0 => (None, String::new()),
+            _ => (Some(Trouble::in_short(kinds.next().map_or("", |k| k))), did.next().map_or_else(String::new, |words| few_words(words))),
+        }).collect();
         all.reverse();
-        all
+        all.into_iter().unzip()
     }
 
     /// How much is done.
@@ -452,7 +504,8 @@ impl Session {
             },
             _ => return None,
         };
-        Some(Insight { mood, head, hint, steps: trail.latest() })
+        let (steps, did) = trail.latest();
+        Some(Insight { mood, head, hint, steps, did })
     }
 
     fn insight_at_work(&self, now: Time) -> Option<(Mood, String, String)> {

@@ -3,6 +3,7 @@
 //! read chats and write into them, for 30 days, and that the person can take back in T3 Code. We turn each step of a chat into the event that Claude Code would have given to
 //! our hook, so all rules about sessions are the same as for the Claudes of this computer.
 
+use super::itself;
 use super::room::{lock, Room};
 use super::ssh::{self, Ssh, Target};
 use crate::files::{read_patiently, write_file};
@@ -10,7 +11,7 @@ use crate::guide::{readable, Job, Problem, MAX_ANSWER};
 use crate::json::Json;
 use crate::t3_api::{self, About, Answer, News, Silent, T3Api};
 use crate::waiting::{self, Task};
-use crate::{fingerprint, hook_translator, hub_link, local_files, local_name, log, plugin_t3, process};
+use crate::{crew, fingerprint, hook_translator, hub_link, local_files, local_name, log, plugin_t3, process};
 use classroom_core::room_state::Computer;
 use classroom_core::{near, text, time, Aside, SessionReport, Time, DAY, MINUTE, SECOND};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,9 +29,14 @@ const SHELL: &str = "/api/orchestration/shell?omitOlderSettled=1&compactShell=1"
 const NEWS: &str = "orchestration.subscribeShell";
 /// So the chats begin in which a Claude there answers a question about this program. They are never shown.
 pub const QUESTION: &str = "classroom-guide-";
-const QUESTION_PATIENCE: Duration = Duration::from_secs(90);
+const QUESTION_PATIENCE: Duration = Duration::from_secs(40);
+/// An answer does not wait longer until its side chat is gone. That goes on meanwhile.
+const DELETED_WITHIN: Duration = Duration::from_secs(2);
+/// Before each try to delete a side chat. A call that got no answer, such as the one that began it, can still arrive a moment later.
+const DELETE_AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_secs(3), Duration::from_secs(10)];
 /// No question lasts so long, also when the clocks of two computers differ a little.
 const FORGOTTEN: Time = 10 * MINUTE;
+const TIDY_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 /// We look so often whether we are still needed.
 const A_BIT: Duration = Duration::from_millis(250);
 const FILE: &str = "computers.json";
@@ -128,6 +135,8 @@ pub struct Remote {
     ssh: Ssh,
     /// When a new key was wanted last, for each computer.
     renewed: Mutex<HashMap<String, Instant>>,
+    /// The ways to computers that tell us their news right now, each with its key. Who is there is known as long as that connection stands.
+    open: Mutex<HashMap<String, (String, T3Api)>>,
     /// Computers that T3 Code has a tunnel to. The person can connect them with one click.
     offers: Mutex<Offers>,
 }
@@ -277,7 +286,7 @@ impl Remote {
         let file = folder.join(FILE);
         let all: Vec<Link> = read_patiently(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         let all = all.into_iter().filter(|l| !l.environment.is_empty()).take(MOST).map(|l| (l, State::Asking)).collect();
-        Remote { file, links: Mutex::new(Links { all, asked: HashSet::new() }), refused: Mutex::default(), asked_all: Mutex::default(), ssh: Ssh::find(), renewed: Mutex::default(), offers: Mutex::default() }
+        Remote { file, links: Mutex::new(Links { all, asked: HashSet::new() }), refused: Mutex::default(), asked_all: Mutex::default(), ssh: Ssh::find(), renewed: Mutex::default(), open: Mutex::default(), offers: Mutex::default() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -593,9 +602,10 @@ impl Remote {
             // Another AI only knows its own models.
             let model = if is_claude(last) { job.model } else { string(&last["modelSelection"], "model") };
             let thread = format!("{QUESTION}{}", plugin_t3::new_id());
+            let open = Open::new();
             let started = plugin_t3::start_question(&api, &thread, string(last, "projectId"), string(&last["modelSelection"], "instanceId"), (text, model));
-            let answer = started.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &thread, is_wanted));
-            let _ = plugin_t3::delete_question(&api, &thread);
+            let answer = started.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &thread, Instant::now() + QUESTION_PATIENCE, is_wanted));
+            delete_side(&api, &thread, open);
             Some(answer)
         })
     }
@@ -603,8 +613,18 @@ impl Remote {
     /// See the function of this name.
     pub fn ask_itself(&self, environment: &str, thread: &str, text: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
         let link = self.find(environment).ok_or(Problem::Left)?;
-        let (api, _) = self.reach(&link).map_err(Problem::Other)?;
+        let known = lock(&self.open).get(environment).filter(|(key, _)| *key == link.key).map(|(_, api)| api.clone());
+        let api = known.map_or_else(|| self.reach(&link).map(|(api, _)| api), Ok).map_err(Problem::Other)?;
         ask_itself(&api, thread, text, is_wanted)
+    }
+
+    /// Notes the way to a computer while that one tells us its news.
+    fn keep(&self, link: &Link, way: Option<&Way>) {
+        let mut open = lock(&self.open);
+        match way.filter(|way| way.news.is_some()) {
+            Some(way) => drop(open.insert(link.environment.clone(), (link.key.clone(), way.api.clone()))),
+            None => drop(open.remove(&link.environment)),
+        }
     }
 
     /// Forgets a computer and its key. The error is for the person.
@@ -624,6 +644,7 @@ impl Remote {
             let (room, mine) = (room.clone(), environment.clone());
             let work = move || {
                 Reader::new(&mine).run(&room);
+                lock(&room.remote().open).remove(&mine);
                 lock(&room.remote().links).asked.remove(&mine);
             };
             if std::thread::Builder::new().stack_size(1 << 20).spawn(work).is_ok() {
@@ -664,10 +685,27 @@ struct Chat {
     heard: String,
 }
 
+/// An agent of Claude Code there. T3 Code has a chat for it, which tells its steps and belongs to nobody at a table.
+struct Aide {
+    /// The chat of its Claude.
+    parent: String,
+    id: String,
+    name: String,
+    mark: String,
+    answer: String,
+    /// The steps and the messages that the room has heard of.
+    told: HashSet<String>,
+    looked: Option<Instant>,
+    /// T3 Code cannot give it. Its start and its end are still told.
+    is_closed: bool,
+}
+
 /// Asks one computer again and again.
 struct Reader {
     environment: String,
     chats: HashMap<String, Chat>,
+    /// Those that work, by the id of their own chat.
+    aides: HashMap<String, Aide>,
     /// The number of the last change there.
     sequence: Value,
     /// So far its clock is behind ours. Each answer says it again: either clock can be corrected at any time.
@@ -676,6 +714,8 @@ struct Reader {
     has_news: bool,
     /// Not before this time we ask for its news again.
     no_news_until: Option<Instant>,
+    /// When it last looked for forgotten side chats.
+    tidied: Option<Instant>,
 }
 
 /// The way to a computer that answers.
@@ -767,7 +807,7 @@ fn hidden(link: &Link, thread: &str, hidden: bool, archived: bool) -> SessionRep
 
 impl Reader {
     fn new(environment: &str) -> Reader {
-        Reader { environment: environment.into(), chats: HashMap::new(), sequence: Value::Null, clock: 0, has_news: false, no_news_until: None }
+        Reader { environment: environment.into(), chats: HashMap::new(), aides: HashMap::new(), sequence: Value::Null, clock: 0, has_news: false, no_news_until: None, tidied: None }
     }
 
     fn run(&mut self, room: &Room) {
@@ -801,6 +841,7 @@ impl Reader {
                     (state, e, wait)
                 }
             };
+            remote.keep(&link, way.as_ref());
             if remote.set_state(&self.environment, state) {
                 room.tell_page();
             }
@@ -846,6 +887,7 @@ impl Reader {
                         self.no_news_until = Some(Instant::now() + NO_NEWS);
                     }
                     way = None; // First see who is there now.
+                    remote.keep(&link, None);
                 }
                 continue;
             }
@@ -906,7 +948,9 @@ impl Reader {
         let watches = self.has_news && room.viewers() > 0;
         let mut is_complete = true;
         for thread in &all {
-            if !is_news && !(watches && takes_steps(thread) && self.chats.get(string(thread, "id")).is_some_and(is_due)) {
+            let id = string(thread, "id");
+            let is_aide_due = || self.aides.get(id).is_some_and(|aide| aide.looked.is_none_or(|at| at.elapsed() >= AGAIN));
+            if !is_news && !(watches && takes_steps(thread) && (self.chats.get(id).is_some_and(is_due) || is_aide_due())) {
                 continue;
             }
             let Err(problem) = self.look_at(room, link, api, thread, shell) else { continue };
@@ -923,8 +967,12 @@ impl Reader {
                 room.apply(&hidden(link, &id, true, true));
                 self.chats.remove(&id);
             }
-            tidy_up(api, shell);
             self.sequence = if is_complete { sequence } else { Value::Null };
+        }
+        // A forgotten side chat gets old without any news.
+        if is_news || self.tidied.is_none_or(|at| at.elapsed() >= TIDY_AGAIN) {
+            self.tidied = Some(Instant::now());
+            tidy_up(api, shell);
         }
         for thread in all.into_iter().filter(|t| is_at_work(t)) {
             let id = string(thread, "id");
@@ -953,8 +1001,11 @@ impl Reader {
         let (id, lineage) = (string(thread, "id"), &thread["lineage"]);
         // The agents that Claude Code itself starts have a chat there too. They belong to their Claude, as at home.
         let is_agent = lineage["relationshipToParent"] == "subagent";
-        if id.is_empty() || id.starts_with(QUESTION) || is_agent && thread["creationSource"] == "provider" {
+        if id.is_empty() || id.starts_with(QUESTION) {
             return Ok(());
+        }
+        if is_agent && thread["creationSource"] == "provider" {
+            return self.look_at_aide(room, link, api, thread);
         }
         let archived = !thread["archivedAt"].is_null() || !thread["deletedAt"].is_null();
         let is_away = archived || thread["settledOverride"] == "settled";
@@ -1023,20 +1074,25 @@ impl Reader {
             let is_told = |e: &Event| e.at <= last && (is_over || e.kind != Kind::End);
             chat.told.extend(events.iter().take(from).filter(|e| is_told(e)).map(|e| e.name.clone()));
         }
+        let news = aides(id, projection, &chat.told);
         only_news(&mut events, &mut chat.told);
         let facts = facts(thread, projection, shell);
         let parent = lineage["parentThreadId"].as_str().filter(|_| is_agent || lineage["workflowStep"] == true || id.starts_with(Aside::THREAD));
         let mut last = chat.last;
         let mut reports = Vec::new();
+        let mut asks = Vec::new();
         for event in events {
             let hook = event.hook.to_string();
             let Some(report) = Json::parse(&hook).ok().and_then(|hook| hook_translator::translate(&hook, event.at, &link.label, true)) else { continue };
             last = event.at.max(last + 1);
             let is_agents = report.agent.as_deref().is_some_and(|a| !a.is_empty());
-            let mut report = SessionReport { sent_at: last, session_id: key.clone(), rank: 0, t3_parent: parent.map(str::to_owned), t3_title: Some(title.clone()), ..report };
+            let mut report = SessionReport { sent_at: last, session_id: key.clone(), rank: 0, t3_parent: parent.map(str::to_owned), t3_title: Some(title.clone()), steers: event.hook["steers"] == true, ..report };
             let place = about(link, id);
             (report.account_id, report.account_name, report.t3_environment, report.t3_thread) = (place.account_id, place.account_name, place.t3_environment, place.t3_thread);
-            if !is_agents {
+            if is_agents {
+                let (of, status) = (|name| string(&event.hook, name), &event.hook["status"]);
+                crew::add_told(&mut report, &crew::Told { name: of("title"), prompt: of("prompt"), said: of("last_assistant_message"), failed: status == "failed", stopped: is_stopped(status) });
+            } else {
                 (report.folder, report.cwd, report.model) = (facts.folder.clone(), facts.cwd.clone(), facts.model.clone());
                 (report.context, report.context_size) = (facts.context, facts.context_size.or(report.context_size));
             }
@@ -1047,13 +1103,13 @@ impl Reader {
             // The files are on the other computer, and nobody can read them from here.
             report.docs = None;
             // What the person wrote can be too long ago. The name of the chat says what it is about.
-            if known.is_none() && !chat.is_shown && reports.is_empty() && report.task.is_none() {
+            if known.is_none() && !chat.is_shown && reports.is_empty() && asks.is_empty() && report.task.is_none() {
                 report.task = Some(title.clone()).filter(|t| !t.is_empty());
             }
-            reports.push(report);
+            if event.kind == Kind::Asks { asks.push(report) } else { reports.push(report) }
         }
         chat.last = last;
-        chat.is_shown |= !reports.is_empty();
+        chat.is_shown |= !reports.is_empty() || !asks.is_empty();
         chat.title = title;
         reports.iter().for_each(|report| room.apply(report));
         if let Some(task) = named_task(thread, projection).filter(|task| chat.is_shown && chat.task != *task) {
@@ -1077,6 +1133,12 @@ impl Reader {
                 if_working: true, ..about(link, thread_id) });
             id.clone_into(&mut chat.heard);
         }
+        // Whoever asks does not work, and then its last words would come too late.
+        let later = if chat.last > last { chat.last + 1 - last + asks.len() as i64 } else { 0 };
+        for ask in asks {
+            chat.last = chat.last.max(ask.sent_at + later);
+            room.apply(&SessionReport { sent_at: ask.sent_at + later, ..ask });
+        }
         // The end of a turn tells them too.
         let jobs: Vec<classroom_core::Job> = tasks(thread, projection).iter().map(|t| t.job(time::now())).collect();
         let ids: Vec<String> = jobs.iter().map(|j| j.id.clone()).collect();
@@ -1085,11 +1147,94 @@ impl Reader {
             room.apply(&SessionReport { sent_at: chat.last, jobs: Some(jobs), if_working: true, ..about(link, thread_id) });
         }
         chat.jobs = ids;
+        self.aides.retain(|child, aide| aide.parent != id || !is_away && news.contains_key(child));
+        for (child, aide) in news.into_iter().filter(|_| !is_away && self.chats.get(id).is_some_and(|chat| chat.is_shown)) {
+            self.aides.entry(child).or_insert(aide);
+        }
         if is_away {
             room.apply(&hidden(link, id, true, archived));
         }
         Ok(())
     }
+
+    /// What an agent does, for its own card. Its Claude is as it was.
+    fn look_at_aide(&mut self, room: &Room, link: &Link, api: &T3Api, thread: &Value) -> Result<(), String> {
+        let id = string(thread, "id");
+        let Some(aide) = self.aides.get_mut(id).filter(|aide| !aide.is_closed) else { return Ok(()) };
+        let mark = ["updatedAt", "status", "itemCount"].map(|name| thread[name].to_string()).concat();
+        let is_due = self.has_news && takes_steps(thread) && aide.looked.is_some_and(|at| at.elapsed() >= AGAIN);
+        if aide.mark == mark && !is_due {
+            return Ok(());
+        }
+        let Some(chat) = self.chats.get_mut(&aide.parent) else { return Ok(()) };
+        aide.looked = Some(Instant::now());
+        let answer = api.get(&bounded(id), if aide.mark == mark { &aide.answer } else { "" })?;
+        if answer.status == 304 {
+            return Ok(());
+        }
+        let answer_mark = answer.mark.clone();
+        let whole = match read(answer) {
+            Ok((whole, _)) => whole,
+            Err(why) if why == ENDED => return Err(why),
+            Err(_) => {
+                aide.is_closed = true;
+                return Ok(());
+            }
+        };
+        (aide.mark, aide.answer) = (mark, answer_mark);
+        let projection = &whole["projection"];
+        let mut news: Vec<SessionReport> = Vec::new();
+        let mut events = events(thread, projection);
+        // What it asks stands in the chat of its Claude as well.
+        events.retain(|e| e.kind == Kind::Tool && aide.told.insert(e.name.clone()));
+        events.sort_by_key(|e| e.at);
+        for event in events.iter().skip(events.len().saturating_sub(MOST_STEPS)) {
+            let hook = event.hook.to_string();
+            let step = Json::parse(&hook).ok().and_then(|hook| hook_translator::translate(&hook, 0, &link.label, true));
+            news.extend(step.map(|step| SessionReport { todo: step.todo.clone(), ..step.of_agent() }));
+        }
+        let mut words = words_of_turn(thread, projection);
+        words.retain(|(id, _)| aide.told.insert((*id).to_owned()));
+        let from = words.len().saturating_sub(HEARD);
+        // Its steps stand in the first message of all.
+        news.extend(words.iter().enumerate().map(|(i, (_, said))| crew::heard(said, i >= from)).filter(|own| *own != SessionReport::default()));
+        for own in news {
+            chat.last = time::now().max(chat.last + 1);
+            let own = SessionReport { sent_at: chat.last, ..own };
+            room.apply(&SessionReport { sent_at: chat.last, agent: Some(aide.id.clone()), agent_name: Some(aide.name.clone()), own: Some(Box::new(own)), ..about(link, &aide.parent) });
+        }
+        Ok(())
+    }
+}
+
+/// The agents in a chat that work now, by the id of their own chat.
+fn aides(parent: &str, projection: &Value, told: &HashSet<String>) -> HashMap<String, Aide> {
+    // Its end is only told once, so whoever goes on after that would stay for ever.
+    let is_over = |item: &Value| told.contains(&format!("{}>", string(item, "id")));
+    let items = list(projection, "visibleTurnItems").iter().map(|v| &v["item"]).filter(|item| item["type"] == "subagent" && item["origin"] == "provider_native" && is_running(item) && !is_over(item));
+    let aide = |item: &Value| {
+        let child = string(item, "childThreadId");
+        let aide = Aide { parent: parent.into(), id: fingerprint::of(string(item, "id"), 8), name: name_of_agent(item).into(), mark: String::new(), answer: String::new(), told: HashSet::new(), looked: None, is_closed: false };
+        (!child.is_empty()).then(|| (child.to_owned(), aide))
+    };
+    items.filter_map(aide).collect()
+}
+
+fn name_of_agent(item: &Value) -> &str {
+    Some(string(item, "title")).filter(|title| !title.is_empty()).unwrap_or("Agent")
+}
+
+/// What was said to an agent, or what it said. T3 Code sends a long text only once, and then it stands in the list of the agents.
+fn text_of_agent<'a>(projection: &'a Value, item: &'a Value, name: &str) -> &'a str {
+    match string(item, name) {
+        "" => list(projection, "subagents").iter().find(|a| a["id"] == item["subagentId"] && !a["id"].is_null()).map_or("", |a| string(a, name)),
+        text => text,
+    }
+}
+
+/// Nobody can say that it has finished.
+fn is_stopped(status: &Value) -> bool {
+    matches!(status.as_str(), Some("cancelled" | "interrupted" | "rolled_back"))
 }
 
 /// Those who have begun and not ended.
@@ -1101,11 +1246,65 @@ fn open_agents(events: &[Event]) -> Vec<(String, String)> {
 
 /// Asks a chat about its own work, in a side chat that is gone again afterwards. T3 Code tells that one what the chat has done until now, and its work goes on.
 pub fn ask_itself(api: &T3Api, thread: &str, text: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    ask_within(api, thread, text, Duration::from_millis(itself::PATIENCE.unsigned_abs()), is_wanted)
+}
+
+fn ask_within(api: &T3Api, thread: &str, text: &str, patience: Duration, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    let until = Instant::now() + patience;
     let side = format!("{QUESTION}{}", plugin_t3::new_id());
+    let open = Open::new();
     let asked = plugin_t3::ask_aside(api, thread, &side, text);
-    let answer = asked.map_err(Problem::Other).and_then(|()| wait_for_answer(api, &side, is_wanted));
-    let _ = plugin_t3::delete_question(api, &side);
+    if asked.as_ref().is_err_and(|why| why == t3_api::NO_SIDE_CHATS) {
+        return asked.map(|()| String::new()).map_err(Problem::Other); // There is nothing to delete.
+    }
+    let answer = asked.map_err(Problem::Other).and_then(|()| wait_for_answer(api, &side, until, is_wanted));
+    delete_side(api, &side, open);
     answer
+}
+
+/// So many side chats of this program are not deleted yet.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// One of them, until it is deleted or given up.
+struct Open;
+
+impl Open {
+    fn new() -> Open {
+        OPEN.fetch_add(1, Ordering::AcqRel);
+        Open
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Before the helper ends, and after nobody wants an answer any more: the side chats would stay behind without it.
+pub fn finish(patience: Duration) {
+    let end = Instant::now() + patience;
+    while OPEN.load(Ordering::Acquire) > 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Also if T3 Code does not do it at once. If it never does, or this program ends before, `tidy_up` does it later.
+fn delete_side(api: &T3Api, side: &str, open: Open) {
+    let (mine, id) = (api.clone(), side.to_owned());
+    let (done, is_done) = mpsc::channel::<()>();
+    let work = move || {
+        let _until_then = (done, open);
+        let _ = DELETE_AFTER.iter().any(|pause| {
+            std::thread::sleep(*pause);
+            plugin_t3::delete_question(&mine, &id).is_ok()
+        });
+    };
+    if std::thread::Builder::new().stack_size(512 * 1024).spawn(work).is_ok() {
+        let _ = is_done.recv_timeout(DELETED_WITHIN);
+    } else {
+        let _ = plugin_t3::delete_question(api, side);
+    }
 }
 
 /// Deletes the side chats of questions whose helper was closed before the answer came.
@@ -1132,12 +1331,14 @@ pub fn end_of(api: &T3Api, thread: &Value) -> Result<Option<Value>, String> {
     Ok(end_of_turn(thread, projection, said, Vec::new()).map(|end| end.hook))
 }
 
-fn wait_for_answer(api: &T3Api, thread: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
-    let end = Instant::now() + QUESTION_PATIENCE;
-    while Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(600));
-        if !is_wanted() {
-            return Err(Problem::Left);
+fn wait_for_answer(api: &T3Api, thread: &str, until: Instant, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    while Instant::now() < until {
+        // The end of the helper waits for it, so it looks more often whether anybody does than it asks.
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(200));
+            if !is_wanted() {
+                return Err(Problem::Left);
+            }
         }
         let whole = ask(api, &bounded(thread)).map_err(Problem::Other)?;
         let projection = &whole["projection"];
@@ -1305,6 +1506,8 @@ fn named_task(thread: &Value, projection: &Value) -> Option<(String, String)> {
 
 /// So many messages are told at most when a chat is read for the first time.
 const HEARD: usize = 3;
+/// So many steps of an agent are told at most at once.
+const MOST_STEPS: usize = 40;
 
 /// What Claude has written since the latest prompt, with the id of each message.
 fn words_of_turn<'a>(thread: &Value, projection: &'a Value) -> Vec<(&'a str, &'a str)> {
@@ -1346,19 +1549,20 @@ fn events(thread: &Value, projection: &Value) -> Vec<Event> {
             }
             "user_message" if item["idleCompaction"].is_null() => {
                 said.clear();
-                add(false, Kind::Prompt, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words(item) }));
+                add(false, Kind::Prompt, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words(item), "steers": item["inputIntent"] == "steer" }));
             }
             "assistant_message" => said = words(item),
             "subagent" if item["origin"] == "provider_native" => {
                 let agent = fingerprint::of(id, 8);
-                let name = item["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Agent");
+                let name = name_of_agent(item);
+                let (prompt, result) = (text_of_agent(projection, item, "prompt"), text_of_agent(projection, item, "result"));
                 names.push((name, agent.clone()));
                 if is_open {
                     agents.push(json!({ "type": "subagent", "status": "running", "id": agent, "agent_type": name }));
                 }
-                add(false, Kind::Agent, json!({ "hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": name }));
+                add(false, Kind::Agent, json!({ "hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": name, "title": item["title"], "prompt": prompt }));
                 if !is_open {
-                    add(true, Kind::Agent, json!({ "hook_event_name": "SubagentStop", "agent_id": agent, "agent_type": name }));
+                    add(true, Kind::Agent, json!({ "hook_event_name": "SubagentStop", "agent_id": agent, "agent_type": name, "title": item["title"], "prompt": prompt, "last_assistant_message": result, "status": item["status"] }));
                 }
             }
             "todo_list" => {
@@ -1617,6 +1821,8 @@ mod tests {
         breaks: bool,
         /// It is from before 0.1.0.
         is_old: bool,
+        /// It takes its time to delete a chat.
+        deletes_slowly: bool,
     }
 
     #[derive(Clone, Copy, PartialEq)]
@@ -1718,6 +1924,11 @@ mod tests {
                 says.asked.push(format!("ws {words}"));
                 if words.contains("dispatchCommand") {
                     if std::mem::take(&mut says.breaks) {
+                        return;
+                    }
+                    if says.deletes_slowly && words.contains("thread.delete") {
+                        drop(says);
+                        std::thread::sleep(Duration::from_secs(6));
                         return;
                     }
                     say(reader.get_ref(), json!({ "_tag": "Exit", "requestId": "1", "exit": { "_tag": "Success" } }));
@@ -1824,7 +2035,8 @@ mod tests {
     fn only(room: &Room) -> Session {
         let state = state(room);
         assert_eq!(1, state.tables.len() + state.sofa.len() + state.helpers.len());
-        [state.tables, state.sofa, state.helpers].concat().remove(0)
+        let one = [state.tables, state.sofa, state.helpers].concat().remove(0);
+        Session { aides: state.aides.into_iter().map(Arc::new).collect(), ..one }
     }
 
     #[test]
@@ -2095,6 +2307,62 @@ mod tests {
         assert_eq!(SessionStatus::Failed, only(&room).status_at(time::now()));
     }
 
+    /// T3 Code has a chat of its own for each agent, with its steps, and leaves out of the chat of its Claude what stands in its list of agents.
+    #[test]
+    fn an_agent_there_has_its_name_its_task_and_its_steps() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        let agent = |status: &str| json!({ "id": "a1", "type": "subagent", "origin": "provider_native", "status": status, "subagentId": "n1", "childThreadId": "child", "title": "Check the levels",
+            "prompt": "", "promptOmitted": true, "result": if status == "completed" { json!("All levels are fine.") } else { Value::Null }, "startedAt": ago(30), "completedAt": null, "updatedAt": ago(1) });
+        let step = |id: &str, command: &str, status: &str| json!({ "id": id, "type": "command_execution", "status": status, "input": command, "startedAt": ago(20), "completedAt": if status == "completed" { ago(10).into() } else { Value::Null } });
+        let says = |id: &str, text: &str| json!({ "id": id, "type": "assistant_message", "status": "completed", "text": text, "startedAt": ago(25), "completedAt": ago(25), "updatedAt": ago(25) });
+        let look_again = |reader: &mut Reader, count: i64, status: &str, items: Vec<Value>| {
+            let mut whole = chat("main-1", "running", vec![prompt(), agent(status)]);
+            whole["subagents"] = json!([{ "id": "n1", "prompt": "Look at all levels.\nDefinition of done: each level can be won" }]);
+            let mut child = thread("child", if status == "running" { "running" } else { "completed" });
+            (child["creationSource"], child["lineage"], child["itemCount"]) = ("provider".into(), json!({ "relationshipToParent": "subagent", "parentThreadId": "main-1" }), count.into());
+            let mut own = thread("main-1", "running");
+            own["itemCount"] = count.into();
+            set(&there, vec![(own, whole), (child, chat("child", "running", items))]);
+            look(&room, reader).unwrap();
+            only(&room)
+        };
+        let start = says("m1", "STEPS: Read levels > Play levels");
+        look_again(&mut reader, 1, "running", vec![start.clone(), step("c1", "ls levels", "completed")]);
+        let one = look_again(&mut reader, 2, "running", vec![start.clone(), step("c1", "ls levels", "completed"), says("m2", "Now I play.\nSTEP: Play levels"), step("c2", "npm test", "running")]);
+        assert_eq!((1, "Check the levels", SessionStatus::Working, "Make the search faster"), (one.agents.len(), &*one.agents[0].name, one.status, &*one.task));
+        assert!(!one.steps(time::now()).iter().any(|s| s.words == "Read levels"), "these are not the steps of its Claude");
+        let aide = &one.aides[0];
+        assert_eq!(("Check the levels", "Look at all levels. Definition of done: each level can be won", "each level can be won"), (aide.name(), &*aide.task.replace('\n', " "), &*aide.dod));
+        assert_eq!((SessionStatus::Working, "Now I play."), (aide.status, &*aide.said));
+        let states: Vec<_> = aide.steps(time::now()).into_iter().map(|s| (s.words, s.state)).collect();
+        assert_eq!(vec![("Read levels".to_owned(), StepState::Done), ("Play levels".to_owned(), StepState::Now)], states);
+
+        let one = look_again(&mut reader, 3, "completed", vec![start]);
+        assert_eq!((0, SessionStatus::Finished, "All levels are fine."), (one.crew_at(time::now()).len(), one.aides[0].status, &*one.aides[0].said));
+        assert!(reader.aides.is_empty(), "nobody asks for it any more");
+        let one = look_again(&mut reader, 4, "running", Vec::new());
+        assert_eq!((0, true), (one.crew_at(time::now()).len(), reader.aides.is_empty()), "its end has been told");
+    }
+
+    /// T3 Code cannot give that chat, or somebody has stopped the agent.
+    #[test]
+    fn an_agent_there_without_a_chat_or_an_end() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        for (count, status) in [(1, "running"), (2, "running"), (3, "interrupted")] {
+            let agent = json!({ "id": "a1", "type": "subagent", "origin": "provider_native", "status": status, "childThreadId": "child", "title": "Check the levels", "prompt": "Look", "startedAt": ago(30), "completedAt": null, "updatedAt": ago(1) });
+            let (mut own, mut child) = (thread("main-1", "running"), thread("child", "running"));
+            (own["itemCount"], child["itemCount"]) = (count.into(), count.into());
+            (child["creationSource"], child["lineage"]) = ("provider".into(), json!({ "relationshipToParent": "subagent" }));
+            set(&there, vec![(own, chat("main-1", "running", vec![prompt(), agent]))]);
+            lock(&there.says).shell["threads"].as_array_mut().unwrap().push(child);
+            look(&room, &mut reader).unwrap();
+        }
+        let one = only(&room);
+        assert_eq!((0, SessionStatus::Working, SessionStatus::Idle, "Look"), (one.crew_at(time::now()).len(), one.status, one.aides[0].status, &*one.aides[0].task));
+    }
+
     #[test]
     fn a_chat_is_asked_about_its_own_work_and_nothing_stays() {
         let (there, temp) = (There::new(), TempDir::new());
@@ -2128,6 +2396,120 @@ mod tests {
         lock(&there.says).is_old = true;
         let old = room.remote().ask_itself("env-far", "t 1", hook_translator::ASK_ITSELF, &|| true);
         assert!(matches!(&old, Err(Problem::Other(words)) if words == t3_api::NO_SIDE_CHATS), "{:?}", old.is_ok());
+    }
+
+    /// What was done with the side chats, in order.
+    fn done_aside(there: &There) -> Vec<String> {
+        let commands = lock(&there.says).asked.iter().filter_map(|a| serde_json::from_str(a.strip_prefix("ws ")?).ok()).map(|mut c: Value| c["payload"].take()).collect::<Vec<Value>>();
+        commands.iter().map(|c| string(c, "type").to_owned()).filter(|kind| !kind.is_empty()).collect()
+    }
+
+    fn deleted(there: &There) -> usize {
+        done_aside(there).iter().filter(|kind| *kind == "thread.delete").count()
+    }
+
+    #[test]
+    fn a_side_chat_is_deleted_whatever_happens() {
+        let there = There::new();
+        lock(&there.says).tells = true;
+        let api = T3Api::at((Ipv4Addr::LOCALHOST, there.port).into(), KEY);
+        let ask = |patience: u64, is_wanted: &dyn Fn() -> bool| ask_within(&api, "t 1", "How is it?", Duration::from_millis(patience), is_wanted);
+        // It cannot be read.
+        assert!(matches!(ask(5000, &|| true), Err(Problem::Other(_))) && deleted(&there) == 1);
+        // It never answers.
+        lock(&there.says).chats.insert(QUESTION.into(), chat(QUESTION, "running", vec![prompt()]));
+        assert!(matches!(ask(700, &|| true), Err(Problem::Slow)) && deleted(&there) == 2);
+        // Nobody looks any more.
+        assert!(matches!(ask(5000, &|| false), Err(Problem::Left)) && deleted(&there) == 3);
+        // The line breaks while it is begun: nobody knows whether it is there.
+        lock(&there.says).breaks = true;
+        assert!(matches!(ask(5000, &|| true), Err(Problem::Other(_))) && deleted(&there) == 4);
+        // The line breaks while it is deleted.
+        let breaks = || {
+            lock(&there.says).breaks = true;
+            false
+        };
+        assert!(matches!(ask(5000, &breaks), Err(Problem::Left)));
+        soon("another try", || deleted(&there) == 6);
+        // One that has no side chats has nothing to delete.
+        let old = api.clone().speaking(true);
+        assert!(matches!(ask_itself(&old, "t 1", "x", &|| true), Err(Problem::Other(words)) if words == t3_api::NO_SIDE_CHATS));
+        assert_eq!(6, deleted(&there));
+    }
+
+    #[test]
+    fn the_end_of_the_helper_waits_for_side_chats_but_not_for_long() {
+        let there = There::new();
+        lock(&there.says).tells = true;
+        lock(&there.says).chats.insert(QUESTION.into(), chat(QUESTION, "running", vec![prompt()]));
+        let (api, is_wanted) = (T3Api::at((Ipv4Addr::LOCALHOST, there.port).into(), KEY), Arc::new(Mutex::new(true)));
+        let mine = is_wanted.clone();
+        std::thread::spawn(move || ask_itself(&api, "t 1", "x", &|| *lock(&mine)).is_ok());
+        soon("the question", || done_aside(&there).len() == 3);
+        // Nobody wants it any more, and the line breaks at the first try to delete it. Side chats of other tests can be open too.
+        lock(&there.says).breaks = true;
+        *lock(&is_wanted) = false;
+        finish(Duration::from_secs(15));
+        assert_eq!(2, deleted(&there));
+        let (_hangs, start) = (Open::new(), Instant::now());
+        finish(Duration::from_millis(100));
+        assert!((100..2000).contains(&start.elapsed().as_millis()), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn an_answer_does_not_wait_until_its_side_chat_is_gone() {
+        let there = There::new();
+        let said = json!({ "id": "i9", "type": "assistant_message", "status": "completed", "text": "TASK: Login fix", "startedAt": ago(1), "completedAt": ago(1), "updatedAt": ago(1) });
+        lock(&there.says).chats.insert(QUESTION.into(), chat(QUESTION, "completed", vec![prompt(), said]));
+        lock(&there.says).tells = true;
+        lock(&there.says).deletes_slowly = true;
+        let start = Instant::now();
+        assert!(ask_itself(&T3Api::at((Ipv4Addr::LOCALHOST, there.port).into(), KEY), "t 1", "x", &|| true).is_ok_and(|said| said == "TASK: Login fix"));
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn who_is_there_is_asked_only_if_it_is_not_known() {
+        let (there, temp) = (There::new(), TempDir::new());
+        lock(&there.says).tells = true;
+        lock(&there.says).shell = json!({ "projects": [], "threads": [], "snapshotSequence": 1 });
+        let (room, _) = connected(&there, &temp);
+        let lookups = || lock(&there.says).asked.iter().filter(|a| a.starts_with("/.well-known")).count();
+        let ask = || {
+            let before = lookups();
+            assert!(room.remote().ask_itself("env-far", "t 1", "x", &|| false).is_err());
+            lookups() - before
+        };
+        assert_eq!(1, ask(), "nobody has a connection yet");
+        room.follow_computers();
+        soon("its news", || lock(&room.remote().open).contains_key("env-far"));
+        assert_eq!(0, ask(), "it tells its news");
+        // The key must not go to whoever has that address next.
+        lock(&there.says).is_mute = true;
+        lock(&there.says).environment = "env-other".into();
+        soon("the end of the news", || lock(&room.remote().open).is_empty());
+        let keys = || lock(&there.says).asked.iter().filter(|a| a.contains(" true ") || a.starts_with("ws ")).count();
+        let before = keys();
+        assert!(room.remote().ask_itself("env-far", "t 1", "x", &|| false).is_err());
+        assert_eq!(before, keys());
+        room.stop();
+    }
+
+    #[test]
+    fn a_forgotten_side_chat_goes_without_news() {
+        let (there, temp) = (There::new(), TempDir::new());
+        lock(&there.says).tells = true;
+        let (room, mut reader) = connected(&there, &temp);
+        let mut old = thread(&format!("{QUESTION}old"), "completed");
+        old["updatedAt"] = time::format(time::now() - FORGOTTEN + 2 * SECOND).into();
+        lock(&there.says).shell = json!({ "projects": [], "threads": [old], "snapshotSequence": 9 });
+        look(&room, &mut reader).unwrap();
+        assert_eq!((0, 0), (deleted(&there), state(&room).tables.len()), "its question can still be open");
+        let reader = std::cell::RefCell::new(reader);
+        soon("it is gone", || {
+            look(&room, &mut reader.borrow_mut()).unwrap();
+            deleted(&there) == 1
+        });
     }
 
     #[test]
@@ -2730,6 +3112,24 @@ mod tests {
             id: "x".into(), brief: false, stop: false }).is_some_and(|words| words.contains("Nothing was sent")));
     }
 
+    /// The first look that finds its question also finds what it wrote just before.
+    #[test]
+    fn who_asks_there_has_also_said_something() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = connected(&there, &temp);
+        set(&there, vec![(thread("t", "running"), chat("t", "running", vec![prompt()]))]);
+        look(&room, &mut reader).unwrap();
+        let says = json!({ "id": "m1", "type": "assistant_message", "status": "completed", "text": "I clean up first.", "startedAt": ago(5), "completedAt": ago(5), "updatedAt": ago(5) });
+        let asks = json!({ "id": "q1", "type": "approval_request", "requestKind": "command", "prompt": "rm old", "status": "waiting", "startedAt": ago(4), "completedAt": null, "updatedAt": ago(4) });
+        let steer = json!({ "id": "i2", "type": "user_message", "inputIntent": "steer", "status": "completed", "text": "Please leave the folder with the pictures alone", "startedAt": ago(6), "completedAt": ago(6) });
+        let mut shell = thread("t", "running");
+        shell["itemCount"] = 4.into();
+        set(&there, vec![(shell, chat("t", "running", vec![prompt(), steer, says, asks]))]);
+        look(&room, &mut reader).unwrap();
+        let one = only(&room);
+        assert_eq!((SessionStatus::NeedsYou, "I clean up first.", "Make the search faster"), (one.status, &*one.said, &*one.task));
+    }
+
     /// Its clock is five hours behind, and somebody sets it while we are connected.
     #[test]
     fn a_clock_can_be_set_at_any_time() {
@@ -2937,7 +3337,7 @@ mod tests {
         shell["itemCount"] = 9.into();
         set(&there, vec![(shell, chat("t", "completed", items))]);
         look(&room, &mut reader).unwrap();
-        assert_eq!((SessionStatus::Finished, 0, vec![StepState::Done; 3]), (only(&room).status, only(&room).jobs.len(), states()));
+        assert_eq!((SessionStatus::Finished, 0, vec![StepState::Done, StepState::Done, StepState::Next]), (only(&room).status, only(&room).jobs.len(), states()));
     }
 
     /// With a real server of T3 Code, of any version. REAL_LINK is a pairing link, and its chat "t1" belongs to a made-up Claude that no model is behind:

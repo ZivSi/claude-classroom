@@ -50,6 +50,36 @@ fn a_session_that_does_not_find_the_repository() {
 }
 
 #[test]
+fn a_failed_step_says_what_it_was() {
+    let t = test();
+    prompt(&t);
+    let run = |call: &str, activity: &str, detail: Option<&str>, action: &str| {
+        t.clock.add(SECOND);
+        let of = || SessionReport { action: some(action), call: some(call), detail: detail.map(String::from), ..t.report(Some(Working), 0) };
+        t.store.apply(&SessionReport { activity: some(activity), ..of() });
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { activity: some("Thinking"), action_done: true, trouble: Trouble::of_failure(RED.unwrap()), ..of() });
+    };
+    let did = || t.only().insight(t.now()).unwrap().did;
+    run("a", "Bash: Test the\u{200B} page", Some("Bash: cargo test -p web"), "cd · cargo test · tail");
+    run("b", "Bash: TOKEN=hunter2 npm test", Some("Bash: TOKEN=hunter2 npm test"), "npm test");
+    run("c", "Bash: TOKEN=hunter2 npm test", None, "npm test");
+    run("d", "Bash", None, "bash");
+    step(&t, "read a.rs", None);
+    assert_eq!(vec!["Test the page", "npm test", "npm test", "", ""], did());
+    // The same after a restart, and nothing that could be a secret is kept.
+    let (saved, other) = (t.store.save(), t.another());
+    other.load(&saved);
+    assert_eq!(did(), other.snapshot()[0].insight(t.now()).unwrap().did);
+    assert!(!serde_json::to_string(&t.only().trail).unwrap().contains("hunter2"));
+    // Only the latest, each of them short
+    (0..20).for_each(|i| run(&format!("{i}"), &format!("Bash: {i} {}", "é\u{1F600}".repeat(99)), Some("Bash: x"), "x"));
+    let all = did();
+    assert!(all.len() == 8 && all.iter().all(|words| text::len(words) <= 40 && words.ends_with('…')), "{all:?}");
+    assert!(all[7].starts_with("19 "));
+}
+
+#[test]
 fn it_ends_well_or_not() {
     let t = test();
     prompt(&t);
@@ -190,6 +220,44 @@ fn what_a_step_shows_depends_on_the_step() {
     assert!(["cat", "cd · grep", "ls", "diff"].iter().all(|action| Trouble::of_marked_step(action).is_none()), "what it shows can be about anything");
 }
 
+#[test]
+fn a_search_without_a_result_is_no_trouble() {
+    for (action, said) in [
+        ("grep", "Exit code 1\n"), ("cd · ls · grep", "Exit code 1\na.rs\nb.rs"), ("npm ci · findstr", "Exit code 1\nadded 12 packages"), ("git diff", "Exit code 1\n-old\n+new"),
+        ("cat · rg", "Exit code 1\nnotes.txt:4: permission denied\n    a syntax error here"), ("cd · which", "Exit code 1\n/usr/bin/git\nwhich: no deno in (/usr/bin)"),
+        ("cat · node · which", "Exit code 2\nok\nwhich: no deno in (/usr/bin)\nwhich: no bun in (/usr/bin)"), ("ls · test", "Exit code 1\na.rs"), ("ls · where", "Exit code 1\na.rs"),
+        ("get_screen", "PAUSED: the user took control of the PC. End your turn."), ("node x.js · type", "PAUSED: the user took control"),
+    ] {
+        assert_eq!(None, Trouble::of_failed_step(action, said), "{action}: {said}");
+    }
+    let kind = |action: &str, said: &str| Trouble::of_failed_step(action, said).map(|t| t.kind);
+    for (action, said, expected) in [
+        ("cd · grep", "Exit code 2\ngrep: a.rs: No such file or directory", "file"), ("ls", "Exit code 1\nls: nowhere: No such file or directory", "file"),
+        ("grep", "Exit code 2\ngrep: Unmatched [, [^, [:, [., or [=", ""), ("cat · sed", "Exit code 1\nsed: -e expression #1, char 3: unknown command", ""),
+        ("cargo test · grep", "Exit code 1\ntest result: FAILED. 3 passed; 1 failed", "tests"), ("node · grep", "Exit code 1\nError: no answer", ""),
+        ("cd · cat · head", "Exit code 1\nTraceback (most recent call last):\n  File \"a.py\"\nKeyError: 'x'", ""), ("cat · ls", "Exit code 1\n/usr/bin/bash: line 3: jq: command not found", "program"),
+        ("grep · node", "Exit code 1\nno answer", ""), ("which", "Exit code 127\nbash: which: command not found", "program"), ("click", "The window is gone. PAUSED: the user took control", ""),
+    ] {
+        assert_eq!(Some(expected), kind(action, said).as_deref(), "{action}: {said}");
+    }
+    let t = test();
+    prompt(&t);
+    for _ in 0..6 {
+        t.clock.add(SECOND);
+        let trouble = Trouble::of_failed_step("cd · grep", "Exit code 1\na.rs");
+        t.store.apply(&SessionReport { action: some("cd · grep"), action_done: true, call: some(&t.now().to_string()), trouble, ..t.report(Some(Working), 0) });
+    }
+    assert_eq!("Going well / 6 steps so far", words(&t));
+    // Long and odd output
+    let start = std::time::Instant::now();
+    for text in ["ß", "a:", "which: no x\n", "\n", "grep: \u{1F600}\n", "error", "\u{0}:\u{200B}"] {
+        for action in ["grep", "cd · cat · ls", "node · grep", "", " · "] {
+            let _ = Trouble::of_failed_step(action, &format!("Exit code 1\n{}", text.repeat(100_000)));
+        }
+    }
+    assert!(start.elapsed().as_secs() < 20);
+}
+
 fn says(t: &Test, said: &str) {
     t.clock.add(SECOND);
     t.store.apply(&SessionReport { said: some(said), doubt: doubt(said), if_working: true, status: None, ..t.report(None, 0) });
@@ -294,4 +362,15 @@ fn many_steps_without_a_result() {
     assert_eq!("No result for a while / 17 steps in 22 min.", words(&t));
     step(&t, "git commit", None);
     assert_eq!("Going well / 1 file changed", words(&t));
+}
+
+#[test]
+fn a_search_that_may_never_have_run_hides_nothing() {
+    for (action, said) in [
+        ("npm run lint · grep", "Exit code 1\na.js\n  3:1  no-undef\n3 problems"), ("deploy · grep", "Exit code 1\nDeploy rejected: quota exceeded"),
+        ("npm ci · npm run lint · grep", "Exit code 1\nadded 12 packages\n3 problems"), ("npm ci · ls", "Exit code 1\nThe lock file is out of date"),
+    ] {
+        assert!(Trouble::of_failed_step(action, said).is_some(), "{action}: {said}");
+    }
+    assert_eq!(None, Trouble::of_failed_step("npm run lint · grep", "Exit code 1"), "nothing says that something went wrong");
 }

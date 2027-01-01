@@ -11,7 +11,7 @@ use classroom_core::{text, time, Ask, Time, GO_ON};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -242,6 +242,21 @@ impl Asked {
     /// The key for this computer that T3 Code has just taken, and the list of its chats.
     pub fn here(&self) -> Result<(T3Api, Value), String> {
         self.with(&Way::Here { session: String::new(), folders: Vec::new() }, |api| Ok((api.clone(), super::remote::shell(api)?)))
+    }
+
+    /// Only the key for this computer, for somebody who needs it for long: meanwhile the cards can have it too.
+    pub fn key(&self) -> Result<T3Api, String> {
+        self.key_at(&local_files::t3_home())
+    }
+
+    /// T3 Code says in one word whether it still takes it. Without that, a start of T3 Code or a sleep of the computer would be noticed too late.
+    fn key_at(&self, t3_home: &Path) -> Result<T3Api, String> {
+        let take = |api: &T3Api| {
+            let (status, answer) = api.http("GET", "/api/auth/session", "")?;
+            let is_good = status == 200 && serde_json::from_str::<Value>(&answer).is_ok_and(|answer| answer["authenticated"] == true);
+            if is_good { Ok(api.clone()) } else { Err(format!("T3 Code did not take our key ({status}).")) }
+        };
+        lock(&self.key).with(t3_home, take)?.ok_or_else(|| format!("{}: it is not open", t3_api::NOT_REACHED))
     }
 
     fn with<T>(&self, way: &Way, work: impl Fn(&T3Api) -> Result<T, String>) -> Result<T, String> {
@@ -541,6 +556,52 @@ mod tests {
 
     fn part(name: &str, words: &str) -> (String, String) {
         (name.into(), words.into())
+    }
+
+    /// Whoever only needs the key does not read all chats, and gets a new one if T3 Code does not take the old one any more.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_comes_without_the_list_of_all_chats() {
+        use std::os::unix::fs::PermissionsExt;
+        let (temp, listener) = (crate::testing::TempDir::new(), TcpListener::bind("127.0.0.1:0").unwrap());
+        let path = temp.path("");
+        let home = Path::new(&path);
+        for folder in ["userdata", "bin"] {
+            std::fs::create_dir(home.join(folder)).unwrap();
+        }
+        std::fs::write(home.join("userdata/environment-id"), "e").unwrap();
+        std::fs::write(home.join("userdata/server-runtime.json"), json!({ "port": listener.local_addr().unwrap().port() }).to_string()).unwrap();
+        let program = home.join("bin/t3");
+        std::fs::write(&program, "#!/bin/sh\necho x >> \"$T3CODE_HOME/keys\"\necho abcdefghijklmnopqrstuvwxyz\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let says: Arc<Mutex<(Vec<String>, bool)>> = Arc::default();
+        let mine = says.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                let mut says = lock(&mine);
+                says.0.push(String::from_utf8_lossy(&head).split(' ').nth(1).unwrap().to_owned());
+                // It refuses a key only once.
+                let is_good = !(head.windows(7).any(|part| part == b"Bearer ") && std::mem::take(&mut says.1));
+                let about = json!({ "environmentId": "e", "orchestrationProtocolVersion": 2, "authenticated": is_good, "auth": { "bootstrapMethods": ["desktop-bootstrap"] } });
+                let _ = write!(stream, "HTTP/1.0 200 OK\r\n\r\n{about}");
+            }
+        });
+        let keys = || std::fs::read_to_string(home.join("keys")).unwrap().lines().count();
+        let asked = Asked::default();
+        assert!(asked.key_at(home).is_ok() && keys() == 1);
+        let before = lock(&says).0.len();
+        assert!(asked.key_at(home).is_ok() && keys() == 1, "the same key");
+        assert_eq!(["/api/auth/session"], lock(&says).0[before..]);
+        assert!(asked.key.try_lock().is_ok(), "the cards can have it meanwhile");
+        lock(&says).1 = true;
+        assert!(asked.key_at(home).is_ok() && keys() == 2, "T3 Code has started again");
+        assert!(lock(&says).0.iter().all(|path| !path.contains("orchestration")));
     }
 
     #[test]

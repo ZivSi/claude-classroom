@@ -16,6 +16,13 @@ pub fn question_of(message: &str) -> Option<String> {
     question_at_end(message).or_else(|| question_to_person(message))
 }
 
+/// The last sentence of a message that waits for an answer, however it says so. A list of options is not it, but what stands above.
+pub fn last_line(message: &str) -> String {
+    let lines = text_lines(message);
+    let line = lines.iter().rfind(|line| !is_option(line)).or(lines.last()).copied().unwrap_or_default();
+    trimmed(sentences(line).last().map_or(line, |(from, until)| &line[*from..*until]))
+}
+
 /// What a message says besides its question, as much of it as fits the card: what stands right before the question matters most.
 /// None: there is nothing but the question.
 pub fn around(message: &str, question: &str) -> Option<String> {
@@ -37,17 +44,17 @@ pub fn around(message: &str, question: &str) -> Option<String> {
 fn question_to_person(message: &str) -> Option<String> {
     const TO_PERSON: [&str; 21] = ["do you want", "would you like", "would you prefer", "do you prefer", "should i ", "shall i ", "should we ", "shall we ", "may i ", "can you ", "could you ", "want me to",
         "do you have", "which one", "which of", "are you ok", "is that ok", "is this ok", "ok to proceed", "ok for you", "how would you"];
-    const WANTS: [&str; 24] = ["let me know which", "let me know whether", "let me know how you want", "let me know how you'd", "let me know what you want", "let me know what you'd", "tell me which",
+    const WANTS: [&str; 28] = ["let me know which", "let me know whether", "let me know how you want", "let me know how you'd", "let me know what you want", "let me know what you'd", "tell me which",
         "tell me whether", "tell me what you want", "tell me how you want", "please confirm", "please choose", "please pick", "please decide", "please provide", "please tell me", "waiting for your",
-        "wait for your", "i need your", "i need you to", "need your decision", "need your approval", "your decision", "once you confirm"];
+        "wait for your", "i need your", "i need you to", "need your decision", "need your approval", "needs your decision", "needs your approval", "is your decision", "once you confirm", "it's your decision", "awaiting your"];
     let mut later = 0;
     for line in text_lines(message).into_iter().rev() {
         let plain = if line.contains('`') { without_code(line) } else { line.to_owned() };
         for (from, until) in sentences(&plain).into_iter().rev() {
             let (small, words) = (plain[from..until].to_lowercase().replace('’', "'"), &line[from..until]);
             let is_question = small.trim_end_matches(is_mark).ends_with('?') && TO_PERSON.iter().any(|p| small.contains(p));
-            let is_wish = later < LAST && WANTS.iter().any(|p| small.contains(p));
-            if (is_question || is_wish) && !is_polite(&small) {
+            let is_wish = later < LAST && (WANTS.iter().any(|p| small.contains(p)) || small.trim_start_matches(is_mark).starts_with("your decision:")) && !is_no_wish(&small);
+            if (is_question && !is_retold(&small) || is_wish) && !is_polite(&small) {
                 return Some(trimmed(words)).filter(|q| !q.is_empty());
             }
             later += text::len(words);
@@ -74,6 +81,18 @@ fn sentences(line: &str) -> Vec<(usize, usize)> {
         all.push((from, line.len()));
     }
     all
+}
+
+/// The words of a wish, in a sentence that asks for nothing: "I no longer need your approval", or an offer such as "If you meant another one, tell me which".
+fn is_no_wish(small: &str) -> bool {
+    const NOT: [&str; 10] = ["n't need you", "not need you", "no longer need you", "not waiting", "nothing is waiting", "no longer waiting", "without waiting", "n't wait for your", "not wait for your", "nothing needs"];
+    let start = small.trim_start_matches(|c: char| !c.is_alphanumeric());
+    NOT.iter().any(|p| small.contains(p)) || start.starts_with("if ") && ["tell me wh", "let me know"].iter().any(|p| small.contains(p)) && !small.contains("want me to")
+}
+
+/// What somebody else wanted to know: an agent asked: "Which one?"
+fn is_retold(small: &str) -> bool {
+    ["asked: \"", "asked \"", "asked: “", "asked “"].iter().any(|p| small.contains(p))
 }
 
 /// Good manners after the work is done.
@@ -194,6 +213,29 @@ mod tests {
         }
         let far = format!("Should I use a cache here? {}", long.repeat(6));
         assert_eq!(None, question_of(&far), "that was long ago");
+    }
+
+    #[test]
+    fn a_statement_with_the_words_of_a_wish_asks_nothing() {
+        for message in ["Nothing has to change. I noted your decision in `progress.md`.", "That was your decision, so I kept it.", "Everything is merged. I no longer need your approval for that.",
+            "The build runs without waiting for your answer.", "This is the account here. If you meant a different one, such as GitHub, tell me which one and I'll check it.",
+            "Both agents are done. **Agent 2** asked: \"Which one should I use for the check?\" It took the first one, and all of the checks passed with that, on both of the systems that we have here."] {
+            assert_eq!(None, question_of(message), "{message}");
+        }
+        for (message, question) in [
+            ("Both ways work. It is your decision.", "It is your decision."),
+            ("The release needs your approval.", "The release needs your approval."),
+            ("If you want me to delete it, please confirm.", "If you want me to delete it, please confirm."),
+            ("Both work. It’s your decision.", "It’s your decision."),
+            ("Both work.\n\n**Your decision: keep it or delete it.**", "Your decision: keep it or delete it."),
+            ("The plan is there. Awaiting your decision.", "Awaiting your decision."),
+            ("Here is the plan. If that looks right, please confirm.", "If that looks right, please confirm."),
+            ("If we keep both, I need your approval for the cost.", "If we keep both, I need your approval for the cost."),
+            ("Please confirm the name, so that we don't need to do it twice.", "Please confirm the name, so that we don't need to do it twice."),
+            ("Do you want a chart? If so, tell me which one.", "Do you want a chart?"),
+        ] {
+            assert_eq!(Some(question), question_of(message).as_deref(), "{message}");
+        }
     }
 
     #[test]

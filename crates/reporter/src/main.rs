@@ -4,6 +4,7 @@
 mod action_name;
 mod asks;
 mod checks;
+mod crew;
 mod failures;
 mod files;
 mod fingerprint;
@@ -459,6 +460,10 @@ impl Program {
             report.t3_environment = Some(environment);
             report.t3_thread = Some(thread);
         }
+        let is_agent = report.agent.as_ref().is_some_and(|a| !a.is_empty());
+        if is_agent {
+            crew::add(&mut report, &hook, config.include_text);
+        }
         let transcript = hook.text("transcript_path").unwrap_or_default();
         let is_own_step = report.agent.as_ref().is_none_or(String::is_empty) && report.call.is_some() && config.include_text;
         let tool_use = hook.text("tool_use_id").unwrap_or_default();
@@ -468,6 +473,7 @@ impl Program {
             add_place(&mut report, &config_dir, &config, &mut learnt.account);
             if let Some(transcript) = Transcript::open(&transcript) {
                 is_long = !transcript.is_small();
+                report.steers = report.task.is_some() && transcript.is_in_turn();
                 if is_own_step {
                     add_words(&mut report, &transcript, &tool_use);
                 }
@@ -500,6 +506,14 @@ impl Program {
             let (delivered, _) = self.tell(&config, more, false, watcher.name());
             watcher.note(more, &installed_in, delivered, false).map(drop).map_err(|e| e.to_string())
         };
+        if is_agent && event == "SubagentStart" && config.include_text {
+            let mut late = SessionReport { sent_at: sent_at + 1, agent: report.agent.clone(), ..more };
+            return if crew::wait(&mut late, &hook) { tell_more(&late) } else { Ok(()) };
+        }
+        if is_agent && matches!(&*event, "PreToolUse" | "PermissionRequest") && config.include_text {
+            let mut late = SessionReport { sent_at: sent_at + 1, agent: report.agent.clone(), ..more };
+            return if crew::wait_for_words(&mut late, &report, &hook) { tell_more(&late) } else { Ok(()) };
+        }
         if is_turn && is_long {
             let mut facts = SessionReport { model: report.model.clone(), ..more.clone() };
             if Transcript::open(&transcript).is_some_and(|transcript| add_facts(&mut facts, &transcript, is_turn, &config, &mut None)) {
@@ -547,7 +561,7 @@ impl Program {
         false
     }
 
-    /// Asks Claude, together with a prompt, what it needs from the person. Prints nothing for a script, whose output is for a program.
+    /// Asks Claude, together with a prompt, what it needs from the person, and an agent, when it starts, for its steps. Prints nothing for a script, whose output is for a program.
     fn tip(&self, args: &[String]) -> Res<()> {
         // Claude Code waits until all of it is read.
         let input = read_input()?;
@@ -567,14 +581,20 @@ impl Program {
         if is_own_news || is_script && !is_from_app && !is_in_t3 {
             return Ok(());
         }
+        let is_agent = hook.text("hook_event_name").as_deref() == Some("SubagentStart");
+        // Claude Code also has some of its own, which nobody sees.
+        if is_agent && !["agent_id", "agent_type"].iter().all(|name| hook.text(name).is_some_and(|text| !text.trim().is_empty())) {
+            return Ok(());
+        }
         let config = Running::find(&Options::read(args)?)?.config;
         // Nobody would see it while advanced monitoring is off in the app and in T3 Code.
         if config.include_text && (self.wants_tips(&config) || config.plugin && plugin::is_monitoring(&self.state_dir)) {
             // Here Claude Code itself offers a list, also if the person has switched it on.
             let has_list = || variable("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_some() || watcher.model_of(&session).is_some_and(|model| hook_translator::has_list(&model));
-            let words = hook_translator::ASK_FOR_TIP.to_owned() + hook_translator::ASK_FOR_NAME + if is_script || is_in_t3 || !has_list() { hook_translator::ASK_FOR_STEPS } else { "" };
+            let words = if is_agent { crew::ASK_AGENT.to_owned() } else { hook_translator::ASK_FOR_TIP.to_owned() + hook_translator::ASK_FOR_NAME + hook_translator::ASK_FOR_FINDS + if is_script || is_in_t3 || !has_list() { hook_translator::ASK_FOR_STEPS } else { "" } };
+            let event = if is_agent { "SubagentStart" } else { "UserPromptSubmit" };
             let words = Json::string(&words).compact();
-            print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"UserPromptSubmit","additionalContext":{words}}}}}"#));
+            print_line(&format!(r#"{{"hookSpecificOutput":{{"hookEventName":"{event}","additionalContext":{words}}}}}"#));
         }
         Ok(())
     }
@@ -728,7 +748,7 @@ impl Program {
         let mut packet = envelope::seal(report, &key);
         // The status matters more than the lists.
         if packet.len() > MAX_BYTES {
-            packet = envelope::seal(&SessionReport { docs: None, todo: None, questions: None, agents: None, running: None, ..report.clone() }, &key);
+            packet = envelope::seal(&SessionReport { docs: None, todo: None, questions: None, agents: None, running: None, own: None, ..report.clone() }, &key);
         }
         let refused = |why: &str| Err(Undelivered::Refused(why.into()));
         match link.post(path, &packet, timeout) {
@@ -781,7 +801,10 @@ fn add_words(report: &mut SessionReport, transcript: &Transcript, tool_use: &str
         let words = hook_translator::sort_out(&said);
         (report.said, report.doubt) = (hook_translator::in_short(&words.said), classroom_core::doubt(&words.said));
         (report.tip, report.task_name, report.blocker) = (words.tip, words.name, words.blocker);
-        report.todo = report.todo.take().or(words.todo);
+        report.todo = match report.todo.take() {
+            Some(todo) => Some(classroom_core::Todo { found: words.todo.and_then(|told| told.found), ..todo }),
+            None => words.todo,
+        };
     }
     last.has_call
 }
@@ -798,11 +821,11 @@ fn wait_for_words(late: &mut SessionReport, first: &SessionReport, transcript: &
         let now = file.as_ref().map(Transcript::size);
         if let Some(transcript) = file.as_ref().filter(|_| seen != now) {
             seen = now;
-            (late.said, late.tip, late.todo, late.task_name) = (None, None, None, None);
+            (late.said, late.tip, late.todo, late.task_name, late.blocker) = (None, None, None, None, None);
             let has_call = add_words(late, transcript, tool_use);
             // It can also be nothing but a line for us.
-            let has_words = late.said.is_some() || late.tip.is_some() || late.todo.is_some() || late.task_name.is_some();
-            if has_words && (&late.said, &late.tip, &late.todo, &late.task_name) != (&first.said, &first.tip, &first.todo, &first.task_name) {
+            let has_words = late.said.is_some() || late.tip.is_some() || late.todo.is_some() || late.task_name.is_some() || late.blocker.is_some();
+            if has_words && (&late.said, &late.tip, &late.todo, &late.task_name, &late.blocker) != (&first.said, &first.tip, &first.todo, &first.task_name, &first.blocker) {
                 return true;
             }
             // The words stand in front of their call, so nothing comes any more.

@@ -86,7 +86,7 @@ fn plan_of(project: &str) -> Option<Todo> {
         _ => return None,
     };
     let step = |words: &str| TodoStep { words: words.into(), ..Default::default() };
-    Some(Todo { all: true, told: true, steps: steps.into_iter().map(step).collect(), now: None })
+    Some(Todo { all: true, told: true, steps: steps.into_iter().map(step).collect(), now: None, found: None })
 }
 
 /// That many at three tables, most of them at work, one of ten with a team, and a third as many on the sofa.

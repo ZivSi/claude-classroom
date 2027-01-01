@@ -76,15 +76,48 @@ pub(crate) const LOOKS: [&str; 12] = ["read", "grep", "glob", "find", "ls", "cat
 /// Programs that say nothing about what a command was for.
 pub(crate) const MINOR: [&str; 5] = ["cd", "sleep", "echo", "pwd", "mkdir"];
 /// Their exit code only says that nothing was found, or that two things differ.
-const SEARCHES: [&str; 8] = ["grep", "rg", "find", "diff", "cmp", "test", "[", "which"];
+const SEARCHES: [&str; 10] = ["grep", "rg", "find", "diff", "cmp", "test", "[", "which", "where", "findstr"];
+/// What a tool says while the person uses the screen themself.
+const PAUSED: &str = "PAUSED: the user took control";
 
 /// The programs of a command, such as "git status" and "head" in "git status · head".
 pub(crate) fn parts(action: &str) -> impl Iterator<Item = &str> {
     action.split(" · ").filter(|part| !part.is_empty())
 }
 
+/// So long is what a step was, below what went wrong in it.
+const STEP_LENGTH: usize = 40;
+
+/// The start of some words, without what nobody can see.
+pub(crate) fn few_words(words: &str) -> String {
+    text::clean(&text::head(words, 200).chars().filter(|c| !text::is_unseen(*c)).collect::<String>(), STEP_LENGTH)
+}
+
+/// What a step was, from its action: "cargo test" for "cd · cargo test · tail". Empty if that says nothing.
+pub(crate) fn step_in_short(action: &str) -> String {
+    let all = || parts(action).filter(|part| !matches!(*part, "bash" | "powershell"));
+    let weight = |part: &str| if MINOR.contains(&program(part)) { 0 } else if LOOKS.contains(&program(part)) { 1 } else { 2 };
+    let most = all().map(weight).max().unwrap_or(0);
+    few_words(&all().filter(|part| weight(part) == most).collect::<Vec<_>>().join(" · "))
+}
+
 fn program(part: &str) -> &str {
     part.split(' ').next().unwrap_or_default()
+}
+
+fn is_search(part: &str) -> bool {
+    SEARCHES.contains(&program(part)) || matches!(part, "git diff" | "git grep")
+}
+
+fn only_shows(part: &str) -> bool {
+    is_search(part) || matches!(part, "cut" | "awk" | "wc" | "sort" | "tr" | "uniq") || LOOKS.contains(&program(part)) || MINOR.contains(&program(part))
+}
+
+/// The program in "grep: a.rs: No such file or directory" and "/usr/bin/bash: line 1: ...". None for what it shows, such as "a.rs:12: ...".
+fn speaker(line: &str) -> Option<&str> {
+    let name = line.split_once(':')?.0.trim_end();
+    let name = name.strip_prefix("/usr/bin/").unwrap_or(name);
+    (!name.is_empty() && name.len() < 40 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then_some(name)
 }
 
 /// What a step was for says what went wrong in it, if its output does not.
@@ -110,6 +143,9 @@ impl Trouble {
     /// What the output of a failed step says. None if nothing went wrong: a search that finds nothing also counts as failed.
     pub fn of_failure(said: &str) -> Option<Trouble> {
         let first = said.trim();
+        if first.starts_with(PAUSED) {
+            return None;
+        }
         let rest = first.strip_prefix("Exit code ").map_or(first, |r| r.trim_start_matches(|c: char| c.is_ascii_digit()).trim());
         if rest.is_empty() && !first.starts_with("Exit code 127") {
             return None;
@@ -119,12 +155,40 @@ impl Trouble {
 
     /// The same, for a step whose name is known: "cargo test" that fails without a word is trouble, "grep" is not.
     pub fn of_failed_step(action: &str, said: &str) -> Option<Trouble> {
-        let is_silent = !said.trim().is_empty() && !parts(action).any(|part| SEARCHES.contains(&program(part)));
+        if Self::found_nothing(action, said.trim()) {
+            return None;
+        }
+        let is_silent = !said.trim().is_empty() && !said.trim().starts_with(PAUSED) && !parts(action).any(is_search);
         let mut trouble = Self::of_failure(said).or_else(|| is_silent.then(Trouble::default))?;
         if trouble.kind.is_empty() {
             trouble.kind = kind_of(action).into();
         }
         Some(trouble)
+    }
+
+    /// A search at the end that found nothing gives the whole command its exit code. What went wrong before it still counts: after "npm run lint &&", the
+    /// search may never have run. So everything before it must only show something, or say that it went well.
+    fn found_nothing(action: &str, said: &str) -> bool {
+        let Some((code, rest)) = said.strip_prefix("Exit code ").map(|r| r.split_once('\n').unwrap_or((r, ""))) else { return false };
+        // The code of "which" is how many it has not found.
+        let missing = rest.lines().filter(|line| line.starts_with("which: no ")).count();
+        if missing > 0 && code.trim().parse() == Ok(missing) {
+            return Self::find(rest, false).is_none();
+        }
+        if code.trim() != "1" {
+            return false;
+        }
+        if !action.is_empty() && parts(action).all(only_shows) {
+            // It shows lines about anything, so only what a program says itself counts. After three names, others can have run.
+            let own: Vec<(&str, &str)> = rest.lines().filter_map(|line| Some((speaker(line)?, line))).collect();
+            let complains = |name: &str| name.ends_with("sh") || parts(action).any(|part| program(part) == name) || ["error", "exception", "fatal"].iter().any(|sign| name.to_lowercase().ends_with(sign));
+            return !rest.contains("Traceback (most recent") && !own.iter().any(|(name, _)| complains(name))
+                && Self::find(&own.iter().map(|(_, line)| *line).collect::<Vec<_>>().join("\n"), false).is_none();
+        }
+        let small = rest.to_lowercase();
+        let went_well = |part: &str| only_shows(part) || matches!(part, "npm ci" | "npm install") && small.lines().any(|line| line.starts_with("added "));
+        parts(action).last().is_some_and(|part| is_search(part) || part == "ls") && parts(action).all(went_well)
+            && !["error", "exception", "traceback", "fatal", "panicked"].iter().any(|sign| small.contains(sign)) && Self::find(rest, false).is_none()
     }
 
     /// Of a step that failed, as T3 Code of another computer tells it: without its output. What only shows something can show an error of somebody else.
@@ -227,5 +291,16 @@ mod tests {
             assert_eq!(3, short.split(' ').filter(|word| !word.is_empty()).count(), "{kind}: {short}");
         }
         assert_eq!("The tests failed", Trouble::in_short("tests"));
+    }
+
+    #[test]
+    fn a_step_is_told_in_a_few_words() {
+        for (action, words) in [("cd · cargo test · tail", "cargo test"), ("cd · grep · head", "grep · head"), ("cd", "cd"), ("edit a.rs", "edit a.rs"), ("npm ci · npm test:unit", "npm ci · npm test:unit"),
+            ("bash", ""), ("", ""), (" · ", ""), ("git\u{202E} \u{200B}push\n", "git push")] {
+            assert_eq!(words, step_in_short(action), "{action:?}");
+        }
+        for text in ["ß", "\u{1F600}", "a ", "\u{200B}"] {
+            assert!(text::len(&few_words(&text.repeat(5000))) <= STEP_LENGTH);
+        }
     }
 }

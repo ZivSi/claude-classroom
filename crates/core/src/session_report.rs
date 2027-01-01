@@ -99,6 +99,9 @@ pub struct SessionReport {
     /// With "working": Claude goes on by itself, because something in the background is done. That is no new task.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goes_on: bool,
+    /// With a task: the person surely wrote it in the middle of a turn, and it helps the work along.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steers: bool,
     /// True when `action` has just ended.
     #[serde(default)]
     pub action_done: bool,
@@ -126,6 +129,9 @@ pub struct SessionReport {
     /// What Claude wrote around the question that it ended its turn with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
+    /// With that question: two answers to choose from, in its own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<Vec<String>>,
     /// News about the to-do list of Claude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<Todo>,
@@ -201,6 +207,12 @@ pub struct SessionReport {
     /// Only when a whole state is repeated: the subagents.
     #[serde(default, deserialize_with = "json::optional_list", skip_serializing_if = "Option::is_none")]
     pub agents: Option<Vec<SubAgent>>,
+    /// With `agent`: the same as if that agent was a session. Its title is its real name, and its folder its type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Box<SessionReport>>,
+    /// Only in `own`: what must be true when it is done, in its own words or those of its prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dod: Option<String>,
 }
 
 impl SessionReport {
@@ -218,6 +230,29 @@ impl SessionReport {
     pub fn is_end_of_turn(&self) -> bool {
         let waits = self.status == Some(SessionStatus::NeedsYou) && (self.reply || self.error.is_some());
         !self.ended && self.agent.as_ref().is_none_or(String::is_empty) && (waits || self.status == Some(SessionStatus::Finished) && !self.if_working)
+    }
+
+    /// What it says about its agent, as if that was a session.
+    pub fn of_agent(&self) -> SessionReport {
+        SessionReport {
+            sent_at: self.sent_at,
+            rank: self.rank,
+            status: if self.agent_done { Some(SessionStatus::Finished) } else { self.status.or(Some(SessionStatus::Working)) },
+            folder: self.agent_name.clone(),
+            activity: self.activity.as_deref().map(|a| a.trim_start_matches("Subagent · ").to_owned()),
+            action: self.action.clone(),
+            action_done: self.action_done,
+            call: self.call.clone(),
+            trouble: self.trouble.clone(),
+            tests: self.tests,
+            looks: self.looks,
+            ..SessionReport::default()
+        }
+    }
+
+    /// An error has stopped it.
+    pub fn fail(&mut self, why: String) {
+        (self.status, self.activity, self.error) = (Some(SessionStatus::NeedsYou), Some(String::new()), Some(why));
     }
 
     pub fn is_own(&self) -> bool {

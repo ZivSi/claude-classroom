@@ -50,7 +50,7 @@ exit or ignores `async`. The first install saves `settings.json.before-classroom
 | UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure | Working. A tool that failed because of an interruption changes nothing. The prompt that says that something in the background is done (`goesOn`) is no new task |
 | PreToolUse for AskUserQuestion or ExitPlanMode | Needs you. T3 Code keeps a question with choices when it closes, so such a session goes on waiting, as with `reply` |
 | PermissionRequest, Notification that asks for input | Needs you |
-| Stop whose `last_assistant_message` ends with a question (`asks.rs`) | Needs you, with `reply`: the next prompt answers it. If the session closes by itself, it goes on waiting; if the person closes it (`prompt_input_exit`), it counts as finished |
+| Stop whose `last_assistant_message` says "Expecting input: Yes", or without such a line ends with a question (`asks.rs`) | Needs you, with `reply`: the next prompt answers it. If the session closes by itself, it goes on waiting; if the person closes it (`prompt_input_exit`), it counts as finished |
 | StopFailure of an agent | Like SubagentStop: Claude hears of it and goes on |
 | StopFailure | Needs you, with `error` in the words of Claude Code. The app shows it as `Failed` (see `Session::failure`) until the next prompt. `claude --print` ends right after it; such a session stays and can be resumed |
 | Stop | Finished, or Working while `background_tasks` still lists running agents or a workflow. Working with `waits` ("Waiting") while a command runs there that Claude waits for (`waiting.rs`): a server or a monitor is no reason, unless Claude says so. The reminder `idle_prompt` does not end that |
@@ -76,6 +76,14 @@ order: a report that is late for the session can still be news about its agent. 
 2 minutes, so that a late report does not bring them back. An interruption or the end of the session ends them all, and one
 that was silent for 30 minutes is dropped. At the end of a turn, `SessionReport::running` names the agents that really go on, and
 all others are done. That repairs whatever was lost.
+
+`Session::aides` holds what each agent does, as a small session with the agent's id: its title is the real name, its folder the type. Reports bring it in `own`.
+At most 50 are kept. They stand beside the sessions, for the page in `RoomState::aides` and in the file in `SavedSessions::aides`. The page reads sessions only from
+JSON objects (`json::objects`), which saves about 11 KB. The steps of agents never change what the card of their Claude says that it does.
+
+`crew.rs` of the reporter adds to each hook of an agent what its own files say (`subagents/agent-<id>.meta.json` and `.jsonl`): real name, task, words, steps and DoD.
+The files come after SubagentStart, so that async hook waits up to 5 s and sends a second report. `hook --tip` also runs at SubagentStart and gives `ASK_AGENT`
+(about 160 tokens). For other computers, `Reader::look_at_aide` reads the agent's own chat in T3 Code.
 
 ## The watcher
 
@@ -164,20 +172,33 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning.
 - The steps go on while it works, also if Claude forgets its "STEP:" line: `Plan::move_on` compares the kind of each action with the words of the steps. It
   skips at most one step, and only after the present one had a success. Such a step is `guessed`: a later "STEP:" line may go back to it.
+- `Todo::found`: what came out of a step, Claude's line "FOUND: ..." (`ASK_FOR_FINDS`, about 70 tokens with each prompt, also where Claude has a to-do list). It belongs to the step that
+  went on before the same message, and stands under it once it is done. A "STEP:" that is not on the list becomes the present step. A new list takes over what was done
+  only within the same prompt, or if all its words are the same. With every connection, the page tells the helper again whose card is open.
+- A message of the person in the middle of the work changes neither task nor steps (`Session::update`, `is_between`): it helps the work along. It counts as one only if that is sure (`SessionReport::steers`):
+  the transcript shows that the turn goes on (`Transcript::is_in_turn`), or T3 Code calls it `steer`. Any other message is a new task. Claude names the task anew
+  and writes a new "STEPS:" line if the work has changed. A list from before the last message is old (`has_old_plan`), so the side chat may replace it.
+- `plugin/repeats.rs`: the hook of each step brings along what Claude wrote last, also if that is not new. Only the first time counts, or old words would undo what came after them.
 - `job.rs`: the commands in the background (`jobs`: the whole list, `job`: one more, `job_done`). A step whose command still runs is `Background`, not done.
   For another computer they come from `pendingBackgroundTasks`: in the list of chats once the turn is over, and in `providerThreads` of the chat while
   it works. T3 Code 0.0.45 only says "monitoring", without the command.
-- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 130 tokens, and
+- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 300 tokens, and
   about 80 more with the steps and 30 with the name of the task. Only while "Advanced monitoring" is on in the app or in
   T3 Code: the app answers a report with 202 instead of 204 while it is off, and the reporter remembers that for each app in a file `no-tips-*`. It may
   answer "nothing, I'm good", or not at all. `sort_out` takes these lines out of its message. We never make one up. Not for scripts
   (`claude -p`, also those that a session in T3 Code starts: `works_for_another`), not with `--no-text`. The marks only count in capitals, and
   never in a quote (`>`) or a block of code: that is somebody else's text.
+- "Expecting input: Yes" or "No" at the end of a turn, also asked for in `ASK_FOR_TIP`: Claude says itself whether it waits for an answer (`Words::question`), and that counts more
+  than the rules in `asks.rs`. These still read the message if the line is missing: another computer, monitoring switched off, or Claude forgot it. They also
+  read it after a "No" beside a `BLOCKED` line. T3 Code itself shows the line in its chat; we take it out, also half written.
+- `answers`: two answers to that question, its line "ANSWERS: A | B" (`two_answers`), each at most 60 characters. They go with the question. Whoever clicks one sends it like a typed
+  answer, and it never becomes the name of a new task (`is_offered` in `session.rs`).
 - `blocker`: what holds Claude up, its line "BLOCKED: ...". It goes with its next message without one, and at the end of the turn. The card says "Blocked by".
 - `plugin/itself.rs`: each Claude in T3 Code is asked itself (`ASK_ITSELF`, with its last answer), in a side chat (`remote::ask_itself`: `thread.fork`,
   `thread.runtime-mode.set` to "approval-required", the question, `thread.delete`). T3 Code tells a side chat what the main thread has done since, so also a turn that still
   runs is known. It answers in the same lines (TASK, STEPS, STEP, DOING, STATE, BLOCKED, TIP), read by `sort_out`. When: advanced monitoring is on, a page is open, it works, 1 step (one that still runs counts too)
-  after 15 seconds, then every minute with 2 new steps, or every 20 seconds with 1 while its card is open (`RoomAct::Viewed`). One at a time. Our hooks do nothing in
+  after 15 seconds, then every minute with 2 new steps. A question holds up those to others for 10 seconds at most, and an answer may take 50. The one whose card is open (`RoomAct::Viewed`) waits for nobody else: every 20 seconds with 1 new step, 10 seconds after new words, and each minute, but less and less often (up to 8 minutes) while nothing new is there.
+  After a failure, that chat has 2 minutes of rest. An answer never replaces what Claude itself has written meanwhile. Who only waits for others is not asked. Our hooks do nothing in
   such a side chat (`OWN_QUESTION`), or it would sit at a table. One that a closed helper left behind is deleted after 10 minutes (`tidy_up`). T3 Code before 0.1.0 has no side chats. What it does, with files and commands, still comes from T3 Code.
 - `standing` (`core/src/standing.rs`): its lines DOING and STATE (working, testing, waiting, guessing, stuck). The card shows them for 2 minutes or 4 steps at most;
   "Testing" and "Waiting" only until the next step. "Stuck" and "Guessing"
@@ -348,7 +369,7 @@ Everything is code, with no image files.
   moves smoothly, and `floor_plan.rs` works out all places anew for each picture, so tables never touch (`tests/room.rs`).
 - `failure.rs`: the sign, the eyes and the card of a session that an error stopped.
 - `typing.rs`: the moves of someone who works, shared by hands, head and computer. One round takes 4 minutes: a slam, then typing with short rests.
-- `laboratory.rs`: what stands on the table while somebody tests, the coat and the glasses. Four acts of 8 seconds by time and seat, so neighbours
+- `laboratory.rs`: what stands on the table while somebody tests, the coat, the glasses and the sunglasses (`put_on`). Four acts of 8 seconds by time and seat, so neighbours
   differ. Rack and flask stay, and go further away while it writes. The rest is only there during its act. It is drawn with the hands
   (`Figure::draw_hands`), so a body seen from behind covers it. Everything is in lists of small numbers, because the page has to stay small.
   `Figure::is_testing` and `Seat::is_testing` tell the others.
@@ -451,10 +472,17 @@ command, path or prompt from `detail` of a report, which no file keeps and the o
 loop calls `Room::look_after`: one look at a time, 3 minutes after the last one (1 if the rules see a problem or it was unsure), only for who works and has 3 new steps (1 if it was unsure). A step that runs for 5 minutes gets a look of its own, and another one after 15. If a
 command hangs (`Worry::HANGS`), the button sends with `stop`: T3 Code ends the command first (`deliveryIntent: restart`, or `thread.turn.interrupt` up to 0.0.45, where a
 message would wait for the command). The answer is strict
-JSON with the number of a step as proof. An unsure answer only counts if the next one is of the same kind. While a warning stands, the same one changes nothing. At the end (after 3 steps or more), one more look (`DONE`) writes the
+JSON with the number of a step as proof. An unsure answer only counts if the next one is of the same kind. While a warning stands, the same one changes nothing. A finished leader is only checked once its whole T3 Code team has been done for a minute, and while a Claude waits for its own agents, only their steps count as news. At the end (after 3 steps or more), one more look (`DONE`) writes the
 definition of done from the prompt and says for each point whether the steps show it: `Session::verdict`, with `verdict.rs` for what follows from it. Its cases are in
 `done_cases.txt`. What it finds during the work is `Session::worry`, which `insight` puts before the rules, so the label, "Next step" and the teacher follow. A new
 prompt, a sent message or "No need" (then 40 minutes of peace) ends it. After a problem, such as a used-up limit, it rests for 15 minutes and Settings says why.
+
+The same answer can hold a tip (`plugin/tips.rs`, `Session::idea`), if monitoring and suggestions are on, nothing is wrong and Claude asks for nothing. A look comes also 90 s after the last one once
+a step of its plan is done. A tip only counts with words copied from the diary, without files, addresses or dangerous words that are not there. It goes after 10 minutes, a new prompt, a worry or a wish,
+and stays at least 3 minutes, also if the next look has none, so that nothing changes or goes under the mouse. The question also has what each step found, which files changed and whether tests ran since then, and what failed more than once.
+
+`plugin/missing.rs` uses the same box without a model: once two chats of one computer have missed the same program (`trouble.rs` knows its name), one of those that work says so, once. Windows and its Linux are two
+computers. Warnings, wishes and tips of the teacher come first. Whoever an error or a limit stopped gets a ready message to go on there, in `worry()`: after a limit only once the time of its reset has passed.
 
 `POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:
 

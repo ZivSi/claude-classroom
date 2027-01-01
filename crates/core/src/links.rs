@@ -45,12 +45,17 @@ pub fn open_link_and_wait(link: &str) -> Opened {
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
+#[cfg(windows)]
+use front::show;
+#[cfg(not(windows))]
+use system::browse as show;
+
 /// Shows a pull request in the browser, only after a click of the person on its address. We ourselves connect to nobody.
 pub fn open_pull(link: &str) -> Opened {
     if !is_pull(link) {
         return Opened::Nobody;
     }
-    match in_background(link.to_owned(), system::browse).map(|answer| answer.recv_timeout(PATIENCE)) {
+    match in_background(link.to_owned(), show).map(|answer| answer.recv_timeout(PATIENCE)) {
         Some(Ok(opened)) => opened,
         Some(Err(RecvTimeoutError::Timeout)) => Opened::App,
         _ => Opened::Nobody,
@@ -86,6 +91,240 @@ fn ids(link: &str) -> Option<&str> {
     (fine(environment) && fine(thread)).then_some(ids)
 }
 
+/// A window of the browser.
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq)]
+struct Window {
+    handle: isize,
+    title: String,
+}
+
+/// Which one shows the link: it is new or has another title since the click. Both lists begin with the frontmost. A title that names the pull request is
+/// sure. A page that loads slowly or wants a login does not, and one that was open already changes nothing: these only count after a while.
+#[cfg(any(windows, test))]
+fn chosen<'a>(before: &[Window], now: &'a [Window], link: &str, waited: Duration) -> Option<&'a Window> {
+    let mut parts = link.rsplit('/');
+    let number = parts.next()?;
+    let project = parts.skip(1).find(|part| *part != "-")?;
+    let names_it = |w: &Window| w.title.contains(project) && w.title.split(|c: char| !c.is_ascii_digit()).any(|n| n == number);
+    let mut fresh = now.iter().filter(|w| !before.contains(w));
+    let sure = fresh.clone().find(|w| names_it(w));
+    sure.or_else(|| fresh.next().filter(|_| waited >= Duration::from_millis(600)))
+        .or_else(|| now.iter().find(|w| names_it(w)).or(now.first()).filter(|_| waited >= Duration::from_millis(1500)))
+}
+
+/// The helper has no window, so Windows does not let the browser that it calls come to the front: that would only blink in the taskbar.
+#[cfg(windows)]
+mod front {
+    use super::system::{browse, function, wide};
+    use super::{chosen, Window};
+    use core::ffi::c_void;
+    use std::mem::{size_of, transmute, zeroed};
+    use std::sync::OnceLock;
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::Foundation::{FARPROC, HANDLE, HWND, LPARAM};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::INPUT;
+    use windows_sys::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GW_OWNER, SW_RESTORE, WNDENUMPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST};
+
+    /// As Windows has them, but not in the list of what each hook loads. One that is missing does nothing and returns zero.
+    macro_rules! late {
+        ($($library:literal: fn $name:ident($($arg:ident: $kind:ty),*) -> $result:ty;)*) => { $(
+            #[allow(non_snake_case)]
+            unsafe fn $name($($arg: $kind),*) -> $result {
+                static PLACE: OnceLock<FARPROC> = OnceLock::new();
+                type Function = unsafe extern "system" fn($($kind),*) -> $result;
+                let name = std::ffi::CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes()).unwrap_or_default();
+                let found = transmute::<FARPROC, Option<Function>>(*PLACE.get_or_init(|| function($library, name)));
+                found.map_or(zeroed(), |call| call($($arg),*))
+            }
+        )* };
+    }
+    late! {
+        "user32.dll": fn AllowSetForegroundWindow(process: u32) -> i32;
+        "user32.dll": fn EnumWindows(each: WNDENUMPROC, list: LPARAM) -> i32;
+        "user32.dll": fn GetForegroundWindow() -> HWND;
+        "user32.dll": fn GetWindow(window: HWND, which: u32) -> HWND;
+        "user32.dll": fn GetWindowLongW(window: HWND, what: i32) -> i32;
+        "user32.dll": fn GetWindowTextW(window: HWND, text: *mut u16, size: i32) -> i32;
+        "user32.dll": fn GetWindowThreadProcessId(window: HWND, process: *mut u32) -> u32;
+        "user32.dll": fn IsIconic(window: HWND) -> i32;
+        "user32.dll": fn IsWindowVisible(window: HWND) -> i32;
+        "user32.dll": fn SendInput(count: u32, inputs: *const INPUT, size: i32) -> u32;
+        "user32.dll": fn SetForegroundWindow(window: HWND) -> i32;
+        "user32.dll": fn ShowWindowAsync(window: HWND, how: i32) -> i32;
+        "dwmapi.dll": fn DwmGetWindowAttribute(window: HWND, what: u32, value: *mut c_void, size: u32) -> i32;
+        "kernel32.dll": fn OpenProcess(access: u32, inherit: i32, process: u32) -> HANDLE;
+        "kernel32.dll": fn CloseHandle(handle: HANDLE) -> i32;
+        "kernel32.dll": fn QueryFullProcessImageNameW(process: HANDLE, form: u32, name: *mut u16, size: *mut u32) -> i32;
+        "shlwapi.dll": fn AssocQueryStringW(flags: u32, what: i32, of: *const u16, verb: *const u16, out: *mut u16, size: *mut u32) -> i32;
+    }
+
+    const LOOK_EVERY: Duration = Duration::from_millis(100);
+    const LIMIT: Duration = Duration::from_millis(2300);
+    /// Each one that Windows refuses blinks in the taskbar.
+    const TRIES: usize = 3;
+
+    /// Opens a link with the person's browser, and then brings that to the front. Does not wait for the second part.
+    pub fn show(link: &str) -> bool {
+        let click = Click::new(link);
+        let opened = browse(link);
+        if let (true, Some(click)) = (opened, click) {
+            let _ = std::thread::Builder::new().stack_size(1024 * 1024).spawn(move || click.bring());
+        }
+        opened
+    }
+
+    /// How it was before the browser got the link.
+    struct Click {
+        link: String,
+        browser: String,
+        /// The process in front.
+        front: u32,
+        windows: Vec<Window>,
+    }
+
+    impl Click {
+        /// None if the browser is in front already, or not known.
+        fn new(link: &str) -> Option<Click> {
+            let browser = program_for(link)?;
+            let front = process_in_front();
+            if is(front, &browser) {
+                return None;
+            }
+            let windows = windows_of(&browser);
+            // With the right to it, a browser that runs already comes by itself, with the right window. Only the browser gets it.
+            take_right();
+            if let Some(window) = windows.first() {
+                // SAFETY: takes only a number.
+                unsafe { AllowSetForegroundWindow(process_of(window.handle as HWND)) };
+            }
+            Some(Click { link: link.to_owned(), browser, front, windows })
+        }
+
+        fn bring(self) {
+            let (start, mut tries) = (Instant::now(), 0);
+            while tries < TRIES && start.elapsed() < LIMIT {
+                sleep(LOOK_EVERY);
+                let front = process_in_front();
+                if front != 0 && front != self.front {
+                    return; // The browser is there, or the person has gone somewhere else.
+                }
+                if let Some(window) = chosen(&self.windows, &windows_of(&self.browser), &self.link, start.elapsed()) {
+                    raise(window.handle as HWND);
+                    tries += 1;
+                    sleep(LOOK_EVERY);
+                }
+            }
+        }
+    }
+
+    /// Only who had the last input may change what is in front. This one is a mouse that moves by nothing: no key, no button, and nobody notices it.
+    /// PowerToys does the same.
+    fn take_right() {
+        // SAFETY: zeros are valid in all fields, and mean just that. The size is the one of the type.
+        unsafe {
+            let nothing: INPUT = zeroed();
+            SendInput(1, &nothing, size_of::<INPUT>() as i32);
+        }
+    }
+
+    fn raise(window: HWND) {
+        // SAFETY: Windows checks the handle, also of a window that is gone.
+        unsafe {
+            if IsIconic(window) != 0 {
+                ShowWindowAsync(window, SW_RESTORE); // Never waits for a browser that hangs.
+                for _ in 0..6 {
+                    sleep(Duration::from_millis(50));
+                    if IsIconic(window) == 0 {
+                        break;
+                    }
+                }
+            }
+            take_right();
+            SetForegroundWindow(window);
+        }
+    }
+
+    fn process_in_front() -> u32 {
+        // SAFETY: takes nothing.
+        process_of(unsafe { GetForegroundWindow() })
+    }
+
+    /// 0 if there is none.
+    fn process_of(window: HWND) -> u32 {
+        let mut process = 0;
+        // SAFETY: Windows checks the handle, and the number outlives the call.
+        unsafe { GetWindowThreadProcessId(window, &mut process) };
+        process
+    }
+
+    fn is(process: u32, program: &str) -> bool {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        let (mut name, mut size) = ([0; 1024], 1024);
+        // SAFETY: the size is the one of the buffer, and an opened process is closed once.
+        let known = unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+            !process.is_null() && {
+                let known = QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut size) != 0;
+                CloseHandle(process);
+                known
+            }
+        };
+        known && text(&name).eq_ignore_ascii_case(program)
+    }
+
+    /// The program that Windows starts for such links.
+    fn program_for(link: &str) -> Option<String> {
+        let (scheme, verb) = (wide(link.split(':').next()?), wide("open"));
+        let (mut name, mut size) = ([0; 1024], 1024);
+        // SAFETY: both strings end with a zero, and the size is the one of the buffer.
+        let answer = unsafe { AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, scheme.as_ptr(), verb.as_ptr(), name.as_mut_ptr(), &mut size) };
+        Some(text(&name)).filter(|name| answer == 0 && !name.is_empty())
+    }
+
+    fn text(wide: &[u16]) -> String {
+        String::from_utf16_lossy(wide.split(|c| *c == 0).next().unwrap_or_default())
+    }
+
+    /// The normal windows of a program on this desktop, the frontmost first.
+    fn windows_of(program: &str) -> Vec<Window> {
+        unsafe extern "system" fn add(window: HWND, list: LPARAM) -> i32 {
+            // SAFETY: this is the list below, which nobody else uses during the call.
+            unsafe { (*(list as *mut Vec<HWND>)).push(window) };
+            1
+        }
+        let mut all: Vec<HWND> = Vec::new();
+        // SAFETY: the list outlives the call, and has the type that `add` expects.
+        unsafe { EnumWindows(Some(add), &mut all as *mut Vec<HWND> as LPARAM) };
+        let normal = all.into_iter().filter(|window| is_normal(*window) && is(process_of(*window), program));
+        normal.map(|window| Window { handle: window as isize, title: title(window) }).filter(|w| !w.title.is_empty()).collect()
+    }
+
+    /// No menu, no hint, no small video that stays on top, and nothing that Windows hides, as on another virtual desktop.
+    fn is_normal(window: HWND) -> bool {
+        const DWMWA_CLOAKED: u32 = 14;
+        let mut cloaked = 0u32;
+        // SAFETY: Windows checks the handle, and the size is the one of the number.
+        unsafe {
+            IsWindowVisible(window) != 0
+                && GetWindow(window, GW_OWNER).is_null()
+                && GetWindowLongW(window, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST) == 0
+                && (DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), size_of::<u32>() as u32) != 0 || cloaked == 0)
+        }
+    }
+
+    /// As Windows keeps it: the browser is not asked.
+    fn title(window: HWND) -> String {
+        let mut title = [0; 512];
+        // SAFETY: the size is the one of the buffer.
+        unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+        text(&title)
+    }
+}
+
 /// A function of Windows, only loaded now: otherwise every hook would load its library when it starts.
 #[cfg(windows)]
 pub use system::function;
@@ -109,7 +348,7 @@ mod system {
     type RegCloseKey = unsafe extern "system" fn(HKEY) -> u32;
     type ShellExecuteExW = unsafe extern "system" fn(*mut SHELLEXECUTEINFOW) -> i32;
 
-    fn wide(text: &str) -> Vec<u16> {
+    pub fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
     }
 
@@ -230,6 +469,28 @@ mod tests {
             assert!(!is_pull(bad), "{bad}");
             assert_eq!(Opened::Nobody, open_pull(bad));
         }
+    }
+
+    #[test]
+    fn the_window_with_the_pull_request_comes_to_the_front() {
+        const LINK: &str = "https://github.com/me/blog/pull/12";
+        let list = |all: &[(isize, &str)]| all.iter().map(|(handle, title)| Window { handle: *handle, title: (*title).to_owned() }).collect::<Vec<_>>();
+        let pick = |before: &[(isize, &str)], now: &[(isize, &str)], link: &str, ms| chosen(&list(before), &list(now), link, Duration::from_millis(ms)).map(|w| w.handle);
+        let before = [(1, "Music"), (2, "News - Browser")];
+        // Its title says it at once, also behind another window whose title changes, and in one that is new.
+        assert_eq!(pick(&before, &[(1, "Song 12"), (2, "Fix by me · Pull Request #12 · me/blog - Browser")], LINK, 100), Some(2));
+        assert_eq!(pick(&before, &[(1, "Music"), (2, "News - Browser"), (3, "github.com/me/blog/pull/12")], LINK, 100), Some(3));
+        assert_eq!(pick(&[], &[(4, "Text (!3) · me / site")], "https://gitlab.lan/me/site/-/merge_requests/3", 100), Some(4));
+        // Another pull request, or a page that wants a login: not at once.
+        for title in ["Pull Request #123 · me/blog", "Sign in"] {
+            assert_eq!(pick(&before, &[(1, "Music"), (2, title)], LINK, 100), None);
+            assert_eq!(pick(&before, &[(1, "Music"), (2, title)], LINK, 700), Some(2));
+        }
+        // It was open already, or nothing tells: later, and then the frontmost.
+        let open = [(1, "Music"), (2, "Pull Request #12 · me/blog")];
+        assert_eq!((pick(&open, &open, LINK, 1000), pick(&open, &open, LINK, 1600)), (None, Some(2)));
+        assert_eq!((pick(&before, &before, LINK, 1000), pick(&before, &before, LINK, 1600)), (None, Some(1)));
+        assert_eq!(pick(&before, &[], LINK, 2000), None);
     }
 
     #[test]

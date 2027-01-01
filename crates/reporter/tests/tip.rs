@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 struct Home(PathBuf);
@@ -55,6 +56,32 @@ impl Home {
         self.write(&format!(".claude-classroom/sessions/{name}{space}/{file}.json"), &note.to_string());
     }
 
+    /// An app that is connected, and what it knows.
+    fn app(&self) -> Arc<SessionStore> {
+        let app = TcpListener::bind("127.0.0.1:0").unwrap();
+        let key = "ab".repeat(32);
+        self.write(".claude/claude-classroom.json", &format!(r#"{{"hub":"http://127.0.0.1:{}","key":"{key}"}}"#, app.local_addr().unwrap().port()));
+        let store = Arc::new(SessionStore::new(Arc::new(SystemClock)));
+        let room = store.clone();
+        std::thread::spawn(move || {
+            let key = envelope::parse_key(&key).unwrap();
+            for mut stream in app.incoming().flatten() {
+                let (mut got, mut part) = (Vec::new(), [0; 4096]);
+                let report = loop {
+                    let count = stream.read(&mut part).unwrap();
+                    got.extend_from_slice(&part[..count]);
+                    let start = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| at + 4);
+                    if let Some(report) = start.and_then(|at| envelope::open_report(&got[at..], &key).ok()) {
+                        break report;
+                    }
+                };
+                room.apply(&report);
+                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
+            }
+        });
+        store
+    }
+
     /// What Claude would get.
     fn tip(&self, session: &str, prompt: &str, variables: &[(&str, &str)]) -> String {
         self.hook(&["--tip"], serde_json::json!({"session_id": session, "hook_event_name": "UserPromptSubmit", "prompt": prompt}), variables)
@@ -94,6 +121,79 @@ fn claude_is_only_asked_while_the_switch_is_on() {
     assert_eq!("", home.tip("a", "Fix it", &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")]));
     home.monitor(false);
     assert_eq!(["", ""], [home.tip("a", "Fix it", &[]), home.tip("a", "Fix it", &IN_T3)]);
+}
+
+#[test]
+fn an_agent_is_asked_once_when_it_starts() {
+    let home = Home::new("agent");
+    let start = |more: serde_json::Value, variables: &[(&str, &str)]| {
+        let mut input = serde_json::json!({"session_id": "a", "hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "Explore"});
+        input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        home.hook(&["--tip"], input, variables)
+    };
+    let none = serde_json::json!({});
+    let asked = start(none.clone(), &[]);
+    let json: serde_json::Value = serde_json::from_str(&asked).unwrap();
+    assert_eq!("SubagentStart", json["hookSpecificOutput"]["hookEventName"]);
+    assert!(asked.lines().count() == 1 && asked.contains("DOD: ") && asked.contains("STEPS: ") && !asked.contains("TIP"));
+    assert_eq!(asked, start(none.clone(), &IN_T3));
+    assert_eq!("", start(none.clone(), &[("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")]), "the output of a script is for a program");
+    for id in [serde_json::json!({"agent_id": null}), serde_json::json!({"agent_type": ""})] {
+        assert_eq!("", start(id, &[]), "it is nobody that the person sees");
+    }
+    home.write(".claude/claude-classroom.json", r#"{"hub":"","key":"","plugin":true,"includeText":false}"#);
+    assert_eq!("", start(none.clone(), &[]), "nobody would see the answer");
+    home.write(".claude/claude-classroom.json", r#"{"hub":"","key":"","plugin":true}"#);
+    assert_ne!("", start(none.clone(), &[]));
+    home.monitor(false);
+    assert_eq!(["", ""], [start(none.clone(), &[]), start(none, &IN_T3)]);
+}
+
+/// Its files come after the hook of its start, and its steps after that. The hook itself says nothing to Claude Code.
+#[test]
+fn the_card_of_an_agent_has_its_name_and_what_it_does() {
+    let home = Home::new("crew");
+    let store = home.app();
+    let transcript = home.0.join("t.jsonl");
+    home.write("t.jsonl", "{\"type\":\"user\",\"message\":{\"content\":\"Fix it\"}}\n");
+    let hook = |event: &str, more: serde_json::Value| {
+        let mut input = serde_json::json!({"session_id": "a", "hook_event_name": event, "agent_id": "a1", "agent_type": "general-purpose", "transcript_path": transcript});
+        input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        assert_eq!("", home.hook(&[], input, &[]));
+    };
+    let bash = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_use_id": "toolu_1"});
+    let line = |kind: &str, content: serde_json::Value| serde_json::json!({"type": kind, "isSidechain": true, "message": {"content": content}}).to_string() + "\n";
+    let first = line("user", "Review the parser.\nDoD: every finding has a line".into());
+    let look = || store.look().tables[0].clone();
+    assert_eq!("", home.hook(&[], serde_json::json!({"session_id": "a", "hook_event_name": "UserPromptSubmit", "prompt": "Fix it", "transcript_path": transcript}), &[]));
+    std::thread::scope(|s| {
+        s.spawn(|| hook("SubagentStart", serde_json::json!({})));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!("general-purpose", look().agents[0].name, "nobody waits for the files");
+        // A step of its Claude is newer than the start of the agent.
+        home.hook(&[], serde_json::json!({"session_id": "a", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}, "transcript_path": transcript}), &[]);
+        home.write("t/subagents/agent-a1.jsonl", &first);
+        home.write("t/subagents/agent-a1.meta.json", r#"{"agentType":"general-purpose","description":"Review the parser"}"#);
+    });
+    let session = look();
+    let aide = &session.aides[0];
+    assert_eq!(("Review the parser", "every finding has a line", SessionStatus::Working), (aide.name(), &*aide.dod, aide.status));
+    assert_eq!("Fix it", session.task);
+    let said = line("assistant", serde_json::json!([{"type": "text", "text": "I read it.\nSTEPS: Read parser > Write findings"}])) + &line("assistant", serde_json::json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}]));
+    std::thread::scope(|s| {
+        s.spawn(|| hook("PreToolUse", bash.clone()));
+        std::thread::sleep(Duration::from_millis(250));
+        home.write("t/subagents/agent-a1.jsonl", &(first.clone() + &said));
+    });
+    let session = look();
+    assert_eq!("Review the parser", session.agents[0].name);
+    let steps: Vec<_> = session.aides[0].steps(SystemClock.now()).into_iter().map(|s| s.words).collect();
+    assert_eq!((vec!["Read parser".to_owned(), "Write findings".to_owned()], "I read it."), (steps, &*session.aides[0].said), "before the step has ended");
+    hook("SubagentStop", serde_json::json!({"last_assistant_message": "Two findings."}));
+    let session = look();
+    assert_eq!((SessionStatus::Finished, "Two findings.", true), (session.aides[0].status, &*session.aides[0].said, session.agents[0].done));
+    let log = std::fs::read_to_string(home.0.join(".claude-classroom/failures.txt")).unwrap_or_default();
+    assert!(!["parser", "finding"].iter().any(|word| log.contains(word)), "{log}");
 }
 
 #[test]
@@ -143,27 +243,7 @@ fn a_script_of_a_session_in_t3_code_is_left_alone() {
 #[test]
 fn the_words_before_a_question_are_there_while_it_waits() {
     let home = Home::new("words");
-    let app = TcpListener::bind("127.0.0.1:0").unwrap();
-    let key = "ab".repeat(32);
-    home.write(".claude/claude-classroom.json", &format!(r#"{{"hub":"http://127.0.0.1:{}","key":"{key}"}}"#, app.local_addr().unwrap().port()));
-    let store = std::sync::Arc::new(SessionStore::new(std::sync::Arc::new(SystemClock)));
-    let room = store.clone();
-    std::thread::spawn(move || {
-        let key = envelope::parse_key(&key).unwrap();
-        for mut stream in app.incoming().flatten() {
-            let (mut got, mut part) = (Vec::new(), [0; 4096]);
-            let report = loop {
-                let count = stream.read(&mut part).unwrap();
-                got.extend_from_slice(&part[..count]);
-                let start = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| at + 4);
-                if let Some(report) = start.and_then(|at| envelope::open_report(&got[at..], &key).ok()) {
-                    break report;
-                }
-            };
-            room.apply(&report);
-            let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
-        }
-    });
+    let store = home.app();
     let transcript = home.0.join("t.jsonl");
     home.write("t.jsonl", "{\"type\":\"user\",\"message\":{\"content\":\"Fix it\"}}\n");
     let hook = |event: &str| {

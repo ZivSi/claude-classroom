@@ -77,6 +77,12 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The task stands right below the name on the card: a short name from Claude itself, not the prompt, which is only there without one or under "More".
 - The card of a character shows the .md files it has read, but only under "More". The card of one of its agents shows them at once. Clicking a file shows it as
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
+- The card of an agent is like that of a Claude: its real name, task, what it does now, steps and DoD. The DoD is only what its prompt says, or else
+  the agent itself: never made up, and never called met: a done one says "Not checked". Whoever looks at the card can still read what it reported.
+  Agents are asked for these lines only while advanced monitoring is on.
+- The card must be right and in sync above all else, also at the cost of tokens. Under each step that is done stands what came out of it, in Claude's own words
+  (its line "FOUND: ..."): a finding, a number, what was hard. Never made up: without one, the reason stands there as before.
+  At the end, only the steps that it began get a tick. The others stay open, so that the person sees what may be missing.
 - "Advanced monitoring" is a switch in the header. On: the card says how it goes in a few words,
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
@@ -88,6 +94,13 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   `how_often_the_teacher_is_right` with the cases in `watch_cases.txt`. It costs tokens. When a Claude has finished, the teacher checks once whether the definition of
   done is met (`Verdict`, `how_well_the_teacher_knows_the_end`, `done_cases.txt`). It takes the points only from what the person asked for. What cannot be seen from the
   steps is "not proven", and only "missing" lights up.
+- While nothing is wrong, the same look can give one tip that is made for this very work (`Session::idea`, `plugin/tips.rs`): a limit of the task that nobody checked, a finding that it passed over, parts
+  for agents. Only with Suggestions on. It calls nobody loudly, none comes twice, and "no tip" is the usual answer. It must quote where it comes from, and may name no file, address or
+  dangerous command that is not in the task or the diary. After a change, also run `how_good_the_tips_are` (`tip_cases.txt`) and `tips_and_warnings_go_together`.
+  A tip stays for at least 3 minutes, also if the next look has none: the user does not want it to vanish while reading it.
+- A Claude that an error or a limit stopped gets one ready message to go on, never before a limit has reset and never with a guessed time. If the same program is missing for two Claudes
+  of one computer, a tip says so once (`plugin/missing.rs`). Both are rules, no tokens.
+- Whoever has finished and says itself that it did not run or test its work gets "It says itself that it did not run this. Ask it to run it now." (`unchecked.rs`): rules, no tokens.
 - Settings has a soft box in a colour of its own for each part: Look, Suggestions, Start and reminders, Other computers, When something went wrong. A long text is behind a "?".
 - The violet "?" is the last button on the right, after "Whole room". It is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
   answers on a card (`guide.rs`). Only a click on "Ask" starts it. It has no tools, none of the person's settings or hooks, and is no character in the room.
@@ -148,6 +161,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   back from their browser). A closed card counts as done. Then it turns green, and a light runs around its edge (only a turning layer, no repaint). "Send to sofa" goes to the next one as well, if there is one. The teacher says what to do for the one in view (`productive.rs`). A click on it does the same as "Next step", but only
   while that is green: otherwise it does nothing. It always stands at the top left, below the title,
   whatever is in view or open. That strip of the window belongs to it, so the room begins below it and it hides nobody (`teacher.rs`).
+- One in four has cool sunglasses with tinted glass (`Figure::shades`), always the same ones, by the id of the session. They mean nothing. Whoever needs the person, has stopped or sleeps wears them on the forehead, so that
+  the eyes stay visible. Whoever tests has the square glasses instead, and the Teacher never has any.
 - Everyone works on a tiny computer, except whoever runs tests: a small laboratory stands there instead (`laboratory.rs`), with a white coat and square
   glasses, and the label says "testing" with moving dots. They let drops of colour fall, take notes, measure and swirl. Calm, no explosions.
   It lasts at least 20 seconds, and ends at once when somebody needs the person, has finished or is gone (`core/src/testing.rs`).
@@ -161,6 +176,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   the drag. The unturned view must keep its flat 2D look exactly: the user loves it. After any
   change to the drawing, compare a `--demo` screenshot with `docs/images/classroom.png`.
 - A turn that ends with a question to the person is not finished: it needs them (`asks.rs`), however Claude asks. Its label says "Needs acknowledgement".
+  Claude says so itself: it is asked to end each turn with "Expecting input: Yes" or "No" (`ASK_FOR_TIP`), and that decides. Only without that line do fixed rules read its sentences.
+  If the question is a choice, it also offers two answers ("ANSWERS: A | B"): they are buttons on the card and in the small chat, and a click sends one. The line below is for any other answer.
 - Whoever waits for a command in the background is not finished either (`waiting.rs`, `Session::is_waiting`): the label says "Waiting", and it looks at its
   wristwatch (`wristwatch.rs`). A step whose command still runs never gets a green tick, and the steps go on one by one, never all at the end.
 - A session that an API error or a limit stopped: lightning in its eyes, a red warning sign that floats and spins above it, the error when

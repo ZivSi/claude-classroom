@@ -8,7 +8,7 @@ use std::borrow::Cow;
 pub struct SubAgent {
     #[serde(default, deserialize_with = "json::or_default")]
     pub id: String,
-    /// Its type, such as "Explore".
+    /// What it was started for, such as "Review the parser", or its type as long as nobody knows that.
     #[serde(default, deserialize_with = "json::or_default")]
     pub name: String,
     /// Reporter clock: its latest report.
@@ -69,7 +69,9 @@ impl SubAgent {
         if before.iter().enumerate().any(|(i, a)| a.at >= at && (Some(i) == old || a.id == EVERYONE)) {
             return Cow::Borrowed(before);
         }
-        let name = report.agent_name.clone().or_else(|| old.and_then(|i| before.get(i)).map(|a| a.name.clone())).unwrap_or_default();
+        // Not every report knows its real name. The others only tell its type.
+        let known = old.and_then(|i| before.get(i)).map(|a| a.name.clone()).filter(|name| !name.is_empty());
+        let name = report.own.as_ref().and_then(|own| own.t3_title.clone()).or(known).or_else(|| report.agent_name.clone()).unwrap_or_default();
         let now = SubAgent { id: agent.into(), name, at, done: report.agent_done };
         // They keep their order, because they keep their places.
         let mut after: Vec<SubAgent> = before

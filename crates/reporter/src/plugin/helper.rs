@@ -1,6 +1,7 @@
 //! The one background process of the plugin. It is the watcher (`watcher.rs`) and the room and the web server in one, so there are never two
 //! processes. When nothing is left to do, it rests: it only waits for the page to be opened.
 
+use super::remote;
 use super::room::Room;
 use super::server::Server;
 use super::settings::{folder, Settings};
@@ -36,6 +37,9 @@ const CHECK_EVERY: Duration = Duration::from_secs(60);
 const PATIENCE: Duration = Duration::from_secs(2);
 /// It can be waiting for an answer of T3 Code.
 const KEEPER_ENDS_WITHIN: Duration = Duration::from_secs(2);
+/// The questions to the Claudes about their own work see after 200 ms that nobody wants an answer any more, and then delete their side chats with one call
+/// to T3 Code. Whoever needs longer has a T3 Code that hangs, and `tidy_up` does it later. Nobody waits if no question is open.
+const SIDE_CHATS_END_WITHIN: Duration = Duration::from_secs(2);
 /// Another program, or the classroom of somebody else on this computer, has the port. So long, it can still give it back.
 const PORT_PATIENCE: Duration = Duration::from_secs(60);
 /// An app that is off costs time with each attempt.
@@ -165,7 +169,15 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
         }
         let rested = Instant::now();
         loop {
-            if room.wait_for_nudge(LOOK_EVERY, rests) {
+            let is_nudged = if rests || !room.may_be_answered() {
+                room.wait_for_nudge(LOOK_EVERY, rests)
+            } else {
+                (0..LOOK_EVERY.as_secs()).any(|_| {
+                    room.see_answers();
+                    room.wait_for_nudge(Duration::from_secs(1), false)
+                })
+            };
+            if is_nudged {
                 busy_at = Instant::now();
                 break;
             }
@@ -181,6 +193,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     }
     room.guide.finish(Duration::from_secs(5));
     room.checks.desk.finish(Duration::from_secs(5));
+    remote::finish(SIDE_CHATS_END_WITHIN);
     // A removal goes on when the lock is free. Nothing may put back then what it has taken away.
     let start = Instant::now();
     while keeper.as_ref().is_some_and(|keeper: &JoinHandle<()>| !keeper.is_finished()) && start.elapsed() < KEEPER_ENDS_WITHIN {

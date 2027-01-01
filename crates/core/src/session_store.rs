@@ -56,6 +56,9 @@ pub struct SavedSessions {
     /// The latest last.
     #[serde(default, deserialize_with = "json::known")]
     pub names: Vec<Nickname>,
+    /// What the agents of each session do. See `Session::aides`.
+    #[serde(default, deserialize_with = "json::known_map")]
+    pub aides: BTreeMap<String, Vec<Session>>,
 }
 
 /// What the person calls a session.
@@ -77,6 +80,13 @@ pub struct Look {
     pub kept: Vec<Arc<Session>>,
     /// Sessions that work as agents of others. They sit with those, whose `agents` have their ids.
     pub helpers: Vec<Arc<Session>>,
+}
+
+impl Look {
+    /// What the agents of those at the tables do. See `Session::aides`.
+    pub fn aides(&self) -> impl Iterator<Item = &Arc<Session>> {
+        self.tables.iter().flat_map(|s| &s.aides)
+    }
 }
 
 const MAX_SESSIONS: usize = 500;
@@ -223,12 +233,13 @@ impl SessionStore {
             let is_words = report.status.is_none() && report.todo.is_some();
             // Many steps end at the same moment, and each of them counts.
             if let Some(session) = room.sessions.get_mut(&key).filter(|s| !report.ended && (report.sent_at == s.task_sent_at || report.is_after(s.task_sent_at))) {
-                if applied || has_more || report.action_done {
+                if applied || has_more || report.action_done || report.own.is_some() {
                     let at = now - (now - report.sent_at).clamp(0, 5 * SECOND);
                     let session = Arc::make_mut(session);
                     has_more |= session.trail.follow(report);
                     has_more |= session.follow_pull(report);
                     has_more |= session.plan.follow(report, at);
+                    has_more |= session.follow_agent(report, at, now);
                     // The app was off or could not be reached when the turn ended, or the words of a quick turn came after its end.
                     let (is_over, is_stopped) = (session.status == SessionStatus::Finished, session.status == SessionStatus::Idle);
                     let can_miss = report.beat && is_over || is_words && (is_over || is_stopped);
@@ -527,6 +538,21 @@ impl SessionStore {
         is_news
     }
 
+    /// The person has sent the tip, or does not want it. Its words are still known, as with a worry.
+    pub fn end_idea(&self, key: &str) -> bool {
+        let idea = self.at_work(key).and_then(|s| s.idea.clone()).filter(|i| !i.is_over);
+        idea.is_some_and(|i| self.set_idea(key, Some(Worry { is_over: true, ..i })))
+    }
+
+    /// The tip of the teacher, or None: there is nothing to say. Returns whether that is news.
+    pub fn set_idea(&self, key: &str, idea: Option<Worry>) -> bool {
+        let is_news = self.room().sessions.get_mut(key).filter(|s| s.idea != idea).map(|s| Arc::make_mut(s).idea = idea).is_some();
+        if is_news {
+            self.tell(None);
+        }
+        is_news
+    }
+
     /// The person has done something about what is missing.
     pub fn end_verdict(&self, key: &str) -> bool {
         let verdict = self.at_work(key).and_then(|s| s.verdict.clone()).filter(|v| !v.is_over);
@@ -562,6 +588,8 @@ impl SessionStore {
             dismissals: bool,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             names: &'a [Nickname],
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            aides: BTreeMap<&'a str, Vec<&'a Session>>,
         }
         let mut room = self.room();
         let now = self.clock.now();
@@ -576,6 +604,7 @@ impl SessionStore {
             accounts: &room.accounts,
             dismissals: true,
             names: &room.names,
+            aides: all.iter().filter(|s| !s.aides.is_empty()).map(|s| (s.key(), s.aides.iter().map(|aide| &**aide).collect())).collect(),
         };
         let json = serde_json::to_string(&saving).unwrap_or_default();
         let mut hasher = DefaultHasher::new();
@@ -610,7 +639,7 @@ impl SessionStore {
     }
 
     /// Like `load`, without a file.
-    pub fn load_saved(&self, saved: SavedSessions) {
+    pub fn load_saved(&self, mut saved: SavedSessions) {
         {
             let mut guard = self.room();
             let room = &mut *guard;
@@ -634,6 +663,7 @@ impl SessionStore {
                     continue;
                 }
                 let mut s = s.without_gaps();
+                s.aides = saved.aides.remove(s.key()).unwrap_or_default().into_iter().map(|aide| Arc::new(aide.without_gaps())).collect();
                 s.dismissed |= !saved.dismissals && s.completed_at.is_some_and(|at| saved.saved_at - at >= MINUTE);
                 // It can also have reported something new. That is only a part of what is known about it.
                 if let Some(news) = room.sessions.get(s.key()).filter(|news| news.last_sent_at > s.last_sent_at) {
@@ -1027,6 +1057,7 @@ impl Room {
         }
         self.lost.retain(|_, s| s.last_heard() >= cutoff);
         self.ended.retain(|_, e| e.at >= cutoff - SessionStore::FORGET_AFTER);
+        self.sessions.values_mut().for_each(|s| Session::offer_to_go_on(s, now));
         let mut all: Vec<Arc<Session>> = self.sessions.values().cloned().collect();
         all.sort_by_key(|s| s.first_seen); // They come sorted by key.
         for s in &all {

@@ -288,7 +288,8 @@ impl Session {
         let question = self.questions.last().map_or(0, |q| q.at);
         let worry = self.worry.as_ref().filter(|w| !w.is_over).map_or("", |w| &w.head);
         let missing = self.verdict().is_some_and(crate::Verdict::is_missing);
-        format!("{:?} {question} {:?} {} {} {} {:?} {worry} {missing}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
+        let idea = self.idea.as_ref().filter(|i| !i.is_over).map_or("", |i| &i.head);
+        format!("{:?} {question} {:?} {} {} {} {:?} {worry} {missing} {idea}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
     }
 
     /// How much it needs the person: 0 is the most. None: it does not.
@@ -304,7 +305,7 @@ impl Session {
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(if self.worry(now).is_some() { 3 } else { 4 }),
             SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || self.pull_for_you(now).is_some() || is_stuck() { REVIEW } else { DONE }),
-            SessionStatus::Working if self.best_boost(now).is_some() => Some(BOOST),
+            SessionStatus::Working if self.idea(now).is_some() || self.best_boost(now).is_some() => Some(BOOST),
             _ => None,
         }
     }
@@ -312,6 +313,11 @@ impl Session {
     /// What is going on in a few words, and what the person can do. Without the first part they ask themselves why. Only what is clear by itself
     /// has none: "Allow or deny it."
     pub fn advice(&self, now: Time) -> String {
+        // Made for this work, so it helps more than a boost that fits many. But what goes wrong comes first.
+        let is_stuck = || self.insight(now).is_some_and(|i| i.mood == Mood::Stuck);
+        if let Some(idea) = self.idea(now).filter(|_| !is_stuck()) {
+            return format!("{}. {} my message.", idea.head, if self.t3_link().is_some() { "Send it" } else { "Copy" });
+        }
         self.best_boost(now).map_or_else(|| self.plain_advice(now), |boost| format!("{} Send it \"{}\".", self.why(now), boost.name))
     }
 
@@ -326,6 +332,9 @@ impl Session {
             (Some(i), true) => return i.hint.clone(),
             (None, true) if self.verdict().is_some() => return insight.map_or(String::new(), |i| i.hint),
             (Some(i), false) => return format!("{}.", i.head),
+            (None, true) if self.unchecked().is_some() => {
+                return self.unchecked().map_or(String::new(), |(how, does)| format!("It says itself that it {how} not {does} this."));
+            }
             (None, true) if all > done => "Its plan is not finished.",
             (None, true) if self.plan.is_tested() == Some(false) => "It ran no tests.",
             (None, true) if self.has_little_room() => "Its memory is almost full.",
@@ -354,7 +363,10 @@ impl Session {
                 _ if self.waits_for_reply() => "Answer its question.",
                 _ => "Allow or deny it.",
             },
-            SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()),
+            SessionStatus::Failed => match advice_for_error(self.failure().unwrap_or_default()) {
+                USED_UP if self.worry(now).is_some() => "Its limit has reset. Resume it.",
+                advice => advice,
+            },
             SessionStatus::Quiet if self.worry(now).is_none() => "No news for long. See if it hangs.",
             SessionStatus::Working | SessionStatus::Finished if self.wish().is_some() => "Give it what it asks for.",
             SessionStatus::Finished if self.pull_for_you(now).is_some() => "It opened a pull request. Review it.",
@@ -404,6 +416,8 @@ impl Session {
             if self.trail.changed_files() > 0 { "Look at its changes." } else { "Read its answer." }
         } else if self.insight(now).is_some_and(|i| i.mood == Mood::Stuck) {
             "Tell it how to go on."
+        } else if let Some((how, does)) = self.unchecked() {
+            return if how == "could" { "Ask it what it needs for that.".into() } else { format!("Ask it to {does} it now.") };
         } else if all > done {
             "Tell it to go on."
         } else if self.plan.is_tested() == Some(false) {
@@ -429,14 +443,18 @@ fn is_full(error: &str) -> bool {
     ["context limit", "context window", "context length", "prompt is too long", "conversation too long", "conversation is too long"].iter().any(|w| why.contains(w))
 }
 
+pub(crate) const BROKE: &str = "The connection broke. Resume it.";
+pub(crate) const USED_UP: &str = "Its limit is used up. Resume it when it resets.";
+/// Nobody knows why.
+pub(crate) const STOPPED: &str = "It stopped with an error. Resume it.";
+
 /// What helps after an error, from what Claude Code says about it. Its longer sentences come before single words: a "limit" can be the one of the
 /// account, of the conversation or of one answer.
-fn advice_for_error(error: &str) -> &'static str {
+pub(crate) fn advice_for_error(error: &str) -> &'static str {
     let why = error.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| why.contains(word));
     // "API Error: 529 Overloaded", but not a line with 500 files in it.
     let has_code = |codes: &[&str]| codes.iter().any(|code| ["error: ", "error ", "status code ", "("].iter().any(|before| why.contains(&format!("{before}{code}"))));
-    const BROKE: &str = "The connection broke. Resume it.";
     if has(&["not your usage limit"]) {
         BROKE
     } else if is_full(error) {
@@ -448,7 +466,7 @@ fn advice_for_error(error: &str) -> &'static str {
     } else if has(&["credit balance", "billing"]) {
         "No credit left. Add some, then resume it."
     } else if has(&["usage limit", "rate limit", "rate_limit", "limit reached", "hit your", "session limit", "weekly limit", "spend limit", "extra usage"]) || has_code(&["429"]) {
-        "Its limit is used up. Resume it when it resets."
+        USED_UP
     } else if has(&["usage policy"]) {
         "Claude refused this. Say it in other words."
     } else if has(&["selected model", "model not found", "model_not_found", "claude pro plan"]) {
@@ -462,7 +480,7 @@ fn advice_for_error(error: &str) -> &'static str {
     } else if has(&["invalid request", "invalid_request"]) || has_code(&["400"]) {
         "It stopped with an error. Resume it, or start a new chat."
     } else {
-        "It stopped with an error. Resume it."
+        STOPPED
     }
 }
 

@@ -12,7 +12,7 @@ rm -f "$out"/*.gz
 cp plugin/page/* "$out/"
 # Comments and the space before a line are for us, not for the browser.
 sed -E '/^ *\/\/ /d; /^\/\*\*.*\*\/$/d; /^\/\*\*/,/\*\/$/d; s/^ +//; /^$/d' plugin/page/room.js > "$out/room.js"
-sed -E 's/\/\*[^*]*\*\///g; s/^ +//; s/ *([{};]) */\1/g; s/([a-z]): +/\1:/g; /^$/d' plugin/page/room.css > "$out/room.css"
+tr '\n' ' ' < plugin/page/room.css | sed -E 's/\/\*[^*]*\*\///g; s/ +/ /g; s/ *([{};]) */\1/g; s/([a-z]): +/\1:/g; s/, /,/g; s/ > />/g; s/;}/}/g' > "$out/room.css"
 if command -v node >/dev/null; then node --check "$out/room.js"; fi
 cp "$target/wasm32-unknown-unknown/web/classroom_web.wasm" "$out/room.wasm"
 size=$(cat "$out"/index.html "$out"/font.woff2 "$out"/room.* | wc -c)

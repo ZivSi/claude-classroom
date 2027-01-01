@@ -11,15 +11,18 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, bound(deserialize = "S: Deserialize<'de> + Default"))]
 pub struct RoomState<S = Session> {
-    #[serde(deserialize_with = "json::list")]
+    #[serde(deserialize_with = "json::objects")]
     pub tables: Vec<S>,
-    #[serde(deserialize_with = "json::list")]
+    #[serde(deserialize_with = "json::objects")]
     pub sofa: Vec<S>,
     /// The keys of those on the sofa whose chair stays free.
     #[serde(deserialize_with = "json::list")]
     pub kept: Vec<String>,
-    #[serde(deserialize_with = "json::list")]
+    #[serde(deserialize_with = "json::objects")]
     pub helpers: Vec<S>,
+    /// What the agents of those at the tables do, by the ids of the agents.
+    #[serde(deserialize_with = "json::objects", skip_serializing_if = "Vec::is_empty")]
+    pub aides: Vec<S>,
     /// The accounts in the order of their tables.
     #[serde(deserialize_with = "json::list")]
     pub order: Vec<String>,
@@ -189,6 +192,7 @@ impl<'a> RoomState<&'a Session> {
             sofa: plain(&look.sofa),
             kept: look.kept.iter().map(|s| s.key().to_owned()).collect(),
             helpers: plain(&look.helpers),
+            aides: look.aides().map(|s| &**s).collect(),
             order,
             names: everybody.filter(|s| !s.nickname.is_empty()).map(|s| (s.key().to_owned(), s.nickname.clone())).collect(),
             theme,
@@ -215,6 +219,7 @@ impl<S> RoomState<S> {
             sofa: self.sofa.iter().map(&mut other).collect(),
             kept: self.kept.clone(),
             helpers: self.helpers.iter().map(&mut other).collect(),
+            aides: self.aides.iter().map(&mut other).collect(),
             order: self.order.clone(),
             names: self.names.clone(),
             theme: self.theme.clone(),

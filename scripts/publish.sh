@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the setup for T3 Code into dist/. Needs, on Linux: Rust with x86_64-pc-windows-gnu and wasm32-unknown-unknown, mingw-w64 and nsis.
+# Builds the setup for T3 Code into dist/. Needs, on Linux: Rust with x86_64-pc-windows-gnu and wasm32-unknown-unknown, mingw-w64, nsis and python3.
+# From Rust 1.101 on, mingw-w64 needs binutils 2.44 or newer. Ubuntu 24.04 has 2.41: there, use RUSTUP_TOOLCHAIN=1.100.1 with both targets.
 # APP=1 also builds the app with its own window and the reporters for Mac and Linux, which are not supported any more. Those need cargo-zigbuild with zig.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,15 +10,21 @@ mkdir -p dist/windows
 version=$(sed -n '/workspace.package/,/^$/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 target=${CARGO_TARGET_DIR:-target}
 win=x86_64-pc-windows-gnu
-if [ -n "${APP-}" ]; then cargo build --locked --release --target $win -p claude-classroom; fi
+# An older linker lets Windows move the offsets of thread locals (HIGHLOW), and the program crashes at start. No program for 64 bits has such entries.
+check() {
+  local headers; headers=$(x86_64-w64-mingw32-objdump -p "$1")
+  if [[ $headers == *HIGHLOW* ]]; then echo "$1 would crash at start: $(rustc -V) needs a newer linker than $(x86_64-w64-mingw32-ld --version | sed -n 1p). See the top of $0" >&2; exit 1; fi
+}
+if [ -n "${APP-}" ]; then cargo build --locked --release --target $win -p claude-classroom; check "$target/$win/release/ClaudeClassroom.exe"; fi
 # The page of the plugin, which goes into every reporter. Without it, the build stops.
 scripts/page.sh dist/page
 export CLASSROOM_PAGE="$PWD/dist/page"
 # failures.txt names it, so that a traceback is read beside the right code.
-CLASSROOM_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo unknown); export CLASSROOM_BUILD
+CLASSROOM_BUILD=$(git describe --always --dirty --exclude '*' 2>/dev/null || echo unknown); export CLASSROOM_BUILD
 # The app draws, so it is built for speed. The reporter is built for size: it starts with every hook and does little.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
 cargo build --locked --release --target $win -p claude-reporter
+check "$target/$win/release/claude-reporter.exe"
 cp "$target/$win/release/claude-reporter.exe" dist/windows/
 python3 scripts/licenses.py > dist/LICENSES.txt
 makensis -V2 -DVERSION="$version" -DFILES="$PWD/dist/windows" -DOUT="$PWD/dist/ClaudeClassroom-for-T3Code-Setup.exe" \
