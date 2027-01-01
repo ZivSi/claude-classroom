@@ -181,9 +181,9 @@ const DOUBTS_FOR: u32 = 12;
 /// So many steps in so long without a result are worth a word.
 const NO_RESULT_STEPS: u32 = 15;
 const NO_RESULT_FOR: i64 = 20 * MINUTE;
-/// Those with boosts of their own, by what the card says.
 /// On the card of whoever is silent, with for how long.
 pub const NO_NEWS: &str = "No news from it";
+/// Those with boosts of their own, by what the card says.
 pub(crate) const FIXES_FAIL: &str = "Its fixes don't work";
 pub(crate) const FIXES_BLINDLY: &str = "Fixes without looking";
 pub(crate) const NOT_CLEAR: &str = "Not sure what you want";
