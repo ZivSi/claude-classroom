@@ -561,6 +561,21 @@ impl SessionStore {
         is_news
     }
 
+    /// The person has sent the question, or does not want it now.
+    pub fn end_nudge(&self, key: &str) -> bool {
+        let nudge = self.at_work(key).and_then(|s| s.nudge.clone()).filter(|w| !w.is_over);
+        nudge.is_some_and(|w| self.set_nudge(key, Some(crate::Nudge { is_over: true, ..w })))
+    }
+
+    /// What the person would ask it, or None. Returns whether that is news.
+    pub fn set_nudge(&self, key: &str, nudge: Option<crate::Nudge>) -> bool {
+        let is_news = self.room().sessions.get_mut(key).filter(|s| s.nudge != nudge).map(|s| Arc::make_mut(s).nudge = nudge).is_some();
+        if is_news {
+            self.tell(None);
+        }
+        is_news
+    }
+
     /// The person has done something about what is missing.
     pub fn end_verdict(&self, key: &str) -> bool {
         let verdict = self.at_work(key).and_then(|s| s.verdict.clone()).filter(|v| !v.is_over);

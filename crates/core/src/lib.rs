@@ -44,6 +44,7 @@ mod timeline;
 mod trouble;
 mod unchecked;
 mod verdict;
+mod way;
 mod worry;
 mod idea;
 
@@ -73,4 +74,5 @@ pub use testing::{is_test, test_word};
 pub use trouble::Trouble;
 pub use verdict::{Point as DonePoint, Proof, Verdict};
 pub use standing::Standing;
+pub use way::{Nudge, Offer, Rule};
 pub use worry::Worry;

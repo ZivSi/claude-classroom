@@ -180,6 +180,9 @@ pub struct Session {
     /// A tip of the teacher for this work. Use `idea()` to know whether it still fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idea: Option<crate::Worry>,
+    /// What the person would ask it, by their own rules. Use `nudge()` to know whether it still fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nudge: Option<crate::Nudge>,
     /// Whether its task is really done. Use `verdict()` to know whether it still counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::Verdict>,
@@ -272,6 +275,7 @@ impl Default for Session {
             trail: Trail::default(),
             worry: None,
             idea: None,
+            nudge: None,
             verdict: None,
             plan: Plan::default(),
         }

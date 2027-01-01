@@ -747,6 +747,11 @@ impl Room {
                     }
                 }
             }
+            RoomAct::NotNow { key } => {
+                self.store.end_nudge(&key);
+            }
+            // Not built yet.
+            RoomAct::Way { .. } | RoomAct::Keep { .. } | RoomAct::Drop { .. } | RoomAct::Rule { .. } | RoomAct::Forget { .. } | RoomAct::Gather { .. } => {}
             RoomAct::Fine { key } => self.forget_worry(&key, true),
         }
         self.show_notes();

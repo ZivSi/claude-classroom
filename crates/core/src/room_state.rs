@@ -1,7 +1,7 @@
 //! What the page of the plugin shows, as the helper sends it, and what the person does there.
 
 use crate::session_store::Look;
-use crate::{json, Session, Time};
+use crate::{json, Offer, Rule, Session, Time};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -57,6 +57,17 @@ pub struct RoomState<S = Session> {
     /// What came of that, in words.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub watched: String,
+    /// The classroom asks Claudes what the person would ask, by their own rules.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_way: bool,
+    /// Those rules, the newest first, and what it has noticed and is not kept yet. Both only while that is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::objects")]
+    pub way: Vec<Rule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::objects")]
+    pub offers: Vec<Offer>,
+    /// In words: what it does for that now, or why it did not work.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub way_says: String,
     /// The person has clicked the note of this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_at: Option<LookAt>,
@@ -130,6 +141,18 @@ pub enum RoomAct {
     Files { on: bool },
     /// The teacher looks at the work of the Claudes, now and then.
     Watch { on: bool },
+    /// The classroom asks Claudes what the person would ask, by their own rules, and learns those from what they decide.
+    Way { on: bool },
+    /// A noticed rule is one for good, or only for that time.
+    Keep { id: String },
+    Drop { id: String },
+    /// The person writes a rule, or has one forgotten.
+    Rule { text: String },
+    Forget { id: String },
+    /// Looks for rules in the CLAUDE.md of this session's project. They come as offers.
+    Gather { key: String },
+    /// Not this question now.
+    NotNow { key: String },
     /// The teacher was wrong about this one.
     Fine { key: String },
     /// Another computer, by its name, or by the pairing link or code that T3 Code has made for it. `user` and `password`: only if it asks for a login.
@@ -176,6 +199,13 @@ impl RoomAct {
             RoomAct::Sofa { .. } => "sofa",
             RoomAct::Files { .. } => "changed files",
             RoomAct::Watch { .. } => "teacher checks",
+            RoomAct::Way { .. } => "way",
+            RoomAct::Keep { .. } => "keep a rule",
+            RoomAct::Drop { .. } => "drop a rule",
+            RoomAct::Rule { .. } => "write a rule",
+            RoomAct::Forget { .. } => "forget a rule",
+            RoomAct::Gather { .. } => "gather rules",
+            RoomAct::NotNow { .. } => "not now",
             RoomAct::Fine { .. } => "fine",
             RoomAct::Link { .. } => "link",
             RoomAct::Unlink { .. } => "unlink",
@@ -216,6 +246,10 @@ impl<'a> RoomState<&'a Session> {
             changed_files: false,
             watch: false,
             watched: String::new(),
+            knows_way: false,
+            way: Vec::new(),
+            offers: Vec::new(),
+            way_says: String::new(),
             computers: Vec::new(),
         }
     }
@@ -240,6 +274,7 @@ impl<S> RoomState<S> {
             look_at: self.look_at.clone(),
             knows_sofa: self.knows_sofa,
             serious: self.serious, no_sofa: self.no_sofa, changed_files: self.changed_files, watch: self.watch, watched: self.watched.clone(),
+            knows_way: self.knows_way, way: self.way.clone(), offers: self.offers.clone(), way_says: self.way_says.clone(),
             computers: self.computers.clone(),
         }
     }
