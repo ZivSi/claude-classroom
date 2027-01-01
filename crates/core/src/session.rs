@@ -677,7 +677,7 @@ impl Session {
             aide.update(&own, report.sent_at, now);
             aide.trail.follow(&own, "");
         }
-        aide.plan.follow(&own, at);
+        aide.plan.follow(&own, false, at);
         true
     }
 

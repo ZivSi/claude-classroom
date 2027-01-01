@@ -169,7 +169,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   most three words, with the reason and the time. Without a list they are the kinds of work it did, and what usually comes next is a `Guess`.
   Claude Code switches its to-do list off in sessions that a program starts, as T3 Code does, and for models after Claude 4.7 (`has_list`, seen
   in version 2.1.358). There `ASK_FOR_STEPS` asks for the steps in one line of text: "STEPS: Read code (why) > Fix bug (why)", and later "STEP: Fix bug" (`Todo::told`, `Todo::now`). They count for one task only.
-  Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning.
+  Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning, or a part while it was closed
+  (`Plan::catch_up`). A list of the tool takes the place of a told one, and never the other way round within a task. `core/tests/all/steps_in_sync.rs` plays random tasks and compares the card after each event.
 - The steps go on while it works, also if Claude forgets its "STEP:" line: `Plan::move_on` compares the kind of each action with the words of the steps. It
   skips at most one step, and only after the present one had a success. Such a step is `guessed`: a later "STEP:" line may go back to it.
 - `Todo::found`: what came out of a step, Claude's line "FOUND: ..." (`ASK_FOR_FINDS`, about 70 tokens with each prompt, also where Claude has a to-do list). It belongs to the step that

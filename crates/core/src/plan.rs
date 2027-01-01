@@ -103,6 +103,9 @@ impl Todo {
                 step.state = Some(if i < place { State::Done } else { State::Now });
             }
         }
+        if self.told && news.is_from_tool() {
+            *self = Todo::default();
+        }
         for step in news.steps.iter().filter(|_| !news.all) {
             match self.steps.iter_mut().find(|s| s.id == step.id) {
                 Some(known) => {
@@ -119,6 +122,11 @@ impl Todo {
             }
         }
         shorten(&mut self.steps, |s| s.state);
+    }
+
+    /// Claude begins a list with its tool. That takes the place of the one that it told.
+    fn is_from_tool(&self) -> bool {
+        !self.all && self.steps.iter().any(|s| !s.words.is_empty())
     }
 
     /// A new prompt: what is done goes, the rest stays on the list of Claude. What it told stays only while that work `goes_on`.
@@ -139,8 +147,8 @@ enum Fit {
 
 /// Claude does not always repeat its words exactly: "2. Fix the bug" is "Fix bug". `steps`: the words of each, and whether it is done.
 fn place_of(steps: Vec<(&str, bool)>, words: &str) -> Fit {
-    // How well a step fits: the same words, or only without the small ones, or so many words at its beginning.
-    const EXACT: usize = usize::MAX - 1;
+    // How well a step fits: the same words, or only without the small ones, or so many words at its beginning. Of two that fit as well, the open one counts.
+    const EXACT: usize = usize::MAX - 3;
     const SAME: usize = EXACT - 2;
     let (told, all) = (beginnings(words, 4), small_words(words));
     // A plan has no numbers in front either.
@@ -153,13 +161,14 @@ fn place_of(steps: Vec<(&str, bool)>, words: &str) -> Fit {
         let (mine, count) = (parts.concat(), parts.len().min(all.len()));
         // With the same words twice, the one that is still to do is meant.
         let fit = if mine == whole {
-            EXACT + usize::from(!is_done)
+            // "C++" and "C#" have the same letters.
+            EXACT + 2 * usize::from(step == words) + usize::from(!is_done)
         } else if !matter.is_empty() && beginnings(step, usize::MAX) == matter {
             is_mixed |= same.as_ref().is_some_and(|other| *other != mine);
             same = Some(mine);
             SAME + usize::from(!is_done)
-        } else if parts[..count] == all[..count] {
-            count
+        } else if count > 0 && parts[..count] == all[..count] {
+            count * 2 + usize::from(!is_done)
         } else {
             0
         };
@@ -358,8 +367,23 @@ impl Plan {
         Some(self.work.iter().skip(changed).any(|s| s.id == "test" || s.id == "build"))
     }
 
-    /// `at`: when the report happened, by the clock of this app. Returns whether that was news.
-    pub(crate) fn follow(&mut self, report: &SessionReport, at: Time) -> bool {
+    /// A heartbeat tells what this app has missed while it was closed: the whole list as it is now.
+    pub(crate) fn catch_up(&mut self, report: &SessionReport, at: Time) -> bool {
+        let Some(todo) = &report.todo else { return false };
+        // Only this app guesses, and that is no proof that it missed anything.
+        let is_guessed = |now: &TodoStep| self.todo.iter().any(|s| s.guessed && s.state == State::Done && s.words == now.words);
+        if self.told && todo.told && todo.steps.iter().any(|s| s.state == Some(State::Now) && is_guessed(s)) {
+            return false;
+        }
+        if report.status == Some(SessionStatus::Working) {
+            (self.over_at, self.asked_at) = (None, None);
+        }
+        // Not when it was sent: what was told meanwhile is newer.
+        self.list(&Todo { all: true, ..todo.clone() }, report.happened_at.unwrap_or(report.sent_at), at)
+    }
+
+    /// `at`: when the report happened, by the clock of this app. `is_between`: what the person wrote only helps the work along. Returns whether that was news.
+    pub(crate) fn follow(&mut self, report: &SessionReport, is_between: bool, at: Time) -> bool {
         if report.agent.as_ref().is_some_and(|agent| !agent.is_empty()) {
             return false;
         }
@@ -369,7 +393,7 @@ impl Plan {
             let missed = report.todo.as_ref().filter(|todo| self.todo.is_empty() && !todo.steps.is_empty());
             return missed.is_some_and(|todo| self.list(todo, report.sent_at, at)) || has_job;
         }
-        if report.task.is_some() {
+        if report.task.is_some() && !is_between {
             self.next_task(report.sent_at);
             self.prompt_at = Some(report.sent_at);
             return true;
@@ -389,6 +413,10 @@ impl Plan {
         }
         let is_over = matches!(report.status, Some(SessionStatus::Finished | SessionStatus::Idle)) && !report.if_working;
         if is_over || report.ended || report.reply || report.error.is_some() {
+            // Its last words can begin the last step.
+            if let Some(todo) = report.todo.as_ref().filter(|todo| todo.now.is_some()) {
+                self.list(todo, report.sent_at, at);
+            }
             self.over(report.sent_at, at);
             if is_over {
                 self.end_told(report.status == Some(SessionStatus::Idle), at);
@@ -574,6 +602,13 @@ impl Plan {
         if (news.all || news.now.is_some()) && self.listed_at.is_some_and(|last| is_before(told_at, last)) {
             return false;
         }
+        // Its tool knows better, unless that list is from an earlier task.
+        if news.told && !self.told && self.todo.iter().any(|s| s.state != State::Done && !s.words.is_empty() && s.told_at >= self.prompt_at) {
+            return false;
+        }
+        if self.told && news.is_from_tool() {
+            (self.told, self.todo) = (false, Vec::new());
+        }
         let id_of = |step: &TodoStep| if step.id.is_empty() { format!("#{}", clean(&step.words, 80)) } else { clean(&step.id, 20) };
         let mut old = if news.all { std::mem::take(&mut self.todo) } else { Vec::new() };
         // "Run tests" of an earlier task says nothing about the one of today.
@@ -675,6 +710,16 @@ impl Session {
     /// Whether its list was told before the latest prompt.
     pub fn has_old_plan(&self) -> bool {
         self.has_plan() && self.plan.listed_at.is_some_and(|at| at < self.task_sent_at)
+    }
+
+    /// The words of its own steps as it wrote them, in the order of `steps`, which shortens them.
+    pub fn told_words(&self) -> impl Iterator<Item = &str> {
+        self.plan.todo.iter().map(|s| &*s.words).filter(|words| !words.is_empty())
+    }
+
+    /// The words of the step that Claude itself is at, or empty.
+    pub fn present_step(&self) -> &str {
+        self.plan.present().unwrap_or_default()
     }
 
     /// Whether the steps are those that Claude has written down itself.

@@ -470,7 +470,8 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     let mut todo = old.todo;
     if report.task.is_some() {
         let goes_on = matches!(old.status, Some(SessionStatus::Working | SessionStatus::NeedsYou));
-        todo.iter_mut().for_each(|todo| todo.next_task(goes_on));
+        // Words in the middle of the work change no step.
+        todo.iter_mut().filter(|_| !(goes_on && report.steers)).for_each(|todo| todo.next_task(goes_on));
     }
     if let Some(news) = &report.todo {
         todo.get_or_insert_default().add(news, false);
@@ -672,6 +673,20 @@ mod tests {
         assert_eq!((5, 5), (reached.borrow().len(), *problems.borrow()));
         std::fs::remove_dir_all(desk.0.path("state")).unwrap();
         assert!(!desk.1.look(true, &mut send, &mut |_| ()));
+    }
+
+    #[test]
+    fn words_in_the_middle_of_the_work_take_no_step_away() {
+        let desk = Desk::new();
+        let start = time::now() - 1000;
+        let prompt = |at: Time, steers| SessionReport { steers, ..hook(at, r#""hook_event_name":"UserPromptSubmit","prompt":"Fix it""#) };
+        desk.note(prompt(start, false));
+        desk.note(hook(start + 1, r#""hook_event_name":"PostToolUse","tool_name":"TodoWrite","tool_input":{"todos":[{"content":"A","status":"completed"},{"content":"B","status":"in_progress"}]}"#));
+        let count = || desk.state().state.todo.unwrap().steps.len();
+        desk.note(prompt(start + 2, true));
+        assert_eq!(2, count());
+        desk.note(prompt(start + 3, false));
+        assert_eq!(1, count());
     }
 
     #[test]
