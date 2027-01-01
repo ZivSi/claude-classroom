@@ -320,6 +320,21 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 #card.session .said h4 { color: #1D4ED8 }
 .session :is(.task-part, .said) p { font-weight: 600 }
 
+/* What comes from the rules of the person. */
+.session .your { display: grid; gap: 7px; background: #FFF7E0 }
+#card.session .your h4:not([class]) { margin: 0 }
+.your p { font-size: 16px; font-weight: 600 }
+.your .line { margin-top: 5px }
+.your small:empty, .link small:empty, .ways:empty { display: none }
+.rule { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; align-items: center }
+.rule b { grid-column: 1 / -1 }
+.session .rule button { border-color: #0000; padding: 3px 8px; margin: -3px -8px -3px 0; align-self: end; color: var(--accent) }
+.session .rule .sure { color: #FFF; background: var(--bad) }
+.from { margin: 12px 0 6px }
+.session .link { margin: 0 }
+.link + .ways { margin-top: 10px }
+.reminder .show { margin-top: 8px }
+
 /* While the teacher speaks in front, all behind it is dark. */
 body.lesson :is(h1, #summary) { color: #EAF2FF }
 /* The small chat, and the button beside the card that opens it. */
