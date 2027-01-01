@@ -107,6 +107,8 @@ struct Diary {
     /// How many steps of its plan were done at the last look.
     done: usize,
     tips: Told,
+    /// The session has a warning or a verdict that nobody has answered.
+    is_open: bool,
 }
 
 impl Diary {
@@ -191,6 +193,8 @@ pub struct Watch {
     diaries: HashMap<String, Diary>,
     /// The person wants suggestions.
     wants_tips: bool,
+    /// The tasks and tips from before the switch was off: none comes twice.
+    before: HashMap<String, (String, Told)>,
 }
 
 /// The looks of the teacher, and what came of them.
@@ -260,7 +264,7 @@ impl Checks {
     }
 
     pub fn stop(&self) {
-        *lock(&self.watch) = Watch::default();
+        lock(&self.watch).forget();
         *lock(&self.tally) = Tally::default();
     }
 
@@ -290,17 +294,35 @@ fn heads(kind: &str) -> Option<&'static str> {
 }
 
 impl Watch {
+    /// The switch is off. Only the tips stay known.
+    fn forget(&mut self) {
+        for (key, mut diary) in std::mem::take(&mut self.diaries) {
+            diary.tips.is_settled();
+            self.before.insert(key, (diary.task, diary.tips));
+        }
+    }
+
     /// Call this with every report, after the store has taken it. `session`: how it is then.
     pub fn note(&mut self, report: &SessionReport, session: &Session) {
         let is_new = !self.diaries.contains_key(session.key());
         let diary = self.diaries.entry(session.key().to_owned()).or_default();
         let at = report.sent_at;
+        if is_new {
+            if let Some((_, tips)) = self.before.remove(session.key()).filter(|(task, _)| task.is_empty() || is_start(task, &session.task)) {
+                diary.tips = tips;
+            }
+            if let Some(idea) = &session.idea {
+                diary.tips.knows(&idea.say);
+            }
+        }
         // The switch is new, or the helper: there was work before, unless this is its first prompt.
         diary.is_late |= is_new && (report.task.is_none() || session.goal != session.task);
         if diary.task_sent_at != session.task_sent_at {
             // A short answer belongs to the same work. What came before shows whether it helps.
             (diary.task_sent_at, diary.doubt, diary.told, diary.peace_until) = (session.task_sent_at, "", "", None);
-            if let Some(task) = report.detail.as_ref().or(report.task.as_ref()) {
+            // After a restart, the first report can be a step: its detail is a command, not what the person wrote.
+            let is_step = report.action.as_ref().is_some_and(|action| !action.is_empty());
+            if let Some(task) = report.detail.as_ref().filter(|_| !is_step).or(report.task.as_ref()) {
                 diary.add(at, format!("The person wrote: {}", quoted(task, 400)));
                 // Not "Yes", or our own message.
                 if is_start(task, &session.task) {
@@ -364,7 +386,8 @@ impl Watch {
         let here: Vec<&str> = all.iter().map(|s| s.key()).collect();
         let leaders = leaders(&all, now);
         for s in all {
-            let Some(diary) = self.diaries.get(s.key()) else { continue };
+            let Some(diary) = self.diaries.get_mut(s.key()) else { continue };
+            diary.is_open = s.worry.as_ref().is_some_and(|w| !w.is_over) || s.verdict.as_ref().is_some_and(|v| !v.is_over);
             if let Some(end) = s.completed_at.filter(|end| diary.judged != Some(*end) && diary.steps >= WORK && s.waits_to_be_seen() && !s.waits_for_reply()) {
                 if s.status_at(now) == SessionStatus::Finished && !leaders.contains(&s.key()) && !s.is_aside() && !s.is_away() && !s.task.is_empty() && ended.is_none_or(|(at, _)| end < at) {
                     ended = Some((end, s));
@@ -387,6 +410,7 @@ impl Watch {
             }
         }
         self.diaries.retain(|key, _| here.contains(&key.as_str()));
+        self.before.retain(|key, _| here.contains(&key.as_str()));
         // Whoever is done comes first: the person may be about to read it.
         let session = ended.or(first)?.1;
         let diary = self.diaries.get_mut(session.key())?;
@@ -398,6 +422,8 @@ impl Watch {
             // Whatever has no end by now was only never told.
             diary.now.clear();
             diary.judged = ended;
+            // Too late for it. What the person answers from here on is the verdict.
+            diary.tips.is_settled();
         }
         let (text, steps) = question(session, diary, now, ended.is_some(), tips);
         Some(Look { key: session.key().into(), text, task_sent_at: diary.task_sent_at, at: now, steps, tips, ended })
@@ -441,9 +467,15 @@ impl Watch {
     /// The person has done something about it. `is_fine`: they said that nothing is wrong.
     pub fn is_settled(&mut self, key: &str, is_fine: bool, now: Time) {
         if let Some(diary) = self.diaries.get_mut(key) {
+            let is_only_tip = diary.tips.is_shown() && diary.told.is_empty() && !diary.is_open;
+            diary.tips.is_settled();
+            // "No need" for a tip says nothing about the work: it is still looked after.
+            if is_only_tip {
+                return;
+            }
+            diary.is_open = false;
             (diary.doubt, diary.told, diary.looked_at, diary.news) = ("", "", Some(now), 0);
             diary.peace_until = is_fine.then_some(now + PEACE);
-            diary.tips.is_settled();
         }
     }
 }
@@ -893,6 +925,15 @@ mod tests {
     }
 
     #[test]
+    fn the_first_step_after_a_restart_is_no_word_of_the_person() {
+        let mut work = busy();
+        work.watch = Watch::default();
+        (0..8).for_each(|_| work.step("Bash: npm test > tests FAILED | 3"));
+        let look = work.look().unwrap();
+        assert!(look.text.contains("npm test") && !look.text.contains("The person wrote"), "{}", look.text);
+    }
+
+    #[test]
     fn a_new_message_or_the_word_of_the_person_ends_it() {
         let mut work = busy();
         let look = work.look().unwrap();
@@ -1087,7 +1128,63 @@ mod tests {
         assert_eq!(None, work.watch.tip(&look, "{\"stepIn\": false, \"tip\": null}", now));
         let look = work.look().unwrap();
         assert!(look.text.contains("The tip that is shown now: \"Run the test"), "{}", look.text);
-        assert_eq!(Some(None), work.watch.tip(&look, "{\"stepIn\": false, \"tip\": null}", now));
+        assert_eq!(None, work.watch.tip(&look, "{\"stepIn\": false, \"tip\": null}", now), "it stays while it is read");
+        assert_eq!(Some(None), work.watch.tip(&look, "{\"stepIn\": false, \"tip\": null}", now + 3 * MINUTE));
+    }
+
+    /// Enough news for a look, and time for it.
+    fn goes_on(work: &mut Work) -> Option<Look> {
+        ["Read: a.rs > ok", "Edit: b.rs > ok", "Edit: c.rs > ok"].iter().for_each(|step| work.step(step));
+        work.clock.add(EVERY);
+        work.look()
+    }
+
+    #[test]
+    fn no_need_for_a_tip_does_not_stop_the_warnings() {
+        let mut work = changing(true);
+        let (look, now) = (work.look().unwrap(), work.now());
+        let idea = work.watch.tip(&look, TIP, now).unwrap();
+        work.store.set_idea("a", idea);
+        work.watch.is_settled("a", true, now);
+        assert!(work.watch.has_old_tip("a", now), "the tip itself is over");
+        let look = goes_on(&mut work).expect("it is still looked after");
+        assert_eq!(None, work.watch.tip(&look, TIP, work.now()), "and the tip does not come back");
+        // A warning from before a restart is only known by the session.
+        let worry = Worry { head: "It is off track".into(), seen: "It writes a game.".into(), say: "Stop.".into(), task_sent_at: look.task_sent_at, is_over: false };
+        let other = r#"{"stepIn": false, "tip": {"from": "add an export and keep", "head": "Big files are open", "say": "Try many thousand rows.", "strong": true}}"#;
+        let now = work.now();
+        assert!(work.watch.tip(&look, other, now).unwrap().is_some());
+        work.store.set_worry("a", Some(worry));
+        assert!(work.look().is_none());
+        work.watch.is_settled("a", true, now);
+        assert!(goes_on(&mut work).is_none(), "nothing is wrong, says the person");
+    }
+
+    #[test]
+    fn a_tip_does_not_come_back_after_a_restart_or_the_switch() {
+        let mut work = changing(true);
+        let (look, now) = (work.look().unwrap(), work.now());
+        let idea = work.watch.tip(&look, TIP, now).unwrap();
+        work.store.set_idea("a", idea);
+        work.store.end_idea("a");
+        // The helper starts again.
+        work.watch = Watch { wants_tips: true, ..Watch::default() };
+        let look = goes_on(&mut work).unwrap();
+        assert!(look.text.contains("Earlier tips, never again: \"Run the test of the old export.\""), "{}", look.text);
+        assert_eq!(None, work.watch.tip(&look, TIP, work.now()));
+        // The switch goes off, twice, and the room takes the tip away.
+        let checks = Checks::new(true);
+        *lock(&checks.watch) = std::mem::take(&mut work.watch);
+        (0..2).for_each(|_| checks.stop());
+        work.store.set_idea("a", None);
+        work.watch = std::mem::take(&mut *lock(&checks.watch));
+        work.watch.wants_tips = true;
+        let look = goes_on(&mut work).unwrap();
+        assert_eq!(None, work.watch.tip(&look, TIP, work.now()));
+        // Another task may need it.
+        work.task("Write a game and keep the old export");
+        let look = goes_on(&mut work).unwrap();
+        assert!(!look.text.contains("Earlier tips") && work.watch.tip(&look, TIP, work.now()).is_some());
     }
 
     #[test]

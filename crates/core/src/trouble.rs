@@ -167,7 +167,8 @@ impl Trouble {
         Some(trouble)
     }
 
-    /// A search at the end that found nothing gives the whole command its exit code. What went wrong before it still counts.
+    /// A search at the end that found nothing gives the whole command its exit code. What went wrong before it still counts: after "npm run lint &&", the
+    /// search may never have run. So everything before it must only show something, or say that it went well.
     fn found_nothing(action: &str, said: &str) -> bool {
         let Some((code, rest)) = said.strip_prefix("Exit code ").map(|r| r.split_once('\n').unwrap_or((r, ""))) else { return false };
         // The code of "which" is how many it has not found.
@@ -186,7 +187,8 @@ impl Trouble {
                 && Self::find(&own.iter().map(|(_, line)| *line).collect::<Vec<_>>().join("\n"), false).is_none();
         }
         let small = rest.to_lowercase();
-        parts(action).last().is_some_and(|part| is_search(part) || part == "ls") && !rest.trim().is_empty()
+        let went_well = |part: &str| only_shows(part) || matches!(part, "npm ci" | "npm install") && small.lines().any(|line| line.starts_with("added "));
+        parts(action).last().is_some_and(|part| is_search(part) || part == "ls") && parts(action).all(went_well)
             && !["error", "exception", "traceback", "fatal", "panicked"].iter().any(|sign| small.contains(sign)) && Self::find(rest, false).is_none()
     }
 

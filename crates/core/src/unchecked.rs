@@ -75,7 +75,8 @@ pub(crate) fn unchecked(sentence: &str) -> Option<Unchecked> {
         let is_own = match who {
             "i" => !matches!(before.and_then(|i| i.checked_sub(1)).map_or("", word), "if" | "when" | "unless"),
             "i've" | "i'm" => true,
-            "." => word(at) != "not" || is_past,
+            // "Couldn't open the settings on a phone" stands in a list of what is mended now.
+            "." => is_past && matches!(word(at), "not" | "have" | "haven't"),
             "but" | "and" | "yet" => if word(at) == "not" { matches!(word(after), "tested" | "tried" | "compiled") } else { has_i && !matches!(word(at), "has" | "hasn't" | "is" | "isn't") },
             // "The code has not been run", but not "It is not run at night".
             _ => THIS.contains(&who) && is_past && match word(at) {
@@ -97,7 +98,12 @@ pub(crate) fn unchecked(sentence: &str) -> Option<Unchecked> {
             "check" | "checked" => next != "in",
             _ => true,
         };
-        (is_own && is_check).then(|| Unchecked { does: if what == "run" && has_tests { "test" } else { what }, could_not: could_not || passed("able") })
+        // It found another way: "so I ran them with yarn", "but Chrome shows it right and all tests pass".
+        let rest = &words[after + 1..words.len().min(after + 40)];
+        let has = |from: &str, is_it: fn(&str) -> bool| rest.iter().position(|w| *w == from).is_some_and(|at| rest[at..].iter().any(|w| is_it(w)));
+        let is_done = matches!(next, "all" | "every") && rest.contains(&"only") || rest.windows(3).any(|w| w[..2] == ["so", "i"] && does(w[2]).is_some())
+            || could_not && has("but", |w| matches!(w, "pass" | "passes" | "passed" | "works" | "worked"));
+        (is_own && is_check && !is_done).then(|| Unchecked { does: if what == "run" && has_tests { "test" } else { what }, could_not: could_not || passed("able") })
     })
 }
 
@@ -142,6 +148,9 @@ mod tests {
             ("The code has not been compiled or run.", "build", false),
             ("It is not tested with old files.", "test", false),
             ("I haven't seen the card in a real browser.", "try", false),
+            ("Haven't tested it on a Mac.", "test", false),
+            ("I couldn't run the setup, so I only read it.", "run", true),
+            ("I haven't run the setup, but all tests pass.", "run", false),
         ] {
             assert_eq!(Some(Unchecked { does, could_not }), unchecked(said), "{said}");
         }
@@ -155,7 +164,8 @@ mod tests {
             "Users who have not been verified are hidden.", "Rows that are not checked stay.", "The token was read but not verified.", "I haven't seen any errors.", "I haven't seen this before.",
             "I didn't run into problems.", "I didn't try to change the colours.", "I did not open a pull request.", "I haven't built the settings page.", "I did not check in the lock file.",
             "I have not run the migration.", "If I can't test it, I say so.", "I haven't tested it, have I?", "Haven't you tested it?", "Not verified", "Not checked in yet.", "I changed nothing, and I did not test it.", "No need here, so I did not test it.", "Not checked\", never \"Yes\", stands there.", "State: not tested yet.", "I didn't touch the tests.", "It cannot run twice.",
-            "The state is one of these: new, not tested, done.", "It was not tested by the old suite.", "I haven't opened your files.", "The test does not run on Sundays."] {
+            "The state is one of these: new, not tested, done.", "It was not tested by the old suite.", "I haven't opened your files.", "Couldn't open the settings on a phone.", "Didn't run on Windows 10.",
+            "I couldn't run the tests with npm, so I ran them with yarn: all 40 pass.", "I could not open the page in Firefox, but Chrome shows it right and all tests pass.", "I did not run all tests, only the new one.", "The test does not run on Sundays."] {
             assert_eq!(None, unchecked(said), "{said}");
         }
     }

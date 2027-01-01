@@ -6,7 +6,6 @@ use super::room::lock;
 use crate::hook_translator::{self, Words};
 use classroom_core::{Session, SessionReport, SessionStatus, Standing, StepState, Time, MINUTE, SECOND};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A short answer is over before this, and needs no question.
@@ -19,6 +18,12 @@ const IN_VIEW: (i64, u32) = (20 * SECOND, 1);
 const AT_NEWS: i64 = 10 * SECOND;
 /// When a question fails, the next one to the same Claude most likely does too, for example because the limit of its account is reached.
 const AFTER_FAILURE: i64 = 2 * MINUTE;
+/// So long an answer may take: its side chat is gone before the same Claude is asked `AGAIN`. One call to T3 Code, the last one, takes 10 seconds at most.
+/// Less would throw away what has cost its tokens already, and nobody else waits for it (`HOLDS`).
+pub const PATIENCE: i64 = AGAIN.0 - 10 * SECOND;
+/// So long a question holds up those to others, so that not all are asked at once. After that it is slow, and the next one begins beside it.
+/// Six Claudes still get their minute if all of them are slow.
+const HOLDS: i64 = AGAIN.0 / 6;
 
 /// One question to one Claude.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,11 +52,17 @@ struct Asked {
     rests_until: Time,
 }
 
+/// A question without an answer yet.
+struct Open {
+    key: String,
+    is_viewed: bool,
+    since: Time,
+}
+
 #[derive(Default)]
 pub struct Itself {
-    /// One question at a time, and one more for whoever is in view: a slow answer of somebody else must not hold that up.
-    is_busy: AtomicBool,
-    asks_viewed: AtomicBool,
+    /// One begins at a time, and whoever is in view waits for nobody else. Nobody is asked while its own question is open.
+    open: Mutex<Vec<Open>>,
     asked: Mutex<HashMap<String, Asked>>,
     /// Whose card is open.
     viewed: Mutex<String>,
@@ -71,12 +82,10 @@ impl Itself {
 
     /// Whom to ask now: the one in view, or else whoever has waited longest. Call `ends` after it.
     pub fn next(&self, sessions: &[Arc<Session>], now: Time) -> Option<Question> {
-        let (is_busy, asks_viewed) = (self.is_busy.load(Ordering::Acquire), self.asks_viewed.load(Ordering::Acquire));
-        if is_busy && asks_viewed {
-            return None;
-        }
         let viewed = lock(&self.viewed).clone();
-        let mut asked = lock(&self.asked);
+        let (mut asked, mut open) = (lock(&self.asked), lock(&self.open));
+        // The clock can have been set back meanwhile.
+        let is_held = open.iter().any(|o| !o.is_viewed && (0..HOLDS).contains(&(now - o.since)));
         asked.retain(|key, _| sessions.iter().any(|s| s.key() == key));
         let since = |s: &Session| match asked.get(s.key()) {
             Some(last) if last.task == s.task_sent_at => (last.at, last.steps, if s.key() == viewed { IN_VIEW } else { AGAIN }),
@@ -93,30 +102,27 @@ impl Itself {
         };
         // An agent of another chat is asked by that one, and a side chat has no side chat.
         let can_tell = |s: &Session| s.t3_parent.is_none() && !s.is_aside() && !s.is_away() && s.status_at(now) == SessionStatus::Working && !s.is_waiting(now) && !s.waits_for_others();
-        let is_free = |s: &Session| (if s.key() == viewed { !asks_viewed } else { !is_busy }) && asked.get(s.key()).is_none_or(|last| now >= last.rests_until);
+        // Whoever comes into view gets a question of its own, also if an earlier one hangs.
+        let is_open = |s: &Session| open.iter().any(|o| o.key == s.key() && (o.is_viewed || s.key() != viewed));
+        let is_free = |s: &Session| (s.key() == viewed || !is_held) && !is_open(s) && asked.get(s.key()).is_none_or(|last| now >= last.rests_until);
         let session = sessions.iter().filter(|s| is_free(s) && can_tell(s) && is_due(s)).min_by_key(|s| (s.key() != viewed, since(s).0))?;
         let question = Question { key: session.key().into(), environment: session.t3_environment.clone()?, thread: session.t3_thread.clone()?, text: question(session, now), task_sent_at: session.task_sent_at, steps: session.trail.steps(), said: session.said.clone(), is_viewed: session.key() == viewed };
         let in_vain = asked.get(session.key()).filter(|last| last.steps == session.trail.steps() && last.said == session.said && last.task == session.task_sent_at).map_or(0, |last| last.in_vain + 1);
         asked.insert(question.key.clone(), Asked { in_vain, task: session.task_sent_at, steps: session.trail.steps(), at: now, said: session.said.clone(), rests_until: 0 });
-        self.busy(&question).store(true, Ordering::Release);
+        open.push(Open { key: question.key.clone(), is_viewed: question.is_viewed, since: now });
         Some(question)
-    }
-
-    fn busy(&self, question: &Question) -> &AtomicBool {
-        if question.is_viewed { &self.asks_viewed } else { &self.is_busy }
     }
 
     pub fn ends(&self, question: &Question, went_well: bool, now: Time) {
         if let Some(last) = lock(&self.asked).get_mut(&question.key).filter(|_| !went_well) {
             last.rests_until = now + AFTER_FAILURE;
         }
-        self.busy(question).store(false, Ordering::Release);
+        lock(&self.open).retain(|o| (&o.key, o.is_viewed) != (&question.key, question.is_viewed));
     }
 
     #[cfg(test)]
     fn is_over(&self) {
-        self.is_busy.store(false, Ordering::Release);
-        self.asks_viewed.store(false, Ordering::Release);
+        lock(&self.open).clear();
     }
 }
 
@@ -238,6 +244,39 @@ mod tests {
         assert!(itself.next(&store.snapshot(), now).is_some() && itself.next(&store.snapshot(), now).is_none());
         itself.is_over();
         assert!(itself.next(&store.snapshot(), now).is_some());
+    }
+
+    #[test]
+    fn who_does_not_answer_delays_nobody() {
+        let (store, itself) = (SessionStore::new(Arc::new(SystemClock)), Itself::default());
+        let now = classroom_core::time::now();
+        let next = |at: Time| itself.next(&store.snapshot(), at);
+        for (i, key) in ["a", "b", "c"].into_iter().enumerate() {
+            work(&store, key, now - MINUTE + i as i64 * SECOND, 3);
+        }
+        let hangs = next(now).unwrap();
+        assert_eq!(("a", None), (&*hangs.key, next(now + HOLDS - 1)));
+        assert_eq!(Some("b".into()), next(now + HOLDS).map(|q| q.key));
+        // Nobody has two questions at once, however much is new.
+        more(&store, "a", now + SECOND, 9);
+        assert_eq!((Some("c".into()), None), (next(now + 2 * HOLDS).map(|q| q.key), next(now + 2 * MINUTE)));
+        // Its own end counts, and not that of another one.
+        itself.ends(&hangs, true, now + 2 * MINUTE);
+        assert_eq!((Some("a".into()), None), (next(now + 2 * MINUTE).map(|q| q.key), next(now + 3 * MINUTE)));
+        // The next card that is opened does not wait for the one before.
+        itself.is_over();
+        for (key, at) in [("b", now + 4 * MINUTE), ("c", now + 4 * MINUTE + SECOND)] {
+            more(&store, key, at, 9);
+            itself.view(key.into());
+            assert_eq!(Some(key.into()), next(at).map(|q| q.key));
+        }
+        // A clock that was set back holds up nobody.
+        itself.is_over();
+        itself.view(String::new());
+        more(&store, "a", now + 5 * MINUTE, 9);
+        more(&store, "b", now + 5 * MINUTE, 9);
+        lock(&itself.open).push(Open { key: "x".into(), is_viewed: false, since: now + 60 * MINUTE });
+        assert!(next(now + 6 * MINUTE).is_some());
     }
 
     #[test]

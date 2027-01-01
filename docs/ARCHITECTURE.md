@@ -197,7 +197,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
 - `plugin/itself.rs`: each Claude in T3 Code is asked itself (`ASK_ITSELF`, with its last answer), in a side chat (`remote::ask_itself`: `thread.fork`,
   `thread.runtime-mode.set` to "approval-required", the question, `thread.delete`). T3 Code tells a side chat what the main thread has done since, so also a turn that still
   runs is known. It answers in the same lines (TASK, STEPS, STEP, DOING, STATE, BLOCKED, TIP), read by `sort_out`. When: advanced monitoring is on, a page is open, it works, 1 step (one that still runs counts too)
-  after 15 seconds, then every minute with 2 new steps. The one whose card is open (`RoomAct::Viewed`) has a slot of its own: every 20 seconds with 1 new step, 10 seconds after new words, and each minute, but less and less often (up to 8 minutes) while nothing new is there.
+  after 15 seconds, then every minute with 2 new steps. A question holds up those to others for 10 seconds at most, and an answer may take 50. The one whose card is open (`RoomAct::Viewed`) waits for nobody else: every 20 seconds with 1 new step, 10 seconds after new words, and each minute, but less and less often (up to 8 minutes) while nothing new is there.
   After a failure, that chat has 2 minutes of rest. An answer never replaces what Claude itself has written meanwhile. Who only waits for others is not asked. Our hooks do nothing in
   such a side chat (`OWN_QUESTION`), or it would sit at a table. One that a closed helper left behind is deleted after 10 minutes (`tidy_up`). T3 Code before 0.1.0 has no side chats. What it does, with files and commands, still comes from T3 Code.
 - `standing` (`core/src/standing.rs`): its lines DOING and STATE (working, testing, waiting, guessing, stuck). The card shows them for 2 minutes or 4 steps at most;
@@ -479,7 +479,10 @@ prompt, a sent message or "No need" (then 40 minutes of peace) ends it. After a 
 
 The same answer can hold a tip (`plugin/tips.rs`, `Session::idea`), if monitoring and suggestions are on, nothing is wrong and Claude asks for nothing. A look comes also 90 s after the last one once
 a step of its plan is done. A tip only counts with words copied from the diary, without files, addresses or dangerous words that are not there. It goes after 10 minutes, a new prompt, a worry or a wish,
-and stays at least 3 minutes, so that nothing changes under the mouse. The question also has what each step found, which files changed and whether tests ran since then, and what failed more than once.
+and stays at least 3 minutes, also if the next look has none, so that nothing changes or goes under the mouse. The question also has what each step found, which files changed and whether tests ran since then, and what failed more than once.
+
+`plugin/missing.rs` uses the same box without a model: once two chats of one computer have missed the same program (`trouble.rs` knows its name), one of those that work says so, once. Windows and its Linux are two
+computers. Warnings, wishes and tips of the teacher come first. Whoever an error or a limit stopped gets a ready message to go on there, in `worry()`: after a limit only once the time of its reset has passed.
 
 `POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:
 

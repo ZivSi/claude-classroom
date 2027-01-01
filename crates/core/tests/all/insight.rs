@@ -402,3 +402,14 @@ fn many_steps_without_a_result() {
     step(&t, "git commit", None);
     assert_eq!("Going well / 1 file changed", words(&t));
 }
+
+#[test]
+fn a_search_that_may_never_have_run_hides_nothing() {
+    for (action, said) in [
+        ("npm run lint · grep", "Exit code 1\na.js\n  3:1  no-undef\n3 problems"), ("deploy · grep", "Exit code 1\nDeploy rejected: quota exceeded"),
+        ("npm ci · npm run lint · grep", "Exit code 1\nadded 12 packages\n3 problems"), ("npm ci · ls", "Exit code 1\nThe lock file is out of date"),
+    ] {
+        assert!(Trouble::of_failed_step(action, said).is_some(), "{action}: {said}");
+    }
+    assert_eq!(None, Trouble::of_failed_step("npm run lint · grep", "Exit code 1"), "nothing says that something went wrong");
+}

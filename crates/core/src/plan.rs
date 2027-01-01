@@ -82,13 +82,13 @@ impl Todo {
             // Told again, they are where they were.
             for step in &mut self.steps {
                 // Each only once, because two steps can have the same words.
-                let known = old.steps.iter().position(|s| s.words == step.words).map(|at| old.steps.remove(at));
+                let known = place_before(old.steps.iter().map(|s| &*s.words).collect(), &news.steps, &step.words).map(|at| old.steps.remove(at));
                 if let Some(known) = known {
                     (step.state, step.found) = (step.state.or(known.state), step.found.take().or(known.found));
                 }
             }
         }
-        let place = news.now.as_ref().filter(|_| !is_late).and_then(|now| match place_of(self.steps.iter().map(|s| (&*s.words, s.state == Some(State::Done))), now) {
+        let place = news.now.as_ref().filter(|_| !is_late).and_then(|now| match place_of(self.steps.iter().map(|s| (&*s.words, s.state == Some(State::Done))).collect(), now) {
             Fit::At(at) => Some(at),
             Fit::New if self.told && !self.steps.is_empty() => {
                 // The first one begins by itself.
@@ -137,23 +137,55 @@ enum Fit {
     New,
 }
 
-/// Claude does not always repeat its words exactly. `steps`: the words of each, and whether it is done.
-fn place_of<'a>(steps: impl Iterator<Item = (&'a str, bool)>, words: &str) -> Fit {
-    let (steps, told): (Vec<_>, _) = (steps.collect(), beginnings(words));
-    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
-    let is_like = steps.iter().any(|(words, _)| shared(&beginnings(words), &told) > 0);
-    let steps: Vec<(String, bool)> = steps.into_iter().map(|(words, is_done)| (plain(words), is_done)).collect();
-    let words = plain(words);
-    let is_near = |s: &String| !s.is_empty() && !words.is_empty() && (s.starts_with(&words) || words.starts_with(s));
-    // With the same words twice, the one that is still to do is meant.
-    let open = steps.iter().position(|(s, is_done)| *s == words && !is_done);
-    let place = open.or_else(|| steps.iter().position(|(s, _)| *s == words)).or_else(|| steps.iter().position(|(s, _)| is_near(s)));
-    place.map_or(if is_like || words.is_empty() { Fit::Unclear } else { Fit::New }, Fit::At)
+/// Claude does not always repeat its words exactly: "2. Fix the bug" is "Fix bug". `steps`: the words of each, and whether it is done.
+fn place_of(steps: Vec<(&str, bool)>, words: &str) -> Fit {
+    // How well a step fits: the same words, or only without the small ones, or so many words at its beginning.
+    const EXACT: usize = usize::MAX - 1;
+    const SAME: usize = EXACT - 2;
+    let (told, all) = (beginnings(words, 4), small_words(words));
+    // A plan has no numbers in front either.
+    let matter = beginnings(words.trim_start_matches(|c: char| !c.is_alphabetic()), usize::MAX);
+    let whole = all.concat();
+    let (mut best, mut place, mut is_like, mut same, mut is_mixed) = (0, None, false, None, false);
+    for (at, (step, is_done)) in steps.into_iter().enumerate() {
+        is_like |= shared(&beginnings(step, 4), &told) > 0;
+        let parts = small_words(step);
+        let (mine, count) = (parts.concat(), parts.len().min(all.len()));
+        // With the same words twice, the one that is still to do is meant.
+        let fit = if mine == whole {
+            EXACT + usize::from(!is_done)
+        } else if !matter.is_empty() && beginnings(step, usize::MAX) == matter {
+            is_mixed |= same.as_ref().is_some_and(|other| *other != mine);
+            same = Some(mine);
+            SAME + usize::from(!is_done)
+        } else if parts[..count] == all[..count] {
+            count
+        } else {
+            0
+        };
+        if fit > best {
+            (best, place) = (fit, Some(at));
+        }
+    }
+    match place {
+        // Only small words tell them apart, and none has those of Claude.
+        Some(_) if is_mixed && best < EXACT => Fit::Unclear,
+        Some(at) => Fit::At(at),
+        None if is_like || whole.is_empty() => Fit::Unclear,
+        None => Fit::New,
+    }
 }
 
-/// The first four letters of each word that matters: "Writing the docs" is "Write docs".
-fn beginnings(words: &str) -> Vec<String> {
-    small_words(words).into_iter().filter(|w| !matches!(&**w, "the" | "a" | "an" | "and")).map(|w| w.chars().take(4).collect()).collect()
+/// Which step of the list before is told again with these words. One that has its exact words in the `news` belongs to those.
+fn place_before(old: Vec<&str>, news: &[TodoStep], words: &str) -> Option<usize> {
+    let matter = beginnings(words, usize::MAX);
+    let is_same = |s: &&str| !matter.is_empty() && beginnings(s, usize::MAX) == matter && news.iter().all(|n| n.words != *s);
+    old.iter().position(|s| *s == words).or_else(|| old.iter().position(is_same))
+}
+
+/// The first letters of each word that matters, at most so many: with four, "Writing the docs" is "Write docs". One or many is the same.
+fn beginnings(words: &str, most: usize) -> Vec<String> {
+    small_words(words).into_iter().filter(|w| !matches!(&**w, "the" | "a" | "an" | "and" | "this" | "these")).map(|w| w.trim_end_matches('s').chars().take(most).collect()).collect()
 }
 
 /// How many words two steps share, or 0 if that is less than half of them, or only one such as "Run".
@@ -410,7 +442,7 @@ impl Plan {
         }
         let present = self.todo.iter().rposition(|s| s.state == State::Now);
         let last = || self.todo.iter().enumerate().filter(|(_, s)| s.state == State::Done).max_by_key(|(_, s)| s.until).map(|(at, _)| at);
-        let begins = now.and_then(|now| match place_of(self.todo.iter().map(|s| (&*s.words, s.state == State::Done)), now) {
+        let begins = now.and_then(|now| match place_of(self.todo.iter().map(|s| (&*s.words, s.state == State::Done)).collect(), now) {
             Fit::At(at) => self.todo.get(at).filter(|s| s.state != State::Done || s.guessed).and_then(|_| at.checked_sub(1)),
             _ => None,
         });
@@ -563,8 +595,9 @@ impl Plan {
             let known = if news.all { None } else { self.todo.iter().position(|s| s.id == id) };
             let place = known.unwrap_or_else(|| {
                 // The same step of the list before keeps its times. Each only once, because two steps can have the same words.
-                let known = old.iter().position(|s| s.id == id).map(|at| old.remove(at));
-                let step = known.unwrap_or(Step { id: id.clone(), ..Step::default() });
+                let same = || place_before(old.iter().map(|s| &*s.words).collect(), &news.steps, &step.words).filter(|_| step.id.is_empty());
+                let known = old.iter().position(|s| s.id == id).or_else(same).map(|at| old.remove(at));
+                let step = Step { id: id.clone(), ..known.unwrap_or_default() };
                 // By number, because the first can be told last.
                 let number = |id: &str| id.parse::<u32>().ok();
                 let is_later = |s: &Step| number(&s.id).zip(number(&id)).is_some_and(|(other, mine)| other > mine);
@@ -595,7 +628,7 @@ impl Plan {
         }
         if self.told && !self.todo.is_empty() {
             let present = self.todo.iter().rposition(|s| s.state != State::Next);
-            let fit = news.now.as_ref().map(|now| (now, place_of(self.todo.iter().map(|s| (&*s.words, s.state == State::Done)), now)));
+            let fit = news.now.as_ref().map(|now| (now, place_of(self.todo.iter().map(|s| (&*s.words, s.state == State::Done)).collect(), now)));
             let place = match fit {
                 Some((_, Fit::At(place))) => Some(place),
                 // Claude does something that it had not planned.

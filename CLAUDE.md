@@ -99,6 +99,9 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - While nothing is wrong, the same look can give one tip that is made for this very work (`Session::idea`, `plugin/tips.rs`): a limit of the task that nobody checked, a finding that it passed over, parts
   for agents. Only with Suggestions on. It calls nobody loudly, none comes twice, and "no tip" is the usual answer. It must quote where it comes from, and may name no file, address or
   dangerous command that is not in the task or the diary. After a change, also run `how_good_the_tips_are` (`tip_cases.txt`) and `tips_and_warnings_go_together`.
+  A tip stays for at least 3 minutes, also if the next look has none: the user does not want it to vanish while reading it.
+- A Claude that an error or a limit stopped gets one ready message to go on, never before a limit has reset and never with a guessed time. If the same program is missing for two Claudes
+  of one computer, a tip says so once (`plugin/missing.rs`). Both are rules, no tokens.
 - Whoever has finished and says itself that it did not run or test its work gets "It says itself that it did not run this. Ask it to run it now." (`unchecked.rs`): rules, no tokens.
 - Settings has a soft box in a colour of its own for each part: Look, Suggestions, Start and reminders, Other computers, When something went wrong. A long text is behind a "?".
 - The violet "?" is the last button on the right, after "Whole room". It is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and

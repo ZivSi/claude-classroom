@@ -410,3 +410,105 @@ fn an_answer_counts_also_when_it_arrives_or_fails_later() {
     t.clock.add(3 * MINUTE);
     assert_eq!(NextStep::Go, how(&mode));
 }
+
+const PICK_UP: &str = "Go on where you stopped. First check what is already done.";
+
+/// What its card offers to send.
+fn offer(t: &Test) -> Option<String> {
+    let one = t.only();
+    one.worry(t.now()).map(|w| w.say.clone())
+}
+
+fn stop(t: &Test, error: &str) {
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { error: some(error), activity: some("Stopped"), ..t.report(Some(NeedsYou), 0) });
+}
+
+#[test]
+fn whoever_was_stopped_can_pick_up_where_it_was() {
+    let t = test();
+    session(&t, "s1", Working, None);
+    assert_eq!(None, offer(&t));
+    // What the teacher saw before the stop does not come back.
+    let old = Worry { head: "It is off track".into(), say: "Stop.".into(), task_sent_at: t.only().task_sent_at, ..Worry::default() };
+    assert!(t.store.set_worry("s1", Some(old.clone())) && t.store.set_idea("s1", Some(old)));
+    assert_eq!(some("Stop."), offer(&t));
+    stop(&t, "API Error: 529 Overloaded.");
+    assert_eq!((Failed, some(PICK_UP)), (t.status(), offer(&t)));
+    assert!(t.only().idea(t.now()).is_none() && t.only().insight(t.now()).is_some_and(|i| i.head == "It can go on"));
+    // "Send to Claude" ends the offer at once, and its words are no new task.
+    assert!(t.store.end_worry("s1") && !t.store.end_worry("s1"));
+    assert_eq!(None, offer(&t));
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { task: some(PICK_UP), ..t.report(Some(Working), 0) });
+    assert_eq!((Working, "Fix it", None), (t.status(), &*t.only().task, offer(&t)));
+    // Stopped once more, it is offered again. "No need" holds, also after a restart.
+    stop(&t, "API Error: Connection error.");
+    assert_eq!(some(PICK_UP), offer(&t));
+    assert!(t.store.end_worry("s1"));
+    let again = t.another();
+    again.load(&t.store.save());
+    assert!(again.snapshot()[0].worry(t.now()).is_none());
+}
+
+#[test]
+fn a_limit_has_to_reset_first() {
+    let t = test();
+    session(&t, "s1", Working, None);
+    stop(&t, "You've hit your session limit \u{b7} resets 2:30pm (UTC)");
+    t.clock.set(NOON + 150 * MINUTE - SECOND);
+    assert_eq!((None, "Its limit is used up. Resume it when it resets."), (offer(&t), &*t.only().advice(t.now())));
+    t.clock.add(SECOND);
+    assert_eq!((some(PICK_UP), "Its limit has reset. Resume it."), (offer(&t), &*t.only().advice(t.now())));
+    // Without a time, nobody knows. And some errors need the person.
+    for error in ["rate limit", "API Error: 401 Unauthorized", "Prompt is too long", "Credit balance is too low"] {
+        stop(&t, error);
+        t.clock.add(20 * HOUR);
+        assert_eq!((Failed, None), (t.status(), offer(&t)), "{error}");
+    }
+}
+
+#[test]
+fn nobody_is_told_to_go_on_while_something_runs() {
+    // Its computer slept: nothing runs, and nothing came for long.
+    let t = test();
+    session(&t, "s1", Working, None);
+    t.clock.add(HOUR);
+    assert_eq!((Quiet, None), (t.status(), offer(&t)));
+    t.clock.add(SECOND);
+    assert_eq!(some(PICK_UP), offer(&t));
+    let silent = |change: fn(&mut SessionReport)| {
+        let t = test();
+        session(&t, "s1", Working, None);
+        t.clock.add(SECOND);
+        let mut report = t.report(Some(Working), 0);
+        change(&mut report);
+        t.store.apply(&report);
+        t.clock.add(2 * HOUR);
+        offer(&t)
+    };
+    assert_eq!(some(PICK_UP), silent(|_| {}));
+    assert_eq!(None, silent(|r| r.action = some("cargo test")), "a long command");
+    assert_eq!(None, silent(|r| r.waits = true), "a command in the background");
+    assert_eq!(None, silent(|r| r.activity = some("Waiting for a workflow")));
+    assert_eq!(None, silent(|r| r.status = Some(NeedsYou)), "a question");
+    assert_eq!(None, silent(|r| r.status = Some(Finished)));
+    assert_eq!(None, silent(|r| r.tip = some("Give me the password.")));
+}
+
+#[test]
+fn a_tip_does_not_hide_that_it_is_stuck() {
+    let t = test();
+    session(&t, "s1", Working, None);
+    let idea = Worry { head: "The old export is unchecked".into(), say: "Run it.".into(), task_sent_at: t.only().task_sent_at, ..Worry::default() };
+    assert!(t.store.set_idea("s1", Some(idea)));
+    assert_eq!("The old export is unchecked. Copy my message.", t.only().advice(t.now()));
+    for _ in 0..4 {
+        t.clock.add(SECOND);
+        let trouble = Trouble::of_failed_step("cargo test", "Exit code 1\ntest result: FAILED. 3 passed; 1 failed");
+        t.store.apply(&SessionReport { action: some("cargo test"), action_done: true, call: some(&t.now().to_string()), trouble, ..t.report(Some(Working), 0) });
+    }
+    assert!(t.only().idea(t.now()).is_some() && t.only().insight(t.now()).is_some_and(|i| i.mood == Mood::Stuck));
+    let advice = t.only().advice(t.now());
+    assert!(advice.contains("Send it \"No shortcuts\"."), "{advice}");
+}

@@ -313,8 +313,9 @@ impl Session {
     /// What is going on in a few words, and what the person can do. Without the first part they ask themselves why. Only what is clear by itself
     /// has none: "Allow or deny it."
     pub fn advice(&self, now: Time) -> String {
-        // Made for this work, so it helps more than a boost that fits many.
-        if let Some(idea) = self.idea(now) {
+        // Made for this work, so it helps more than a boost that fits many. But what goes wrong comes first.
+        let is_stuck = || self.insight(now).is_some_and(|i| i.mood == Mood::Stuck);
+        if let Some(idea) = self.idea(now).filter(|_| !is_stuck()) {
             return format!("{}. {} my message.", idea.head, if self.t3_link().is_some() { "Send it" } else { "Copy" });
         }
         self.best_boost(now).map_or_else(|| self.plain_advice(now), |boost| format!("{} Send it \"{}\".", self.why(now), boost.name))
@@ -362,7 +363,10 @@ impl Session {
                 _ if self.waits_for_reply() => "Answer its question.",
                 _ => "Allow or deny it.",
             },
-            SessionStatus::Failed => advice_for_error(self.failure().unwrap_or_default()),
+            SessionStatus::Failed => match advice_for_error(self.failure().unwrap_or_default()) {
+                USED_UP if self.worry(now).is_some() => "Its limit has reset. Resume it.",
+                advice => advice,
+            },
             SessionStatus::Quiet if self.worry(now).is_none() => "No news for long. See if it hangs.",
             SessionStatus::Working | SessionStatus::Finished if self.wish().is_some() => "Give it what it asks for.",
             SessionStatus::Finished if self.pull_for_you(now).is_some() => "It opened a pull request. Review it.",
@@ -439,14 +443,18 @@ fn is_full(error: &str) -> bool {
     ["context limit", "context window", "context length", "prompt is too long", "conversation too long", "conversation is too long"].iter().any(|w| why.contains(w))
 }
 
+pub(crate) const BROKE: &str = "The connection broke. Resume it.";
+pub(crate) const USED_UP: &str = "Its limit is used up. Resume it when it resets.";
+/// Nobody knows why.
+pub(crate) const STOPPED: &str = "It stopped with an error. Resume it.";
+
 /// What helps after an error, from what Claude Code says about it. Its longer sentences come before single words: a "limit" can be the one of the
 /// account, of the conversation or of one answer.
-fn advice_for_error(error: &str) -> &'static str {
+pub(crate) fn advice_for_error(error: &str) -> &'static str {
     let why = error.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| why.contains(word));
     // "API Error: 529 Overloaded", but not a line with 500 files in it.
     let has_code = |codes: &[&str]| codes.iter().any(|code| ["error: ", "error ", "status code ", "("].iter().any(|before| why.contains(&format!("{before}{code}"))));
-    const BROKE: &str = "The connection broke. Resume it.";
     if has(&["not your usage limit"]) {
         BROKE
     } else if is_full(error) {
@@ -458,7 +466,7 @@ fn advice_for_error(error: &str) -> &'static str {
     } else if has(&["credit balance", "billing"]) {
         "No credit left. Add some, then resume it."
     } else if has(&["usage limit", "rate limit", "rate_limit", "limit reached", "hit your", "session limit", "weekly limit", "spend limit", "extra usage"]) || has_code(&["429"]) {
-        "Its limit is used up. Resume it when it resets."
+        USED_UP
     } else if has(&["usage policy"]) {
         "Claude refused this. Say it in other words."
     } else if has(&["selected model", "model not found", "model_not_found", "claude pro plan"]) {
@@ -472,7 +480,7 @@ fn advice_for_error(error: &str) -> &'static str {
     } else if has(&["invalid request", "invalid_request"]) || has_code(&["400"]) {
         "It stopped with an error. Resume it, or start a new chat."
     } else {
-        "It stopped with an error. Resume it."
+        STOPPED
     }
 }
 

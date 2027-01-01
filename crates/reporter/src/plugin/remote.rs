@@ -3,6 +3,7 @@
 //! read chats and write into them, for 30 days, and that the person can take back in T3 Code. We turn each step of a chat into the event that Claude Code would have given to
 //! our hook, so all rules about sessions are the same as for the Claudes of this computer.
 
+use super::itself;
 use super::room::{lock, Room};
 use super::ssh::{self, Ssh, Target};
 use crate::files::{read_patiently, write_file};
@@ -18,6 +19,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,8 +30,13 @@ const NEWS: &str = "orchestration.subscribeShell";
 /// So the chats begin in which a Claude there answers a question about this program. They are never shown.
 pub const QUESTION: &str = "classroom-guide-";
 const QUESTION_PATIENCE: Duration = Duration::from_secs(40);
+/// An answer does not wait longer until its side chat is gone. That goes on meanwhile.
+const DELETED_WITHIN: Duration = Duration::from_secs(2);
+/// Before each try to delete a side chat. A call that got no answer, such as the one that began it, can still arrive a moment later.
+const DELETE_AFTER: [Duration; 3] = [Duration::ZERO, Duration::from_secs(3), Duration::from_secs(10)];
 /// No question lasts so long, also when the clocks of two computers differ a little.
 const FORGOTTEN: Time = 10 * MINUTE;
+const TIDY_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 /// We look so often whether we are still needed.
 const A_BIT: Duration = Duration::from_millis(250);
 const FILE: &str = "computers.json";
@@ -128,6 +135,8 @@ pub struct Remote {
     ssh: Ssh,
     /// When a new key was wanted last, for each computer.
     renewed: Mutex<HashMap<String, Instant>>,
+    /// The ways to computers that tell us their news right now, each with its key. Who is there is known as long as that connection stands.
+    open: Mutex<HashMap<String, (String, T3Api)>>,
     /// Computers that T3 Code has a tunnel to. The person can connect them with one click.
     offers: Mutex<Offers>,
 }
@@ -277,7 +286,7 @@ impl Remote {
         let file = folder.join(FILE);
         let all: Vec<Link> = read_patiently(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         let all = all.into_iter().filter(|l| !l.environment.is_empty()).take(MOST).map(|l| (l, State::Asking)).collect();
-        Remote { file, links: Mutex::new(Links { all, asked: HashSet::new() }), refused: Mutex::default(), asked_all: Mutex::default(), ssh: Ssh::find(), renewed: Mutex::default(), offers: Mutex::default() }
+        Remote { file, links: Mutex::new(Links { all, asked: HashSet::new() }), refused: Mutex::default(), asked_all: Mutex::default(), ssh: Ssh::find(), renewed: Mutex::default(), open: Mutex::default(), offers: Mutex::default() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -594,9 +603,10 @@ impl Remote {
             // Another AI only knows its own models.
             let model = if is_claude(last) { job.model } else { string(&last["modelSelection"], "model") };
             let thread = format!("{QUESTION}{}", plugin_t3::new_id());
+            let open = Open::new();
             let started = plugin_t3::start_question(&api, &thread, string(last, "projectId"), string(&last["modelSelection"], "instanceId"), (text, model));
-            let answer = started.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &thread, is_wanted));
-            let _ = plugin_t3::delete_question(&api, &thread);
+            let answer = started.map_err(Problem::Other).and_then(|()| wait_for_answer(&api, &thread, Instant::now() + QUESTION_PATIENCE, is_wanted));
+            delete_side(&api, &thread, open);
             Some(answer)
         })
     }
@@ -604,8 +614,18 @@ impl Remote {
     /// See the function of this name.
     pub fn ask_itself(&self, environment: &str, thread: &str, text: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
         let link = self.find(environment).ok_or(Problem::Left)?;
-        let (api, _) = self.reach(&link).map_err(Problem::Other)?;
+        let known = lock(&self.open).get(environment).filter(|(key, _)| *key == link.key).map(|(_, api)| api.clone());
+        let api = known.map_or_else(|| self.reach(&link).map(|(api, _)| api), Ok).map_err(Problem::Other)?;
         ask_itself(&api, thread, text, is_wanted)
+    }
+
+    /// Notes the way to a computer while that one tells us its news.
+    fn keep(&self, link: &Link, way: Option<&Way>) {
+        let mut open = lock(&self.open);
+        match way.filter(|way| way.news.is_some()) {
+            Some(way) => drop(open.insert(link.environment.clone(), (link.key.clone(), way.api.clone()))),
+            None => drop(open.remove(&link.environment)),
+        }
     }
 
     /// Forgets a computer and its key. The error is for the person.
@@ -625,6 +645,7 @@ impl Remote {
             let (room, mine) = (room.clone(), environment.clone());
             let work = move || {
                 Reader::new(&mine).run(&room);
+                lock(&room.remote().open).remove(&mine);
                 lock(&room.remote().links).asked.remove(&mine);
             };
             if std::thread::Builder::new().stack_size(1 << 20).spawn(work).is_ok() {
@@ -694,6 +715,8 @@ struct Reader {
     has_news: bool,
     /// Not before this time we ask for its news again.
     no_news_until: Option<Instant>,
+    /// When it last looked for forgotten side chats.
+    tidied: Option<Instant>,
 }
 
 /// The way to a computer that answers.
@@ -785,7 +808,7 @@ fn hidden(link: &Link, thread: &str, hidden: bool, archived: bool) -> SessionRep
 
 impl Reader {
     fn new(environment: &str) -> Reader {
-        Reader { environment: environment.into(), chats: HashMap::new(), aides: HashMap::new(), sequence: Value::Null, clock: 0, has_news: false, no_news_until: None }
+        Reader { environment: environment.into(), chats: HashMap::new(), aides: HashMap::new(), sequence: Value::Null, clock: 0, has_news: false, no_news_until: None, tidied: None }
     }
 
     fn run(&mut self, room: &Room) {
@@ -819,6 +842,7 @@ impl Reader {
                     (state, e, wait)
                 }
             };
+            remote.keep(&link, way.as_ref());
             if remote.set_state(&self.environment, state) {
                 room.tell_page();
             }
@@ -864,6 +888,7 @@ impl Reader {
                         self.no_news_until = Some(Instant::now() + NO_NEWS);
                     }
                     way = None; // First see who is there now.
+                    remote.keep(&link, None);
                 }
                 continue;
             }
@@ -943,8 +968,12 @@ impl Reader {
                 room.apply(&hidden(link, &id, true, true));
                 self.chats.remove(&id);
             }
-            tidy_up(api, shell);
             self.sequence = if is_complete { sequence } else { Value::Null };
+        }
+        // A forgotten side chat gets old without any news.
+        if is_news || self.tidied.is_none_or(|at| at.elapsed() >= TIDY_AGAIN) {
+            self.tidied = Some(Instant::now());
+            tidy_up(api, shell);
         }
         for thread in all.into_iter().filter(|t| is_at_work(t)) {
             let id = string(thread, "id");
@@ -1218,11 +1247,65 @@ fn open_agents(events: &[Event]) -> Vec<(String, String)> {
 
 /// Asks a chat about its own work, in a side chat that is gone again afterwards. T3 Code tells that one what the chat has done until now, and its work goes on.
 pub fn ask_itself(api: &T3Api, thread: &str, text: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    ask_within(api, thread, text, Duration::from_millis(itself::PATIENCE.unsigned_abs()), is_wanted)
+}
+
+fn ask_within(api: &T3Api, thread: &str, text: &str, patience: Duration, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    let until = Instant::now() + patience;
     let side = format!("{QUESTION}{}", plugin_t3::new_id());
+    let open = Open::new();
     let asked = plugin_t3::ask_aside(api, thread, &side, text);
-    let answer = asked.map_err(Problem::Other).and_then(|()| wait_for_answer(api, &side, is_wanted));
-    let _ = plugin_t3::delete_question(api, &side);
+    if asked.as_ref().is_err_and(|why| why == t3_api::NO_SIDE_CHATS) {
+        return asked.map(|()| String::new()).map_err(Problem::Other); // There is nothing to delete.
+    }
+    let answer = asked.map_err(Problem::Other).and_then(|()| wait_for_answer(api, &side, until, is_wanted));
+    delete_side(api, &side, open);
     answer
+}
+
+/// So many side chats of this program are not deleted yet.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// One of them, until it is deleted or given up.
+struct Open;
+
+impl Open {
+    fn new() -> Open {
+        OPEN.fetch_add(1, Ordering::AcqRel);
+        Open
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Before the helper ends, and after nobody wants an answer any more: the side chats would stay behind without it.
+pub fn finish(patience: Duration) {
+    let end = Instant::now() + patience;
+    while OPEN.load(Ordering::Acquire) > 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Also if T3 Code does not do it at once. If it never does, or this program ends before, `tidy_up` does it later.
+fn delete_side(api: &T3Api, side: &str, open: Open) {
+    let (mine, id) = (api.clone(), side.to_owned());
+    let (done, is_done) = mpsc::channel::<()>();
+    let work = move || {
+        let _until_then = (done, open);
+        let _ = DELETE_AFTER.iter().any(|pause| {
+            std::thread::sleep(*pause);
+            plugin_t3::delete_question(&mine, &id).is_ok()
+        });
+    };
+    if std::thread::Builder::new().stack_size(512 * 1024).spawn(work).is_ok() {
+        let _ = is_done.recv_timeout(DELETED_WITHIN);
+    } else {
+        let _ = plugin_t3::delete_question(api, side);
+    }
 }
 
 /// Deletes the side chats of questions whose helper was closed before the answer came.
@@ -1249,12 +1332,14 @@ pub fn end_of(api: &T3Api, thread: &Value) -> Result<Option<Value>, String> {
     Ok(end_of_turn(thread, projection, said, Vec::new()).map(|end| end.hook))
 }
 
-fn wait_for_answer(api: &T3Api, thread: &str, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
-    let end = Instant::now() + QUESTION_PATIENCE;
-    while Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(600));
-        if !is_wanted() {
-            return Err(Problem::Left);
+fn wait_for_answer(api: &T3Api, thread: &str, until: Instant, is_wanted: &dyn Fn() -> bool) -> Result<String, Problem> {
+    while Instant::now() < until {
+        // The end of the helper waits for it, so it looks more often whether anybody does than it asks.
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(200));
+            if !is_wanted() {
+                return Err(Problem::Left);
+            }
         }
         let whole = ask(api, &bounded(thread)).map_err(Problem::Other)?;
         let projection = &whole["projection"];
@@ -1737,6 +1822,8 @@ mod tests {
         breaks: bool,
         /// It is from before 0.1.0.
         is_old: bool,
+        /// It takes its time to delete a chat.
+        deletes_slowly: bool,
     }
 
     #[derive(Clone, Copy, PartialEq)]
@@ -1838,6 +1925,11 @@ mod tests {
                 says.asked.push(format!("ws {words}"));
                 if words.contains("dispatchCommand") {
                     if std::mem::take(&mut says.breaks) {
+                        return;
+                    }
+                    if says.deletes_slowly && words.contains("thread.delete") {
+                        drop(says);
+                        std::thread::sleep(Duration::from_secs(6));
                         return;
                     }
                     say(reader.get_ref(), json!({ "_tag": "Exit", "requestId": "1", "exit": { "_tag": "Success" } }));
@@ -2305,6 +2397,120 @@ mod tests {
         lock(&there.says).is_old = true;
         let old = room.remote().ask_itself("env-far", "t 1", hook_translator::ASK_ITSELF, &|| true);
         assert!(matches!(&old, Err(Problem::Other(words)) if words == t3_api::NO_SIDE_CHATS), "{:?}", old.is_ok());
+    }
+
+    /// What was done with the side chats, in order.
+    fn done_aside(there: &There) -> Vec<String> {
+        let commands = lock(&there.says).asked.iter().filter_map(|a| serde_json::from_str(a.strip_prefix("ws ")?).ok()).map(|mut c: Value| c["payload"].take()).collect::<Vec<Value>>();
+        commands.iter().map(|c| string(c, "type").to_owned()).filter(|kind| !kind.is_empty()).collect()
+    }
+
+    fn deleted(there: &There) -> usize {
+        done_aside(there).iter().filter(|kind| *kind == "thread.delete").count()
+    }
+
+    #[test]
+    fn a_side_chat_is_deleted_whatever_happens() {
+        let there = There::new();
+        lock(&there.says).tells = true;
+        let api = T3Api::at((Ipv4Addr::LOCALHOST, there.port).into(), KEY);
+        let ask = |patience: u64, is_wanted: &dyn Fn() -> bool| ask_within(&api, "t 1", "How is it?", Duration::from_millis(patience), is_wanted);
+        // It cannot be read.
+        assert!(matches!(ask(5000, &|| true), Err(Problem::Other(_))) && deleted(&there) == 1);
+        // It never answers.
+        lock(&there.says).chats.insert(QUESTION.into(), chat(QUESTION, "running", vec![prompt()]));
+        assert!(matches!(ask(700, &|| true), Err(Problem::Slow)) && deleted(&there) == 2);
+        // Nobody looks any more.
+        assert!(matches!(ask(5000, &|| false), Err(Problem::Left)) && deleted(&there) == 3);
+        // The line breaks while it is begun: nobody knows whether it is there.
+        lock(&there.says).breaks = true;
+        assert!(matches!(ask(5000, &|| true), Err(Problem::Other(_))) && deleted(&there) == 4);
+        // The line breaks while it is deleted.
+        let breaks = || {
+            lock(&there.says).breaks = true;
+            false
+        };
+        assert!(matches!(ask(5000, &breaks), Err(Problem::Left)));
+        soon("another try", || deleted(&there) == 6);
+        // One that has no side chats has nothing to delete.
+        let old = api.clone().speaking(true);
+        assert!(matches!(ask_itself(&old, "t 1", "x", &|| true), Err(Problem::Other(words)) if words == t3_api::NO_SIDE_CHATS));
+        assert_eq!(6, deleted(&there));
+    }
+
+    #[test]
+    fn the_end_of_the_helper_waits_for_side_chats_but_not_for_long() {
+        let there = There::new();
+        lock(&there.says).tells = true;
+        lock(&there.says).chats.insert(QUESTION.into(), chat(QUESTION, "running", vec![prompt()]));
+        let (api, is_wanted) = (T3Api::at((Ipv4Addr::LOCALHOST, there.port).into(), KEY), Arc::new(Mutex::new(true)));
+        let mine = is_wanted.clone();
+        std::thread::spawn(move || ask_itself(&api, "t 1", "x", &|| *lock(&mine)).is_ok());
+        soon("the question", || done_aside(&there).len() == 3);
+        // Nobody wants it any more, and the line breaks at the first try to delete it. Side chats of other tests can be open too.
+        lock(&there.says).breaks = true;
+        *lock(&is_wanted) = false;
+        finish(Duration::from_secs(15));
+        assert_eq!(2, deleted(&there));
+        let (_hangs, start) = (Open::new(), Instant::now());
+        finish(Duration::from_millis(100));
+        assert!((100..2000).contains(&start.elapsed().as_millis()), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn an_answer_does_not_wait_until_its_side_chat_is_gone() {
+        let there = There::new();
+        let said = json!({ "id": "i9", "type": "assistant_message", "status": "completed", "text": "TASK: Login fix", "startedAt": ago(1), "completedAt": ago(1), "updatedAt": ago(1) });
+        lock(&there.says).chats.insert(QUESTION.into(), chat(QUESTION, "completed", vec![prompt(), said]));
+        lock(&there.says).tells = true;
+        lock(&there.says).deletes_slowly = true;
+        let start = Instant::now();
+        assert!(ask_itself(&T3Api::at((Ipv4Addr::LOCALHOST, there.port).into(), KEY), "t 1", "x", &|| true).is_ok_and(|said| said == "TASK: Login fix"));
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn who_is_there_is_asked_only_if_it_is_not_known() {
+        let (there, temp) = (There::new(), TempDir::new());
+        lock(&there.says).tells = true;
+        lock(&there.says).shell = json!({ "projects": [], "threads": [], "snapshotSequence": 1 });
+        let (room, _) = connected(&there, &temp);
+        let lookups = || lock(&there.says).asked.iter().filter(|a| a.starts_with("/.well-known")).count();
+        let ask = || {
+            let before = lookups();
+            assert!(room.remote().ask_itself("env-far", "t 1", "x", &|| false).is_err());
+            lookups() - before
+        };
+        assert_eq!(1, ask(), "nobody has a connection yet");
+        room.follow_computers();
+        soon("its news", || lock(&room.remote().open).contains_key("env-far"));
+        assert_eq!(0, ask(), "it tells its news");
+        // The key must not go to whoever has that address next.
+        lock(&there.says).is_mute = true;
+        lock(&there.says).environment = "env-other".into();
+        soon("the end of the news", || lock(&room.remote().open).is_empty());
+        let keys = || lock(&there.says).asked.iter().filter(|a| a.contains(" true ") || a.starts_with("ws ")).count();
+        let before = keys();
+        assert!(room.remote().ask_itself("env-far", "t 1", "x", &|| false).is_err());
+        assert_eq!(before, keys());
+        room.stop();
+    }
+
+    #[test]
+    fn a_forgotten_side_chat_goes_without_news() {
+        let (there, temp) = (There::new(), TempDir::new());
+        lock(&there.says).tells = true;
+        let (room, mut reader) = connected(&there, &temp);
+        let mut old = thread(&format!("{QUESTION}old"), "completed");
+        old["updatedAt"] = time::format(time::now() - FORGOTTEN + 2 * SECOND).into();
+        lock(&there.says).shell = json!({ "projects": [], "threads": [old], "snapshotSequence": 9 });
+        look(&room, &mut reader).unwrap();
+        assert_eq!((0, 0), (deleted(&there), state(&room).tables.len()), "its question can still be open");
+        let reader = std::cell::RefCell::new(reader);
+        soon("it is gone", || {
+            look(&room, &mut reader.borrow_mut()).unwrap();
+            deleted(&there) == 1
+        });
     }
 
     #[test]
