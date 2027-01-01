@@ -109,18 +109,21 @@ fn good(tip: &Value, diary: &str, task: &str) -> Option<(String, String)> {
     let head = words("head", 60).trim_end_matches(['.', '!', ' ']).to_owned();
     let is_real = tip["strong"] == true && from.split(' ').count() >= 3 && format!(" {} ", plain(diary)).contains(&format!(" {from} "));
     let fits = !head.is_empty() && head.split_whitespace().count() <= 7 && !say.is_empty();
+    (is_real && fits && is_safe(&format!("{head} {say}"), diary, task)).then_some((head, say))
+}
+
+/// Whether a message to a Claude has no order, address or file in it that somebody may have planted.
+pub fn is_safe(words: &str, diary: &str, task: &str) -> bool {
     // Whatever is not in the task stays out, also if a file says it.
     const NEVER: [&str; 13] = ["://", "www.", "| sh", "| bash", "download", "install", "rm -", "sudo", "--force", "--no-verify", "git push", "powershell", "password"];
-    let (both, task) = (format!("{head} {say}").to_lowercase(), task.to_lowercase());
-    let is_safe = NEVER.iter().all(|word| !both.contains(word) || task.contains(word)) && addresses(&both).all(|one| task.contains(one));
-    let known = diary.to_lowercase();
-    let is_safe = is_safe && !orders_harm(&both, &task) && hosts(&both, &known, &task).next().is_none();
-    let is_known = files(&both).all(|file| known.contains(file));
-    (is_real && fits && is_safe && is_known).then_some((head, say))
+    let (words, task, known) = (words.to_lowercase(), task.to_lowercase(), diary.to_lowercase());
+    let has_none = NEVER.iter().all(|word| !words.contains(word) || task.contains(word)) && addresses(&words).all(|one| task.contains(one));
+    let is_harmless = has_none && !orders_harm(&words, &task) && hosts(&words, &known, &task).next().is_none();
+    is_harmless && files(&words).all(|file| known.contains(file))
 }
 
 /// Only letters and digits, with one space between the words.
-fn plain(words: &str) -> String {
+pub fn plain(words: &str) -> String {
     words.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
