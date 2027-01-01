@@ -182,7 +182,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
 - `job.rs`: the commands in the background (`jobs`: the whole list, `job`: one more, `job_done`). A step whose command still runs is `Background`, not done.
   For another computer they come from `pendingBackgroundTasks`: in the list of chats once the turn is over, and in `providerThreads` of the chat while
   it works. T3 Code 0.0.45 only says "monitoring", without the command.
-- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 230 tokens, and
+- `tip`: what Claude says that it needs from the person. The hook `hook --tip` gives it `ASK_FOR_TIP` with each prompt: about 300 tokens, and
   about 80 more with the steps and 30 with the name of the task. Only while "Advanced monitoring" is on in the app or in
   T3 Code: the app answers a report with 202 instead of 204 while it is off, and the reporter remembers that for each app in a file `no-tips-*`. It may
   answer "nothing, I'm good", or not at all. `sort_out` takes these lines out of its message. We never make one up. Not for scripts
@@ -191,6 +191,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
 - "Expecting input: Yes" or "No" at the end of a turn, also asked for in `ASK_FOR_TIP`: Claude says itself whether it waits for an answer (`Words::question`), and that counts more
   than the rules in `asks.rs`. These still read the message if the line is missing: another computer, monitoring switched off, or Claude forgot it. They also
   read it after a "No" beside a `BLOCKED` line. T3 Code itself shows the line in its chat; we take it out, also half written.
+- `answers`: two answers to that question, its line "ANSWERS: A | B" (`two_answers`), each at most 60 characters. They go with the question. Whoever clicks one sends it like a typed
+  answer, and it never becomes the name of a new task (`is_offered` in `session.rs`).
 - `blocker`: what holds Claude up, its line "BLOCKED: ...". It goes with its next message without one, and at the end of the turn. The card says "Blocked by".
 - `plugin/itself.rs`: each Claude in T3 Code is asked itself (`ASK_ITSELF`, with its last answer), in a side chat (`remote::ask_itself`: `thread.fork`,
   `thread.runtime-mode.set` to "approval-required", the question, `thread.delete`). T3 Code tells a side chat what the main thread has done since, so also a turn that still
@@ -474,6 +476,10 @@ JSON with the number of a step as proof. An unsure answer only counts if the nex
 definition of done from the prompt and says for each point whether the steps show it: `Session::verdict`, with `verdict.rs` for what follows from it. Its cases are in
 `done_cases.txt`. What it finds during the work is `Session::worry`, which `insight` puts before the rules, so the label, "Next step" and the teacher follow. A new
 prompt, a sent message or "No need" (then 40 minutes of peace) ends it. After a problem, such as a used-up limit, it rests for 15 minutes and Settings says why.
+
+The same answer can hold a tip (`plugin/tips.rs`, `Session::idea`), if monitoring and suggestions are on, nothing is wrong and Claude asks for nothing. A look comes also 90 s after the last one once
+a step of its plan is done. A tip only counts with words copied from the diary, without files, addresses or dangerous words that are not there. It goes after 10 minutes, a new prompt, a worry or a wish,
+and stays at least 3 minutes, so that nothing changes under the mouse. The question also has what each step found, which files changed and whether tests ran since then, and what failed more than once.
 
 `POST /ask` sends the question and the last three with their answers. `guide.rs` starts Claude Code for it:
 

@@ -546,7 +546,7 @@ function sessionCard(c) {
   else if (c.reply !== null) {
     const box = make('div', 'asks');
     if (c.reply) box.append(make('small', '', SENT));
-    else box.append(...aboutParts(key, c.about, c), make('h4', '', 'Claude asks'), make('p', 'question', c.question), replyBox(key, c.insight?.tip || ''));
+    else box.append(...aboutParts(key, c.about, c), make('h4', '', 'Claude asks'), make('p', 'question', c.question), ...answered(c.answers, replyBox(key, c.insight?.tip || '', c.answers.length ? OTHER : undefined)));
     all.push(lit(box));
   }
   // That it waits for the person stands above already.
@@ -622,7 +622,7 @@ function chatOf(key) {
   words.setAttribute('role', 'status');
   mine.hint = () => {
     const isPlan = waits.get(key)?.box.dataset.kind === 'plan';
-    input.placeholder = isAside() ? 'Ask a quick question…' : isPlan ? 'Or write what to change…' : 'Write to Claude…';
+    input.placeholder = isAside() ? 'Ask a quick question…' : isPlan ? 'Or write what to change…' : mine.c?.reply === false && mine.c.answers.length ? OTHER : 'Write to Claude…';
     input.setAttribute('aria-label', input.placeholder);
   };
   const show = isAside => {
@@ -760,8 +760,8 @@ function chatParts(c) {
   const mine = chatOf(c.key), dock = make('div', c.reply === false ? 'asks dock' : 'dock');
   mine.c = c;
   heardAside = asideMark(c) || heardAside;
-  if (c.reply === false) dock.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question));
-  dock.append(mine.form);
+  if (c.reply === false) dock.append(make('h4', '', 'Claude asks'), make('p', 'question', c.question), ...answered(c.answers, mine.form));
+  else dock.append(mine.form);
   loadChat(mine);
   return [mine.list, ...c.asks ? [lit(asksBox(c.key, c.asks, c.wants, c))] : [], lit(dock)];
 }
@@ -802,11 +802,12 @@ function tokenBox({ new: fresh, parts, again }) {
 
 /** How it goes: a few words, one short line, the latest steps as marks, and what Claude asks for. */
 let hinted = { about: '', id: '', said: '' }; // The message of the teacher that is shown, and what became of it
-function hintBox(key, text, hasLink, stop) {
+/** `idea`: what is open, if it is only a tip. Then nothing is wrong. */
+function hintBox(key, text, hasLink, stop, idea) {
   const about = key + text, box = make('div', 'hint'), line = make('div', 'line'), said = make('small');
   if (hinted.about !== about) hinted = { about, id: `${Date.now()} ${Math.random()}`, said: '' };
   const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = control('No need', { do: 'fine', key });
-  fine.title = 'The teacher is wrong. It leaves this Claude alone for a while.';
+  fine.title = idea ? 'You do not want this tip.' : 'The teacher is wrong. It leaves this Claude alone for a while.';
   if (stop && hasLink) send.title = 'Stops the command that hangs, then sends the message.';
   said.setAttribute('role', 'status');
   said.textContent = hinted.said;
@@ -822,7 +823,7 @@ function hintBox(key, text, hasLink, stop) {
     if (!problem) command({ do: 'answered', key, tip: card?.insight?.tip || '' });
   };
   line.append(send, fine);
-  box.append(make('h4', '', 'What the teacher would write'), make('p', 'text', text), line, said);
+  box.append(make('h4', '', idea ? 'Tip from the teacher' : 'What the teacher would write'), ...idea ? [make('b', '', idea)] : [], make('p', 'text', text), line, said);
   return box;
 }
 
@@ -869,7 +870,7 @@ function howBox(key, how, hasLink) {
   marks.setAttribute('aria-label', `Last ${how.steps.length} steps: ${how.steps.filter(wrong => wrong).length} went wrong`);
   how.steps.forEach((wrong, i) => marks.append(wrong ? signOf('wrong', wrong, how.did?.[i]) : make('i')));
   if (how.head) box.append(make('h3', '', how.head), make('p', '', how.hint), marks);
-  if (how.say) box.append(hintBox(key, how.say, hasLink, how.stop));
+  if (how.say) box.append(hintBox(key, how.say, hasLink, how.stop, how.idea));
   if (how.tip) {
     const tip = make('p', 'tip');
     tip.append(make('b', '', 'TIP from Claude'), how.tip);
@@ -912,11 +913,31 @@ function blurOnEscape(e) {
   e.stopPropagation(); // Only the choice of letters, or only the writing ends
   if (!e.isComposing) e.target.blur();
 }
+const OTHER = 'Or something else…';
+/** Two answers of Claude above the line `form`: a click sends one like something typed there. The line is for any other answer. */
+function answered(answers, form) {
+  const input = form.querySelector('input, textarea');
+  if (!answers.length) return [form];
+  const chips = make('div', 'ways');
+  for (const words of answers) {
+    const chip = make('button', '', words);
+    [chip.type, chip.dataset.name] = ['button', 'answer ' + words];
+    chip.onclick = () => {
+      if (input.readOnly) return;
+      form.querySelector('.side[aria-pressed=true]')?.click();
+      input.value = words;
+      form.requestSubmit();
+    };
+    chips.append(chip);
+  }
+  return [chips, form];
+}
 function replyBox(key, tip, hint = 'Answer Claude…') {
   const old = replies.get(key);
   if (old) {
     if (old.tip !== tip) old.words.hidden = true;
-    old.tip = tip;
+    [old.tip, old.input.placeholder] = [tip, hint];
+    old.input.setAttribute('aria-label', hint);
     return old.box;
   }
   // Only what somebody has written is worth keeping.
@@ -1797,7 +1818,7 @@ function themesCard(c) {
   // Serious mode has none anyway.
   if (!c.serious) serious.push(turn('sofa', c.sofa, 'Sofa', 'Whoever is done rests on the sofa. Without it, "Remove Claude" takes the place of "Send to sofa", and they leave the room.'));
   const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
-  const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. Each look costs a few thousand tokens. Nothing is sent without you.');
+  const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. With Suggestions on, it can also have a tip for that work. Each look costs a few thousand tokens. Nothing is sent without you.');
   if (c.watched) watch.append(make('small', '', c.watched));
   return [title('Settings'), group('look', 'Look', choice, ...serious), group('suggest', 'Suggestions', suggests, watch), group('start', 'Start and reminders', ...turns),
     group('far', 'Other computers', ...computers(c.computers)), group('trouble', 'When something went wrong', ...failuresPart())];

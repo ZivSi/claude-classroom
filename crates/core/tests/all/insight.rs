@@ -220,6 +220,44 @@ fn what_a_step_shows_depends_on_the_step() {
     assert!(["cat", "cd · grep", "ls", "diff"].iter().all(|action| Trouble::of_marked_step(action).is_none()), "what it shows can be about anything");
 }
 
+#[test]
+fn a_search_without_a_result_is_no_trouble() {
+    for (action, said) in [
+        ("grep", "Exit code 1\n"), ("cd · ls · grep", "Exit code 1\na.rs\nb.rs"), ("npm ci · findstr", "Exit code 1\nadded 12 packages"), ("git diff", "Exit code 1\n-old\n+new"),
+        ("cat · rg", "Exit code 1\nnotes.txt:4: permission denied\n    a syntax error here"), ("cd · which", "Exit code 1\n/usr/bin/git\nwhich: no deno in (/usr/bin)"),
+        ("cat · node · which", "Exit code 2\nok\nwhich: no deno in (/usr/bin)\nwhich: no bun in (/usr/bin)"), ("ls · test", "Exit code 1\na.rs"), ("ls · where", "Exit code 1\na.rs"),
+        ("get_screen", "PAUSED: the user took control of the PC. End your turn."), ("node x.js · type", "PAUSED: the user took control"),
+    ] {
+        assert_eq!(None, Trouble::of_failed_step(action, said), "{action}: {said}");
+    }
+    let kind = |action: &str, said: &str| Trouble::of_failed_step(action, said).map(|t| t.kind);
+    for (action, said, expected) in [
+        ("cd · grep", "Exit code 2\ngrep: a.rs: No such file or directory", "file"), ("ls", "Exit code 1\nls: nowhere: No such file or directory", "file"),
+        ("grep", "Exit code 2\ngrep: Unmatched [, [^, [:, [., or [=", ""), ("cat · sed", "Exit code 1\nsed: -e expression #1, char 3: unknown command", ""),
+        ("cargo test · grep", "Exit code 1\ntest result: FAILED. 3 passed; 1 failed", "tests"), ("node · grep", "Exit code 1\nError: no answer", ""),
+        ("cd · cat · head", "Exit code 1\nTraceback (most recent call last):\n  File \"a.py\"\nKeyError: 'x'", ""), ("cat · ls", "Exit code 1\n/usr/bin/bash: line 3: jq: command not found", "program"),
+        ("grep · node", "Exit code 1\nno answer", ""), ("which", "Exit code 127\nbash: which: command not found", "program"), ("click", "The window is gone. PAUSED: the user took control", ""),
+    ] {
+        assert_eq!(Some(expected), kind(action, said).as_deref(), "{action}: {said}");
+    }
+    let t = test();
+    prompt(&t);
+    for _ in 0..6 {
+        t.clock.add(SECOND);
+        let trouble = Trouble::of_failed_step("cd · grep", "Exit code 1\na.rs");
+        t.store.apply(&SessionReport { action: some("cd · grep"), action_done: true, call: some(&t.now().to_string()), trouble, ..t.report(Some(Working), 0) });
+    }
+    assert_eq!("Going well / 6 steps so far", words(&t));
+    // Long and odd output
+    let start = std::time::Instant::now();
+    for text in ["ß", "a:", "which: no x\n", "\n", "grep: \u{1F600}\n", "error", "\u{0}:\u{200B}"] {
+        for action in ["grep", "cd · cat · ls", "node · grep", "", " · "] {
+            let _ = Trouble::of_failed_step(action, &format!("Exit code 1\n{}", text.repeat(100_000)));
+        }
+    }
+    assert!(start.elapsed().as_secs() < 20);
+}
+
 fn says(t: &Test, said: &str) {
     t.clock.add(SECOND);
     t.store.apply(&SessionReport { said: some(said), doubt: doubt(said), if_working: true, status: None, ..t.report(None, 0) });

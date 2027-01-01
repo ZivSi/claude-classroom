@@ -288,7 +288,8 @@ impl Session {
         let question = self.questions.last().map_or(0, |q| q.at);
         let worry = self.worry.as_ref().filter(|w| !w.is_over).map_or("", |w| &w.head);
         let missing = self.verdict().is_some_and(crate::Verdict::is_missing);
-        format!("{:?} {question} {:?} {} {} {} {:?} {worry} {missing}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
+        let idea = self.idea.as_ref().filter(|i| !i.is_over).map_or("", |i| &i.head);
+        format!("{:?} {question} {:?} {} {} {} {:?} {worry} {missing} {idea}", self.status, self.completed_at, self.goal, self.tip, self.failure().unwrap_or_default(), self.pull)
     }
 
     /// How much it needs the person: 0 is the most. None: it does not.
@@ -304,7 +305,7 @@ impl Session {
             SessionStatus::Working if is_stuck() => Some(3),
             SessionStatus::Quiet => Some(if self.worry(now).is_some() { 3 } else { 4 }),
             SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || self.pull_for_you(now).is_some() || is_stuck() { REVIEW } else { DONE }),
-            SessionStatus::Working if self.best_boost(now).is_some() => Some(BOOST),
+            SessionStatus::Working if self.idea(now).is_some() || self.best_boost(now).is_some() => Some(BOOST),
             _ => None,
         }
     }
@@ -312,6 +313,10 @@ impl Session {
     /// What is going on in a few words, and what the person can do. Without the first part they ask themselves why. Only what is clear by itself
     /// has none: "Allow or deny it."
     pub fn advice(&self, now: Time) -> String {
+        // Made for this work, so it helps more than a boost that fits many.
+        if let Some(idea) = self.idea(now) {
+            return format!("{}. {} my message.", idea.head, if self.t3_link().is_some() { "Send it" } else { "Copy" });
+        }
         self.best_boost(now).map_or_else(|| self.plain_advice(now), |boost| format!("{} Send it \"{}\".", self.why(now), boost.name))
     }
 
@@ -326,6 +331,9 @@ impl Session {
             (Some(i), true) => return i.hint.clone(),
             (None, true) if self.verdict().is_some() => return insight.map_or(String::new(), |i| i.hint),
             (Some(i), false) => return format!("{}.", i.head),
+            (None, true) if self.unchecked().is_some() => {
+                return self.unchecked().map_or(String::new(), |(how, does)| format!("It says itself that it {how} not {does} this."));
+            }
             (None, true) if all > done => "Its plan is not finished.",
             (None, true) if self.plan.is_tested() == Some(false) => "It ran no tests.",
             (None, true) if self.has_little_room() => "Its memory is almost full.",
@@ -404,6 +412,8 @@ impl Session {
             if self.trail.changed_files() > 0 { "Look at its changes." } else { "Read its answer." }
         } else if self.insight(now).is_some_and(|i| i.mood == Mood::Stuck) {
             "Tell it how to go on."
+        } else if let Some((how, does)) = self.unchecked() {
+            return if how == "could" { "Ask it what it needs for that.".into() } else { format!("Ask it to {does} it now.") };
         } else if all > done {
             "Tell it to go on."
         } else if self.plan.is_tested() == Some(false) {

@@ -92,6 +92,44 @@ fn advice() {
     assert_eq!("It is done. Look at its changes.", of("a"));
 }
 
+#[test]
+fn whoever_says_that_a_check_is_missing_is_asked_for_it() {
+    let end = |steps: &[&str], said: &str| {
+        let t = test();
+        session(&t, "a", Working, None);
+        for action in steps {
+            t.clock.add(SECOND);
+            t.store.apply(&SessionReport { session_id: "a".into(), action: some(action), action_done: true, ..t.report(Some(Working), 0) });
+        }
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { session_id: "a".into(), said: some("Done."), proof: proof(said), ..t.report(Some(Finished), 0) });
+        t
+    };
+    let advice = |steps: &[&str], said: &str| find(&end(steps, said), "a").advice(NOON);
+    let made = &["edit a.rs", "cargo test"][..];
+    for (steps, said, expected) in [
+        (made, "The setup is ready. All 12 tests pass. I haven't run the setup yet.", "It says itself that it did not run this. Ask it to run it now."),
+        (&["cargo build"], "The setup is ready, but I couldn't open it here.", "It says itself that it could not open this. Ask it what it needs for that."),
+        (&["write a.rs"], "I didn't change the colours. The list is new. Not tested on Windows, so please try it there.", "It says itself that it did not test this. Ask it to test it now."),
+        (made, "All tests pass.", "It is done. Look at its changes."),
+        (made, "The label is new.\n\n> I haven't run it.\n\n```\nI haven't run it.\n```", "It is done. Look at its changes."),
+        (&["read a.rs"], "The list is sorted twice. I haven't run it.", "It is done. Read its answer."),
+        (&["edit guide.md"], "The guide is shorter. I haven't run the tests.", "It ran no tests. Ask it to test its work."),
+    ] {
+        assert_eq!(expected, advice(steps, said), "{said}");
+    }
+    // A long message keeps that sentence, and a check of the teacher knows more.
+    let long = format!("{}. {} I haven't run the setup.", "The list is new ".repeat(18), "I checked the list. ".repeat(900));
+    let t = end(made, &long);
+    assert!(find(&t, "a").advice(t.now()).starts_with("It says itself"), "{}", find(&t, "a").proof);
+    let other = t.another();
+    other.load(&t.store.save());
+    assert_eq!(find(&t, "a").advice(t.now()), other.snapshot()[0].advice(t.now()), "also after a restart");
+    let points = vec![DonePoint { words: "The setup runs".into(), proof: Proof::Met, seen: "Step 4".into() }];
+    t.store.set_verdict("a", Some(Verdict { points, completed_at: find(&t, "a").completed_at.unwrap(), ..Default::default() }));
+    assert_eq!("What you asked for is there. Look at its changes.", find(&t, "a").advice(t.now()));
+}
+
 fn find(t: &Test, id: &str) -> Arc<Session> {
     t.store.look().tables.iter().find(|s| s.session_id == id).unwrap().clone()
 }

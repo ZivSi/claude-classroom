@@ -538,6 +538,21 @@ impl SessionStore {
         is_news
     }
 
+    /// The person has sent the tip, or does not want it. Its words are still known, as with a worry.
+    pub fn end_idea(&self, key: &str) -> bool {
+        let idea = self.at_work(key).and_then(|s| s.idea.clone()).filter(|i| !i.is_over);
+        idea.is_some_and(|i| self.set_idea(key, Some(Worry { is_over: true, ..i })))
+    }
+
+    /// The tip of the teacher, or None: there is nothing to say. Returns whether that is news.
+    pub fn set_idea(&self, key: &str, idea: Option<Worry>) -> bool {
+        let is_news = self.room().sessions.get_mut(key).filter(|s| s.idea != idea).map(|s| Arc::make_mut(s).idea = idea).is_some();
+        if is_news {
+            self.tell(None);
+        }
+        is_news
+    }
+
     /// The person has done something about what is missing.
     pub fn end_verdict(&self, key: &str) -> bool {
         let verdict = self.at_work(key).and_then(|s| s.verdict.clone()).filter(|v| !v.is_over);

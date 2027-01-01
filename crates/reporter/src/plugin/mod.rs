@@ -21,6 +21,7 @@ pub mod ssh;
 mod itself;
 mod sync;
 mod watch;
+mod tips;
 #[cfg(test)]
 mod tests;
 

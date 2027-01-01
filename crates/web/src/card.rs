@@ -103,6 +103,8 @@ pub struct Details {
     question: String,
     /// What it wrote around that.
     about: String,
+    /// Two answers to click, or none.
+    answers: Vec<String>,
     /// Whether it is really done, in a word, once it has finished. Empty: there is nothing to say.
     done: &'static str,
     /// For an agent: what must be true then.
@@ -225,6 +227,8 @@ pub struct How {
     /// The message that the teacher would send, and whether a command has to be stopped for it.
     say: String,
     stop: bool,
+    /// What is open, if that message is only a tip and nothing is wrong. Or empty.
+    idea: String,
     /// What Claude itself asked for, or that it needs nothing.
     tip: String,
     /// The tip can be answered here.
@@ -294,18 +298,20 @@ fn hex(c: Color) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
-fn how(s: &Session, now: Time) -> Option<How> {
+fn how(s: &Session, suggests: bool, now: Time) -> Option<How> {
     // There can be nothing to tell about how it goes: it has made no step yet, or waits for a command. But a tip from Claude always needs its box, or
     // the teacher says "Give it what it asks for" and nobody sees what that is.
     let has_tip = matches!(s.status_at(now), SessionStatus::NeedsYou | SessionStatus::Working | SessionStatus::Finished);
-    let only_tip = || (has_tip && !s.tip_now(Mood::Calm, now).is_empty()).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new(), did: Vec::new() });
+    let only_tip = || (has_tip && (!s.tip_now(Mood::Calm, now).is_empty() || s.idea(now).is_some())).then(|| Insight { mood: Mood::Calm, head: String::new(), hint: String::new(), steps: Vec::new(), did: Vec::new() });
     s.insight(now).or_else(only_tip).map(|i| {
         let tip = s.tip_now(i.mood, now).to_owned();
         let sign = match i.mood { Mood::Good => "good", Mood::Calm => "calm", Mood::Stuck => "stuck" };
         // Whoever is held up does not go well, however its steps look.
         let is_held_up = !s.blocker.is_empty() && i.mood == Mood::Good && s.status_at(now) == SessionStatus::Working;
         let (sign, head, hint) = if is_held_up { ("calm", i.hint, String::new()) } else { (sign, i.head, i.hint) };
-        How { sign, head, hint, steps: i.steps, did: i.did, say: s.worry(now).map(|w| w.say.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip,
+        let idea = s.idea(now).filter(|_| suggests);
+        let say = s.worry(now).map(|w| &w.say).or(idea.map(|i| &i.say)).cloned().unwrap_or_default();
+        How { sign, head, hint, steps: i.steps, did: i.did, say, idea: idea.map(|i| i.head.clone()).unwrap_or_default(), stop: s.has_to_stop(now), tip,
             answer: s.takes_answer(now) || s.tip_answered, answered: s.tip_answered }
     })
 }
@@ -384,7 +390,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
         has_link: s.t3_link().is_some(), urgent: status == SessionStatus::NeedsYou, more: Some(more), aside: s.aside.clone(), ..Details::default()
     };
     if on.monitoring {
-        (card.insight, card.way, card.boosts) = (how(s, now), Some(way(s, now)), help(s, now).filter(|_| on.suggests && !s.is_waiting(now)));
+        (card.insight, card.way, card.boosts) = (how(s, on.suggests, now), Some(way(s, now)), help(s, now).filter(|_| on.suggests && !s.is_waiting(now)));
     }
     // What held it up counts also when it stops because of that.
     if on.monitoring && matches!(status, SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Finished) {
@@ -398,7 +404,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     }
     // That is a switch of its own.
     if !on.monitoring && s.worry(now).is_some() {
-        card.insight = how(s, now);
+        card.insight = how(s, false, now);
     }
     if status == SessionStatus::NeedsYou && card.has_link {
         card.asks = asks(s);
@@ -411,6 +417,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
             // It stands right above the line for the answer, and nowhere else.
             card.doing = String::new();
             card.about.clone_from(&s.about);
+            card.answers.clone_from(&s.answers);
             card.question = s.questions.last().and_then(|q| q.activity.clone()).unwrap_or_default();
         }
     }

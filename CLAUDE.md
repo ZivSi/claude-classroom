@@ -94,6 +94,10 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   `how_often_the_teacher_is_right` with the cases in `watch_cases.txt`. It costs tokens. When a Claude has finished, the teacher checks once whether the definition of
   done is met (`Verdict`, `how_well_the_teacher_knows_the_end`, `done_cases.txt`). It takes the points only from what the person asked for. What cannot be seen from the
   steps is "not proven", and only "missing" lights up.
+- While nothing is wrong, the same look can give one tip that is made for this very work (`Session::idea`, `plugin/tips.rs`): a limit of the task that nobody checked, a finding that it passed over, parts
+  for agents. Only with Suggestions on. It calls nobody loudly, none comes twice, and "no tip" is the usual answer. It must quote where it comes from, and may name no file, address or
+  dangerous command that is not in the task or the diary. After a change, also run `how_good_the_tips_are` (`tip_cases.txt`) and `tips_and_warnings_go_together`.
+- Whoever has finished and says itself that it did not run or test its work gets "It says itself that it did not run this. Ask it to run it now." (`unchecked.rs`): rules, no tokens.
 - Settings has a soft box in a colour of its own for each part: Look, Suggestions, Start and reminders, Other computers, When something went wrong. A long text is behind a "?".
 - The violet "?" is the last button on the right, after "Whole room". It is for questions about the program. A new Claude reads `docs/GUIDE.md`, which is in the helper, and
   answers on a card (`guide.rs`). Only a click on "Ask" starts it. It has no tools, none of the person's settings or hooks, and is no character in the room.
@@ -170,6 +174,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   change to the drawing, compare a `--demo` screenshot with `docs/images/classroom.png`.
 - A turn that ends with a question to the person is not finished: it needs them (`asks.rs`), however Claude asks. Its label says "Needs acknowledgement".
   Claude says so itself: it is asked to end each turn with "Expecting input: Yes" or "No" (`ASK_FOR_TIP`), and that decides. Only without that line do fixed rules read its sentences.
+  If the question is a choice, it also offers two answers ("ANSWERS: A | B"): they are buttons on the card and in the small chat, and a click sends one. The line below is for any other answer.
 - Whoever waits for a command in the background is not finished either (`waiting.rs`, `Session::is_waiting`): the label says "Waiting", and it looks at its
   wristwatch (`wristwatch.rs`). A step whose command still runs never gets a green tick, and the steps go on one by one, never all at the end.
 - A session that an API error or a limit stopped: lightning in its eyes, a red warning sign that floats and spins above it, the error when

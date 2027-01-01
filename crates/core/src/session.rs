@@ -135,6 +135,9 @@ pub struct Session {
     /// What it wrote around the question that it waits with, or empty: the question alone does not say what it is about.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub about: String,
+    /// Two answers to that question that the person can send with a click, or none.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
     /// What Claude has just written, or empty.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub said: String,
@@ -144,6 +147,9 @@ pub struct Session {
     /// Why Claude thinks that its work is right, from its last message. See `proof`.
     #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
     pub proof: String,
+    /// What it has not done with its work, as it says there. See `unchecked()`.
+    #[serde(deserialize_with = "json::or_default", skip_serializing_if = "String::is_empty")]
+    pub unchecked: String,
     /// What Claude itself says that it needs from the person, since the latest prompt. Never made up here.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tip: String,
@@ -165,6 +171,9 @@ pub struct Session {
     /// What the teacher has seen. Use `worry()` to know whether it still counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worry: Option<crate::Worry>,
+    /// A tip of the teacher for this work. Use `idea()` to know whether it still fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idea: Option<crate::Worry>,
     /// Whether its task is really done. Use `verdict()` to know whether it still counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::Verdict>,
@@ -231,7 +240,7 @@ impl Default for Session {
             last_beat: None,
             ended_at: None,
             completed_at: None,
-            dismissed: false, tip_answered: false, about: String::new(),
+            dismissed: false, tip_answered: false, about: String::new(), answers: Vec::new(),
             last_sent_at: time::MIN,
             last_rank: 0,
             own_sent_at: time::MIN,
@@ -246,13 +255,14 @@ impl Default for Session {
             docs: Vec::new(),
             said: String::new(),
             pull: None,
-            proof: String::new(),
+            proof: String::new(), unchecked: String::new(),
             tip: String::new(),
             blocker: String::new(),
             standing: None,
             task_name: String::new(),
             trail: Trail::default(),
             worry: None,
+            idea: None,
             verdict: None,
             plan: Plan::default(),
         }
@@ -313,6 +323,8 @@ const ANSWER: usize = 80;
 
 /// So much of what Claude wrote around a question.
 pub const MAX_ABOUT: usize = 1200;
+/// So long is an answer to click at most.
+pub const MAX_ANSWER: usize = 60;
 
 impl Session {
     /// How full the conversation is, from 0 to 1. Older versions of Claude Code do not tell how much fits.
@@ -609,6 +621,7 @@ impl Session {
         let known = |id: &str| agents.iter().find(|a| a.id == id);
         self.aides.retain(|aide| known(&aide.session_id).is_some());
         let id = clean(report.agent.as_deref().unwrap_or_default(), 80);
+        let works = known(&id).is_some_and(|a| !a.done);
         if known(&id).is_none() {
             // Nobody tells its end when somebody stops it.
             for aide in self.aides.iter_mut().filter(|a| a.status != SessionStatus::Finished && a.failure().is_none() && known(&a.session_id).is_some_and(|a| a.done)) {
@@ -620,7 +633,9 @@ impl Session {
             if self.aides.len() >= 50 {
                 self.aides.remove(self.aides.iter().position(|a| a.status != SessionStatus::Working).unwrap_or(0));
             }
-            self.aides.push(Arc::new(Session { session_id: id, first_seen: now, started_at: report.sent_at, ..Session::default() }));
+            // The report of its start can come too late to count, and the next one may not say that it works.
+            let status = if works { SessionStatus::Working } else { SessionStatus::default() };
+            self.aides.push(Arc::new(Session { session_id: id, status, first_seen: now, started_at: report.sent_at, ..Session::default() }));
             self.aides.len() - 1
         });
         let Some(aide) = self.aides.get_mut(place).map(Arc::make_mut) else { return false };
@@ -683,7 +698,9 @@ impl Session {
         let task = report.task.as_deref().map(|t| plain_task(t).into_owned()).filter(|t| t != GO_ON && !is_boost(t) && !self.is_hint(t) || self.task.is_empty());
         // "Yes, the blue one" is an answer. A longer text or an order is a new task: many turns end with "Shall I push it?".
         // But "Show 20 results" is what a tip asked for, in the middle of the work.
-        let task = task.filter(|t| !is_between && !(was_asked && len(t) <= ANSWER && (has_wish || !is_order(t))));
+        // Whatever it offered itself is an answer in any case.
+        let is_offered = |t: &str| self.answers.contains(&clean(t, MAX_ANSWER));
+        let task = task.filter(|t| !is_between && !is_offered(t) && !(was_asked && len(t) <= ANSWER && (has_wish || !is_order(t))));
         set(&mut self.task, &task, 300);
         if task.is_some() {
             self.task_name.clear();
@@ -706,6 +723,7 @@ impl Session {
             self.proof.clear();
         }
         set(&mut self.proof, &report.proof, 320);
+        self.note_unchecked();
         set(&mut self.dod, &report.dod, 240);
         if report.task_name.is_some() {
             set(&mut self.task_name, &report.task_name, MAX_NAME);
@@ -718,6 +736,7 @@ impl Session {
         self.tip_answered &= self.tip == tip && report.task.is_none();
         if status != SessionStatus::NeedsYou || report.reply {
             self.about = report.about.as_deref().map(|about| crate::Ask::visible(crate::text::head(about, MAX_ABOUT))).unwrap_or_default();
+            self.answers = report.answers.iter().flatten().take(2).map(|answer| clean(answer, MAX_ANSWER)).filter(|answer| !answer.is_empty()).collect();
         }
         // Its next words say nothing about it: then it is over.
         let only_asks = status == SessionStatus::NeedsYou && open.last().is_some_and(|q| q.error.is_none() && !q.reply);

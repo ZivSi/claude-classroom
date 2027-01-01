@@ -16,6 +16,9 @@ pub struct Trail {
     /// Steps that only read or searched, and those that changed a file.
     looks: u32,
     changes: u32,
+    /// It has made something that can be tried: a changed file, but no text for people, or a build.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    made: bool,
     /// The last 16 steps, the latest in the lowest bit. 1 is one that failed.
     recent: u16,
     /// What is not solved yet, the latest last.
@@ -366,6 +369,9 @@ impl Trail {
 
         let is_change = report.trouble.is_none() && action.split(' ').next().is_some_and(is_change);
         self.checks.ends(report, is_change, self.changes > 0);
+        // "cat" can write a file as well, and the reporter knows when it does not.
+        let makes = |part: &str| matches!(part, "cat" | "tee" | "sed") && !report.looks || part.split(' ').any(|word| word == "build");
+        self.made |= if is_change { ![".md", ".txt"].iter().any(|end| action.ends_with(end)) } else { report.trouble.is_none() && parts(&action).any(makes) };
         if is_change {
             self.tries.has_changed = true;
             self.has_result(report.sent_at);
@@ -431,6 +437,10 @@ impl Trail {
     pub(crate) fn can_think_about_it(&self) -> bool {
         // With a missing program or folder, a hint from the person helps more.
         !self.open.iter().any(|o| o.trouble.needs_person()) && self.worst(|o| o.times >= o.trouble.patience()).is_none_or(|o| o.trouble.help().is_empty())
+    }
+
+    pub(crate) fn has_made(&self) -> bool {
+        self.made
     }
 
     pub(crate) fn changed_files(&self) -> usize {

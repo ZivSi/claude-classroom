@@ -383,7 +383,12 @@ impl Room {
         if !self.checks.is_on() {
             return;
         }
-        let Some(look) = self.checks.next(&self.store.snapshot(), time::now()) else { return };
+        for s in self.store.snapshot().iter().filter(|s| s.idea.as_ref().is_some_and(|idea| !idea.is_over)) {
+            if (!self.wants_tips() || lock(&self.checks.watch).has_old_tip(s.key(), time::now())) && self.store.set_idea(s.key(), None) {
+                self.ring(|state| state.news += 1);
+            }
+        }
+        let Some(look) = self.checks.next(&self.store.snapshot(), self.wants_tips(), time::now()) else { return };
         let room = self.me.upgrade();
         let work = move || if let Some(room) = room { room.check(&look) };
         if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
@@ -524,7 +529,14 @@ impl Room {
             }
             let news = lock(&self.checks.watch).learn(look, &said)?.filter(|_| is_wanted());
             let found = matches!(news, Some(Some(_)));
-            if news.is_some_and(|worry| self.store.set_worry(&look.key, worry)) {
+            let is_worry = news.is_some_and(|worry| self.store.set_worry(&look.key, worry));
+            // The person can have switched them off meanwhile.
+            let idea = lock(&self.checks.watch).tip(look, &said, time::now()).filter(|_| is_wanted() && self.wants_tips());
+            if idea.as_ref().is_some_and(|idea| idea.as_ref().is_some_and(|new| self.store.at_work(&look.key).is_some_and(|s| s.idea.as_ref().is_none_or(|old| old.say != new.say)))) {
+                self.checks.has_tip();
+            }
+            let is_tip = idea.is_some_and(|idea| self.store.set_idea(&look.key, idea));
+            if is_worry || is_tip {
                 self.is_urgent.store(true, Ordering::Relaxed);
             }
             Ok(found)
@@ -533,10 +545,15 @@ impl Room {
         self.ring(|state| state.news += 1);
     }
 
+    /// Tips of the teacher are suggestions, and stand on the card with the rest of the monitoring.
+    fn wants_tips(&self) -> bool {
+        self.monitoring.load(Ordering::Relaxed) && !self.no_suggestions.load(Ordering::Relaxed)
+    }
+
     /// The person has done something about it. `is_fine`: nothing was wrong.
     fn forget_worry(&self, key: &str, is_fine: bool) {
         lock(&self.checks.watch).is_settled(key, is_fine, time::now());
-        if self.store.end_worry(key) | self.store.end_verdict(key) {
+        if self.store.end_worry(key) | self.store.end_verdict(key) | self.store.end_idea(key) {
             self.ring(|state| state.news += 1);
         }
     }
@@ -686,6 +703,7 @@ impl Room {
                     self.checks.stop();
                     for session in self.store.snapshot() {
                         self.store.set_worry(session.key(), None);
+                        self.store.set_idea(session.key(), None);
                         self.store.set_verdict(session.key(), None);
                     }
                 }

@@ -343,7 +343,7 @@ impl Plan {
             return true;
         }
         // Before anything else, because it belongs to the step until now.
-        let has_job = report.todo.as_ref().and_then(|todo| todo.found.as_ref()).is_some_and(|found| self.find(found, report.sent_at)) || has_job;
+        let has_job = report.todo.as_ref().and_then(|todo| Some((todo.found.as_ref()?, &todo.now))).is_some_and(|(found, now)| self.find(found, now.as_deref(), report.sent_at)) || has_job;
         // The time in which it waits for an answer is not part of a step.
         match report.status {
             Some(SessionStatus::NeedsYou) => self.asked_at = self.asked_at.or(Some(at)),
@@ -401,15 +401,20 @@ impl Plan {
         true
     }
 
-    /// What came out of the present step, or else of the one that ended last. Told again, it stays where it is.
-    fn find(&mut self, found: &str, told_at: Time) -> bool {
+    /// What came out of the present step, or else of the one that ended last. Told again, it stays where it is. `now`: the step that Claude begins with it,
+    /// which may seem to go on already (`move_on`).
+    fn find(&mut self, found: &str, now: Option<&str>, told_at: Time) -> bool {
         let found = Some(clean(found, MAX_FOUND)).filter(|found| !found.is_empty());
         if found.is_none() || self.listed_at.is_some_and(|last| is_before(told_at, last)) || self.todo.iter().any(|s| s.found == found) {
             return false;
         }
         let present = self.todo.iter().rposition(|s| s.state == State::Now);
         let last = || self.todo.iter().enumerate().filter(|(_, s)| s.state == State::Done).max_by_key(|(_, s)| s.until).map(|(at, _)| at);
-        let Some(at) = present.or_else(last) else { return false };
+        let begins = now.and_then(|now| match place_of(self.todo.iter().map(|s| (&*s.words, s.state == State::Done)), now) {
+            Fit::At(at) => self.todo.get(at).filter(|s| s.state != State::Done || s.guessed).and_then(|_| at.checked_sub(1)),
+            _ => None,
+        });
+        let Some(at) = present.map(|at| at.min(begins.unwrap_or(at))).or_else(last) else { return false };
         self.todo[at].found = found;
         true
     }

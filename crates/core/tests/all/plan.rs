@@ -498,6 +498,26 @@ fn a_report_without_a_finding_is_as_before() {
     assert_eq!(Todo::default(), serde_json::from_str("{\"found\":null}").unwrap());
 }
 
+/// The kind of a step already showed that the next one began, before Claude said so with what it had found.
+#[test]
+fn what_was_found_stands_under_its_step_also_after_a_guess() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Read code", "Fix query", "Run tests", "Measure again"], None);
+    work(&t, "read a.rs", true);
+    work(&t, "edit a.rs", true);
+    assert_eq!(vec![Done, Now, Next, Next], steps_of(&t));
+    tell(&t, &[], Some("Fix query"), Some("212 queries"));
+    work(&t, "edit a.rs", true);
+    work(&t, "cargo test", true);
+    assert_eq!(vec![Done, Done, Now, Next], steps_of(&t));
+    tell(&t, &[], Some("Run tests"), Some("One query is enough"));
+    assert_eq!((vec![Done, Done, Now, Next], vec![some("212 queries"), some("One query is enough"), None, None]), (steps_of(&t), found(&t)));
+    // Without the name of a step, it is about the present one.
+    tell(&t, &[], None, Some("All 42 pass"));
+    assert_eq!(some("All 42 pass"), found(&t)[2]);
+}
+
 #[test]
 fn the_list_of_the_watcher_keeps_what_was_found() {
     let step = |words: &str| TodoStep { words: words.into(), ..TodoStep::default() };

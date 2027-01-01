@@ -84,14 +84,14 @@ Click a character to see its card. From top to bottom:
 - **Why Claude thinks he is done**: at the end. What it did, what is left, its checks.
 - **Error**: why.
 - **More**: the .md files it has read (click one to read it), its agents, computer, folder, model, tokens, and how full its conversation is. **Less** hides that.
-- **Speech bubble** beside the card: a small chat. Claude's messages have two lines, a click shows all. Yours say "Claude did not see it yet..." until Claude takes them. **By the way** asks something on the side while Claude goes on working. Both use tokens.
+- **Speech bubble** beside the card: a small chat. Claude's messages have two lines, a click shows all. Yours say "Claude did not see it yet..." until it does. **By the way** asks something on the side while it works. Both use tokens.
 - **Send to sofa**, or on the sofa **Return to Desk** and **Delete from Classroom**.
 
-**Allow** and **Deny** count for this one time. You see all of it first. **Auto mode**: Claude decides on routine steps itself from now on (not every model can). Undo it in the chat. **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. For a question, read **What this is about**, pick or write an answer, then press **Send to Claude**.
+**Allow** and **Deny** count for this one time. **Auto mode**: Claude now decides on routine steps itself (not every model can). **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. For a question, read **What this is about**, pick or write an answer, then press **Send to Claude**. If two answers stand above the line, a click sends one.
 
 ### Names
 
-Right-click a character, write a name (up to 40 letters) and press **Save name**. It stays for good. **Use its own name** takes it away. Without a name from you, it has the title of its chat in T3 Code, or else the name of its folder.
+Right-click a character, write a name (up to 40 letters) and press **Save name**. **Use its own name** takes it away. Without a name from you, it has the title of its chat in T3 Code, or else the name of its folder.
 
 ### New tokens
 
@@ -106,7 +106,7 @@ When a Claude starts agents (subagents), they sit with it as a team at one big s
 Switch it on, and:
 
 - The room gets a bit darker, and the Claude who needs you most stands in a **spotlight**. The one in the light waves.
-- The **Teacher** at the top left, in a suit, says what is wrong and what to do.
+- The **Teacher** at the top left says what is wrong and what to do, also if Claude says itself that it checked nothing.
 - The card says how it goes: green is good, blue is calm, red is trouble. The row of small marks is its last steps, a red X is a failed step. Point at it: why, and which step.
 - The card lists its **steps**, in at most three words each: green is done, blue is now, a turning ring still runs in the background, dashed is to come (at the end: never begun), "maybe" is a guess. "?" says why, and how long it took. Under a done step stands what came out of it, in Claude's words. "Claude's plan" is its own list, "What Claude did" is what was seen. At most 8 are in view. Click "earlier steps" or "later steps" for the others.
 
@@ -134,7 +134,7 @@ When nobody needs you, the Teacher offers one. It says how much more got done in
 - **Start T3 Code in the classroom**: T3 Code opens with the classroom each time. Switch it off to start with a new chat.
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away until the next question.
 - **Boosts**: the same as **Suggestions** at the top.
-- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up. Its card has a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. Nothing is sent by itself.
+- **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Sofa**: switch it off, and only the sofa goes, as in Serious mode.
 - **Other computers**: see below.
@@ -173,7 +173,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 ## What costs tokens
 
-- Looking at the room, the cards, the Teacher, the steps and the timeline cost nothing.
+- Looking at anything costs nothing.
 - While **Advanced monitoring** is on, a short text with each prompt asks Claude and its agents for their tip, steps, what came out of each, and a last line that says if it waits for you. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else does.
 - What you send yourself: an answer, a boost, "By the way", and a question behind the violet **?** (a small model). **How can I improve?** uses a bigger one.
 

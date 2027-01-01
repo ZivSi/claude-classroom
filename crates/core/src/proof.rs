@@ -2,6 +2,7 @@
 //! that. Without such words, what its steps show. Nobody is asked, so it costs no tokens.
 
 use crate::markdown::{parts, Block};
+use crate::unchecked::unchecked;
 use crate::{text, Session, SessionStatus, Time};
 use std::borrow::Cow;
 
@@ -22,15 +23,18 @@ const MOST: usize = 320;
 /// From the whole last message, or None if it says nothing about that.
 pub fn proof(said: &str) -> Option<String> {
     let all = parts(text::head(said, 20_000));
-    let sentences: Vec<&str> = all.iter().filter(|p| !matches!(p.block, Block::Heading(_) | Block::Code)).flat_map(|p| sentences(&p.text)).filter(|s| is_told(s)).collect();
+    let sentences: Vec<&str> = all.iter().filter(|p| !matches!(p.block, Block::Heading(_) | Block::Code | Block::Quote)).flat_map(|p| sentences(&p.text))
+        .filter(|s| is_told(s) || unchecked(s).is_some()).collect();
     let find = |is_it: &dyn Fn(&str) -> bool| sentences.iter().position(|s| is_it(s));
     let done = find(&|s| !s.ends_with(':') && !LEADS.iter().any(|w| s.to_lowercase().replace('’', "'").starts_with(w)));
-    let left = find(&|s| is_left(s));
+    // The teacher speaks about that one, so it must not be lost.
+    let open = find(&|s| unchecked(s).is_some());
+    let left = find(&|s| is_left(s)).filter(|_| open.is_none());
     let checked = find(&|s| has(s, &CHECKS)).or_else(|| find(&|s| has(s, &REASONS)));
     // The most important first, in case that not all of it fits, and then in the order of Claude.
     let mut taken: Vec<usize> = Vec::new();
     let mut size = 0;
-    for at in [done, left, checked].into_iter().flatten() {
+    for at in [open, done, left, checked].into_iter().flatten() {
         let more = text::len(sentences[at]) + 2;
         if !taken.contains(&at) && (taken.is_empty() || size + more <= MOST) {
             taken.push(at);
@@ -56,7 +60,7 @@ fn is_left(sentence: &str) -> bool {
     LEFT.iter().any(|sign| small.contains(&format!(" {sign} ")))
 }
 
-fn sentences(words: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn sentences(words: &str) -> impl Iterator<Item = &str> {
     let mut rest = words;
     std::iter::from_fn(move || {
         rest = rest.trim_start();

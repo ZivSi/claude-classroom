@@ -129,6 +129,9 @@ pub struct SessionReport {
     /// What Claude wrote around the question that it ended its turn with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
+    /// With that question: two answers to choose from, in its own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<Vec<String>>,
     /// News about the to-do list of Claude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<Todo>,

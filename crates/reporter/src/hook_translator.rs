@@ -158,6 +158,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                     let shown = question.filter(|_| include_text).map(|q| text::head(&q, 500).to_owned()).filter(|q| !q.is_empty());
                     say(NeedsYou, shown.or(words("Asked you a question")), words("question"));
                     report.about = last.as_ref().zip(report.activity.as_deref()).filter(|_| include_text).and_then(|(words, asks)| asks::around(&words.said, asks));
+                    report.answers = last.as_ref().filter(|words| include_text && !words.answers.is_empty()).map(|words| words.answers.clone());
                     report.reply = true;
                 }
                 0 if !is_agent && waiting::is_waiting(&tasks, last.as_ref().map_or("", |words| &words.said)) => {
@@ -255,14 +256,16 @@ fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Optio
 /// For `hook`: only print `ASK_FOR_TIP`.
 pub const TIP_OPTION: &str = "--tip";
 
-/// What Claude Code gives Claude together with a prompt. It costs about 230 tokens. Nothing is too little of an answer.
+/// What Claude Code gives Claude together with a prompt. It costs about 300 tokens. Nothing is too little of an answer.
 pub const ASK_FOR_TIP: &str = "The user watches this session in Claude Classroom. If something that only the user can give (a decision, access, a file, \
     a missing fact) would make your current work faster or better, end one of your messages, as soon as you know it, with one line of its own: \
     \"TIP: \" and what you need, said to the user in at most 15 words. Never make one up, and never stop or wait for it. \
     If you need nothing, \"TIP: nothing, I'm good\" is a perfectly good answer, and so is leaving the line out. \
     If something holds you up, also write a line \"BLOCKED: \" with what it is in at most 10 words. End the last message of each turn with one line of its own, in English, \
     even if the answer has to be short: \"Expecting input: Yes\" if you cannot go on or finish without an answer from the user, also to an earlier question that is still open, \
-    or else \"Expecting input: No\", also after a mere offer or a TIP that you can do without. This line changes nothing about when you stop or ask.";
+    or else \"Expecting input: No\", also after a mere offer or a TIP that you can do without. This line changes nothing about when you stop or ask. \
+    If your question is a choice, also a yes or no, write one more line right before that one: \"ANSWERS: \" and the two answers that fit best, the one you suggest first, with \" | \" between them. \
+    The user can send each with one click as the whole reply, so it must be clear by itself, in at most 6 words.";
 
 /// Also given to Claude where Claude Code offers it no to-do list: in a session that a program has started, as T3 Code does, and for
 /// newer models everywhere (`has_list`).
@@ -318,6 +321,8 @@ pub struct Words {
     pub standing: Option<Standing>,
     /// Whether it waits for an answer, in its own words. None: it does not say.
     pub expects: Option<bool>,
+    /// Two answers to its question, the one that it suggests first, or none.
+    pub answers: Vec<String>,
 }
 
 impl Words {
@@ -350,7 +355,22 @@ fn after_expects(line: &str, is_open: bool) -> Option<&str> {
 /// What Claude is still writing, without the beginning of that line.
 pub fn without_begun(said: &str) -> &str {
     let (before, last) = said.trim_end().rsplit_once('\n').unwrap_or(("", said));
-    if after_expects(last, true).is_some() { before } else { said }
+    let is_answers = last.len() > 3 && ANSWERS.starts_with(last) || after_mark(last, ANSWERS).is_some();
+    if is_answers || after_expects(last, true).is_some() { before } else { said }
+}
+
+const ANSWERS: &str = "ANSWERS";
+
+/// "Yes, push it | No, not yet". One alone is no choice.
+fn two_answers(line: &str) -> Option<Vec<String>> {
+    let mut all: Vec<String> = Vec::new();
+    for answer in line.split('|').map(|part| text::clean(part.trim_matches(['*', '`', '_', ' ', '"']), classroom_core::MAX_ANSWER)).filter(|a| !a.is_empty()) {
+        if !all.contains(&answer) {
+            all.push(answer);
+        }
+    }
+    all.truncate(2);
+    Some(all).filter(|all| all.len() == 2)
 }
 
 /// "Yes", "No.", "Yes, the port". None for "Yes/No".
@@ -393,7 +413,7 @@ fn fence(line: &str) -> Option<(char, usize, bool)> {
 /// What stands in a block of code is from a file or a page, and never for us.
 pub fn sort_out(said: &str) -> Words {
     // The last words of all are ours, or "TIP: ..." is a tip in some text that Claude wrote about something else.
-    let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "FOUND", "TASK", "BLOCKED", "DOING", "STATE"].iter().any(|mark| after_mark(line, mark).is_some()) || after_expects(line, false).is_some();
+    let is_ours = |line: &str| line.trim().is_empty() || ["STEPS", "STEP", "FOUND", "TASK", "BLOCKED", "DOING", "STATE", ANSWERS].iter().any(|mark| after_mark(line, mark).is_some()) || after_expects(line, false).is_some();
     let all: Vec<&str> = said.trim_end().split('\n').collect();
     let ours = all.iter().rposition(|line| !is_ours(line) && after_mark(line, "TIP").is_none()).map_or(0, |at| at + 1);
     let last_tip = all.iter().rposition(|line| !is_ours(line)).unwrap_or(0);
@@ -416,6 +436,8 @@ pub fn sort_out(said: &str) -> Words {
             words.tip = tip;
         } else if let Some(expects) = expects {
             words.expects = yes_or_no(expects);
+        } else if let Some(answers) = marked(ANSWERS).filter(|_| at >= ours).and_then(two_answers) {
+            words.answers = answers;
         } else if let Some(name) = marked("TASK").map(clean_name).filter(|name| !name.is_empty()) {
             words.name = Some(name);
         } else if let Some(blocker) = marked("BLOCKED").map(|b| text::clean(b, 120)) {
@@ -841,6 +863,18 @@ mod tests {
         assert_eq!((Some(true), some("Send me the name of the server.")), of("I looked at it.\n\nSend me the name of the server.\n\n**Expecting input: Yes**"));
         assert_eq!((Some(true), some("Which one?")), of("Which one?\n- a.rs\n- b.rs\nExpecting input: Yes."));
         assert_eq!((Some(true), some("Pick one.")), of("Pick one.\n1. Red\n2. Blue\nEXPECTING INPUT: yes"));
+        // A choice has two answers to click.
+        let answers = |said: &str| sort_out(said).answers.join("/");
+        let choice = "Shall I push it, or wait?\nANSWERS: Push it now | **Wait for me**\nExpecting input: Yes";
+        assert_eq!(("Push it now/Wait for me", "Shall I push it, or wait?"), (&*answers(choice), &*sort_out(choice).said));
+        assert_eq!("A/B", answers("Which one?\nExpecting input: Yes\nANSWERS: A | A | B | C"));
+        for said in ["Which?\nANSWERS: A", "Answers: A | B", "ANSWERS: A | B\nThat is my list.", "```\nANSWERS: A | B\n```", "> ANSWERS: A | B"] {
+            assert_eq!(("", said), (&*answers(said), &*sort_out(said).said));
+        }
+        for said in ["Which?\nANSW", "Which?\nANSWERS: Pu", "Which?\nANSWERS: A | B"] {
+            assert_eq!("Which?", without_begun(said));
+        }
+        assert!(ASK_FOR_TIP.contains("ANSWERS: "));
         // Without that line, or when it says nothing, as before.
         assert_eq!((None, some("Shall I push it?")), of("Shall I push it?"));
         assert_eq!((None, None), of("Done."));
@@ -870,6 +904,8 @@ mod tests {
         assert_eq!((Some(SessionStatus::Finished), false, some("Done. Shall I push it?")), { let r = stop("Done. Shall I push it?\nExpecting input: No"); (r.status, r.reply, r.said) });
         assert_eq!((Some(SessionStatus::NeedsYou), true, some("Send me the port.")), { let r = stop("Send me the port.\nExpecting input: Yes"); (r.status, r.reply, r.activity) });
         assert_eq!((Some(SessionStatus::NeedsYou), some("Asked you a question")), { let r = stop("Expecting input: Yes"); (r.status, r.activity) });
+        assert_eq!(Some(vec!["Push it now".to_owned(), "Wait for me".to_owned()]), stop(choice).answers);
+        assert_eq!(None, stop("Done.\nANSWERS: A | B\nExpecting input: No").answers);
         assert!(ASK_FOR_TIP.contains("Expecting input: Yes") && ASK_FOR_TIP.contains("Expecting input: No"));
     }
 
