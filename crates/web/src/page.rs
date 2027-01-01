@@ -1973,6 +1973,27 @@ mod tests {
     }
 
     #[test]
+    fn what_an_early_step_found_is_not_what_came_of_the_task() {
+        use classroom_core::{FakeClock, SessionReport, SessionStore, StepState, Todo, TodoStep};
+        let step = |words: &str, state: StepState, found: Option<&str>| TodoStep { words: words.into(), state: Some(state), found: found.map(Into::into), ..Default::default() };
+        for (last, result) in [(step("Fix it", StepState::Done, None), ""), (step("Fix it", StepState::Next, None), ""), (step("Fix it", StepState::Done, Some("Login works")), "Login works")] {
+            let clock = Arc::new(FakeClock::new(now()));
+            let store = SessionStore::new(clock.clone());
+            let steps = vec![step("Find the bug", StepState::Done, Some("Nobody can log in")), last];
+            for report in [
+                SessionReport { status: Some(SessionStatus::Working), task: Some("Fix the login".into()), ..Default::default() },
+                SessionReport { status: Some(SessionStatus::Working), todo: Some(Todo { all: true, steps, ..Default::default() }), ..Default::default() },
+                SessionReport { status: Some(SessionStatus::Finished), said: Some("Done.".into()), ..Default::default() },
+            ] {
+                clock.add(SECOND);
+                store.apply(&SessionReport { sent_at: classroom_core::Clock::now(&*clock), machine: "pc".into(), session_id: "a".into(), ..report });
+            }
+            store.dismiss("a");
+            assert_eq!(result, rows(&store.look().sofa, classroom_core::Clock::now(&*clock))[0].0);
+        }
+    }
+
+    #[test]
     fn what_came_of_it_is_still_there_after_the_sofa_and_a_restart() {
         use classroom_core::{FakeClock, SessionReport, SessionStore, StepState, Todo, TodoStep};
         let clock = Arc::new(FakeClock::new(now()));

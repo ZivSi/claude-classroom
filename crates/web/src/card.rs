@@ -506,7 +506,7 @@ fn result(s: &Session, now: Time) -> String {
     }
     // A list from before the latest prompt is about another task.
     let steps = if s.has_old_plan() { Vec::new() } else { s.steps(now) };
-    steps.into_iter().rev().filter(|p| p.state == StepState::Done).find_map(|p| p.found).unwrap_or_default()
+    steps.into_iter().last().filter(|p| p.state == StepState::Done).and_then(|p| p.found).unwrap_or_default()
 }
 
 impl Details {
