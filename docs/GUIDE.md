@@ -87,7 +87,7 @@ Click a character to see its card. From top to bottom:
 - **Speech bubble** beside the card: a small chat. Claude's messages have two lines, a click shows all. Yours say "Claude did not see it yet..." until it does. **By the way** asks something on the side while it works. Both use tokens.
 - **Send to sofa**, or on the sofa **Return to Desk** and **Delete from Classroom**.
 
-**Allow** and **Deny** count for this one time. **Auto mode**: Claude now decides on routine steps itself (not every model can). **Yes, do it** starts a plan. For file changes on another computer, use **Open in T3 Code**. For a question, read **What this is about**, pick or write an answer, then press **Send to Claude**. If two answers stand above the line, a click sends one.
+**Allow** and **Deny** count once. In files, - lines go, + lines come. **Auto mode**: Claude now decides routine steps itself (not every model can). **Yes, do it** starts a plan. File changes on another computer: **Open in T3 Code**. For a question, read **What this is about**, pick or write an answer and press **Send to Claude**. Two answers above the line: a click sends one.
 
 ### Names
 

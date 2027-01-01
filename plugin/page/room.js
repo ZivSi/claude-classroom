@@ -1104,7 +1104,12 @@ function askParts(key, mine, news) {
         all.push(make('p', '', words));
         continue;
       }
-      const text = make('pre', 'whole ' + name, words), more = make('small', '', 'Scroll in it to see all of it.');
+      // What changes in a file has a sign before each line. It comes from room.css, so the text stays as it is. The name of a part is a class only
+      // here: a server can call its parts as it likes, and a class could hide or colour them.
+      const isChange = /^(Edit|MultiEdit|Write)$/.test(news.about) && /^(old_string|new_string|content)$/.test(name);
+      const text = make('pre', isChange ? 'whole ' + name : 'whole', isChange ? '' : words), more = make('small', '', 'Scroll in it to see all of it.');
+      // With an empty line after a last line break, or nobody would see it. And no line at all if there is no text.
+      if (isChange && words) text.append(...words.split('\n').map((line, i, all) => make('div', '', i < all.length - 1 ? line + '\n' : line)));
       text.tabIndex = 0;
       text.onscroll = () => { text.dataset.top = text.scrollTop; };
       more.hidden = true;
