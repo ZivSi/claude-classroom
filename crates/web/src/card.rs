@@ -291,7 +291,11 @@ pub struct Task {
     key: String,
     name: String,
     task: String,
+    /// What came of it. Empty: it did not say.
+    result: String,
     when: String,
+    /// The day, above the first one that finished then. Or empty.
+    day: String,
 }
 
 fn hex(c: Color) -> String {
@@ -460,10 +464,41 @@ pub fn doc(s: &Session, path: &str) -> Card {
     Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: s.docs.iter().position(|d| d.path == path) })
 }
 
-/// All finished tasks.
-pub fn finished(sofa: &[Arc<Session>]) -> Card {
-    let task = |s: &Arc<Session>| Task { key: s.key().to_owned(), name: s.name().to_owned(), task: s.task_in_short().to_owned(), when: s.completed_at.map(when).unwrap_or_default() };
+/// All finished tasks, the latest first, with the day above the first one of each.
+pub fn finished(sofa: &[Arc<Session>], now: Time) -> Card {
+    let today = local(now).day_number;
+    let mut above = None;
+    let mut heading = |at: Time| {
+        let day = local(at).day_number;
+        if above.replace(day) == Some(day) {
+            return String::new();
+        }
+        match today - day {
+            0 => "Today".to_owned(),
+            1 => "Yesterday".to_owned(),
+            _ => date(at),
+        }
+    };
+    let task = |s: &Arc<Session>| Task {
+        key: s.key().to_owned(), name: s.name().to_owned(), task: s.task_in_short().to_owned(), result: result(s, now),
+        when: s.completed_at.map(clock).unwrap_or_default(), day: s.completed_at.map(&mut heading).unwrap_or_default(),
+    };
     Card::Finished { all: sofa.iter().map(task).collect() }
+}
+
+/// What came of its task: what is missing, as far as the teacher knows, or else Claude's own words about the end or about its last step. Never what it
+/// wrote on the way, which can be a plan.
+fn result(s: &Session, now: Time) -> String {
+    if let Some(verdict) = s.verdict().filter(|v| v.is_missing()) {
+        let missing: Vec<&str> = verdict.points.iter().filter(|p| p.proof == Proof::Missing).map(|p| &*p.words).collect();
+        return format!("{}: {}", label::NOT_DONE, missing.join(", "));
+    }
+    if !s.proof.is_empty() {
+        return s.proof.clone();
+    }
+    // A list from before the latest prompt is about another task.
+    let steps = if s.has_old_plan() { Vec::new() } else { s.steps(now) };
+    steps.into_iter().rev().filter(|p| p.state == StepState::Done).find_map(|p| p.found).unwrap_or_default()
 }
 
 impl Details {
@@ -544,9 +579,13 @@ fn clock(at: Time) -> String {
     format!("{:02}:{:02}", at.hour, at.minute)
 }
 
+fn date(at: Time) -> String {
+    let at = local(at);
+    format!("{} {} {}", WEEKDAYS.get(at.weekday as usize).copied().unwrap_or_default(), at.day, month(at.month))
+}
+
 fn when(time: Time) -> String {
-    let at = local(time);
-    format!("{} {} {}, {}", WEEKDAYS.get(at.weekday as usize).copied().unwrap_or_default(), at.day, month(at.month), clock(time))
+    format!("{}, {}", date(time), clock(time))
 }
 
 fn duration(ms: i64) -> String {

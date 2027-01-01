@@ -172,6 +172,7 @@ input, textarea { width: 100%; font: 14px/20px Classroom, "Segoe UI", system-ui,
 :is(input, textarea):focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0 }
 .task { width: 100%; text-align: left; font-weight: 400; padding: 8px 12px }
 .task b, .docs b { display: block; font-weight: 600 }
+.task small:first-child { float: right; margin-left: 8px }
 .tasks { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere }
 .reply input { padding: 6px 38px 6px 12px; border-radius: 17px; background: #FFF; font-size: 13px }
 .reply button { background: var(--accent); position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center }
