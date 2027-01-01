@@ -193,6 +193,7 @@ pub fn run(program: &Program, restarts: &Restarts, patience: Duration) -> Res<bo
     }
     room.guide.finish(Duration::from_secs(5));
     room.checks.desk.finish(Duration::from_secs(5));
+    room.asks.desk.finish(Duration::from_secs(5));
     remote::finish(SIDE_CHATS_END_WITHIN);
     // A removal goes on when the lock is free. Nothing may put back then what it has taken away.
     let start = Instant::now();

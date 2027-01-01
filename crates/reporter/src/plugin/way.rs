@@ -52,8 +52,6 @@ pub struct Way {
     all: Mutex<All>,
 }
 
-// The questions will use the rest of it.
-#[allow(dead_code)]
 impl Way {
     pub fn load(folder: &Path) -> Way {
         let file = folder.join(FILE);
@@ -77,6 +75,11 @@ impl Way {
         self.rules().into_iter().filter(|r| r.folder.is_empty() || is_within(folder, &r.folder) || main.as_ref().is_some_and(|main| is_within(main, &r.folder))).collect()
     }
 
+    #[cfg(test)]
+    pub fn keep_for_test(&self, rule: Rule) {
+        lock(&self.all).rules.push(rule);
+    }
+
     pub fn offers(&self) -> Vec<Offer> {
         lock(&self.all).offers.clone()
     }
@@ -84,8 +87,9 @@ impl Way {
     /// Something was noticed. Returns whether that is news: nothing known, dropped or forgotten comes again. With the id of a rule, it would replace
     /// that one. Any other id is replaced by a new one.
     pub fn offer(&self, offer: Offer) -> bool {
+        let folder = if offer.rule.folder.is_empty() { String::new() } else { project_of(&offer.rule.folder) };
         let mut all = lock(&self.all);
-        let is_news = all.take(offer);
+        let is_news = all.take(Offer { rule: Rule { folder, ..offer.rule }, ..offer });
         if is_news {
             let _ = self.save(&all); // Otherwise it holds until the helper ends.
         }
@@ -282,6 +286,13 @@ fn in_main(folder: &str) -> Option<String> {
     let own = Path::new(mark.strip_prefix("gitdir:")?.trim());
     let trees = own.parent().filter(|dir| dir.ends_with(".git/worktrees"))?;
     Some(trees.parent()?.parent()?.join(here.strip_prefix(root).ok()?).to_str()?.trim_end_matches(['/', '\\']).to_owned())
+}
+
+/// The whole project around this folder. Without Git, it is the folder itself.
+fn project_of(folder: &str) -> String {
+    let root = Path::new(folder).ancestors().filter(|_| local_doc::is_plain_local(folder)).find(|dir| dir.join(".git").exists());
+    let root = root.and_then(Path::to_str).unwrap_or(folder);
+    in_main(root).unwrap_or_else(|| root.to_owned())
 }
 
 /// The text of each CLAUDE.md that counts there, with its folder. Nothing outside of the project is read, also not through a link.
@@ -597,6 +608,8 @@ mod tests {
         way.keep(&id_of(&way, "Never red.")).unwrap();
         assert_eq!(main.to_str().unwrap(), way.rules()[0].folder);
         assert_eq!([1, 1, 1, 0], [&tree, &tree.join("src"), &main, &PathBuf::from(temp.path("other"))].map(|dir| way.for_work(dir.to_str().unwrap()).len()));
+        assert!(way.offer(Offer { rule: Rule { folder: tree.join("src").to_str().unwrap().into(), ..offer("Only here.").rule }, key: "a".into() }));
+        assert_eq!(main.to_str().unwrap(), way.offers().last().unwrap().rule.folder);
         for other in ["", "gitdir:", "gitdir: /", "gitdir: ../main/.git/modules/tree", "\u{0}"] {
             mark(other);
             assert_eq!(0, way.for_work(tree.to_str().unwrap()).len(), "{other}");

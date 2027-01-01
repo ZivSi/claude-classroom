@@ -13,6 +13,7 @@ use super::missing::{self, Place, Programs};
 use super::repeats::Repeats;
 use super::way;
 use super::watch::{self, Checks};
+use super::way_asks::{self, Asks, News, Stale};
 use crate::guide::{self, Desk, Question};
 use crate::files::{read_patiently, write_file, write_file_quickly};
 use crate::{failures, hook_translator, local_files, log, plugin_t3, process, t3_api, t3_threads};
@@ -187,6 +188,8 @@ pub struct Room {
     pub guide: Desk,
     /// The teacher looks at the work of the Claudes, if the person wants that.
     pub checks: Checks,
+    /// It asks the Claudes what the person would ask, by their own rules, if the person wants that.
+    pub asks: Asks,
     /// What those on other computers say about their own work.
     itself: Itself,
     repeats: Repeats,
@@ -356,8 +359,9 @@ impl Room {
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, unsettle: plugin_t3::unsettle, ask: plugin_t3::ask, guide: Desk::default(),
-            asked: Asked::default(), knows_sofa, checks, way, itself: Itself::default(), repeats: Repeats::default(), sync: Sync::default(), answers: Answers::default(), programs: Mutex::default(),
+            asked: Asked::default(), knows_sofa, checks, asks: Asks::default(), way, itself: Itself::default(), repeats: Repeats::default(), sync: Sync::default(), answers: Answers::default(), programs: Mutex::default(),
         };
+        room.asks.set_on(room.way.is_on());
         let look = room.store.look();
         for session in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
             lock(&room.programs).recall(session, &room.place(session), time::now());
@@ -385,6 +389,11 @@ impl Room {
                     if is_over && session.has_to_stop(time::now()) {
                         self.store.set_worry(session.key(), None);
                     }
+                }
+            }
+            if self.asks.is_on() {
+                if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)) {
+                    self.asks.note(report, &session);
                 }
             }
             if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)).filter(|s| !s.is_aside()) {
@@ -422,6 +431,7 @@ impl Room {
     /// Lets the teacher look at whoever is next, if it is time. Call this now and then.
     pub fn look_after(&self) {
         self.tell_what_is_missing();
+        self.look_at_way();
         if !self.checks.is_on() {
             return;
         }
@@ -556,6 +566,55 @@ impl Room {
         self.itself.ends(question, went_well, time::now());
     }
 
+    /// Asks a Claude for a question by the rules of the person, or whether they have decided something for good. Call this now and then.
+    fn look_at_way(&self) {
+        if !self.asks.is_on() {
+            return;
+        }
+        let (sessions, rules, now) = (self.store.snapshot(), |folder: &str| self.way.for_work(folder), time::now());
+        for (key, stale) in self.asks.stale(&sessions, &rules, now) {
+            let is_news = if stale == Stale::Forgotten { self.store.set_nudge(&key, None) } else { self.store.end_nudge(&key) };
+            if is_news {
+                self.ring(|state| state.news += 1);
+            }
+        }
+        let Some(ask) = self.asks.next(&sessions, &rules, self.around(), now) else { return };
+        let room = self.me.upgrade();
+        let work = move || if let Some(room) = room { room.ask_by_way(&ask) };
+        if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
+            self.asks.is_over(Err("Try again later."));
+        }
+    }
+
+    /// What else can speak on a card.
+    fn around(&self) -> way_asks::Around {
+        way_asks::Around { boosts: self.wants_tips(), teacher: self.checks.is_on() }
+    }
+
+    fn ask_by_way(&self, ask: &way_asks::Ask) {
+        let is_wanted = || self.asks.is_on() && !self.is_stopping();
+        let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
+        let said = self.asks.desk.ask(self.state_dir(), &ask.text, &guide::WAY, &far, &is_wanted);
+        let result = said.and_then(|said| {
+            let session = self.store.at_work(&ask.key).filter(|_| is_wanted());
+            let news = session.map(|s| self.asks.learn(ask, &said, &s, &self.way.for_work(&s.folder), self.around(), time::now())).transpose()?.flatten();
+            Ok(match news {
+                Some(News::Nudge(nudge)) if self.store.set_nudge(&ask.key, Some(nudge.clone())) => Some(News::Nudge(nudge)),
+                Some(News::Offer(offer)) if self.way.offer(offer.clone()) => Some(News::Offer(offer)),
+                _ => None,
+            })
+        });
+        if matches!(result, Ok(Some(_))) {
+            self.is_urgent.store(true, Ordering::Relaxed);
+        }
+        self.asks.is_over(result);
+        // It was switched off in this very moment.
+        if !self.asks.is_on() {
+            self.store.set_nudge(&ask.key, None);
+        }
+        self.ring(|state| state.news += 1);
+    }
+
     fn check(&self, look: &watch::Look) {
         let is_wanted = || self.checks.is_on() && !self.is_stopping();
         let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
@@ -574,6 +633,9 @@ impl Room {
             let is_worry = news.is_some_and(|worry| self.store.set_worry(&look.key, worry));
             // The person can have switched them off meanwhile.
             let idea = lock(&self.checks.watch).tip(look, &said, time::now()).filter(|_| is_wanted() && self.wants_tips());
+            // One thing at a time: a question by the rules of the person stands there. The next look can say the same tip again.
+            let has_nudge = || self.store.at_work(&look.key).is_some_and(|s| s.nudge(time::now()).is_some());
+            let idea = idea.filter(|idea| idea.is_none() || !has_nudge());
             if idea.as_ref().is_some_and(|idea| idea.as_ref().is_some_and(|new| self.store.at_work(&look.key).is_some_and(|s| s.idea.as_ref().is_none_or(|old| old.say != new.say)))) {
                 self.checks.has_tip();
             }
@@ -710,10 +772,14 @@ impl Room {
                 return None;
             }
             RoomAct::Say { key, text, id, brief, stop } => {
+                let is_nudge = self.store.at_work(&key).is_some_and(|s| s.nudge.as_ref().is_some_and(|n| n.say == text::clean(&text, 300)));
                 let text = if brief && !text.trim().is_empty() { classroom_core::small_chat(text::head(text.trim(), MAX_SAID / 2)) } else { text };
                 let problem = self.say(&key, &text, &id, if stop { How::Stop } else { How::Say });
                 if problem.is_none() {
                     self.forget_worry(&key, false);
+                    if is_nudge && self.store.end_nudge(&key) {
+                        self.ring(|state| state.news += 1);
+                    }
                 }
                 return problem;
             }
@@ -774,10 +840,13 @@ impl Room {
                 }
             }
             RoomAct::NotNow { key } => {
-                self.store.end_nudge(&key);
+                if let Some(nudge) = self.store.at_work(&key).and_then(|s| s.nudge.clone()).filter(|_| self.store.end_nudge(&key)) {
+                    self.asks.is_refused(&nudge.rule);
+                }
             }
             RoomAct::Way { on } => {
                 self.switch(&self.way.is_on, way::SWITCH, on);
+                self.asks.set_on(on);
                 if !on {
                     self.store.clear_nudges(None);
                 }
@@ -1234,6 +1303,7 @@ impl Room {
             state.knows_way = self.way.is_on();
             if state.knows_way {
                 (state.way, state.offers) = (self.way.rules(), self.way.offers());
+                state.way_says = self.asks.words();
             }
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
             let looks;
@@ -1613,6 +1683,86 @@ mod tests {
         assert_eq!(ASKED.load(Ordering::Relaxed), 4, "it rests after a problem");
         room.act(RoomAct::Watch { on: false });
         assert!(!state(&room).watch && !state(&Room::load(&dir, Weak::new())).watch);
+    }
+
+    #[test]
+    fn a_question_by_a_rule_waits_for_the_person() {
+        use std::sync::atomic::AtomicU32;
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        const SAY: &str = "Does this have to be on the card?";
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let room = Arc::new_cyclic(|me| {
+            let mut room = Room::load(&dir, me.clone());
+            room.asks.desk.ways = vec![|_, text, _, _| {
+                ASKED.fetch_add(1, Ordering::Relaxed);
+                Ok(if text.contains("<message>") {
+                    r#"{"lasting": true, "quote": "Always send PNGs", "words": "Send PNGs of changes.", "here": false, "same": null}"#.into()
+                } else {
+                    format!(r#"{{"ask": true, "rule": 1, "from": "add a colour picker", "say": "{SAY}"}}"#)
+                })
+            }];
+            room.say = |_, _, _, _| Ok(());
+            room
+        });
+        let count = || ASKED.load(Ordering::Relaxed);
+        let chat = |key: &str| SessionReport { t3_environment: Some("e".into()), t3_thread: Some(key.into()), machine: process::machine_name(), folder: Some("/w".into()), ..report(key, SessionStatus::Working) };
+        let work = |key: &str| {
+            let start = time::now() - MINUTE;
+            room.apply(&SessionReport { sent_at: start, task: Some("Add a colour picker".into()), ..chat(key) });
+            for step in 1..=3 {
+                let action = |at, done| SessionReport { sent_at: start + at, action: Some("edit".into()), detail: Some("Edit: card.js".into()), action_done: done, call: Some(step.to_string()), ..chat(key) };
+                room.apply(&action(step * SECOND, false));
+                room.apply(&action(step * SECOND + 1, true));
+            }
+        };
+        let look = || {
+            room.look_after();
+            let end = Instant::now() + Duration::from_secs(5);
+            while room.asks.is_busy() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let nudge = |key: &str| state(&room).tables.iter().find(|s| s.key() == key)?.nudge(time::now()).map(|n| n.say.clone());
+        work("off");
+        look();
+        assert_eq!(0, count(), "it is off at first");
+        room.act(RoomAct::Way { on: true });
+        work("no rules");
+        look();
+        assert_eq!(0, count(), "without a rule there is nothing to ask");
+        room.act(RoomAct::Remove { key: "no rules".into() });
+        room.act(RoomAct::Remove { key: "off".into() });
+        let rule = classroom_core::Rule { id: "r".into(), words: "The card stays clean".into(), ..Default::default() };
+        room.way.keep_for_test(rule);
+        for (key, act) in [("says", RoomAct::Say { key: "says".into(), text: SAY.into(), id: String::new(), brief: true, stop: false }), ("not now", RoomAct::NotNow { key: "not now".into() })] {
+            work(key);
+            look();
+            assert_eq!(Some(SAY), nudge(key).as_deref());
+            let before = count();
+            look();
+            assert_eq!(before, count(), "one thing at a time");
+            assert_eq!(None, room.act(act));
+            assert_eq!(None, nudge(key));
+            look();
+            assert_eq!(before, count(), "its only rule was asked");
+        }
+        // The person decides something, without the checks of the teacher.
+        work("y");
+        look();
+        let before = room.way.offers().len();
+        room.apply(&SessionReport { task: Some("Nice. Always send PNGs of that".into()), ..chat("y") });
+        look();
+        assert_eq!((before + 1, Some("Send PNGs of changes.".to_owned())), (room.way.offers().len(), room.way.offers().last().map(|o| o.rule.words.clone())));
+        work("z");
+        look();
+        assert!(nudge("z").is_some());
+        room.act(RoomAct::Way { on: false });
+        let before = count();
+        work("off again");
+        look();
+        assert_eq!((None, before), (nudge("z"), count()));
     }
 
     #[test]

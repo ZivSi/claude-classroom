@@ -102,6 +102,9 @@ pub struct SessionReport {
     /// With a task: the person surely wrote it in the middle of a turn, and it helps the work along.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steers: bool,
+    /// With a task: another Claude or a program has sent it, and not the person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_typed: bool,
     /// True when `action` has just ended.
     #[serde(default)]
     pub action_done: bool,
