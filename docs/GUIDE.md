@@ -123,7 +123,7 @@ What Claude says it needs from you, such as a file or a decision. Answer in the 
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Fan out agents". The card picks the one that fits best. Pick some, then press **Send to Claude**. Nothing is sent until you click. Only a Claude that works gets them.
+Short messages that help a Claude work better, such as "Fan out agents". The card shows those that make sense now, the best one first. Pick some, then press **Send to Claude**. Only a click sends them. Only a Claude at work gets them.
 
 ### Motivation boost
 

@@ -236,7 +236,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   Whoever has just finished keeps it gray until the person closes the card, writes to it or sends it to the sofa.
   Otherwise it is gray and off.
 - `boost.rs`: messages that make a Claude work better, from Anthropic's guides and from papers (docs/BOOSTS.md). `Session::boosts` chooses the first one
-  from the reported steps, and lists the others that make sense. Whoever needs nothing but has a first one comes last in "Next step", and only once.
+  from the reported steps, and lists the others that make sense. The `Trail` remembers which it got (`got`), so none is offered again at once. Whoever needs nothing but has a first one comes last in "Next step", and only once.
   `Boosts::chosen` is what the person has picked, and `Boosts::text` joins it to one message, which `is_boost` knows again.
   A click sends it on the way of an answer to a tip. Without such a way, the card copies it. Nothing is sent by itself.
 - In the picture, `spotlight.rs` draws the light on the one in view and the darker room around it, and tells the figures when to wave:

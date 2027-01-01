@@ -22,6 +22,8 @@ mod process;
 mod reporter_config;
 mod restart;
 #[cfg(test)]
+mod boost_cases;
+#[cfg(test)]
 mod scenarios;
 mod sqlite;
 mod t3_api;

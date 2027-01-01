@@ -133,6 +133,10 @@ impl Checks {
         self.goes_on = false;
     }
 
+    pub(crate) fn has_passed(&self) -> bool {
+        self.passed_at.is_some()
+    }
+
     /// The tests passed, and for a good while it only looks around: so many steps.
     pub(crate) fn looks_on(&self) -> Option<u32> {
         let (passed, looked) = (self.passed_at?, self.looked_at?);

@@ -3,10 +3,22 @@
 A boost is a short message that makes a Claude work better. The classroom shows the one that fits, and the person sends it with one click. Several can be
 picked, and then go out as one message with an empty line between them. Nothing is
 sent by itself, and choosing one costs no tokens: `crates/core/src/boost.rs` works it out from the steps that were reported.
-**Fan out agents** has its own colour and is always in view. So have **Wrap up** and **Only needed tests**, but these two are only there at all while
+**Fan out agents** has its own colour and is in view unless its agents already work. So have **Wrap up** and **Only needed tests**, but these two are only there at all while
 they fit: at any other time they would be wrong.
 
-Only a Claude that works gets boosts. Whoever has finished gets none: its card says why it thinks that its work is right.
+Only a Claude that works gets boosts. Whoever has finished gets none: its card says why it thinks that its work is right. Nor does anyone who is offline, of whom
+nothing was heard for long, or whose command may hang: nobody would read it.
+
+What speaks of something that is not there is left out as well (`Session::boosts`), because it would be wrong:
+
+- **Stop and rethink** before anything has failed, **No shortcuts** before tests or a build have, **Use what's here** before a server or a package was missing.
+- **Prove it works** while its tests have passed with its last change in, or if it only wrote texts. **Check my wishes** before it has changed anything.
+  **Ask me first** once it has, unless its words show a doubt. **Step by step** when it is time to wrap up.
+- What the person does not want: no **Prove it works** after "don't write tests", no **Fan out agents** and **Fresh eyes** after "no agents". A short list of words in
+  some languages decides, and in doubt the boost stays.
+- What it has just got: for six steps nothing lights up, and the same one is not offered for 20 steps.
+
+`crates/reporter/src/boost_cases.txt` has made-up moments with the boosts that fit and those that would be wrong. `boost_cases.rs` plays them as hooks, without a model.
 
 If its last message says that it has not checked its own work ("I haven't run the setup"), the Teacher says so and what to ask: "It says itself that it did not
 run this. Ask it to run it now." `crates/core/src/unchecked.rs` reads that sentence. Only after a changed file or a build, and not if a check of the Teacher knows more.
@@ -35,7 +47,7 @@ only say where an idea comes from, and the table says what matters from each sou
 | **Keep notes** | It works and its memory is 85 % full | [Long-running agents][long]: a file with the progress |
 | **Step by step** | One part of its list takes far longer than the others | [Long-running agents][long]: one part at a time |
 | **Ask me first** | It writes that it is not sure what you want, or it only reads and has changed nothing yet | [Ambig-SWE][ambig]: asking helps up to 74 % on unclear tasks, and models seldom ask by themselves |
-| **Fan out agents** | Never first, but always in view | [Prompting guide][prompt]: steps that don't depend on each other can run at the same time. [Context engineering][context]: each subagent has a memory of its own |
+| **Fan out agents** | Never first, but in view unless its agents already work | [Prompting guide][prompt]: steps that don't depend on each other can run at the same time. [Context engineering][context]: each subagent has a memory of its own |
 | **Wrap up** | Its tests passed, and since then it only looks around | [Termination Lag][lag]: agents solve a task early but stop late. More below |
 | **Only needed tests** | It runs all tests after each change, and they are slow | [Best practices][bp] only say that Claude should know how to run a single test file. That this is quicker while it works is common sense |
 | **Look, don't guess** | It writes that it assumes or guesses, it fixes without reading anything first, or it can't find or change a file | [Prompting guide][prompt]: never speak about code that was not opened |
