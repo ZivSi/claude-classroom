@@ -58,7 +58,7 @@ fn the_files_that_it_changed() {
         t.store.apply(&SessionReport { action: some(action), action_done: true, detail: detail.map(Into::into), cwd: some(cwd), trouble, ..t.report(Some(Working), 0) });
     };
     let found = || t.only().trail.changed();
-    let changed = || found().map_or(String::new(), |found| found.1);
+    let changed = || found().map_or(String::new(), |(_, files, more)| files.iter().map(|f| &*f.0).chain([&*more].into_iter().filter(|m| !m.is_empty())).collect::<Vec<_>>().join("\n"));
     act("read a.rs", Some("Read: a.rs"), "/code/shop", None);
     act("edit a.rs", Some("Edit: a.rs"), "/code/shop", Trouble::of_failed_step("edit a.rs", ""));
     act("edit", Some("Edit: May I change a.rs?"), "/code/shop", None);
@@ -74,6 +74,7 @@ fn the_files_that_it_changed() {
     assert_eq!("x/h.rs\ng.rs\nf.rs\ne.ipynb\n/code/shopping/d.rs\nc.rs\nsrc/new/b.rs\nsrc/a.rs", changed());
     act("edit a.rs", Some("Edit: a.rs"), "/code/shop/src", None);
     assert!(changed().starts_with("src/a.rs\nx/h.rs\n"), "the latest first, and each only once");
+    assert_eq!([2, 1], [found().unwrap().1[0].1, found().unwrap().1[1].1], "how often");
     // The same after a restart of the app
     let other = t.another();
     other.load(&t.store.save());

@@ -3,7 +3,7 @@
 use crate::card::{self, Card, Sent, Themes};
 use classroom_core::room_state::{Computer, RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
-use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND, SERIOUS_LESSON, SOFA_LESSON};
+use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, OFFLINE_AFTER, SECOND, SERIOUS_LESSON, SOFA_LESSON};
 use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::figure::FigureTheme;
@@ -258,10 +258,14 @@ impl Page {
     pub fn set_state(&mut self, json: &[u8]) -> bool {
         let Ok(mut state) = serde_json::from_slice::<RoomState>(json) else { return false };
         let now = now();
+        self.computers = std::mem::take(&mut state.computers);
+        let is_away = |s: &Session| self.computers.iter().any(|c| c.away && s.t3_environment.as_ref() == Some(&c.id));
+        state.aides.iter_mut().for_each(|s| s.cut_off = is_away(s).then(|| s.last_heard()));
         let mut seen = HashSet::new();
         for all in [&mut state.tables, &mut state.sofa, &mut state.helpers] {
             all.retain(|s| !s.session_id.is_empty() && seen.insert(s.session_id.clone()));
             for s in all {
+                s.cut_off = is_away(s).then(|| s.last_heard());
                 // The helper listens to heartbeats and says when somebody is lost. Without news, everybody is as well as before.
                 if s.last_beat.is_some() && s.gone_since(now).is_none() {
                     s.last_beat = Some(time::MAX);
@@ -283,7 +287,6 @@ impl Page {
         self.scene.table_order = state.order;
         self.notes = state.notes;
         self.start = !state.no_start;
-        self.computers = state.computers;
         self.watch = (state.watch, state.watched);
         self.files = state.changed_files;
         self.knows_sofa |= state.knows_sofa;
@@ -306,6 +309,18 @@ impl Page {
             None => self.refresh(),
         }
         true
+    }
+
+    /// The helper has been silent for too long, so nobody here is still known to work. The next news end that.
+    pub fn offline(&mut self) {
+        let at = now() - OFFLINE_AFTER;
+        for s in self.look.tables.iter_mut().chain(&mut self.look.helpers) {
+            Arc::make_mut(s).cut_off.get_or_insert(at);
+        }
+        for s in &mut self.aides {
+            s.cut_off.get_or_insert(at);
+        }
+        self.refresh();
     }
 
     pub fn resize(&mut self, width: u32, height: u32, scale: f64) {
@@ -561,9 +576,8 @@ impl Page {
                 let nobody = Session::default();
                 let who = agent.map_or(&**s, |a| self.aides.iter().find(|s| s.session_id == a.id).unwrap_or(&nobody));
                 let card = card::session(who, rests, self.naming, self.more, on, now);
-                let is_away = self.computers.iter().any(|c| c.away && s.t3_environment.as_ref() == Some(&c.id));
                 // An agent is as silent as its session.
-                let last = if rests || agent.is_some_and(|a| a.done) { None } else { [who, &**s].into_iter().find_map(|s| card::last_news(s, is_away, now)) };
+                let last = if rests || agent.is_some_and(|a| a.done) { None } else { [who, &**s].into_iter().find_map(|s| card::last_news(s, now)) };
                 let card = match agent {
                     Some(agent) => card.of_agent(s, agent, who),
                     None => card.sent(sent),
@@ -1918,7 +1932,7 @@ mod tests {
         page.command(br#"{"do":"select","key":"a"}"#);
         page.command(br#"{"do":"more"}"#);
         let mut card = said(&mut page)["card"].clone();
-        assert_eq!(Some(json!(["2", "b.rs\nsrc/a.rs"])), card.as_object_mut().unwrap().remove("changed"));
+        assert_eq!(Some(json!(["2", [["b.rs", 1], ["src/a.rs", 2]], ""])), card.as_object_mut().unwrap().remove("changed"));
         assert_eq!(before, card);
         for (on, files) in [(true, json!([])), (false, some())] {
             assert!(page.set_state(with(true, some()).as_bytes()) && page.set_state(with(on, files).as_bytes()));
@@ -2146,6 +2160,39 @@ mod tests {
             assert!(rows[0].0.starts_with("é tests pass") && rows[0].0.chars().count() <= 320, "{}", rows[0].0);
             assert_eq!(("3 old links", ""), (&*rows[1].0, &*rows[2].0));
         }
+    }
+
+    #[test]
+    fn whoever_is_cut_off_for_three_minutes_is_offline() {
+        use SessionStatus::{Finished, NeedsYou, Working};
+        let page_of = |status: SessionStatus, minutes: i64, away: bool, agents: Value| {
+            let at = iso(now() - minutes * MINUTE);
+            page(&json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "lastSentAt": at, "completedAt": at, "t3Environment": "far", "agents": agents }],
+                "computers": [{ "id": "far", "away": away }] }))
+        };
+        let status = |page: &mut Page| { page.select(Shown::Session("a".into(), None)); let card = said(page)["card"].clone(); (card["status"].as_str().unwrap().to_owned(), card["heard"].as_str().unwrap_or_default().to_owned()) };
+        let is = |status: &str, heard: &str| (status.to_owned(), heard.to_owned());
+        assert_eq!(is("Working", "Last news 2 min ago"), status(&mut page_of(Working, 2, true, json!([]))));
+        assert_eq!(is("Offline", "Last news 4 min ago"), status(&mut page_of(Working, 4, true, json!([]))));
+        assert_eq!(is("Working", ""), status(&mut page_of(Working, 9, false, json!([]))), "a long step on a computer that answers");
+        assert_eq!(is("No signal", "Last news 20 min ago"), status(&mut page_of(Working, 20, false, json!([]))));
+        // What waits for the person stays, and whoever is done is done.
+        assert_eq!("Needs you", status(&mut page_of(NeedsYou, 9, true, json!([]))).0);
+        assert_eq!("Finished", status(&mut page_of(Finished, 9, true, json!([]))).0);
+        // Its agents worked: that is not "Finished", and they do not go on either.
+        let at = iso(now() - 9 * MINUTE);
+        let mut led = page_of(Finished, 9, true, json!([{ "id": "x", "at": at }]));
+        assert_eq!("Offline", status(&mut led).0);
+        assert_eq!(0, led.find("a").unwrap().crew(now()).count());
+        // The helper itself is silent: the same for everybody here, until the next news.
+        let mut here = page_of(Working, 0, false, json!([]));
+        assert_eq!("Working", status(&mut here).0);
+        here.offline();
+        assert_eq!(is("Offline", "Last news 3 min ago"), status(&mut here));
+        assert!(!here.header.summary.contains("working"), "{}", here.header.summary);
+        let at = iso(now());
+        assert!(here.set_state(json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(Working).unwrap(), "firstSeen": at, "lastSeen": at }] }).to_string().as_bytes()));
+        assert_eq!("Working", status(&mut here).0);
     }
 
     #[test]

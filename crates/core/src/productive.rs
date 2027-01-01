@@ -303,6 +303,8 @@ impl Session {
             SessionStatus::Working if self.wish().is_some() => Some(WISHES),
             SessionStatus::Working if self.waits => None,
             SessionStatus::Working if is_stuck() => Some(3),
+            // Nobody can do anything about it from here.
+            SessionStatus::Quiet if self.is_offline(now) => None,
             SessionStatus::Quiet => Some(if self.worry(now).is_some() { 3 } else { 4 }),
             SessionStatus::Finished if self.waits_to_be_seen() => Some(if self.wish().is_some() || self.pull_for_you(now).is_some() || is_stuck() { REVIEW } else { DONE }),
             SessionStatus::Working if self.idea(now).is_some() || self.best_boost(now).is_some() => Some(BOOST),
@@ -367,6 +369,7 @@ impl Session {
                 USED_UP if self.worry(now).is_some() => "Its limit has reset. Resume it.",
                 advice => advice,
             },
+            SessionStatus::Quiet if self.is_offline(now) => "No connection to it. Is its computer on?",
             SessionStatus::Quiet if self.worry(now).is_none() => "No news for long. See if it hangs.",
             SessionStatus::Working | SessionStatus::Finished if self.wish().is_some() => "Give it what it asks for.",
             SessionStatus::Finished if self.pull_for_you(now).is_some() => "It opened a pull request. Review it.",

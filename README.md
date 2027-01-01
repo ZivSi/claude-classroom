@@ -205,6 +205,7 @@ play a game or give a presentation. You can switch it off in **Settings**.
 | Finished | Claude completed its reply, and its agents are done too. Becomes Idle after 30 minutes |
 | Idle | The session is open with nothing running, or you interrupted it |
 | No signal | It was working, but has been silent for 15 minutes |
+| Offline | It was working, but its computer or the classroom has had no connection for 3 minutes |
 
 A stopped character has lightning in its eyes, and a red warning sign spins above it. Point at it to read the error. The card
 also has a **Resume** button that tells the session to continue. This needs "Let me answer questions and send prompts from this app" for that

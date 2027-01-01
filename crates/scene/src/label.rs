@@ -133,6 +133,8 @@ pub const SETTLED: (&str, Color) = ("Settled", Color::hex("#15803D"));
 /// Whoever has finished and opened a pull request.
 pub const PULL: (&str, Color) = ("PR for you", Color::hex("#E8C21A"));
 
+/// Whoever worked when the connection broke.
+pub const OFFLINE: &str = "Offline";
 /// Whoever has ended the turn with a question.
 pub const ASKS: &str = "Needs acknowledgement";
 /// Whoever waits for a command in the background.
@@ -231,6 +233,8 @@ pub fn draw(c: &mut Canvas, center: Point, head: Point, session: &Session, now: 
         text = NOT_DONE;
     } else if session.waits_for_reply() {
         text = ASKS;
+    } else if status == SessionStatus::Quiet && session.is_offline(now) {
+        text = OFFLINE;
     }
     let color = if session.is_waiting(now) { WAITING.1 } else { color };
     if way == Way::Alert {

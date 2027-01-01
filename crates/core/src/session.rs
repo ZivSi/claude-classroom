@@ -90,6 +90,9 @@ pub struct Session {
     /// Hub clock: the last heartbeat, or None if this session sends none.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     pub last_beat: Option<Time>,
+    /// Since when nothing can come from it, because its computer or the helper does not answer. Only the page knows that.
+    #[serde(skip)]
+    pub cut_off: Option<Time>,
     /// Hub clock: when it said goodbye.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Time>,
@@ -186,6 +189,8 @@ const QUIET_AFTER: i64 = 15 * MINUTE;
 const WAITS_FOR: i64 = 12 * HOUR;
 const IDLE_AFTER: i64 = 30 * MINUTE;
 const SHOW_ACTION_FOR: i64 = 4 * SECOND;
+/// Whoever is cut off for so long is offline, and does not look as if it still worked.
+pub const OFFLINE_AFTER: i64 = 3 * MINUTE;
 /// Several missed heartbeats: that computer is off, asleep or away from the network.
 const LOST_AFTER: i64 = 2 * MINUTE;
 
@@ -238,6 +243,7 @@ impl Default for Session {
             first_seen: time::MIN,
             last_seen: time::MIN,
             last_beat: None,
+            cut_off: None,
             ended_at: None,
             completed_at: None,
             dismissed: false, tip_answered: false, about: String::new(), answers: Vec::new(),
@@ -351,6 +357,12 @@ impl Session {
 
     /// Like `crew_at`, without making a list.
     pub fn crew(&self, now: Time) -> impl Iterator<Item = &SubAgent> {
+        let is_offline = self.is_offline(now);
+        self.agents_at_work(now).filter(move |_| !is_offline)
+    }
+
+    /// Also those of whom nothing can be heard.
+    fn agents_at_work(&self, now: Time) -> impl Iterator<Item = &SubAgent> {
         let (gone, there) = (self.gone_since(now).is_some(), self.last_sent_at + (now - self.last_seen));
         self.agents.iter().filter(move |a| !gone && !a.done && !a.is_old_at(there))
     }
@@ -462,10 +474,11 @@ impl Session {
             _ if self.waits_to_be_seen() && self.gone_since(now).is_some() => SessionStatus::Finished,
             _ if !self.waits_closed() && self.gone_since(now).is_some() => SessionStatus::Gone,
             SessionStatus::NeedsYou if self.failure().is_some() => SessionStatus::Failed,
+            SessionStatus::Working if self.is_offline(now) => SessionStatus::Quiet,
             // Whoever waits for a long download says nothing.
             SessionStatus::Working if now - self.last_heard() > if self.waits { WAITS_FOR } else { QUIET_AFTER } => SessionStatus::Quiet,
             // Its agents go on. New versions of Claude Code say so themselves.
-            SessionStatus::Finished if self.crew(now).next().is_some() => SessionStatus::Working,
+            SessionStatus::Finished if self.agents_at_work(now).next().is_some() => if self.is_offline(now) { SessionStatus::Quiet } else { SessionStatus::Working },
             SessionStatus::Finished if !self.waits_to_be_seen() && now - self.last_seen > IDLE_AFTER => SessionStatus::Idle,
             status => status,
         }
@@ -474,6 +487,11 @@ impl Session {
     /// Last sign of life of any kind.
     pub fn last_heard(&self) -> Time {
         self.last_beat.map_or(self.last_seen, |beat| beat.max(self.last_seen))
+    }
+
+    /// Nothing can come from it for some minutes now.
+    pub fn is_offline(&self, now: Time) -> bool {
+        self.cut_off.is_some_and(|at| now.saturating_sub(at) >= OFFLINE_AFTER)
     }
 
     /// When it became a ghost, or None if it is not one. Silence only means something for sessions that send

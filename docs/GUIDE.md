@@ -6,9 +6,9 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 ## The room
 
 - Each Claude has a seat at a big table. Each account has its own table, with the part of its email address before the @.
-- A new session sits down by itself. One that was open before the installation appears after its next prompt.
-- A session keeps its character for ever. Its label shows its name and what it does now.
-- The line below the title counts: working, waiting for you, stopped, finished today.
+- A new session sits down by itself. One from before the installation appears after its next prompt.
+- It keeps its character. Its label shows its name and what it does now.
+- Below the title: how many are working, waiting for you, stopped, finished today.
 - The furthest corner has a sofa with beanbags, for those whose work is done and seen.
 
 ## What the states mean
@@ -24,7 +24,8 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | PR for you | shining gold pill | It has finished and opened a pull request, or pushed to it. Its card opens it |
 | Settled | on the sofa | You have seen it. Its chat is settled |
 | Idle | gray | Open, but nothing runs, or you interrupted it |
-| No signal | gray | It worked, but was silent for 15 minutes. It may hang |
+| No signal | gray | It was silent for 15 minutes. It may hang |
+| Offline | gray | It worked. No connection to it for 3 minutes |
 | Gone | a ghost | It closed or died before its work was done |
 
 **Ghosts** leave after 10 minutes, or with a click on their ×. Whoever is stopped, waits for an answer or has finished is no ghost, even if its Claude Code is closed.
@@ -132,12 +133,12 @@ When nobody needs you, the Teacher offers one. It says how much more got done in
 
 - The characters: Cubes (at first), Orbs, Slabs, Robots, Smirks, Goofs, Ninjas, Pips or Claude.
 - **Start T3 Code in the classroom**: T3 Code opens with the classroom each time.
-- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. Click it to go to that Claude. Its × puts it away.
+- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. A click goes to that Claude. Its × puts it away.
 - **Boosts**: the same as **Suggestions** at the top.
 - **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself. Without tokens, a tip also says if a program is missing for two Claudes on one computer: install it once.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Sofa**: switched off, only the sofa goes.
-- **Changed files** (off at first): a button on the card lists files it edited since your last message, not by agents or commands.
+- **Changed files** (off at first): a button on the card lists files it edited since your last message, without its agents and commands.
 - **Other computers**: see below.
 
 ## Other computers

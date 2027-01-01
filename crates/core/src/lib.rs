@@ -58,7 +58,7 @@ pub use plain_task::{is_automatic, plain_task, small_chat};
 pub use prompt::{Outcome, Progress, Prompt, PromptDesk, Ready};
 pub use question::Question;
 pub use read_doc::{without_own, ReadDoc};
-pub use session::{Aside, Session, TokenPart, TokenUse, MAX_ABOUT, MAX_ANSWER};
+pub use session::{Aside, Session, TokenPart, TokenUse, MAX_ABOUT, MAX_ANSWER, OFFLINE_AFTER};
 pub use session_report::{SessionReport, SessionStatus, TokenTotals};
 pub use session_store::{MAX_RESTING, Goodbye, Look, Nickname, SavedSessions, SessionStore, StatusChange};
 pub use sub_agent::SubAgent;

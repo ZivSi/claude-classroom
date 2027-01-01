@@ -453,7 +453,8 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
 - A browser gives no outlines of letters. `system_browser.rs` has it paint a text in large, and `trace.rs` finds the outline. Inter is our own as always.
 - A click on a file asks the helper for its text (`GET /doc`) by its place among the files of the session. If that place changes about then, the
   script asks again, because the answer may have been that of another file.
-- When the helper is silent for 2.5 seconds, the room pales and stands still. It never turns people into ghosts by itself: only the helper knows about heartbeats.
+- When the helper is silent for 2.5 seconds, the room pales and stands still. After 3 minutes `Page::offline` makes whoever worked "Offline", and the room is drawn again, so that nobody
+  stays in the middle of a movement. The same for whoever works on a computer that does not answer (`Session::cut_off`, which only the page knows). It never turns people into ghosts by itself: only the helper knows about heartbeats.
 - If the program ever fails, the script starts it again with the last news.
 
 The arrow keys send `step` to the page, and `SceneView::neighbour` finds who comes next. `room.js` leaves out presses with Ctrl, Alt, Meta or Shift, and

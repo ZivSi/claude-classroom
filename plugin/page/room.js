@@ -103,7 +103,7 @@ async function start() {
 
 let size = '', image = null, timer = 0, frame = 0, drawnAt = 0, wall = '';
 let box = null; // The canvas in real pixels: only the browser knows how it rounds, and one pixel off would blur everything
-const canDraw = () => room && connected && size !== '';
+const canDraw = () => room && (connected || isOffline) && size !== '';
 
 function fit() {
   const scale = devicePixelRatio || 1;
@@ -595,7 +595,19 @@ function sessionCard(c) {
       // With the news that came while the button was down.
       showCard(waiting ?? card);
     };
-    box.append(b, listed ? make('p', 'text', c.changed[1]) : '');
+    box.append(b);
+    if (listed) {
+      for (const [path, times] of c.changed[1]) {
+        const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1, name = path.slice(at), kind = name.split('.').pop().slice(0, 4);
+        const row = make('div', 'file'), sign = make('i', '', kind), words = make('div');
+        // Each kind of file has a colour of its own.
+        sign.style.setProperty('--hue', [...kind].reduce((sum, c) => sum * 7 + c.charCodeAt(), 0) % 360);
+        words.append(make('b', '', name), make('small', '', path.slice(0, at ? at - 1 : 0)));
+        row.append(sign, words, times > 1 ? make('small', '', times + ' edits') : '');
+        box.append(row);
+      }
+      if (c.changed[2]) box.append(make('small', '', c.changed[2]));
+    }
     all.push(box);
   }
   if (c.facts.length) {
@@ -2074,9 +2086,11 @@ function hideSecret() {
 
 /** The helper says something at least every 15 seconds. Some virus scanners hold that back, or lose it. */
 const TOO_LONG = 40000;
+let isOffline = false, goingOffline = 0, heardAt = Date.now();
 let source = null, waited = false, silence = 0, version = '', isOld = false, quiet = 0, asking = 0;
 /** Somebody is there. */
 function hear() {
+  heardAt = Date.now();
   clearTimeout(asking);
   asking = 0;
   listenOn();
@@ -2107,6 +2121,9 @@ function take(text) {
   isNew = true;
   const first = !connected;
   connected = true;
+  heardAt = Date.now();
+  isOffline = false;
+  clearTimeout(goingOffline);
   clearTimeout(silence);
   silence = 0;
   if (first) showHeader();
@@ -2158,6 +2175,14 @@ function lose() {
   waited = true;
   showHeader();
   ask(); // Is anybody there?
+  // The picture stands still in the middle of a movement. Nobody is to look busy like that for ever.
+  clearTimeout(goingOffline);
+  goingOffline = setTimeout(() => {
+    if (connected || !room) return;
+    isOffline = true;
+    safely(() => room.offline());
+    drawSoon();
+  }, heardAt + 180000 - Date.now());
 }
 
 function measure([entry]) {

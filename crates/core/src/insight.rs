@@ -471,17 +471,15 @@ impl Trail {
         self.files.len()
     }
 
-    /// How many files it changed since the latest prompt, and a line for each, the latest first. Never one where that failed. None: it changed none.
-    pub fn changed(&self) -> Option<(String, String)> {
+    /// How many files it changed since the latest prompt, the latest ones with how often, and how many more. Never one where that failed. None: it changed none.
+    pub fn changed(&self) -> Option<(String, Vec<(String, u32)>, String)> {
         let all = self.files.len();
-        let mut lines: Vec<String> = self.files.iter().rev().take(SHOWN as usize).map(|f| f.0.clone()).collect();
-        let more = all - lines.len();
+        let files: Vec<(String, u32)> = self.files.iter().rev().take(SHOWN as usize).cloned().collect();
+        let more = all - files.len();
         // Earlier ones are forgotten, so nobody knows how many there were.
         let is_full = all >= FILES;
-        if more > 0 {
-            lines.push(if is_full { "and more".to_owned() } else { format!("and {more} more") });
-        }
-        (all > 0).then(|| (format!("{all}{}", if is_full { "+" } else { "" }), lines.join("\n")))
+        let more = if more == 0 { String::new() } else if is_full { "and more".to_owned() } else { format!("and {more} more") };
+        (all > 0).then(|| (format!("{all}{}", if is_full { "+" } else { "" }), files, more))
     }
 
     /// What went wrong in each of the latest steps, the newest last, and what the step was. None: it went well.
@@ -534,6 +532,7 @@ impl Session {
             _ if self.worry(now).is_some() => self.worry(now).map(|w| (Mood::Stuck, w.head.clone(), w.seen.clone()))?,
             SessionStatus::Finished if self.verdict().is_some() => self.verdict().map(|v| v.words()).map(|(mood, head, hint)| (mood, head.to_owned(), hint))?,
             SessionStatus::Working => self.insight_at_work(now)?,
+            SessionStatus::Quiet if self.is_offline(now) => (Mood::Stuck, NO_NEWS.into(), format!("For {}. No connection to it.", about(now.saturating_sub(self.cut_off?)))),
             SessionStatus::Quiet => (Mood::Stuck, NO_NEWS.into(), format!("For {}. It may hang.", about(now - self.last_heard()))),
             SessionStatus::Finished if trail.steps > 0 => match trail.worst(|o| o.trouble.is_lasting() || o.times > 1 && o.since < 3) {
                 Some(o) => (Mood::Stuck, "Stopped with a problem".into(), format!("{}.", o.trouble.head())),

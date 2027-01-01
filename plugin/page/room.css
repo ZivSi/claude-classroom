@@ -508,7 +508,11 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 .tokens small { margin-top: 8px }
 .session .foot { align-items: center; gap: 8px; padding: 14px 20px }
 .session .foot button.unfold { margin-right: auto; padding: 7px 0; text-decoration: none }
-.session .docs .unfold { text-decoration: none }
+.session .docs .unfold { text-decoration: none; justify-self: start }
+.session .file b { font-weight: 500; line-height: 19px }
+.file { display: grid; grid-template-columns: 36px 1fr auto; gap: 10px; align-items: center; overflow-wrap: anywhere }
+.file + .file { border-top: 1px solid var(--line); padding-top: 6px }
+.file i { font: 700 11px/28px Classroom; text-align: center; text-transform: uppercase; border-radius: 7px; color: hsl(var(--hue) 70% 30%); background: hsl(var(--hue) 80% 93%) }
 
 /* The high contrast of Windows takes away all colours, and most of these are nothing else. */
 @media (forced-colors: active) {

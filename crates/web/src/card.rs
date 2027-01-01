@@ -102,9 +102,9 @@ pub struct Details {
     task: Option<TaskPart>,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
-    /// How many files it has changed, and their names. Only if the person wants that, and the script shows the names only after a click.
+    /// How many files it has changed, their names with how often, and how many more. Only if the person wants that, and the script shows the names only after a click.
     #[serde(skip_serializing_if = "Option::is_none")]
-    changed: Option<(String, String)>,
+    changed: Option<(String, Vec<(String, u32)>, String)>,
     /// What only matters now and then: names with what they are.
     facts: Vec<(String, String)>,
     /// It waits in T3 Code for an answer that can be given here. The script asks the helper what it is, and again when this text changes.
@@ -409,7 +409,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     let (words, color) = if !rests && s.pull_for_you(now).is_some() { label::PULL } else { (words, color) };
     let (words, color) = if !rests && s.verdict().is_some_and(classroom_core::Verdict::is_missing) { (label::NOT_DONE, label::describe(SessionStatus::Failed).1) } else { (words, color) };
     let (words, color) = if s.is_waiting(now) { label::WAITING } else { (words, color) };
-    let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else { words };
+    let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else if status == SessionStatus::Quiet && !rests && s.is_offline(now) { label::OFFLINE } else { words };
     let is_quiet = failed || s.is_waiting(now);
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: words.to_owned(), doing: if is_quiet { String::new() } else { doing(s, now) }, color: hex(color), naming, named: !s.nickname.is_empty(),
@@ -485,13 +485,13 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
 
 /// How long ago the last news came from somebody whose card can be out of date: it is silent or lost, or its computer does not answer. Whoever has finished
 /// has nothing more to tell.
-pub fn last_news(s: &Session, is_away: bool, now: Time) -> Option<String> {
+pub fn last_news(s: &Session, now: Time) -> Option<String> {
     let is_old = match s.status_at(now) {
         SessionStatus::Quiet | SessionStatus::Gone => true,
-        SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Failed => is_away,
+        SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Failed => s.cut_off.is_some(),
         _ => false,
     };
-    let ago = now.saturating_sub(s.last_heard());
+    let ago = now.saturating_sub(s.cut_off.unwrap_or_else(|| s.last_heard()));
     (is_old && ago >= MINUTE).then(|| format!("Last news {} ago", duration(ago)))
 }
 

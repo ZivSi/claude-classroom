@@ -142,6 +142,10 @@ extern "C" fn left() {
     page(|p| p.scene.pointer_left())
 }
 #[no_mangle]
+extern "C" fn offline() {
+    page(Page::offline)
+}
+#[no_mangle]
 extern "C" fn lost() {
     page(Page::lost)
 }
