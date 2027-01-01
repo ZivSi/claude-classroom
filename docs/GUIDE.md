@@ -68,7 +68,7 @@ The arrow keys work after a click into the room.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The "?" beside it explains it.
 - **Next step**: only with advanced monitoring. Its number: so many wait for you.
 - The violet **?**: ask about this program.
-- **How can I improve?** (behind the violet ?): the Teacher says what could go better in how you lead your Claudes: what it saw in your last day, what to try, sometimes a better prompt. **Next tip** goes on. No tip comes twice.
+- **How can I improve?** (behind the violet ?): what could go better in how you lead your Claudes, from your last day. **Next tip** goes on.
 
 ## The card of a Claude
 
@@ -115,7 +115,7 @@ Fixed rules work out most of that, without a model.
 
 ### Next step
 
-It leads to the next Claude who needs you. **Green, a light runs around it**: you are done here, click it. **Gray**: nobody else needs you, or the one in view waits for your answer, help or review. Closed is done. **Send to sofa** also takes you to the next one.
+It leads to the next who needs you. **Green, a light runs around it**: you are done here, click it. **Gray**: nobody else needs you, or the one in view waits for your answer, help or review. Closed is done. **Send to sofa** also takes you to the next one.
 
 ### Tip from Claude
 
@@ -123,19 +123,20 @@ What Claude says it needs from you, such as a file or a decision. Answer in the 
 
 ### Boosts (Suggestions)
 
-Short messages that help a Claude work better, such as "Fan out agents". The card shows those that make sense now, the best one first. Pick some, then press **Send to Claude**. Only a Claude at work gets them.
+Short messages that help a Claude work better, such as "Fan out agents". The card shows those that make sense now, the best one first. Pick some, then press **Send to Claude**.
 
 ### Motivation boost
 
-When nobody needs you, the Teacher offers one. It says how much more got done in the last day by working side by side.
+When nobody needs you, the Teacher says how much more got done in the last day by working side by side.
 
 ## Settings
 
 - The characters: Cubes (at first), Orbs, Slabs, Robots, Smirks, Goofs, Ninjas, Pips or Claude.
 - **Start T3 Code in the classroom**: T3 Code opens with the classroom each time.
-- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. A click goes to that Claude. Its × puts it away.
+- **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. A click goes to that Claude.
 - **Boosts**: the same as **Suggestions** at the top.
 - **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself. Without tokens, a tip also says if a program is missing for two Claudes on one computer: install it once.
+- **Your way** (off at first): it keeps rules from what you decide. **Remember this?** on a card, **Look in CLAUDE.md** or your own line make one, only by your click. If one fits a task, its card says what **you would ask**: **Send to Claude** or **Not now**. **Show your way** lists the rules, with **Forget**.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Sofa**: off, only the sofa goes.
 - **Changed files** (off at first): **More** lists files it edited since your last message, not its agents or commands. Click one to see its change.
@@ -152,43 +153,42 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - The classroom logs in with SSH, as T3 Code does, and has T3 Code there make a key for 30 days. Without a password it renews that itself. Otherwise connect again. **Remove** ends it here, and "Sharing & access" in T3 Code there.
 - Without SSH: in T3 Code, open Settings, **Sharing & access**, click **Create link** for that computer, and paste the link instead of the name.
 - "Does not answer": connect to it in T3 Code again.
-- Only computers in your own network work. If an address looks strange to it, press **Connect** once more, but never for one on the internet.
-- They do nearly all that others do. Missing are the text of .md files and the tokens so far. Tip and steps need T3 Code 0.1 or newer there. Chats done more than a day before you connected stay away.
+- Up to 8, only in your own network. If an address looks strange to it, press **Connect** once more, but never for one on the internet.
+- Missing there: the text of .md files and the tokens so far. Tip and steps need T3 Code 0.1 or newer there. Chats done more than a day before you connected stay away.
 
 ## What is for fun, and what has a meaning
 
 - **Laboratory**: a Claude runs tests. Its label says "testing".
 - **Notebook**: a Claude in plan mode writes in a paper notebook.
-- **Whiteboard**: now and then a Claude goes to the board and writes what it does now, and after the arrow its next step. Its work goes on.
-- Phone calls, high fives, tossed things, game controllers and sunglasses: only for fun.
+- **Whiteboard**: what a Claude does now, and after the arrow its next step.
+- Phone calls, high fives, games, sunglasses: only for fun.
 - Mug: conversation under 25 % full. The black can with the green claw: it has been there longest with a fuller conversation.
-- Dust, cobwebs: nothing happened there for over a day.
-- From six in the evening, lamps are on.
+- Dust, cobwebs: nothing happened there for over a day. Lamps: it is after six.
 
 ## Classroom in T3 Code's list
 
 - It is always the first entry. Its name says how many need you or have finished.
-- Soft blue: nothing for you. Warm yellow and beating: somebody needs you or was stopped. Green: somebody has finished and is not on the sofa yet. These colours need the look "T3 Code + Classroom", which the setup asks about.
-- If you settle, archive, snooze, unpin or delete it, it comes back. Only removing the program takes it away.
-- Rename it, and it shows no numbers.
+- Soft blue: nothing for you. Yellow and beating: somebody needs you or was stopped. Green: somebody has finished. These colours need the look "T3 Code + Classroom", which the setup asks about.
+- If you settle, archive or delete it, it comes back until you remove the program.
+- Renamed, it shows no numbers.
 
 ## What costs tokens
 
 - Looking at anything costs nothing.
-- While **Advanced monitoring** is on, a short text with each prompt asks Claude and its agents for their tip, steps, what came out of each, and a last line that says if it waits for you. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** use a bigger model, each time a few thousand tokens. Nothing else does.
+- While **Advanced monitoring** is on, a short text with each prompt asks Claude and its agents for their tip, steps, what came out of each, and a last line that says if it waits for you. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** and **Your way** (up to 2 questions a task, 6 of your messages an hour) use a bigger model, each time a few thousand tokens. Nothing else does.
 - What you send yourself: an answer, a boost, "By the way", and a question behind the violet **?** (a small model). **How can I improve?** uses a bigger one.
 
 ## Privacy
 
 - The page and its helper talk only to this computer (127.0.0.1), and to other computers that you added. No website, no telemetry, no update check.
-- For **Ask**, **How can I improve?** and **Teacher checks**, your own Claude Code asks a model. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude. If this computer has no Claude Code that can answer, an AI on a connected computer does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted at once.
+- For **Ask**, **How can I improve?**, **Teacher checks** and **Your way**, your own Claude Code asks a model. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude, with your rules. Those stay in a file on this computer. If this computer has no Claude Code that can answer, an AI on a connected computer does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted at once.
 - Your sign-in is never read.
 
 ## Install, update, remove
 
-- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then in T3 Code, click **Classroom** at the top, and once **Open the classroom**. If the setup asks to fill the window: say No if you have your own theme in T3 Code. Windows 10 (1809 or newer) and 11. Windows may warn: it is not signed.
+- **Windows:** run `ClaudeClassroom-for-T3Code-Setup.exe`. Then in T3 Code, click **Classroom** at the top, and once **Open the classroom**. If the setup asks to fill the window: say No if you have your own theme in T3 Code. Windows 10 (1809 or newer) or 11. It may warn: it is not signed.
 - **Mac and Linux:** run `claude-reporter plugin install`, then `claude-reporter plugin look on` for the full window.
-- **Update:** run the new setup, or the install command, again. Names, sofa and settings stay.
+- **Update:** run the new setup, or the install command, again.
 - **Remove:** in Windows, the list of installed apps. Else `claude-reporter plugin uninstall`. T3 Code must be open.
 
 ## When something does not work
@@ -208,5 +208,4 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 - On this computer, only Claude Code is shown.
 - The timeline knows only the time in which the classroom ran.
-- Up to 8 other computers.
 - Questions behind the **?** can have up to 2,000 letters, one at a time. It does not know what your Claudes do right now.

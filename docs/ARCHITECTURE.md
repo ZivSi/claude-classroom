@@ -490,6 +490,13 @@ The same answer can hold a tip (`plugin/tips.rs`, `Session::idea`), if monitorin
 a step of its plan is done. A tip only counts with words copied from the diary, without files, addresses or dangerous words that are not there. It goes after 10 minutes, a new prompt, a worry or a wish,
 and stays at least 3 minutes, also if the next look has none, so that nothing changes or goes under the mouse. The question also has what each step found, which files changed and whether tests ran since then, and what failed more than once.
 
+With "Your way" on (the file `way`, off at first), `plugin/way.rs` keeps the rules of the person in `way.json`: at most 100, with at most 20 offers and the hashes of what was dropped, forgotten or
+replaced, so that it never comes back by itself. A rule from a project counts in all of its worktrees. "Look in CLAUDE.md" reads points below headings about rules or decisions, without a model, and only
+as offers. `plugin/way_asks.rs` has a diary of its own, so it works without the teacher. `Room::look_after` asks a model (`guide::WAY`) at two moments of a task, and only if a rule counts
+there: once it has looked around and has a plan or changes a file, and when it has one step left or is done. The answer only counts with the number of a rule and words copied from the diary, as a question without
+dangerous words. It is `Session::nudge`, and the card shows it after everything else that speaks there. A later message of the person is read for a lasting wish, at most 6 in an hour and never one with a secret, and with
+a quote of their words it becomes an offer. `RoomAct::Say` sends a question as it does a tip, and `is_hint` keeps the task. Nothing of this is in the state while it is off.
+
 `plugin/missing.rs` uses the same box without a model: once two chats of one computer have missed the same program (`trouble.rs` knows its name), one of those that work says so, once. Windows and its Linux are two
 computers. Warnings, wishes and tips of the teacher come first. Whoever an error or a limit stopped gets a ready message to go on there, in `worry()`: after a limit only once the time of its reset has passed.
 

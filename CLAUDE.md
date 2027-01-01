@@ -91,7 +91,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   then the tip, then the steps that Claude has done and intends to do, in at most three words each, with a "?" for why and how long. At most 8 are in view, the present one among
   them. The others fold into one line above and one below, and a click shows them.
   Rules make all that (`insight.rs`, `trouble.rs`, `plan.rs`). The program asks a model only when the person asks a question with the "?", while
-  "Teacher checks" is on, or when it asks a Claude on another computer about its own work (below).
+  "Teacher checks" or "Your way" is on, or when it asks a Claude on another computer about its own work (below).
 - "Teacher checks" in Settings is off until the person switches it on. About every 3 minutes, and for a step that runs for 5 or 15, a Claude without tools (`plugin/watch.rs`, `WATCH`)
   reads the latest steps of each Claude that works and has news, with those of its agents. The person said that tokens don't matter for this. It has to name the step that shows the problem, and be sure or say it twice. Then that Claude lights up (`Worry`), and the card
   has a message to send, or "No need". Nothing is sent by itself. False alarms are worse than a miss: after a change of its question, run the ignored test
@@ -102,6 +102,10 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   for agents. Only with Suggestions on. It calls nobody loudly, none comes twice, and "no tip" is the usual answer. It must quote where it comes from, and may name no file, address or
   dangerous command that is not in the task or the diary. After a change, also run `how_good_the_tips_are` (`tip_cases.txt`) and `tips_and_warnings_go_together`.
   A tip stays for at least 3 minutes, also if the next look has none: the user does not want it to vanish while reading it.
+- "Your way" in Settings is off until the person switches it on. The user does not want a Claude that decides about the others ("otherwise I'd give all of them auto mode"): the classroom only
+  words a question that the person would ask, by a rule from their own decisions, and only their click makes a rule or sends a question. It never guesses about a permission or
+  about what is hard to undo. At most one question after the plan and one near the end, always with its rule, and silence is the usual answer. The rules stay in one file on this computer
+  (`plugin/way.rs`), and "Forget" takes the words away for good. After a change of the questions to the model (`plugin/way_asks.rs`), run the ignored test `how_well_it_asks` (`way_cases.txt`). It costs tokens.
 - A Claude that an error or a limit stopped gets one ready message to go on, never before a limit has reset and never with a guessed time. If the same program is missing for two Claudes
   of one computer, a tip says so once (`plugin/missing.rs`). Both are rules, no tokens.
 - Whoever has finished and says itself that it did not run or test its work gets "It says itself that it did not run this. Ask it to run it now." (`unchecked.rs`): rules, no tokens.
