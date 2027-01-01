@@ -182,6 +182,8 @@ const DOUBTS_FOR: u32 = 12;
 const NO_RESULT_STEPS: u32 = 15;
 const NO_RESULT_FOR: i64 = 20 * MINUTE;
 /// Those with boosts of their own, by what the card says.
+/// On the card of whoever is silent, with for how long.
+pub const NO_NEWS: &str = "No news from it";
 pub(crate) const FIXES_FAIL: &str = "Its fixes don't work";
 pub(crate) const FIXES_BLINDLY: &str = "Fixes without looking";
 pub(crate) const NOT_CLEAR: &str = "Not sure what you want";
@@ -532,7 +534,7 @@ impl Session {
             _ if self.worry(now).is_some() => self.worry(now).map(|w| (Mood::Stuck, w.head.clone(), w.seen.clone()))?,
             SessionStatus::Finished if self.verdict().is_some() => self.verdict().map(|v| v.words()).map(|(mood, head, hint)| (mood, head.to_owned(), hint))?,
             SessionStatus::Working => self.insight_at_work(now)?,
-            SessionStatus::Quiet => (Mood::Stuck, "No news from it".into(), format!("For {}. It may hang.", about(now - self.last_heard()))),
+            SessionStatus::Quiet => (Mood::Stuck, NO_NEWS.into(), format!("For {}. It may hang.", about(now - self.last_heard()))),
             SessionStatus::Finished if trail.steps > 0 => match trail.worst(|o| o.trouble.is_lasting() || o.times > 1 && o.since < 3) {
                 Some(o) => (Mood::Stuck, "Stopped with a problem".into(), format!("{}.", o.trouble.head())),
                 None => (Mood::Good, "Done".into(), trail.sum().replace(" so far", "")),

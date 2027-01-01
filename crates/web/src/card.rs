@@ -2,7 +2,7 @@
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
 use classroom_core::{in_view, without_own, Aside, Boost, DonePoint, Insight, Job, Mood, PlanStep, Proof, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
-    HOUR, MINUTE};
+    HOUR, MINUTE, NO_NEWS};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -54,6 +54,12 @@ pub struct Doc {
     pub name: String,
     /// Its place in the files of the session, which changes when more are read. None: it is not among them any more.
     pub n: Option<usize>,
+    /// How its reader is meanwhile, as on the card of that one.
+    pub status: String,
+    pub color: String,
+    pub urgent: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub heard: String,
 }
 
 /// One session, or one of its agents.
@@ -64,6 +70,9 @@ pub struct Details {
     name: String,
     status: String,
     color: String,
+    /// How long ago the last news came, only if what stands here can be old.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    heard: String,
     /// The name is being changed.
     naming: bool,
     /// It has a name from the person.
@@ -145,6 +154,12 @@ pub struct Running {
 }
 
 impl Details {
+    /// `last`: see `last_news`. Not if how it goes says the same.
+    pub fn heard(mut self, last: Option<String>) -> Details {
+        self.heard = last.filter(|_| self.insight.as_ref().is_none_or(|how| how.head != NO_NEWS)).unwrap_or_default();
+        self
+    }
+
     /// What the person has sent to it since its latest prompt.
     pub fn sent(mut self, sent: Option<Sent>) -> Details {
         match sent {
@@ -468,8 +483,22 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     card
 }
 
-pub fn doc(s: &Session, path: &str) -> Card {
-    Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: s.docs.iter().position(|d| d.path == path) })
+/// How long ago the last news came from somebody whose card can be out of date: it is silent or lost, or its computer does not answer. Whoever has finished
+/// has nothing more to tell.
+pub fn last_news(s: &Session, is_away: bool, now: Time) -> Option<String> {
+    let is_old = match s.status_at(now) {
+        SessionStatus::Quiet | SessionStatus::Gone => true,
+        SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Failed => is_away,
+        _ => false,
+    };
+    let ago = now.saturating_sub(s.last_heard());
+    (is_old && ago >= MINUTE).then(|| format!("Last news {} ago", duration(ago)))
+}
+
+/// `of`: the card from which the file was opened.
+pub fn doc(s: &Session, path: &str, of: Details) -> Card {
+    Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: s.docs.iter().position(|d| d.path == path),
+        status: of.status, color: of.color, urgent: of.urgent, heard: of.heard })
 }
 
 /// All finished tasks, the latest first, with the day above the first one of each: those on the sofa, which are in that order, and `sitting`, who

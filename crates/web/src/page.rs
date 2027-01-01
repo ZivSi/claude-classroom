@@ -554,9 +554,6 @@ impl Page {
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
             Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, files: self.files, watch: self.watch.0, watched: self.watch.1.clone(), computers: self.computers.clone() })),
             Shown::Session(key, agent) => self.find(key).map(|s| {
-                if let Some(path) = &self.doc {
-                    return card::doc(s, path);
-                }
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
                 let sent = self.answered.get(s.key()).map(|a| a.1);
@@ -564,10 +561,17 @@ impl Page {
                 let nobody = Session::default();
                 let who = agent.map_or(&**s, |a| self.aides.iter().find(|s| s.session_id == a.id).unwrap_or(&nobody));
                 let card = card::session(who, rests, self.naming, self.more, on, now);
-                Card::Session(Box::new(match agent {
+                let is_away = self.computers.iter().any(|c| c.away && s.t3_environment.as_ref() == Some(&c.id));
+                // An agent is as silent as its session.
+                let last = if rests || agent.is_some_and(|a| a.done) { None } else { [who, &**s].into_iter().find_map(|s| card::last_news(s, is_away, now)) };
+                let card = match agent {
                     Some(agent) => card.of_agent(s, agent, who),
                     None => card.sent(sent),
-                }))
+                }.heard(last);
+                match &self.doc {
+                    Some(path) => card::doc(s, path, card),
+                    None => Card::Session(Box::new(card)),
+                }
             }),
         };
         if card != self.card {
@@ -1799,7 +1803,7 @@ mod tests {
         page.command(br#"{"do":"doc","path":"/etc/other.md"}"#);
         assert_eq!(Value::Null, said(&mut page), "nobody has read it");
         page.command(br#"{"do":"doc","path":"/code/blog/b.md"}"#);
-        assert_eq!(json!({ "kind": "doc", "key": "a", "path": "/code/blog/b.md", "name": "b.md", "n": 1 }), said(&mut page)["card"]);
+        assert_eq!(json!({ "kind": "doc", "key": "a", "path": "/code/blog/b.md", "name": "b.md", "n": 1, "status": "Idle", "color": "#4A5868", "urgent": false }), said(&mut page)["card"]);
         // Another one was read, and later it is not listed any more.
         assert!(page.set_state(state(json!([doc("/c.md", ""), doc("/code/blog/docs/a.md", ""), doc("/code/blog/b.md", "x")])).as_bytes()));
         assert_eq!(json!(2), said(&mut page)["card"]["n"]);
@@ -1807,6 +1811,68 @@ mod tests {
         assert_eq!((json!("doc"), Value::Null), { let c = &said(&mut page)["card"]; (c["kind"].clone(), c["n"].clone()) });
         page.command(br#"{"do":"closeDoc"}"#);
         assert_eq!(json!("session"), said(&mut page)["card"]["kind"]);
+    }
+
+    #[test]
+    fn whoever_reads_a_file_sees_how_its_reader_is() {
+        let at = iso(now());
+        let state = |status: SessionStatus| json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "completedAt": at,
+            "docs": [{ "path": "/b.md", "at": at }] }] }).to_string();
+        let mut page = Page::new();
+        assert!(page.set_state(state(SessionStatus::Working).as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.command(br#"{"do":"doc","path":"/b.md"}"#);
+        for status in [SessionStatus::Working, SessionStatus::NeedsYou, SessionStatus::Finished] {
+            assert!(page.set_state(state(status).as_bytes()));
+            let doc = said(&mut page)["card"].clone();
+            assert_eq!((&json!("doc"), &json!(0)), (&doc["kind"], &doc["n"]));
+            page.command(br#"{"do":"closeDoc"}"#);
+            let card = said(&mut page)["card"].clone();
+            for part in ["status", "color", "urgent"] {
+                assert_eq!(card[part], doc[part], "{status:?}");
+            }
+            page.command(br#"{"do":"doc","path":"/b.md"}"#);
+        }
+    }
+
+    #[test]
+    fn a_card_that_can_be_old_says_since_when() {
+        let now = now();
+        let heard = |status: SessionStatus, minutes: i64, more: Value| {
+            let at = iso(now - minutes * classroom_core::MINUTE);
+            let mut state = json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "lastSentAt": at, "t3Environment": "far",
+                "agents": [{ "id": "x", "at": at }] }] });
+            let (session, room): (Vec<_>, Vec<_>) = more.as_object().unwrap().clone().into_iter().partition(|(name, _)| !matches!(&**name, "monitoring" | "computers"));
+            state["tables"][0].as_object_mut().unwrap().extend(session.into_iter().map(|(name, value)| if name == "ago" { ("endedAt".into(), json!(at)) } else { (name, value) }));
+            state.as_object_mut().unwrap().extend(room);
+            let mut page = page(&state);
+            [None, Some("x".to_owned())].map(|agent| {
+                page.select(Shown::Session("a".into(), agent));
+                said(&mut page)["card"]["heard"].as_str().unwrap_or_default().to_owned()
+            })
+        };
+        use SessionStatus::{Finished, NeedsYou, Working};
+        let away = |away: bool| json!({ "computers": [{ "id": "far", "away": away }] });
+        let none = [String::new(), String::new()];
+        let some = |words: &str| [words.to_owned(), words.to_owned()];
+        // All is well, also during a long step. An older helper does not know whether a computer is away.
+        for more in [json!({}), away(false), json!({ "computers": [{ "id": "far", "state": "Connected" }] }), json!({ "computers": [{ "id": "other", "away": true }] })] {
+            assert_eq!(none, heard(Working, 9, more.clone()), "{more}");
+            assert_eq!(none, heard(NeedsYou, 600, more));
+        }
+        assert_eq!(some("Last news 9 min ago"), heard(Working, 9, away(true)));
+        assert_eq!(some("Last news 2 h 5 min ago"), heard(NeedsYou, 125, away(true)));
+        assert_eq!(none, heard(Working, 0, away(true)), "it has only just gone");
+        assert_eq!(none[0], heard(Finished, 600, away(true))[0]);
+        // Silent, or closed in the middle of its work
+        assert_eq!(some("Last news 20 min ago"), heard(Working, 20, json!({})));
+        assert_eq!(some("Last news 3 min ago"), heard(Working, 3, json!({ "ago": 0 })));
+        // How it goes says the same.
+        assert_eq!("", heard(Working, 20, json!({ "monitoring": true }))[0]);
+        // Hostile times
+        for at in ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"] {
+            heard(Working, 3, json!({ "lastSeen": at, "lastBeat": at, "computers": [{ "id": "far", "away": true }] }));
+        }
     }
 
     #[test]

@@ -20,11 +20,11 @@ Claude Classroom shows your Claude Code sessions as small characters in a classr
 | Needs you | rosy pill, big red bubble | It wants a permission, or has a plan to read. Answer on its card or in its chat |
 | Needs acknowledgement | the same | It asks you something at the end of its turn |
 | Stopped | red label, a red warning sign above | An error or a usage limit stopped it. Point at it to read the error |
-| Finished | green tick, it waves or glows now and then | Its task is done, and you have not sent it to the sofa yet |
+| Finished | green tick, it waves or glows now and then | Its task is done, and it is not on the sofa yet |
 | PR for you | shining gold pill | It has finished and opened a pull request, or pushed to it. Its card opens it |
 | Settled | on the sofa | You have seen it. Its chat is settled |
 | Idle | gray | Open, but nothing runs, or you interrupted it |
-| No signal | gray | It was working, but was silent for 15 minutes. It may hang |
+| No signal | gray | It worked, but was silent for 15 minutes. It may hang |
 | Gone | a ghost | It closed or died before its work was done |
 
 **Ghosts** leave after 10 minutes, or with a click on their ×. Whoever is stopped, waits for an answer or has finished is no ghost, even if its Claude Code is closed.
@@ -71,11 +71,11 @@ The arrow keys work after a click into the room.
 
 ## The card of a Claude
 
-Click a character to see its card. From top to bottom:
+Click a character for its card. From top to bottom:
 
-- **Open in T3 Code**: opens its chat. Red when it needs you. Missing if not started in T3 Code.
-- Its name and status.
-- **Task**: a short name in Claude's own words, or your prompt. **More** shows both. **Current sub task**: what it does now.
+- **Open in T3 Code**: opens its chat. Red when it needs you. Only if started in T3 Code.
+- Its name and status. If news stopped: how long ago.
+- **Task**: a short name from Claude, or your prompt. **More** shows both. **Current sub task**: what it does now.
 - What it needs from you.
 - With advanced monitoring: how it goes, tip, boosts (closed until one fits).
 - **Claude wrote**: its latest words while it works.
