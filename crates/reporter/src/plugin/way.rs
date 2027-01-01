@@ -7,18 +7,20 @@ use crate::{fingerprint, log};
 use classroom_core::{envelope, local_doc, text, time, Offer, Rule};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// This file is there while the classroom knows the way of the person.
 pub const SWITCH: &str = "way";
 pub const FILE: &str = "way.json";
+/// What stood there and could not be understood: the decisions of the person are not just thrown away.
+pub const DAMAGED: &str = "way.json.damaged";
 const MAX_RULES: usize = 100;
 const MAX_OFFERS: usize = 20;
 /// So many words are never offered again, the latest ones.
 const MAX_GONE: usize = 500;
-const MAX_WORDS: usize = 200;
+pub const MAX_WORDS: usize = 200;
 const MAX_KEY: usize = 80;
 const MAX_FOLDER: usize = 1000;
 /// More than all of that can ever take.
@@ -49,15 +51,30 @@ pub struct Way {
     pub is_on: AtomicBool,
     /// Empty: nothing is saved.
     folder: PathBuf,
+    /// The file is there and could not be read, so it is not written over.
+    is_locked: bool,
     all: Mutex<All>,
 }
 
 impl Way {
     pub fn load(folder: &Path) -> Way {
         let file = folder.join(FILE);
-        let is_fine = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
-        let bytes = if is_fine { read_patiently(&file).unwrap_or_default() } else { Vec::new() };
-        Way { is_on: AtomicBool::new(folder.join(SWITCH).exists()), folder: folder.into(), all: Mutex::new(All::load(&bytes)) }
+        let all = match std::fs::metadata(&file) {
+            Ok(m) if m.is_file() && m.len() <= MAX_FILE => read_patiently(&file).map(|bytes| All::load(&bytes)),
+            Err(e) => Err(e),
+            Ok(_) => Ok(None),
+        };
+        let trouble = match &all {
+            Ok(None) => std::fs::rename(&file, folder.join(DAMAGED)).map_or_else(|e| format!("damaged, and stays there: {e}"), |()| format!("damaged, and is now {DAMAGED}")),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => format!("there, but cannot be read: {e}"),
+            _ => String::new(),
+        };
+        if !trouble.is_empty() {
+            log(folder.parent().unwrap_or(folder), &format!("plugin: {FILE} is {trouble}"));
+        }
+        let is_readable = all.as_ref().map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |_| true);
+        let all = Mutex::new(all.ok().flatten().unwrap_or_default());
+        Way { is_on: AtomicBool::new(folder.join(SWITCH).exists()), folder: folder.into(), is_locked: !is_readable, all }
     }
 
     pub fn is_on(&self) -> bool {
@@ -71,8 +88,9 @@ impl Way {
 
     /// Those that count for work in this folder.
     pub fn for_work(&self, folder: &str) -> Vec<Rule> {
-        let main = in_main(folder);
-        self.rules().into_iter().filter(|r| r.folder.is_empty() || is_within(folder, &r.folder) || main.as_ref().is_some_and(|main| is_within(main, &r.folder))).collect()
+        let rules = self.rules();
+        let main = if rules.iter().any(|r| !r.folder.is_empty()) { in_main(folder) } else { None };
+        rules.into_iter().filter(|r| r.folder.is_empty() || is_within(folder, &r.folder) || main.as_ref().is_some_and(|main| is_within(main, &r.folder))).collect()
     }
 
     #[cfg(test)]
@@ -82,6 +100,11 @@ impl Way {
 
     pub fn offers(&self) -> Vec<Offer> {
         lock(&self.all).offers.clone()
+    }
+
+    /// Nothing more that was noticed would be kept, until the person has answered some.
+    pub fn is_full(&self) -> bool {
+        lock(&self.all).offers.iter().filter(|o| !o.key.is_empty()).count() >= MAX_OFFERS
     }
 
     /// Something was noticed. Returns whether that is news: nothing known, dropped or forgotten comes again. With the id of a rule, it would replace
@@ -146,6 +169,8 @@ impl Way {
         let Some(at) = all.rules.iter().position(|r| r.id == id) else { return Ok(()) };
         let old = all.rules.remove(at);
         all.is_gone(&old.words);
+        // It can stand in there as well.
+        let _ = std::fs::remove_file(self.folder.join(DAMAGED));
         self.save(&all)
     }
 
@@ -175,6 +200,9 @@ impl Way {
         if self.folder.as_os_str().is_empty() {
             return Ok(());
         }
+        if self.is_locked {
+            return Err(NOT_SAVED);
+        }
         let json = serde_json::to_string(all).unwrap_or_default();
         write_file(&self.folder.join(FILE), &json, true).map_err(|e| {
             log(self.folder.parent().unwrap_or(&self.folder), &format!("plugin: the rules could not be saved: {e}"));
@@ -184,8 +212,8 @@ impl Way {
 }
 
 impl All {
-    /// Whatever stands in the file: what is no rule is left out.
-    fn load(bytes: &[u8]) -> All {
+    /// Whatever stands in the file: what is no rule is left out. None: it is damaged.
+    fn load(bytes: &[u8]) -> Option<All> {
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct Saved {
@@ -193,7 +221,7 @@ impl All {
             offers: Vec<serde_json::Value>,
             gone: Vec<serde_json::Value>,
         }
-        let saved: Saved = serde_json::from_slice(bytes).unwrap_or_default();
+        let saved: Saved = serde_json::from_slice(bytes).ok()?;
         let mut all = All::default();
         for rule in saved.rules.into_iter().filter_map(|r| checked(serde_json::from_value(r).ok()?)) {
             if all.rules.len() < MAX_RULES && !all.knows(&plain(&rule.words)) {
@@ -209,7 +237,7 @@ impl All {
                 all.take(offer);
             }
         }
-        all
+        Some(all)
     }
 
     fn knows(&self, words: &str) -> bool {
@@ -283,7 +311,11 @@ fn in_main(folder: &str) -> Option<String> {
     let root = here.ancestors().filter(|_| local_doc::is_plain_local(folder)).find(|dir| dir.join(".git").exists())?;
     let mut mark = String::new();
     std::fs::File::open(root.join(".git").canonicalize().ok().filter(|mark| mark.is_file())?).ok()?.take(4096).read_to_string(&mut mark).ok()?;
-    let own = Path::new(mark.strip_prefix("gitdir:")?.trim());
+    // Git can also write it from here: "../main/.git/worktrees/a".
+    let mut own = PathBuf::new();
+    for part in root.join(mark.strip_prefix("gitdir:")?.trim()).components() {
+        if part == Component::ParentDir { own.pop(); } else { own.push(part); }
+    }
     let trees = own.parent().filter(|dir| dir.ends_with(".git/worktrees"))?;
     Some(trees.parent()?.parent()?.join(here.strip_prefix(root).ok()?).to_str()?.trim_end_matches(['/', '\\']).to_owned())
 }
@@ -389,12 +421,14 @@ fn first_sentence(words: &str) -> &str {
 }
 
 /// Better one rule too few than a password on the page.
-fn looks_secret(words: &str) -> bool {
-    const NAMES: [&str; 8] = ["password", "passwd", "passphrase", "secret", "token", "api key", "api_key", "apikey"];
+pub fn looks_secret(words: &str) -> bool {
+    const NAMES: [&str; 10] = ["pin", "pass", "password", "passwd", "passphrase", "secret", "token", "api key", "api_key", "apikey"];
     let small = words.to_lowercase();
     let is_told = |name: &str| small.match_indices(name).any(|(at, _)| {
-        let rest = small[at + name.len()..].trim_start();
-        rest.starts_with([':', '=']) || rest.starts_with("is ")
+        let rest = &small[at + name.len()..];
+        let next = rest.split_whitespace().next().unwrap_or_default();
+        let is_code = rest.starts_with(' ') && next.len() >= 4 && next.bytes().any(|b| b.is_ascii_digit());
+        !small[..at].ends_with(char::is_alphanumeric) && (rest.trim_start().starts_with([':', '=']) || rest.starts_with(" is ") || is_code)
     });
     // Long, and with digits among its letters: no word of any language.
     let is_key = |word: &str| word.len() >= 16 && word.bytes().any(|b| b.is_ascii_digit()) && word.bytes().any(|b| b.is_ascii_alphabetic());
@@ -505,6 +539,20 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_file_is_put_aside_until_a_rule_is_forgotten() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        Way::load(&dir).write("Never red.").unwrap();
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        std::fs::write(dir.join(FILE), &text[..text.len() - 1]).unwrap();
+        let way = Way::load(&dir);
+        way.write("New").unwrap();
+        assert!(std::fs::read_to_string(dir.join(DAMAGED)).unwrap().contains("Never red.") && words(&Way::load(&dir)) == ["New"]);
+        way.forget(&id_of(&way, "New")).unwrap();
+        assert!(!dir.join(DAMAGED).exists());
+    }
+
+    #[test]
     fn there_is_a_limit_for_everything() {
         let temp = TempDir::new();
         let way = Way { folder: PathBuf::from(temp.path("")), ..Way::default() };
@@ -610,6 +658,8 @@ mod tests {
         assert_eq!([1, 1, 1, 0], [&tree, &tree.join("src"), &main, &PathBuf::from(temp.path("other"))].map(|dir| way.for_work(dir.to_str().unwrap()).len()));
         assert!(way.offer(Offer { rule: Rule { folder: tree.join("src").to_str().unwrap().into(), ..offer("Only here.").rule }, key: "a".into() }));
         assert_eq!(main.to_str().unwrap(), way.offers().last().unwrap().rule.folder);
+        mark("gitdir: ../main/.git/worktrees/tree");
+        assert_eq!(1, way.for_work(tree.to_str().unwrap()).len(), "Git can write it from there");
         for other in ["", "gitdir:", "gitdir: /", "gitdir: ../main/.git/modules/tree", "\u{0}"] {
             mark(other);
             assert_eq!(0, way.for_work(tree.to_str().unwrap()).len(), "{other}");

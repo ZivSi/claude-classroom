@@ -610,7 +610,7 @@ impl Page {
                 let last = if rests || agent.is_some_and(|a| a.done) { None } else { [who, &**s].into_iter().find_map(|s| card::last_news(s, now)) };
                 let card = match agent {
                     Some(agent) => card.of_agent(s, agent, who, now),
-                    None if self.way.0.is_some() => card.sent(sent).your_way(s, &self.way.2, rests, now),
+                    None if self.way.0.is_some() => card.sent(sent).your_way(s, &self.way.1, &self.way.2, rests, now),
                     None => card.sent(sent),
                 }.heard(last);
                 match &self.doc {
@@ -637,7 +637,7 @@ impl Page {
             }
         }
         let (_, all, offers) = &self.way;
-        Card::Rules(card::Rules { offers: offers.iter().map(|o| card::rule(&o.rule, None)).collect(), all: all.iter().map(|r| card::rule(r, Some(now))).collect(), says: says.to_owned(), projects })
+        Card::Rules(card::Rules { offers: offers.iter().map(|o| card::offer(o, all)).collect(), all: all.iter().map(|r| card::rule(r, Some(now))).collect(), says: says.to_owned(), projects })
     }
 
     fn show(&mut self, shown: Shown) {
@@ -2054,6 +2054,9 @@ mod tests {
         let over = json!({ "nudge": { "say": "Why?", "at": "@", "taskSentAt": "@", "isOver": true } });
         assert_eq!(offer, card(json!({ "a": over }))["your"]);
         assert_eq!(offer, card(json!({ "a": { "taskSentAt": iso(now() - MINUTE) } }))["your"], "the question was about another prompt");
+        // Nobody loses a rule without seeing which one.
+        let replaces = json!([{ "key": "a", "rule": { "id": "r0", "words": "Many controls.", "because": "You wrote it" } }]);
+        assert_eq!(json!("You wrote it\nReplaces your rule: Few controls, few words."), card(json!({ "a": without, "offers": replaces }))["your"]["because"]);
         // What Claude or the teacher wants goes first.
         let say = json!({ "head": "It is off track", "seen": "It writes a game.", "say": "Stop.", "taskSentAt": "@" });
         let needs = serde_json::to_value(SessionStatus::NeedsYou).unwrap();

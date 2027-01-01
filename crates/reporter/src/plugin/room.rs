@@ -21,7 +21,7 @@ use classroom_core::room_state::{hash_without_beats, LookAt, RoomAct, RoomState}
 use crate::t3_api::T3Api;
 use classroom_core::links::{self, Opened};
 use classroom_core::{duration, local_doc, text, time, Share, SystemClock, Time, Timeline, HOUR, MINUTE, SECOND};
-use classroom_core::{Look, Session, SessionReport, SessionStatus, SessionStore};
+use classroom_core::{Look, Rule, Session, SessionReport, SessionStatus, SessionStore};
 use classroom_note::Notes;
 use classroom_scene::figure::FigureTheme;
 use serde_json::value::RawValue;
@@ -571,7 +571,10 @@ impl Room {
         if !self.asks.is_on() {
             return;
         }
-        let (sessions, rules, now) = (self.store.snapshot(), |folder: &str| self.way.for_work(folder), time::now());
+        let (sessions, now) = (self.store.snapshot(), time::now());
+        // That can look at the disk, so nobody waits for it meanwhile.
+        let known: HashMap<&str, Vec<Rule>> = sessions.iter().map(|s| (&*s.folder, self.way.for_work(&s.folder))).collect();
+        let rules = |folder: &str| known.get(folder).cloned().unwrap_or_default();
         for (key, stale) in self.asks.stale(&sessions, &rules, now) {
             let is_news = if stale == Stale::Forgotten { self.store.set_nudge(&key, None) } else { self.store.end_nudge(&key) };
             if is_news {
@@ -588,7 +591,7 @@ impl Room {
 
     /// What else can speak on a card.
     fn around(&self) -> way_asks::Around {
-        way_asks::Around { boosts: self.wants_tips(), teacher: self.checks.is_on() }
+        way_asks::Around { boosts: self.wants_tips(), teacher: self.checks.is_on(), is_full: self.way.is_full() }
     }
 
     fn ask_by_way(&self, ask: &way_asks::Ask) {

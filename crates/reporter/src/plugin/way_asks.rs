@@ -6,6 +6,7 @@
 use super::day::has_same_words;
 use super::room::lock;
 use super::tips;
+use super::way;
 use super::watch::{self, json_in, quoted, Seen, Watch};
 use crate::{fingerprint, guide::Desk};
 use classroom_core::{is_automatic, text, Nudge, Offer, Rule, Session, SessionReport, SessionStatus, StepState, Time, HOUR, MINUTE};
@@ -32,6 +33,8 @@ const OLD: u32 = 15;
 const STAYS: i64 = 3 * MINUTE;
 /// After "Not now" in so many tasks, a rule that was never sent is left alone until the helper starts again.
 const REFUSED: u32 = 3;
+/// At one moment, a model is asked again only once, if the first answer did not come.
+const TRIES: u32 = 2;
 /// Only the newest rules go along, and so many of the latest steps.
 const MAX_RULES: usize = 30;
 const LATEST: usize = 30;
@@ -77,6 +80,8 @@ pub struct Around {
     pub boosts: bool,
     /// The teacher checks the work.
     pub teacher: bool,
+    /// So many rules wait for the person that no other one would be kept.
+    pub is_full: bool,
 }
 
 /// One question to a model.
@@ -123,6 +128,8 @@ struct Work {
     /// The moments that are over.
     had_early: bool,
     had_late: bool,
+    /// How often a model was asked at each of them, also if no answer came.
+    tries: [u32; 2],
     /// The rules and the questions of this task.
     rules: Vec<String>,
     said: Vec<String>,
@@ -185,7 +192,8 @@ impl Asks {
         }
         let mut state = lock(&self.state);
         let State { watch, works, rules, .. } = &mut *state;
-        let prompt = report.task.as_ref().filter(|_| report.agent.as_deref().is_none_or(str::is_empty)).map(|task| report.detail.as_ref().unwrap_or(task));
+        // Whoever tells of a lost Claude repeats its last prompt.
+        let prompt = report.task.as_ref().filter(|_| !report.ended && report.agent.as_deref().is_none_or(str::is_empty)).map(|task| report.detail.as_ref().unwrap_or(task));
         let before = prompt.map(|_| watch.said(s.key()).to_owned()).unwrap_or_default();
         watch.note(report, s);
         let work = works.entry(s.key().to_owned()).or_insert_with(|| {
@@ -289,7 +297,11 @@ impl State {
         self.works.retain(|key, _| is_here(key));
         let all: Vec<&Session> = sessions.iter().map(|s| &**s).collect();
         let leaders = watch::leaders(&all, now);
-        sessions.iter().filter(|s| !leaders.contains(&s.key())).find_map(|s| self.moment(s, rules, around, now)).or_else(|| self.hear(sessions, rules, now))
+        let ask = sessions.iter().filter(|s| !leaders.contains(&s.key())).find_map(|s| self.moment(s, rules, around, now));
+        if let Some((work, About::Moment { is_early, .. })) = ask.as_ref().and_then(|ask| Some((self.works.get_mut(&ask.key)?, &ask.about))) {
+            work.tries[usize::from(!is_early)] += 1;
+        }
+        ask.or_else(|| if around.is_full { None } else { self.hear(sessions, rules, now) })
     }
 
     fn moment(&self, s: &Session, rules: &dyn Fn(&str) -> Vec<Rule>, around: Around, now: Time) -> Option<Ask> {
@@ -303,11 +315,11 @@ impl State {
         let steps = if s.has_plan() { s.steps(now) } else { Vec::new() };
         let is_nearly_done = steps.len() >= PLAN && steps.iter().filter(|step| step.state != StepState::Done).count() <= 1;
         let is_done = s.status_at(now) == SessionStatus::Finished;
-        let is_late = seen.steps >= WORK && match s.completed_at {
+        let is_late = work.tries[1] < TRIES && seen.steps >= WORK && match s.completed_at {
             Some(end) => is_done && s.waits_to_be_seen() && (!around.teacher || now - end >= TEACHER_FIRST || s.verdict.as_ref().is_some_and(|v| v.completed_at == end)),
             None => is_nearly_done,
         };
-        let is_early = !work.had_early && s.completed_at.is_none() && !is_nearly_done && seen.knows_start && (LOOKED..=SOON).contains(&seen.steps) && seen.changed <= FEW_FILES && (seen.changed > 0 || s.has_plan());
+        let is_early = !work.had_early && work.tries[0] < TRIES && s.completed_at.is_none() && !is_nearly_done && seen.knows_start && (LOOKED..=SOON).contains(&seen.steps) && seen.changed <= FEW_FILES && (seen.changed > 0 || s.has_plan());
         if !is_late && !is_early {
             return None;
         }
@@ -340,10 +352,13 @@ impl State {
                 Ok(rule_in(&one, heard, known, s, now).filter(|rule| !rules.iter().any(|r| tips::plain(&r.words) == tips::plain(&rule.words))).map(|rule| News::Offer(Offer { rule, key: ask.key.clone() })))
             }
             About::Moment { is_early, seen, rules: known, task_sent_at } => {
-                if work.task != s.task || s.task_sent_at != *task_sent_at {
+                if work.task != s.task {
                     return Ok(None);
                 }
                 *(if *is_early { &mut work.had_early } else { &mut work.had_late }) = true;
+                if s.task_sent_at != *task_sent_at {
+                    return Ok(None);
+                }
                 let one = json_in(said).ok_or(UNREADABLE)?;
                 let steps = self.watch.see(s, 0, now).map_or(0, |now| now.steps);
                 let is_in_time = can_hear(s, around, now) && !(*is_early && (s.completed_at.is_some() || steps.saturating_sub(seen.steps) > TOO_LATE));
@@ -383,7 +398,7 @@ fn can_hear(s: &Session, around: Around, now: Time) -> bool {
 }
 
 fn numbered(rules: &[Rule]) -> String {
-    let all: String = rules.iter().enumerate().map(|(i, r)| format!("{}. {}\n", i + 1, quoted(&r.words, MAX_RULE))).collect();
+    let all: String = rules.iter().enumerate().map(|(i, r)| format!("{}. {}\n", i + 1, quoted(&r.words, way::MAX_WORDS))).collect();
     format!("<rules>\n{}</rules>\n", if all.is_empty() { "none yet\n" } else { &all })
 }
 
@@ -445,11 +460,15 @@ fn is_question(say: &str) -> bool {
 
 /// Such a decision is never guessed, also if the task speaks of it.
 fn is_hard_to_undo(say: &str) -> bool {
-    const WORDS: [&str; 18] = ["pay", "pays", "paid", "paying", "payment", "buy", "push", "pushed", "pushing", "merge", "merged", "merging", "release", "released", "releasing", "wipe", "permission", "approve"];
-    const STARTS: [&str; 14] = ["delet", "erase", "publish", "deploy", "purchas", "uninstall", "overwrit", "lösch", "veröffentlich", "bezahl", "supprim", "publier", "elimin", "borrar"];
-    const HEBREW: [&str; 14] = ["מחק", "מחוק", "מחיק", "לפרסם", "תפרסם", "פרסום", "לשלם", "תשלם", "תשלום", "לדחוף", "תדחוף", "דחיפה", "למזג", "מיזוג"];
+    const WORDS: [&str; 32] = ["ship", "reset", "revert", "reverted", "discard", "rollback", "rollout", "production", "commit", "committed", "rebase", "email", "mail", "allow", "truncate", "pay", "pays", "paid", "paying", "payment", "buy", "push", "pushed", "pushing", "merge", "merged", "merging", "release", "released", "releasing", "wipe", "approve"];
+    const STARTS: [&str; 21] = ["permission", "migrat", "refund", "revok", "zurücksetz", "verwerf", "berechtigung", "delet", "erase", "publish", "deploy", "purchas", "uninstall", "overwrit", "lösch", "veröffentlich", "bezahl", "supprim", "publier", "elimin", "borrar"];
+    const HEBREW: [&str; 21] = ["לאפס", "תאפס", "קומיט", "הרשא", "פרודקשן", "מייל", "להחזיר כסף", "מחק", "מחוק", "מחיק", "לפרסם", "תפרסם", "פרסום", "לשלם", "תשלם", "תשלום", "לדחוף", "תדחוף", "דחיפה", "למזג", "מיזוג"];
     let small = say.to_lowercase();
-    HEBREW.iter().any(|word| small.contains(word)) || small.split(|c: char| !c.is_alphanumeric()).any(|one| WORDS.contains(&one) || STARTS.iter().any(|start| one.starts_with(start)))
+    // Each of the two is fine alone: "Is that clear?"
+    const EMPTIES: [&str; 4] = ["clear", "empty", "drop", "clean"];
+    const DATA: [&str; 6] = ["database", "table", "tables", "data", "folder", "bucket"];
+    let has = |some: &[&str]| small.split(|c: char| !c.is_alphanumeric()).any(|one| some.contains(&one));
+    has(&EMPTIES) && has(&DATA) || HEBREW.iter().any(|word| small.contains(word)) || small.split(|c: char| !c.is_alphanumeric()).any(|one| WORDS.contains(&one) || STARTS.iter().any(|start| one.starts_with(start)))
 }
 
 /// Something in it looks like a password, a key or a number that is nobody's business. In doubt, yes.
@@ -468,7 +487,7 @@ fn has_secret(words: &str) -> bool {
         (run, in_a_row) = if c.is_ascii_digit() { (run + 1, in_a_row + 1) } else if matches!(c, ' ' | '-') { (run, 0) } else { (0, 0) };
         (longest, most_in_a_row) = (longest.max(run), most_in_a_row.max(in_a_row));
     }
-    NAMES.iter().any(|name| small.contains(name)) || small.split("://").skip(1).any(|rest| rest.split_whitespace().next().is_some_and(|address| address.contains('@'))) || longest >= 9 || most_in_a_row >= 6
+    way::looks_secret(words) || NAMES.iter().any(|name| small.contains(name)) || small.split("://").skip(1).any(|rest| rest.split_whitespace().next().is_some_and(|address| address.contains('@'))) || longest >= 9 || most_in_a_row >= 6
         || small.split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '+'))).any(is_key)
 }
 
@@ -497,7 +516,7 @@ mod tests {
 
     const CLEAN: &str = "The card stays clean";
     const PNG: &str = "Send a PNG of each UI change";
-    const ALONE: Around = Around { boosts: false, teacher: false };
+    const ALONE: Around = Around { boosts: false, teacher: false, is_full: false };
 
     fn chat() -> Chat {
         let chat = Chat::new();
@@ -748,6 +767,36 @@ mod tests {
     }
 
     const DECIDED: &str = "No.  Changed files \"always\" belong\nunder More, not on the card.";
+
+    #[test]
+    fn a_lost_claude_says_nothing_new_and_a_silent_model_is_asked_twice_at_most() {
+        let mut chat = chat();
+        chat.step("Edit: card.js > ok");
+        chat.tell(|r| { r.task = Some("Always send me PNGs of each change, please".into()); r.detail = r.task.clone(); r.ended = true; });
+        assert!(chat.asks.state.lock().unwrap().works.values().all(|work| work.heard.is_none()));
+        let chat = done();
+        let calls = (0..20).filter(|_| {
+            chat.asks.tally.lock().unwrap().problem = None;
+            next(&chat).map(|_| chat.asks.is_over(Err("Claude took too long."))).is_some()
+        });
+        assert_eq!(2, calls.count());
+    }
+
+    #[test]
+    fn a_rule_is_read_whole_and_risky_words_and_secrets_are_kept_out() {
+        let long = format!("{} unless I have said so.", "Never do it ".repeat(12));
+        assert!(numbered(&[rule(&long)]).contains(&long));
+        for say in ["Could you reset the branch?", "Can you ship it?", "Can you send the email to all?", "Could you clear the database?", "Could you turn off the permissions?", "Can you commit it?", "Can you migrate it?"] {
+            assert!(is_hard_to_undo(say), "{say}");
+        }
+        for say in ["Is that clear to everybody?", "Can you send me a PNG?", "Does this table have to be on the card?", "Is the list empty at first?"] {
+            assert!(!is_hard_to_undo(say), "{say}");
+        }
+        for words in ["My token is abc123, always use it", "Always use the secret hunter2abc here", "Always log in with PIN 4321", "From now on use the pass: Tr0ub4dor"] {
+            assert!(!can_decide(words), "{words}");
+        }
+        assert!(can_decide("Always pin the toolbar to the top, it is a pass for everybody"));
+    }
 
     #[test]
     fn a_decision_of_the_person_becomes_an_offer() {

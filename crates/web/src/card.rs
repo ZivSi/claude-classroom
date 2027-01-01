@@ -85,6 +85,15 @@ pub fn rule(rule: &Rule, now: Option<Time>) -> Line {
     Line { id: rule.id.clone(), words: rule.words.clone(), because: because.join("  ·  ") }
 }
 
+/// What was noticed. It can take the place of a rule, and then the person has to see which one goes.
+pub fn offer(offer: &Offer, rules: &[Rule]) -> Line {
+    let mut line = rule(&offer.rule, None);
+    if let Some(old) = rules.iter().find(|r| r.id == offer.rule.id && !r.id.is_empty()) {
+        line.because += &format!("\nReplaces your rule: {}", old.words);
+    }
+    line
+}
+
 /// The name of a folder.
 pub fn project(folder: &str) -> &str {
     split_path(folder.trim_end_matches(['/', '\\'])).1
@@ -225,13 +234,13 @@ impl Details {
     }
 
     /// One thing at a time: what Claude or the teacher wants goes first, then the question by a rule, then a noticed rule.
-    pub fn your_way(mut self, s: &Session, offers: &[Offer], rests: bool, now: Time) -> Details {
+    pub fn your_way(mut self, s: &Session, rules: &[Rule], offers: &[Offer], rests: bool, now: Time) -> Details {
         let is_called = self.urgent || s.status_at(now) == SessionStatus::Failed || s.worry(now).is_some()
             || self.insight.as_ref().is_some_and(|how| !how.say.is_empty() || how.answer && !how.answered)
             || self.verdict.as_ref().is_some_and(|v| v.is_missing() || !v.say.is_empty());
         if !is_called {
             let nudge = s.nudge(now).filter(|_| !rests).map(|n| Line { id: String::new(), words: n.say.clone(), because: n.because.clone() });
-            self.your = nudge.or_else(|| offers.iter().find(|o| o.key == s.key()).map(|o| rule(&o.rule, None)));
+            self.your = nudge.or_else(|| offers.iter().find(|o| o.key == s.key()).map(|o| offer(o, rules)));
         }
         self
     }

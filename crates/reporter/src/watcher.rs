@@ -500,6 +500,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     // Why its work is right is only said at the end of a turn.
     let proof = old.proof.filter(|_| report.task.is_none() && report.said.is_none());
     let own = if report.is_own() && report.status.is_some() { report.sent_at } else { own };
+    let not_typed = if report.task.is_some() { report.not_typed } else { old.not_typed };
     let mut report = report.clone();
     (report.sent_at, report.rank) = kept.unwrap_or((report.sent_at, report.rank));
     let state = SessionReport {
@@ -525,6 +526,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
         folder: old.folder.or(report.folder),
         cwd: report.cwd.or(old.cwd),
         task: report.task.or(old.task),
+        not_typed,
         activity,
         model: report.model.or(old.model),
         started_at: report.started_at.or(old.started_at),
@@ -805,6 +807,18 @@ mod tests {
         assert!(!desk.note(tool(at + 6000, "PostToolUse", "y", "two")));
         assert!(desk.note(hook(at + 7000, r#""hook_event_name":"SessionStart""#)));
         assert_eq!((false, Some(SessionStatus::Idle)), (desk.state().state.ended, desk.state().state.status));
+    }
+
+    #[test]
+    fn who_wrote_the_prompt_stays_known() {
+        let desk = Desk::new();
+        let at = time::now() - 9000;
+        for (i, (prompt, not_typed)) in [("[T3 Code: the agent sent this message, not the user.]\\n\\nAlways", true), ("Always", false)].into_iter().enumerate() {
+            let at = at + 2000 * i as i64;
+            desk.note(hook(at, &format!(r#""hook_event_name":"UserPromptSubmit","prompt":"{prompt}""#)));
+            desk.note(hook(at + 1000, r#""hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"/a.md"}"#));
+            assert_eq!(not_typed, desk.state().state.not_typed);
+        }
     }
 
     #[test]

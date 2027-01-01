@@ -866,12 +866,22 @@ function hintBox(key, text, hasLink, stop, idea, rule) {
   return box;
 }
 
+const offered = new Set(); // The rules that were shown already
+let offeredAt = 0; // When the last one came or was answered
 /** A question to a Claude by a rule of the person, or a rule that was noticed: that one has an id. */
 function yourBox({ id, words, because }, key, hasLink) {
   if (!id) return hintBox(key, words, hasLink, false, '', 'From your way: ' + because);
   const box = make('div', 'your'), line = make('div', 'line');
   line.append(control('Remember', { do: 'keep', key: id }, 'main'), control('Only this time', { do: 'drop', key: id }));
   for (const b of line.children) b.dataset.name = b.textContent + id;
+  if (!offered.has(id)) offeredAt = performance.now();
+  offered.add(id);
+  // Nobody can have read it that fast: the click was meant for what stood there before.
+  line.addEventListener('click', e => {
+    const isBlind = e.detail > 1 || performance.now() - offeredAt < 600;
+    if (isBlind) e.stopPropagation();
+    else offeredAt = performance.now();
+  }, true);
   box.append(make('h4', '', 'Remember this?'), make('p', 'text', words), make('small', 'text', because), line);
   return box;
 }
