@@ -23,6 +23,7 @@ mod itself;
 mod missing;
 mod sync;
 mod way;
+mod way_asks;
 mod watch;
 mod tips;
 #[cfg(test)]

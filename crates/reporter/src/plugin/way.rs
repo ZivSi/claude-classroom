@@ -27,6 +27,11 @@ impl Way {
         self.rules().into_iter().filter(|r| r.folder.is_empty() || r.folder == folder).collect()
     }
 
+    #[cfg(test)]
+    pub fn keep_for_test(&self, rule: Rule) {
+        lock(&self.all).0.push(rule);
+    }
+
     pub fn offers(&self) -> Vec<Offer> {
         lock(&self.all).1.clone()
     }
