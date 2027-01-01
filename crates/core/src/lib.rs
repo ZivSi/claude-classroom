@@ -49,7 +49,7 @@ mod idea;
 pub use boost::{boost_ways, Boost, Boosts, ABOUT_SUGGESTIONS, GO_ON, SHOWN};
 pub use checks::TestRun;
 pub use doubt::{doubt, Doubt};
-pub use insight::{insight_words, Insight, Mood, Trail};
+pub use insight::{insight_words, Insight, Mood, Trail, NO_NEWS};
 pub use job::Job;
 pub use permission::{Answer, Ask, AskDesk};
 pub use plain_task::{is_automatic, plain_task, small_chat};

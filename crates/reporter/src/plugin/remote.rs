@@ -299,12 +299,13 @@ impl Remote {
             name: link.label.clone(),
             state: words(link, *state),
             fine: *state == State::Connected && link.until - time::now() >= 3 * DAY || *state == State::Asking,
+            away: !matches!(state, State::Connected | State::Asking),
             offer: String::new(),
         };
         let mut all: Vec<Computer> = lock(&self.links).all.iter().map(shown).collect();
         for offer in lock(&self.offers).all.iter().filter(|o| !o.environment.is_empty()) {
             if all.iter().all(|c| c.id != offer.environment) {
-                all.push(Computer { id: offer.environment.clone(), name: offer.label.clone(), state: "T3 Code is connected to it.".into(), fine: true, offer: offer.target.clone() });
+                all.push(Computer { id: offer.environment.clone(), name: offer.label.clone(), state: "T3 Code is connected to it.".into(), fine: true, offer: offer.target.clone(), ..Computer::default() });
             }
         }
         all
@@ -2861,6 +2862,7 @@ mod tests {
         assert!(time < Duration::from_millis(2500), "{time:?}");
         soon("the others are away", || state(&room).computers.iter().filter(|c| c.state.starts_with("Does not answer")).count() == 7);
         assert_eq!("Connected", state(&room).computers[7].state);
+        assert_eq!(7, state(&room).computers.iter().filter(|c| c.away).count());
         // The code of a new one is not used up in vain.
         let ninth = There::new();
         lock(&ninth.says).environment = "env-ninth".into();

@@ -418,6 +418,7 @@ function showCard(news) {
   // Reading goes on while the session works.
   if (same && news?.kind === 'doc') {
     card = news;
+    cardBox.querySelector('.status').replaceWith(statusLine(news));
     return load(news);
   }
   clearTimeout(counting);
@@ -492,6 +493,19 @@ function title(words) {
 let listed = false;
 // T3 Code can take seconds, so the button itself says that the click has counted.
 const OPEN = 'Open in T3 Code', OPENING = 'Opening…';
+/** How it is: a dot and a word. And how long ago the last news came, if that can be old. */
+function statusLine(c) {
+  const words = c.status, status = make('p', words === 'PR for you' ? 'status gold' : 'status'), dot = make('i', 'dot');
+  if (c.urgent || words === 'Working' && !c.heard) dot.classList.add('beats');
+  // News make the card anew, and the pulse goes on where it was.
+  dot.style.setProperty('--begun', -(Date.now() % 1600) + 'ms');
+  status.style.setProperty('--own', c.color);
+  status.append(dot, make('b', '', words));
+  if (c.state) status.append(make('span', 'state ' + c.state, c.state));
+  if (c.heard) status.append(make('span', '', c.heard));
+  return status;
+}
+
 function sessionCard(c) {
   const key = c.key, all = [], head = make('div', 'head'), top = title(c.name);
   if (c.hasLink) {
@@ -516,14 +530,7 @@ function sessionCard(c) {
     form.append(input, line);
     head.append(form);
   }
-  const words = c.status, status = make('p', words === 'PR for you' ? 'status gold' : 'status'), dot = make('i', 'dot');
-  if (c.urgent || words === 'Working') dot.classList.add('beats');
-  // News make the card anew, and the pulse goes on where it was.
-  dot.style.setProperty('--begun', -(Date.now() % 1600) + 'ms');
-  status.style.setProperty('--own', c.color);
-  status.append(dot, make('b', '', words));
-  if (c.state) status.append(make('span', 'state ' + c.state, c.state));
-  head.append(status);
+  head.append(statusLine(c));
   if (c.leader) head.append(make('p', 'agent', 'Agent of ' + c.leader));
   const part = ([name, value]) => {
     const row = make('div', name === 'Error' ? 'part failed' : 'part');
@@ -1541,7 +1548,7 @@ function docCard(c) {
   load(c);
   const head = make('div', 'head'), top = title(c.name);
   top.lastChild.before(control('Back', { do: 'closeDoc' }, 'open'));
-  head.append(top);
+  head.append(top, statusLine(c));
   return [head, box];
 }
 

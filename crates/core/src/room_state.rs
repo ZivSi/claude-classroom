@@ -82,6 +82,9 @@ pub struct Computer {
     pub state: String,
     /// The person has nothing to do about it.
     pub fine: bool,
+    /// It tells nothing right now, so its Claudes look as they did when it last did.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
     /// Not connected yet: this text connects it.
     #[serde(default)]
     pub offer: String,
