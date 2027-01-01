@@ -11,6 +11,7 @@ mod productive;
 mod prompt;
 mod random_life;
 mod scenario;
+mod steps_in_sync;
 
 use classroom_core::*;
 use std::sync::Arc;

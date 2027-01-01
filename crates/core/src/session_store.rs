@@ -211,6 +211,8 @@ impl SessionStore {
                 return true;
             }
             let mut only_beat = false;
+            // It happened after all that is known here.
+            let is_missed = report.beat && room.sessions.get(&key).zip(report.happened_at).is_some_and(|(s, at)| (s.last_sent_at + 1..=report.sent_at).contains(&at));
             let mut applied = if report.beat {
                 room.apply_beat(&key, report, now, &mut change, &mut only_beat)
             } else {
@@ -236,9 +238,15 @@ impl SessionStore {
                 if applied || has_more || report.action_done || report.own.is_some() {
                     let at = now - (now - report.sent_at).clamp(0, 5 * SECOND);
                     let session = Arc::make_mut(session);
+                    let is_between = report.steers && session.trail.goes_on;
                     has_more |= session.trail.follow(report, &session.folder);
                     has_more |= session.follow_pull(report);
-                    has_more |= session.plan.follow(report, at);
+                    let before = session.plan.present().map(str::to_owned);
+                    has_more |= if is_missed { session.plan.catch_up(report, at) } else { session.plan.follow(report, is_between, at) };
+                    // What it said about that step is over as well.
+                    if report.standing.is_none() && before.is_some() && session.plan.present() != before.as_deref() {
+                        session.standing = None;
+                    }
                     has_more |= session.follow_agent(report, at, now);
                     // The app was off or could not be reached when the turn ended, or the words of a quick turn came after its end.
                     let (is_over, is_stopped) = (session.status == SessionStatus::Finished, session.status == SessionStatus::Idle);

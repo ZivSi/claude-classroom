@@ -451,7 +451,7 @@ pub fn sort_out(said: &str) -> Words {
         } else if let Some(found) = marked("FOUND").map(|found| text::clean(found, 200)) {
             todo.found = Some(found).filter(|found| !is_nothing(found)).or(todo.found);
         } else if let Some(now) = marked("STEP") {
-            todo.now = Some(text::clean(now, 80));
+            todo.now = Some(text::clean(now, 80)).filter(|now| !is_nothing(now)).or(todo.now);
         } else {
             words.said.push_str(line);
             words.said.push('\n');
@@ -471,7 +471,11 @@ fn is_nothing(said: &str) -> bool {
 /// "Read code (to see how it works) > Fix bug (it crashes)"
 fn told_steps(line: &str) -> Vec<TodoStep> {
     let step = |part: &str| {
-        let part = part.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | ' '));
+        let part = part.trim();
+        let rest = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        // "2. Fix bug", but not "3D viewer" or "404 page"
+        let is_number = rest.starts_with(['.', ')']) || rest.starts_with(' ') && part.len() - rest.len() < 3;
+        let part = if is_number { rest.trim_start_matches(['.', ')', ' ']) } else { part };
         let (words, why) = part.split_once('(').unwrap_or((part, ""));
         // "Fix bug [done]"
         let words = words.split(" [").next().unwrap_or(words);
@@ -973,6 +977,9 @@ mod tests {
         assert_eq!(("Found it.", Some("Fix bug".to_owned()), false), (&*next.said, next.todo.as_ref().unwrap().now.clone(), next.todo.unwrap().all));
         assert_eq!("Fix bug", sort_out("STEPS: Read code [done] > Fix bug [running] (it fails)").todo.unwrap().steps[1].words);
         assert_eq!(None, sort_out("STEPS: one\nNothing else").todo, "one step is no plan");
+        assert_eq!([None, None], ["STEP: none", "STEP: **Nothing**"].map(|said| sort_out(said).todo), "that is no step");
+        let words = |line: &str| told_steps(line).into_iter().map(|s| s.words).collect::<Vec<_>>();
+        assert_eq!(["3D viewer", "2FA login", "Fix it", "Test it", "Push it", "404 page"], *words("3D viewer > 2. 2FA login > 3.Fix it > 4) Test it > 5 Push it > 404 page"));
     }
 
     #[test]
