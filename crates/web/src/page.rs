@@ -1802,19 +1802,6 @@ mod tests {
     }
 
     #[test]
-    fn what_it_was_first_asked_is_under_more() {
-        let at = iso(now());
-        let state = |goal: &str| json!({ "tables": [{ "sessionId": "a", "task": "Fix the menu", "goal": goal, "firstSeen": at, "lastSeen": at }] });
-        let mut page = page(&state("Make a shop"));
-        page.command(br#"{"do":"select","key":"a"}"#);
-        assert_eq!(json!([]), said(&mut page)["card"]["facts"], "only behind \"More\"");
-        page.command(br#"{"do":"more"}"#);
-        assert_eq!(json!([["First asked", "Make a shop"]]), said(&mut page)["card"]["facts"]);
-        assert!(page.set_state(state("Fix the menu").to_string().as_bytes()));
-        assert_eq!(json!([]), said(&mut page)["card"]["facts"], "that stands on the card already");
-    }
-
-    #[test]
     fn changed_files_are_only_told_while_the_person_wants_them() {
         let at = iso(now());
         // An older helper does not know the switch.

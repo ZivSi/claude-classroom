@@ -83,7 +83,7 @@ Click a character to see its card. From top to bottom:
 - **Was DoD met?** (definition of done), at the end: Yes, No or Not proven, and each point you asked for. "Not checked" without **Teacher checks**.
 - **Why Claude thinks he is done**: at the end. What it did, what is left, its checks.
 - **Error**: why.
-- **More**: your first prompt, the .md files it read (click one), its agents, computer, folder, model, tokens, how full its conversation is. **Less** hides that.
+- **More**: the .md files it read (click one), its agents, computer, folder, model, tokens, how full its conversation is. **Less** hides that.
 - **Speech bubble** beside the card: a small chat. Messages are short, a click shows all. Yours say "Claude did not see it yet..." until it does. **By the way** asks something on the side while it works. Both use tokens.
 - **Send to sofa**, or on the sofa **Return to Desk** and **Delete from Classroom**.
 

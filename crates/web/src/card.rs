@@ -1,7 +1,6 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::text::clean;
 use classroom_core::{in_view, without_own, Aside, Boost, DonePoint, Insight, Job, Mood, PlanStep, Proof, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
     HOUR, MINUTE};
 use classroom_gfx::Color;
@@ -545,9 +544,6 @@ impl Details {
 
     /// What only matters now and then.
     fn add_more(&mut self, s: &Session, now: Time) {
-        if s.goal != s.task {
-            self.fact("First asked", &clean(&s.goal, 200));
-        }
         let crew = s.crew_at(now);
         if !crew.is_empty() {
             let names: Vec<&str> = crew.iter().map(|a| if a.name.is_empty() { "agent" } else { &a.name }).collect();
