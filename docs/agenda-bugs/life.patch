@@ -1,0 +1,484 @@
+diff --git a/crates/reporter/src/plugin/agenda.rs b/crates/reporter/src/plugin/agenda.rs
+index 9fac8b5..56b3d27 100644
+--- a/crates/reporter/src/plugin/agenda.rs
++++ b/crates/reporter/src/plugin/agenda.rs
+@@ -527,3 +527,284 @@ mod tests {
+         ask(START + COMPACT_EVERY);
+     }
+ }
++
++/// Its life over days: restarts, a wrong clock, a limit, a slow disk.
++#[cfg(test)]
++mod life {
++    use super::*;
++    use crate::testing::TempDir;
++    use serde_json::json;
++
++    const START: Time = 1_780_000_000_000;
++
++    fn at(temp: &TempDir, now: Time) -> Agenda {
++        Agenda::load(Path::new(&temp.path("")), now)
++    }
++
++    fn with(temp: &TempDir, lines: impl IntoIterator<Item = String>) {
++        let all: String = lines.into_iter().map(|l| format!("- {l} (2026-05-01)\n")).collect();
++        std::fs::write(temp.path(FILE), format!("## Now\n{all}")).unwrap();
++    }
++
++    fn topics(from: usize, to: usize) -> impl Iterator<Item = String> {
++        (from..to).map(|i| format!("Topic{i} thing{i} matters{i}."))
++    }
++
++    fn file(temp: &TempDir) -> String {
++        std::fs::read_to_string(temp.path(FILE)).unwrap_or_default()
++    }
++
++    fn add(line: &str, message: u64, quote: &str, here: bool) -> String {
++        json!({ "add": [{ "part": "Now", "line": line, "here": here, "message": message, "quote": quote }] }).to_string()
++    }
++
++    fn is_compact(ask: &Ask) -> bool {
++        ask.about.is_ok()
++    }
++
++    /// Nobody waits for real minutes here.
++    fn rested(agenda: &Agenda) {
++        lock(&agenda.state).problem = None;
++    }
++
++    #[test]
++    fn a_helper_that_never_lives_for_two_hours_makes_it_shorter_too() {
++        let temp = TempDir::new();
++        let (mut now, mut compacted, mut kept) = (START, 0, 0);
++        for i in 0..100 {
++            // 110 minutes of work, then a pause in which the helper leaves.
++            let agenda = at(&temp, now);
++            let words = format!("I want thing{i} with topic{i} here");
++            agenda.hear(&words, "", now);
++            for minute in 0..110 {
++                if let Some(ask) = agenda.next(&[], now + minute * MINUTE) {
++                    compacted += usize::from(is_compact(&ask));
++                    let said = if is_compact(&ask) { "{}".into() } else { add(&format!("Wants thing{i} with topic{i}"), 1, &words, false) };
++                    kept += usize::from(agenda.learn(&ask, &said, &[], now + minute * MINUTE) == Ok(true));
++                    agenda.is_over(true);
++                }
++            }
++            now += 3 * HOUR;
++        }
++        println!("SHORT-LIVED: 100 sittings of 110 minutes: {compacted} times made shorter, {kept} of 100 new lines kept");
++        assert!(compacted > 0, "never made shorter, and only {kept} of 100 lines were kept");
++    }
++
++    #[test]
++    fn a_clock_that_is_corrected_does_not_stop_it() {
++        // Windows and Linux on one computer: the clock is some hours ahead until the net corrects it.
++        let temp = TempDir::new();
++        with(&temp, topics(0, 12));
++        let ahead = 24 * HOUR;
++        let agenda = at(&temp, START + ahead);
++        lock(&agenda.state).is_longer = true;
++        agenda.hear("I want one classroom for all my Claudes", "", START + ahead);
++        agenda.hear("It should be quick on old computers", "", START);
++        let (mut adds, mut shorter) = (0, 0);
++        for minute in 0..6 * 60 {
++            if let Some(ask) = agenda.next(&[], START + minute * MINUTE) {
++                if is_compact(&ask) { shorter += 1 } else { adds += 1 }
++                let _ = agenda.learn(&ask, r#"{"add": []}"#, &[], START + minute * MINUTE);
++                agenda.is_over(true);
++            }
++        }
++        println!("CLOCK SET BACK BY A DAY: in 6 hours after it {adds} times read, {shorter} times made shorter");
++        assert!(adds > 0 && shorter > 0);
++    }
++
++    #[test]
++    fn a_used_up_limit_costs_no_message() {
++        let temp = TempDir::new();
++        let agenda = at(&temp, START);
++        let mut read = std::collections::BTreeSet::new();
++        let (mut tries, mut heard) = (0, 0);
++        // One message each 30 minutes. The limit is used up for the first 5 hours.
++        for minute in 0..8 * 60 {
++            let now = START + minute * MINUTE;
++            if minute % 30 == 0 && minute < 7 * 60 {
++                agenda.hear(&format!("I want the thing number{heard} done"), "", now);
++                heard += 1;
++            }
++            if let Some(ask) = agenda.next(&[], now) {
++                tries += 1;
++                let works = minute >= 300;
++                if works {
++                    (0..heard).filter(|i| ask.text.contains(&format!("number{i} "))).for_each(|i| drop(read.insert(i)));
++                    let _ = agenda.learn(&ask, r#"{"add": []}"#, &[], now);
++                }
++                agenda.is_over(works);
++                rested(&agenda);
++            }
++        }
++        println!("LIMIT for 5 of 8 hours: {tries} calls, {} of {heard} messages were ever read: {read:?}", read.len());
++        assert_eq!(heard, read.len());
++    }
++
++    #[test]
++    fn a_message_that_was_never_sent_is_not_thrown_away() {
++        let temp = TempDir::new();
++        let agenda = at(&temp, START);
++        agenda.hear("I want one classroom for all my Claudes", "", START);
++        for i in 1..=2 {
++            assert!(agenda.next(&[], START + i * EVERY).is_some());
++            agenda.is_over(false);
++            rested(&agenda);
++        }
++        agenda.hear("The card has to be right above all else", "", START + 2 * EVERY + MINUTE);
++        let asked = (1..=12).filter_map(|i| agenda.next(&[], START + 2 * EVERY + i * 10 * MINUTE)).any(|ask| ask.text.contains("above all else"));
++        assert!(asked, "no model has ever seen the second message");
++    }
++
++    #[test]
++    fn what_comes_during_a_call_waits_for_the_next_one() {
++        let temp = TempDir::new();
++        let agenda = at(&temp, START);
++        (0..MAX_HEARD).for_each(|i| agenda.hear(&format!("I want the thing number{i} done"), "", START));
++        let ask = agenda.next(&[], START + WAIT).unwrap();
++        (0..3).for_each(|i| agenda.hear(&format!("Later maybe the idea letter{i} too"), "", START + WAIT));
++        let learned = agenda.learn(&ask, &add("Wants thing number0", 1, "the thing number0 done", false), &[], START + WAIT);
++        agenda.is_over(true);
++        let left: Vec<String> = lock(&agenda.state).heard.iter().map(|h| h.words.clone()).collect();
++        println!("DURING A CALL: the line of message 1: {learned:?}, still waiting: {left:?}");
++        assert_eq!((Ok(true), 3), (learned, left.len()));
++    }
++
++    #[test]
++    fn an_answer_from_before_the_switch_was_off_takes_nothing_new() {
++        let temp = TempDir::new();
++        let agenda = at(&temp, START);
++        agenda.hear("I want one classroom for all my Claudes", "", START);
++        let ask = agenda.next(&[], START + WAIT).unwrap();
++        agenda.stop(START + WAIT); // Off and on again.
++        agenda.hear("The card has to be right above all else", "", START + WAIT);
++        let _ = agenda.learn(&ask, r#"{"add": []}"#, &[], START + WAIT);
++        assert_eq!(1, lock(&agenda.state).heard.len(), "nobody has read the new message");
++    }
++
++    #[test]
++    fn forgotten_is_forgotten_in_the_copy_alone_too() {
++        let temp = TempDir::new();
++        with(&temp, topics(0, 3));
++        std::fs::write(temp.path(BEFORE), "## Goals\n- Use tabs (2026-05-01)\n").unwrap();
++        at(&temp, START).forget_like("Use tabs").unwrap();
++        assert!(!std::fs::read_to_string(temp.path(BEFORE)).unwrap_or_default().contains("tabs"), "agenda.before.md still has it");
++    }
++
++    #[test]
++    fn a_forgotten_rule_does_not_come_back_with_the_name_of_the_project() {
++        let temp = TempDir::new();
++        let agenda = at(&temp, START);
++        agenda.hear("Please use tabs here as well", "claude-classroom", START);
++        let ask = agenda.next(&[], START + WAIT).unwrap();
++        let _ = agenda.learn(&ask, &add("Use tabs", 1, "use tabs here", true), &["Use tabs".into()], START + WAIT);
++        assert!(!file(&temp).contains("tabs"), "{}", file(&temp));
++    }
++
++    #[test]
++    fn forget_finds_a_line_with_the_name_of_the_project() {
++        let temp = TempDir::new();
++        with(&temp, ["claude-classroom: Use tabs".to_owned()]);
++        at(&temp, START).forget_like("Use tabs").unwrap();
++        assert!(!file(&temp).contains("tabs"), "{}", file(&temp));
++    }
++
++    #[test]
++    fn after_forget_a_model_looks_for_it_in_other_words() {
++        let temp = TempDir::new();
++        with(&temp, topics(0, 12).chain(["Indents with the tabulator key".to_owned()]));
++        let agenda = at(&temp, START);
++        agenda.forget_like("Use tabs").unwrap();
++        let asks = (1..=14 * 24).filter(|i| agenda.next(&["Use tabs".into()], START + i * HOUR).map(|_| agenda.is_over(true)).is_some()).count();
++        println!("OTHER WORDS: {asks} looks in 14 days after Forget, still told to the questions: {}", agenda.told().contains("tabulator"));
++        assert!(asks > 0);
++    }
++
++    /// On Windows, an editor or a virus scanner can hold the file, and then it cannot be replaced.
++    fn no_writing(temp: &TempDir) -> PathBuf {
++        let held = temp.path(&format!("{FILE}.{}.classroom-tmp", std::process::id()));
++        std::fs::create_dir(&held).unwrap();
++        held.into()
++    }
++
++    #[test]
++    fn a_forgotten_line_does_not_return_after_the_disk_refused_once() {
++        let temp = TempDir::new();
++        with(&temp, ["Use tabs".to_owned(), "Zebras everywhere".to_owned()]);
++        let agenda = at(&temp, START);
++        let held = no_writing(&temp);
++        assert!(agenda.forget_like("Use tabs").is_err());
++        std::fs::remove_dir(held).unwrap();
++        (0..10).for_each(|_| agenda.look());
++        assert!(!agenda.told().contains("tabs"), "told to the questions again: {}", agenda.told());
++    }
++
++    #[test]
++    fn a_disk_that_refuses_once_costs_no_message() {
++        let temp = TempDir::new();
++        let agenda = at(&temp, START);
++        agenda.hear("I want one classroom for all my Claudes", "", START);
++        let ask = agenda.next(&[], START + WAIT).unwrap();
++        let held = no_writing(&temp);
++        assert!(agenda.learn(&ask, &add("One classroom for all", 1, "one classroom for all", false), &[], START + WAIT).is_err());
++        agenda.is_over(false);
++        rested(&agenda);
++        std::fs::remove_dir(held).unwrap();
++        agenda.look();
++        let again = (1..=12).any(|i| agenda.next(&[], START + WAIT + i * EVERY).is_some());
++        assert!(again || agenda.told().contains("One classroom"), "the line is gone and nobody asks again");
++    }
++
++    #[test]
++    fn what_they_do_now_reaches_the_questions() {
++        let temp = TempDir::new();
++        let line = |i: usize| format!("Word{i} {}", "long ".repeat(24).trim());
++        let all: String = ["Character", "Goals", "Now"].iter().enumerate().map(|(p, part)| format!("## {part}\n{}", (0..10).map(|i| format!("- {} (2026-05-01)\n", line(p * 10 + i))).collect::<String>())).collect();
++        std::fs::write(temp.path(FILE), all).unwrap();
++        let told = at(&temp, START).told();
++        let count = |part: &str| told.lines().filter(|l| l.starts_with(&format!("- {part}"))).count();
++        println!("TOLD of 30 lines: Character {}, Goals {}, Now {}", count("Character"), count("Goals"), count("Now"));
++        assert!(count("Now") > 0);
++    }
++
++    #[test]
++    fn nothing_new_for_days_costs_nothing() {
++        let temp = TempDir::new();
++        // The person has written many lines, and the model cannot make fewer of them without losing too much.
++        with(&temp, topics(0, 35));
++        let agenda = at(&temp, START);
++        let calls = (1..=3 * 24).filter(|hour| {
++            let Some(ask) = agenda.next(&[], START + hour * HOUR) else { return false };
++            let result = agenda.learn(&ask, "{}", &[], START);
++            agenda.is_over(result.is_ok());
++            rested(&agenda);
++            true
++        }).count();
++        println!("NOTHING NEW for 3 days: {calls} calls");
++        assert!(calls <= 3, "{calls} calls");
++    }
++
++    #[test]
++    fn a_file_that_cannot_be_read_holds_up_no_hook() {
++        let temp = TempDir::new();
++        std::fs::create_dir(temp.path(FILE)).unwrap();
++        let agenda = std::sync::Arc::new(at(&temp, START));
++        let other = agenda.clone();
++        let looks = std::thread::spawn(move || other.look());
++        std::thread::sleep(Duration::from_millis(50));
++        let start = Instant::now();
++        agenda.hear("I want one classroom for all my Claudes", "", START);
++        println!("UNREADABLE: `hear`, which a hook waits for, took {:?}", start.elapsed());
++        let _ = looks.join();
++        assert!(start.elapsed() < Duration::from_millis(300));
++    }
++
++    #[test]
++    fn what_waits_survives_an_update_or_says_so() {
++        let temp = TempDir::new();
++        let agenda = at(&temp, START);
++        agenda.hear("I want one classroom for all my Claudes", "", START);
++        drop(agenda);
++        let agenda = at(&temp, START + 9 * MINUTE);
++        println!("RESTART: waiting messages after it: {}", lock(&agenda.state).heard.len());
++    }
++}
+diff --git a/crates/reporter/src/plugin/room.rs b/crates/reporter/src/plugin/room.rs
+index 75158eb..9ac8bbf 100644
+--- a/crates/reporter/src/plugin/room.rs
++++ b/crates/reporter/src/plugin/room.rs
+@@ -1822,6 +1822,93 @@ mod tests {
+         assert!(state(&room).way.is_empty() && !text.contains("no help") && text.contains("Zebras"));
+     }
+ 
++    fn with_agenda(temp: &TempDir, text: &str) -> (PathBuf, PathBuf) {
++        let dir = PathBuf::from(temp.path(""));
++        std::fs::create_dir(folder(&dir)).unwrap();
++        let file = folder(&dir).join(agenda::FILE);
++        std::fs::write(&file, text).unwrap();
++        (dir, file)
++    }
++
++    #[test]
++    fn life_what_is_kept_only_this_time_goes_from_the_agenda_too() {
++        let temp = TempDir::new();
++        let (dir, file) = with_agenda(&temp, "## Character\n- Wants PNGs of each UI change (2026-05-04)\n- Zebras everywhere (2026-05-04)\n");
++        let room = Room::load(&dir, Weak::new());
++        room.act(RoomAct::Way { on: true });
++        assert!(room.way.offer(classroom_core::Offer { rule: Rule { words: "PNGs of each UI change".into(), ..Default::default() }, key: "a".into() }));
++        room.act(RoomAct::Drop { id: room.way.offers()[0].rule.id.clone() });
++        assert_eq!(1, room.way.never().len());
++        let text = std::fs::read_to_string(&file).unwrap();
++        assert!(!text.contains("PNG"), "{text}");
++    }
++
++    #[test]
++    fn life_an_answer_under_way_does_not_bring_a_forgotten_rule_back() {
++        use std::io::Write;
++        static GO: AtomicBool = AtomicBool::new(false);
++        let temp = TempDir::new();
++        let (dir, file) = with_agenda(&temp, "");
++        let room = Arc::new_cyclic(|me| {
++            let mut room = Room::load(&dir, me.clone());
++            room.agenda.desk.ways = vec![|_, _, _, _| {
++                while !GO.load(Ordering::Relaxed) { std::thread::sleep(Duration::from_millis(5)); }
++                Ok(r#"{"add": [{"part": "Character", "line": "Use tabs", "here": false, "message": 1, "quote": "always use tabs"}]}"#.into())
++            }];
++            room
++        });
++        room.act(RoomAct::Way { on: true });
++        room.act(RoomAct::Rule { text: "Use tabs".into() });
++        let id = room.way.rules()[0].id.clone();
++        room.agenda.hear("Please always use tabs", "", time::now() - HOUR);
++        let ask = room.agenda.next(&room.never(), time::now()).unwrap();
++        // A slow disk: whoever reads the file waits until somebody writes into it.
++        std::fs::remove_file(&file).unwrap();
++        assert!(std::process::Command::new("mkfifo").arg(&file).status().unwrap().success());
++        let (one, other) = (room.clone(), room.clone());
++        let forgets = std::thread::spawn(move || one.act(RoomAct::Forget { id }));
++        std::thread::sleep(Duration::from_millis(200));
++        let answers = std::thread::spawn(move || other.ask_for_agenda(&ask));
++        GO.store(true, Ordering::Relaxed);
++        std::thread::sleep(Duration::from_millis(300));
++        std::fs::OpenOptions::new().write(true).open(&file).unwrap().write_all(b"## Character\n- Always use tabs (2026-05-04)\n- Zebras everywhere (2026-05-04)\n").unwrap();
++        let (_, _) = (forgets.join(), answers.join());
++        let text = std::fs::read_to_string(&file).unwrap();
++        assert!(text.contains("Zebras") && !text.contains("tabs") && room.way.never().len() == 1, "{text}");
++    }
++
++    #[test]
++    fn life_the_questions_know_the_agenda_as_it_is_now_and_nobody_else_does() {
++        static TEXT: Mutex<String> = Mutex::new(String::new());
++        let temp = TempDir::new();
++        let (dir, file) = with_agenda(&temp, "## Goals\n- Zebras everywhere (2026-05-04)\n");
++        let room = Arc::new_cyclic(|me| {
++            let mut room = Room::load(&dir, me.clone());
++            room.asks.desk.ways = vec![|_, text, _, _| { *lock(&TEXT) = text.into(); Ok(r#"{"ask": false}"#.into()) }];
++            room
++        });
++        room.act(RoomAct::Way { on: true });
++        room.way.keep_for_test(Rule { id: "r".into(), words: "The card stays clean".into(), ..Default::default() });
++        for (key, word) in [("a", "Zebras"), ("b", "Giraffes")] {
++            std::fs::write(&file, format!("## Goals\n- {word} everywhere (2026-05-04)\n")).unwrap();
++            let start = time::now() - MINUTE;
++            let chat = SessionReport { folder: Some("/w".into()), ..report(key, SessionStatus::Working) };
++            room.apply(&SessionReport { sent_at: start, task: Some("Add a colour picker".into()), ..chat.clone() });
++            for step in 1..=3 {
++                room.apply(&SessionReport { sent_at: start + step * SECOND, action: Some("edit".into()), detail: Some("Edit: card.js".into()), call: Some(step.to_string()), ..chat.clone() });
++                room.apply(&SessionReport { sent_at: start + step * SECOND + 1, action: Some("edit".into()), detail: Some("Edit: card.js".into()), action_done: true, call: Some(step.to_string()), ..chat.clone() });
++            }
++            room.look_after();
++            while room.asks.is_busy() { std::thread::sleep(Duration::from_millis(5)); }
++            assert!(lock(&TEXT).contains(&format!("- Goals: \"{word} everywhere\"")), "{}", lock(&TEXT));
++            assert!(!room.latest().1.contains(word));
++        }
++        room.save(true).unwrap();
++        for entry in std::fs::read_dir(&dir).unwrap().chain(std::fs::read_dir(folder(&dir)).unwrap()).flatten().filter(|e| e.path().is_file() && e.path() != file) {
++            assert!(!String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).contains("Giraffes"), "{:?}", entry.path());
++        }
++    }
++
+     #[test]
+     fn changed_files_are_off_at_first_and_remembered() {
+         let temp = TempDir::new();
+diff --git a/crates/reporter/src/plugin/way_asks.rs b/crates/reporter/src/plugin/way_asks.rs
+index 91bedc1..ae9a53e 100644
+--- a/crates/reporter/src/plugin/way_asks.rs
++++ b/crates/reporter/src/plugin/way_asks.rs
+@@ -594,6 +594,92 @@ mod tests {
+         chat.asks.stale(&chat.store.snapshot(), &|_| rules.clone(), chat.now()).pop().map(|(_, stale)| stale)
+     }
+ 
++    /// How many calls a day of 10 hours with 5 busy Claudes makes, with a clock of its own. No model is asked.
++    #[test]
++    fn life_calls_in_a_working_day() {
++        use crate::plugin::agenda::Agenda;
++        use crate::testing::TempDir;
++        use classroom_core::{FakeClock, SessionStore};
++        const DAY: Time = 1_790_000_000_000;
++        // One message in so many minutes for each Claude, and a new task with so many of them.
++        for (each, tasks) in [(25, 2), (10, 3), (5, 4)] {
++            let temp = TempDir::new();
++            let agenda = Agenda::load(std::path::Path::new(&temp.path("")), DAY);
++            let clock = Arc::new(FakeClock::new(DAY));
++            let store = SessionStore::new(clock.clone());
++            let asks = Asks::default();
++            asks.set_on(true);
++            let never: Vec<String> = (0..20).map(|i| format!("Never do the thing {i} that was forgotten long ago")).collect();
++            let rules: Vec<Rule> = (0..15).map(|i| rule(&format!("Rule {i} about how the card and the room should look"))).collect();
++            let mut calls = std::collections::BTreeMap::<&str, (u32, usize, usize)>::new();
++            let mut note = |kind: &'static str, text: &str| {
++                let one = calls.entry(kind).or_default();
++                *one = (one.0 + 1, one.1 + text.chars().count(), one.2.max(text.chars().count()));
++            };
++            let (mut lines, mut begun) = (0, 0);
++            for tick in 0..10 * 60 * 6 {
++                let now = DAY + tick * 10 * SECOND;
++                clock.add(now - classroom_core::Clock::now(&*clock));
++                let tell = |id: i64, hook: Value| {
++                    let mut hook = hook;
++                    (hook["session_id"], hook["cwd"]) = (format!("s{id}").into(), "/home/me/app".into());
++                    let text = hook.to_string();
++                    let report = crate::hook_translator::translate(&crate::json::Json::parse(&text).unwrap(), now, "pc", true).unwrap();
++                    store.apply(&report);
++                    let session = store.at_work(&format!("s{id}")).unwrap();
++                    if let Some(words) = asks.note(&report, &session) {
++                        agenda.hear(&words, "app", now);
++                    }
++                };
++                for id in 0..5 {
++                    let tick = tick - id * 7;
++                    if tick < 0 { continue }
++                    let (minute, second) = (tick / 6, tick % 6);
++                    let (message, into) = (minute / each, minute % each);
++                    if second == 0 && into == 0 {
++                        begun += i32::from(message % tasks == 0);
++                        let words = if message % tasks == 0 { format!("Build the part number {message} of room {id} with a clean look and all that belongs to it. {}", "It has to be quick and easy to read. ".repeat(4)) } else { format!("No, I prefer that it is smaller and calmer, number {message} of room {id}") };
++                        tell(id, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words }));
++                    } else if into == each - 1 && second == 0 {
++                        tell(id, json!({ "hook_event_name": "Stop", "last_assistant_message": "It is done and it works." }));
++                    } else if into < each - 1 && second % 3 == 0 {
++                        let (event, call) = (if second == 3 { "PostToolUse" } else { "PreToolUse" }, minute.to_string());
++                        let tool = if into % 2 == 0 { "Edit" } else { "Read" };
++                        tell(id, json!({ "hook_event_name": event, "tool_name": tool, "tool_use_id": call, "tool_input": { "file_path": format!("/home/me/app/a{}.rs", minute % 7) } }));
++                    }
++                }
++                if let Some(ask) = agenda.next(&never, now) {
++                    let is_add = ask.text.contains("<message number=");
++                    note(if is_add { "agenda: read messages" } else { "agenda: make shorter" }, &ask.text);
++                    // Three new lines each time, and half as many after it was made shorter.
++                    let said = if is_add {
++                        let quote = ask.text.rsplit("<message number=\"1\"").next().unwrap().lines().nth(1).unwrap().chars().take(30).collect::<String>();
++                        let all: Vec<Value> = (0..3).map(|_| { lines += 1; json!({ "part": "Now", "line": format!("Wants topic{lines} with thing{lines} to be calm{lines} and small{lines} for everybody who looks at the room from far away"), "here": false, "message": 1, "quote": quote }) }).collect();
++                        json!({ "add": all }).to_string()
++                    } else {
++                        let count = ask.text.rsplit("<agenda>").next().unwrap().lines().filter(|l| l.contains(" | ")).count();
++                        let all: Vec<Value> = (1..=count).collect::<Vec<_>>().chunks(2).map(|of| { lines += 1; json!({ "part": "Now", "line": format!("Topic{lines} with thing{lines} and calm{lines}"), "of": of }) }).collect();
++                        json!({ "lines": all, "gone": [] }).to_string()
++                    };
++                    agenda.learn(&ask, &said, &never, now).unwrap();
++                    agenda.is_over(true);
++                }
++                asks.refuses(never.clone());
++                asks.knows(agenda.told());
++                if let Some(ask) = asks.next(&store.snapshot(), &|_| rules.clone(), ALONE, now) {
++                    note(if matches!(ask.about, About::Heard { .. }) { "way: read a message for a rule" } else { "way: a question for a task" }, &ask.text);
++                    let session = store.at_work(&ask.key).unwrap();
++                    let news = asks.learn(&ask, r#"{"ask": false, "lasting": false}"#, &session, &rules, ALONE, now);
++                    asks.is_over(news);
++                }
++            }
++            println!("DAY: 5 Claudes, a message each {each} minutes, {begun} tasks: {} calls", calls.values().map(|c| c.0).sum::<u32>());
++            for (kind, (count, letters, most)) in &calls {
++                println!("  {kind}: {count} calls, {} letters each, at most {most}, {} in all", letters / *count as usize, letters);
++            }
++        }
++    }
++
+     #[test]
+     fn there_are_two_moments_and_each_comes_once() {
+         let mut chat = chat();

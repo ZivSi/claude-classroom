@@ -1,0 +1,339 @@
+diff --git a/crates/reporter/src/plugin/agenda.rs b/crates/reporter/src/plugin/agenda.rs
+index 9fac8b5..dcbc4c8 100644
+--- a/crates/reporter/src/plugin/agenda.rs
++++ b/crates/reporter/src/plugin/agenda.rs
+@@ -527,3 +527,334 @@ mod tests {
+         ask(START + COMPACT_EVERY);
+     }
+ }
++
++/// What should be true of the file. Each of these failed on 089d6a1, except those that say "right".
++#[cfg(test)]
++mod file_tests {
++    use super::*;
++    use crate::testing::TempDir;
++    use serde_json::json;
++
++    const NOW: Time = 1_780_000_000_000;
++
++    fn load(temp: &TempDir) -> Agenda {
++        Agenda::load(Path::new(&temp.path("")), NOW)
++    }
++    fn put(temp: &TempDir, text: &str) {
++        std::fs::write(temp.path(FILE), text).unwrap();
++    }
++    fn file(temp: &TempDir) -> String {
++        std::fs::read_to_string(temp.path(FILE)).unwrap_or_default()
++    }
++    fn rewritten(text: &str) -> String {
++        Page::read(text, NOW).write()
++    }
++    /// A message is heard and a model finds a line in it.
++    fn grow(agenda: &Agenda, now: Time) -> Result<bool, &'static str> {
++        agenda.hear("I want one classroom for all my Claudes", "", now - WAIT);
++        lock(&agenda.state).added_at = 0;
++        let ask = agenda.next(&[], now).expect("a question");
++        let said = json!({ "add": [{ "part": "Goals", "line": "One classroom for all", "here": false, "message": 1, "quote": "one classroom for all" }] }).to_string();
++        let result = agenda.learn(&ask, &said, &[], now);
++        agenda.is_over(true);
++        result
++    }
++
++    #[test]
++    fn t01_bold_and_signs_at_the_start_stay_without_a_dash() {
++        let mut bad = vec![];
++        for words in ["**Ship it** in June", "*Maybe* a phone app", "--verbose stays the default", "+1 person in the team", "-5 percent memory", "**Everything** is fast"] {
++            let out = rewritten(&format!("## Goals\n{words} (2026-05-04)\n"));
++            if !out.contains(&format!("- {words} (2026-05-04)")) { bad.push((words, out.lines().find(|l| l.contains("2026-05-04")).unwrap_or("").to_owned())); }
++        }
++        assert!(bad.is_empty(), "{bad:#?}");
++    }
++
++    #[test]
++    fn t02_a_long_line_of_the_person_is_not_cut() {
++        let long = format!("{} THE END", "word ".repeat(250).trim());
++        assert!(rewritten(&format!("## Goals\n- {long}\n")).contains("THE END"));
++    }
++
++    #[test]
++    fn t03_other_headings_of_their_own_are_not_for_a_model() {
++        let mut bad = vec![];
++        for head in ["# Private", "### Private", "#### Private", "##\tPrivate", " ## Private", "Private\n======="] {
++            let page = Page::read(&format!("## Ideas\n- A phone app (2026-05-04)\n\n{head}\n\nSee the doctor on Monday\n"), NOW);
++            if page.lines.len() != 1 { bad.push((head, page.write().split("## Ideas").nth(1).unwrap().to_owned())); }
++        }
++        assert!(bad.is_empty(), "{bad:#?}");
++    }
++
++    #[test]
++    fn t04_windows_marks_the_file_with_a_bom() {
++        let page = Page::read("\u{FEFF}## Goals\n- Ship it (2026-05-04)\n", NOW);
++        let whole = rewritten(&format!("\u{FEFF}{}", rewritten("## Goals\n- Ship it (2026-05-04)\n")));
++        assert!(page.lines.len() == 1 && !whole.contains("Notes"), "{page:?}\n{whole}");
++    }
++
++    #[test]
++    fn t05_text_before_the_first_heading_stays_as_it_is() {
++        let mut bad = vec![];
++        for text in ["First part.\n\nSecond part.", "Claudes", "your words count", "a"] {
++            let out = rewritten(&format!("{HEAD}\n{text}\n\n## Goals\n- Ship it (2026-05-04)\n"));
++            if !out.replacen(HEAD, "", 1).contains(text) { bad.push((text, out)); }
++        }
++        assert!(bad.is_empty(), "{bad:#?}");
++    }
++
++    #[test]
++    fn t06_what_hangs_together_stays_together() {
++        let mut bad = vec![];
++        for text in ["- Ship the card\n  - first the tests\n  - then the docs", "- A goal that is so long that the editor\n  has wrapped it here", "```\ncargo test\n\ncargo build\n```", "| a | b |\n|---|---|\n| 1 | 2 |"] {
++            let out = rewritten(&format!("## Goals\n{text}\n"));
++            let again = rewritten(&out);
++            if out != again || !out.contains(text) { bad.push(out.split("## Goals").nth(1).unwrap().split("## Now").next().unwrap().to_owned()); }
++        }
++        assert!(bad.is_empty(), "{}", bad.join("\n=====\n"));
++    }
++
++    #[test]
++    fn t07_their_own_part_stays_where_it_is() {
++        let out = rewritten("## Shopping\n- Milk\n\n## Goals\n- Ship it (2026-05-04)\n");
++        assert!(out.find("Shopping") < out.find("## Goals"), "{out}");
++    }
++
++    /// Run with TZ=Pacific/Auckland
++    #[test]
++    fn t08_a_date_stays_in_each_time_zone() {
++        let mut text = "## Goals\n- Ship it (2026-05-04)\n".to_owned();
++        let mut all = vec![];
++        for _ in 0..5 {
++            text = rewritten(&text);
++            all.push(text.lines().find(|l| l.contains("Ship it")).unwrap().to_owned());
++        }
++        assert!(all.iter().all(|l| l.contains("2026-05-04")), "{all:#?}");
++    }
++
++    #[test]
++    fn t09_a_deadline_is_not_the_date_of_the_line() {
++        let temp = TempDir::new();
++        put(&temp, "## Goals\n- Show it at the fair (2031-09-01)\n");
++        assert!(load(&temp).told().contains("2031-09-01"), "{}", load(&temp).told());
++    }
++
++    #[test]
++    fn t10_it_never_writes_a_file_that_it_cannot_read_again() {
++        let temp = TempDir::new();
++        let notes = "x".repeat(99) + "\n";
++        put(&temp, &format!("## Goals\n- Ship it (2026-05-04)\n\n## Notes\n{}", notes.repeat(654)));
++        let agenda = load(&temp);
++        assert!(std::fs::metadata(temp.path(FILE)).unwrap().len() < MAX_FILE as u64);
++        let first = grow(&agenda, NOW);
++        let size = file(&temp).len();
++        let second = grow(&agenda, NOW + HOUR);
++        assert!(second != Err(UNREADABLE), "first {first:?}, then {size} bytes, limit {MAX_FILE}, second {second:?}, after a restart {} lines", lock(&load(&temp).state).page.lines.len());
++    }
++
++    #[test]
++    fn t11_the_copy_loses_a_forgotten_line_too() {
++        let temp = TempDir::new();
++        put(&temp, "## Goals\n- Ship it (2026-05-04)\n");
++        std::fs::write(temp.path(BEFORE), "## Goals\n- Zebras everywhere (2026-05-04)\n- Ship it (2026-05-04)\n").unwrap();
++        load(&temp).forget_like("Zebras everywhere").unwrap();
++        assert!(!std::fs::read_to_string(temp.path(BEFORE)).unwrap_or_default().contains("Zebras"));
++    }
++
++    /// The disk takes nothing, as if it were full.
++    fn block(temp: &TempDir, is_full: bool) {
++        let other = temp.path(&format!("{FILE}.{}.classroom-tmp", std::process::id()));
++        if is_full { std::fs::create_dir(other).unwrap() } else { std::fs::remove_dir(other).unwrap() }
++    }
++
++    #[test]
++    fn t12_a_full_disk_loses_no_messages() {
++        let temp = TempDir::new();
++        let agenda = load(&temp);
++        block(&temp, true);
++        assert!(grow(&agenda, NOW).is_err());
++        block(&temp, false);
++        agenda.look();
++        assert!(!lock(&agenda.state).heard.is_empty(), "the messages are gone and the line too: {:?}", file(&temp));
++    }
++
++    #[test]
++    fn t13_what_was_forgotten_while_the_disk_was_full_is_not_told() {
++        let temp = TempDir::new();
++        put(&temp, "## Goals\n- Zebras everywhere (2026-05-04)\n");
++        let agenda = load(&temp);
++        block(&temp, true);
++        assert!(agenda.forget_like("Zebras everywhere").is_err());
++        block(&temp, false);
++        agenda.look();
++        assert!(!agenda.told().contains("Zebras"), "{}", agenda.told());
++    }
++
++    #[test]
++    fn t14_an_unreadable_file_holds_nobody_up() {
++        let temp = TempDir::new();
++        std::fs::create_dir(temp.path(FILE)).unwrap();
++        let agenda = std::sync::Arc::new(load(&temp));
++        let other = agenda.clone();
++        let look = std::thread::spawn(move || other.look());
++        std::thread::sleep(Duration::from_millis(50));
++        let begin = Instant::now();
++        agenda.hear("I want one classroom for all my Claudes", "", NOW);
++        let took = begin.elapsed();
++        look.join().unwrap();
++        assert!(took < Duration::from_millis(100), "a message waited {took:?}");
++    }
++
++    #[test]
++    fn t15_who_saves_in_the_same_moment_loses_nothing() {
++        let (mut lost, mut longest) = (0, Duration::ZERO);
++        for i in 0..200u64 {
++            let temp = TempDir::new();
++            put(&temp, "## Goals\n- Ship it (2026-05-04)\n");
++            let agenda = load(&temp);
++            let path = temp.path(FILE);
++            let editor = std::thread::spawn(move || {
++                std::thread::sleep(Duration::from_micros(i * 10));
++                std::fs::write(path, "## Goals\n- Ship it (2026-05-04)\n- What I just wrote (2026-05-05)\n").unwrap();
++            });
++            let begin = Instant::now();
++            let _ = grow(&agenda, NOW);
++            longest = longest.max(begin.elapsed());
++            editor.join().unwrap();
++            lost += u32::from(!file(&temp).contains("What I just wrote"));
++        }
++        assert_eq!(0, lost, "of 200 saves; the longest write took {longest:?}");
++    }
++
++    #[test]
++    fn t16_a_link_to_a_drive_that_is_away_stays() {
++        let temp = TempDir::new();
++        std::os::unix::fs::symlink(temp.path("away/agenda.md"), temp.path(FILE)).unwrap();
++        let _ = grow(&load(&temp), NOW);
++        assert!(std::fs::symlink_metadata(temp.path(FILE)).unwrap().is_symlink());
++    }
++
++    fn ten(more: &str) -> String {
++        let lines: String = (0..10).map(|i| format!("- Topic{i} thing{i} matters{i}. (2026-05-{:02})\n", i + 1)).collect();
++        format!("## Goals\n{lines}{more}")
++    }
++
++    #[test]
++    fn t17_a_long_line_that_stays_as_it_is_does_not_stop_the_shortening() {
++        let temp = TempDir::new();
++        let long = "My own thought ".repeat(13).trim().to_owned();
++        put(&temp, &ten(&format!("- {long} (2026-05-20)\n")));
++        let agenda = load(&temp);
++        lock(&agenda.state).is_longer = true;
++        let ask = agenda.next(&[], NOW + COMPACT_EVERY).unwrap();
++        let said = json!({ "lines": [{ "part": "Goals", "line": "All topics in one", "of": (1..=10).collect::<Vec<_>>() }, { "part": "Goals", "line": long, "of": [11] }], "gone": [] }).to_string();
++        assert_eq!(Ok(true), agenda.learn(&ask, &said, &[], NOW));
++    }
++
++    #[test]
++    fn t18_one_line_with_two_dates_does_not_stop_the_shortening_for_ever() {
++        let temp = TempDir::new();
++        put(&temp, &ten("- The fair is 2026-09-01 - 2026-09-04 in Berlin (2026-05-20)\n"));
++        let agenda = load(&temp);
++        lock(&agenda.state).is_longer = true;
++        assert!(agenda.next(&[], NOW + COMPACT_EVERY).is_some());
++    }
++
++    #[test]
++    fn t19_what_the_person_wrote_by_hand_outlives_a_model() {
++        let temp = TempDir::new();
++        put(&temp, &ten("- Never sell my data\n"));
++        let agenda = load(&temp);
++        for i in 1..=2 {
++            lock(&agenda.state).is_longer = true;
++            let ask = agenda.next(&[], NOW + i * COMPACT_EVERY).unwrap();
++            let count = lock(&agenda.state).page.lines.len() as u64;
++            let keep: Vec<Value> = (1..=count.min(10)).map(|n| json!({ "part": "Goals", "line": format!("Topic{n} round{i} word{n}{i}"), "of": [n] })).collect();
++            let gone: Vec<u64> = (11..=count).collect();
++            agenda.learn(&ask, &json!({ "lines": keep, "gone": gone }).to_string(), &[], NOW).unwrap();
++            agenda.is_over(true);
++        }
++        let copy = std::fs::read_to_string(temp.path(BEFORE)).unwrap();
++        assert!(file(&temp).contains("Never sell") || copy.contains("Never sell"), "gone from both after two rounds");
++    }
++
++    #[test]
++    fn t20_at_80_lines_messages_are_not_thrown_away_unseen() {
++        let temp = TempDir::new();
++        let lines: String = (0..80).map(|i| format!("- Topic{i} thing{i} matters{i}. (2026-05-01)\n")).collect();
++        put(&temp, &format!("## Goals\n{lines}"));
++        let agenda = load(&temp);
++        let said = grow(&agenda, NOW);
++        assert!(file(&temp).contains("One classroom") || !lock(&agenda.state).heard.is_empty(), "{said:?}");
++    }
++
++    /// Right: what was written once stays the same when it is read and written again. Counts what the first write loses.
++    #[test]
++    fn t21_random_round_trips() {
++        const BITS: [&str; 34] = ["## Goals", "## now", "## Ideas", "## Character", "## Shopping", "# Top", "### Deep", "- a line (2026-05-04)", "* שלום עולם (2026-05-04)", "לקוחות [חשוב] (2026-02-30)", "plain words", "- [ ] to do", "- [x] done (2026-01-01)",
++            "  - nested", "\tindented", "```", "---", "", "", "   ", "> quote", "1. first", "(2026-05-04)", "- (2026-05-04)", "- x (2026-05-04) (2026-05-05)", "**bold** word", "future (2099-12-31)", "old (0001-01-01)", "text (nine) [ten](http://a.b/c_(d))", "emoji 🧑‍🏫 here", "a\u{200F}b", "## Notes", "-", "tail   "];
++        let mut seed = 42u64;
++        let mut next = |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as usize % n };
++        let letters = |t: &str| { let mut all: Vec<char> = t.chars().filter(|c| c.is_alphabetic()).collect(); all.sort_unstable(); all };
++        let (mut unstable, mut fewer) = (vec![], vec![]);
++        for _ in 0..50_000 {
++            let end = ["\n", "\r\n"][next(2)];
++            let text: String = (0..next(14)).map(|_| format!("{}{end}", BITS[next(BITS.len())])).collect();
++            let page = Page::read(&text, NOW);
++            let once = page.write();
++            let again = Page::read(&once, NOW);
++            if again.write() != once || again.own != page.own { unstable.push((text.clone(), once.clone())); }
++            let (mut have, want) = (letters(&once).into_iter().peekable(), letters(&text.replace("## Goals", "").replace("## now", "").replace("## Ideas", "").replace("## Character", "")));
++            if !want.iter().all(|c| { while have.peek().is_some_and(|h| h < c) { have.next(); } have.next_if_eq(c).is_some() }) { fewer.push((text, once)); }
++        }
++        unstable.sort_by_key(|(t, _)| t.len());
++        fewer.sort_by_key(|(t, _)| t.len());
++        assert!(unstable.is_empty() && fewer.is_empty(), "unstable {}: {:#?}\nfewer letters {}: {:#?}", unstable.len(), unstable.first(), fewer.len(), fewer.first());
++    }
++
++    /// Right: private file and copy, also if it was open to others, and a link that leads somewhere is kept.
++    #[test]
++    fn t22_rights_and_links() {
++        use std::os::unix::fs::PermissionsExt;
++        let temp = TempDir::new();
++        std::fs::write(temp.path("real.md"), ten("")).unwrap();
++        std::fs::set_permissions(temp.path("real.md"), std::fs::Permissions::from_mode(0o644)).unwrap();
++        std::os::unix::fs::symlink(temp.path("real.md"), temp.path(FILE)).unwrap();
++        let agenda = load(&temp);
++        assert_eq!(Ok(true), grow(&agenda, NOW));
++        assert!(std::fs::symlink_metadata(temp.path(FILE)).unwrap().is_symlink());
++        assert_eq!(0o600, std::fs::metadata(temp.path("real.md")).unwrap().permissions().mode() & 0o777);
++        // Deleted: it begins anew. Moved back: it counts again.
++        std::fs::rename(temp.path("real.md"), temp.path("x.md")).unwrap();
++        agenda.look();
++        assert!(agenda.told().is_empty());
++        std::fs::rename(temp.path("x.md"), temp.path("real.md")).unwrap();
++        agenda.look();
++        assert!(agenda.told().contains("Topic9"));
++    }
++
++    #[test]
++    fn t23_a_file_that_the_person_made_read_only_is_left_alone() {
++        use std::os::unix::fs::PermissionsExt;
++        let temp = TempDir::new();
++        put(&temp, &ten(""));
++        std::fs::set_permissions(temp.path(FILE), std::fs::Permissions::from_mode(0o444)).unwrap();
++        let _ = grow(&load(&temp), NOW);
++        assert!(!file(&temp).contains("One classroom"));
++    }
++
++    /// Right: also if the disk is really full, the old file stays whole. CLASSROOM_SMALL: a tiny tmpfs.
++    #[test]
++    #[ignore]
++    fn t24_a_disk_that_is_really_full() {
++        let dir = PathBuf::from(std::env::var("CLASSROOM_SMALL").unwrap());
++        let old = ten("");
++        std::fs::write(dir.join(FILE), &old).unwrap();
++        let _ = std::fs::write(dir.join("filler"), vec![0u8; 1 << 20]);
++        let agenda = Agenda::load(&dir, NOW);
++        let said = grow(&agenda, NOW);
++        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name()).collect();
++        println!("{said:?} {left:?}");
++        assert!(said.is_err() && std::fs::read_to_string(dir.join(FILE)).unwrap() == old && left.len() == 2);
++    }
++}
