@@ -83,7 +83,7 @@ impl Question {
             // The news of one agent answers nothing that another one asks.
             Some(Working) if report.goes_on => open.retain(|q| q.agent != agent),
             // Claude Code starts again. What its last turn ended with waits for the next prompt.
-            Some(Idle) if report.rank == 0 => open.retain(|q| q.reply || q.error.is_some()),
+            Some(Idle) if report.activity.as_deref() == Some("") => open.retain(|q| q.reply || q.error.is_some()),
             // A prompt or an interruption.
             _ => open.clear(),
         }

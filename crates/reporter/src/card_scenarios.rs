@@ -285,6 +285,9 @@ fn a_question_survives_a_restart_of_claude_code() {
         close other                  => Needs acknowledgement: Asked you a question
         open resume                  => Needs acknowledgement: Asked you a question
         prompt Blue                  => Working
+        stop And which size?         => Needs acknowledgement: And which size?
+        interrupt                    => Idle: Interrupted
+        prompt Large                 => Working
         stop Done with it.           => Finished
         open resume                  => Idle");
 }
