@@ -1212,7 +1212,9 @@ mod tests {
         assert!(news["card"]["insight"]["head"].is_string());
         let states: Vec<_> = way["steps"].as_array().unwrap().iter().map(|s| s["state"].as_str().unwrap()).collect();
         assert_eq!(vec!["done", "now", "next"], states);
-        assert_eq!((json!(3 * MINUTE), Value::Null), (way["steps"][0]["took"].clone(), way["steps"][0]["since"].clone()));
+        // The clock was read twice for that.
+        assert!((way["steps"][0]["took"].as_i64().unwrap() - 3 * MINUTE).abs() < 5);
+        assert_eq!(Value::Null, way["steps"][0]["since"]);
         assert_eq!((json!("It crashes."), Value::Null), (way["steps"][1]["why"].clone(), way["steps"][1]["took"].clone()));
         assert!((way["steps"][1]["since"].as_i64().unwrap() - time::parse(&began).unwrap()).abs() < 5);
         // It has stopped, and so has the clock of its step.

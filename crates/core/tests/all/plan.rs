@@ -143,7 +143,7 @@ fn the_steps_that_claude_told() {
     let states = || steps(&t).into_iter().map(|s| s.1).collect::<Vec<_>>();
     tell(true, None, "read a.rs");
     assert_eq!(vec![Now, Next, Next], states(), "the first one begins by itself");
-    tell(false, Some("fix the bug"), "edit a.rs");
+    tell(false, Some("bug to fix"), "edit a.rs");
     assert_eq!(vec![Now, Next, Next], states(), "unknown words change nothing");
     tell(false, Some("Fix bug."), "edit a.rs");
     assert_eq!(vec![Done, Now, Next], states());
@@ -599,4 +599,90 @@ fn a_new_list_owes_nothing_to_the_one_of_an_earlier_prompt() {
     assert_eq!((vec![Now, Next], None), after(&other, true));
     assert_eq!((vec![Done, Next], some("Two fail")), after(&other, false));
     assert_eq!((vec![Done, Now, Next], some("Two fail")), after(&["Run tests", "Fix bug", "Commit it"], true), "the same list goes on");
+}
+
+/// The states of a told plan after Claude said "STEP: `now`".
+fn after_step(list: &[&str], now: &str) -> Vec<StepState> {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, list, None);
+    tell_steps(&t, &[], Some(now));
+    let steps = list.iter().map(|words| TodoStep { words: (*words).into(), ..TodoStep::default() }).collect();
+    let mut kept = Todo { told: true, steps, ..Todo::default() };
+    kept.steps[0].state = Some(Now);
+    kept.add(&Todo { now: some(now), ..Todo::default() }, false);
+    assert_eq!(steps_of(&t), kept.steps.iter().map(|s| s.state.unwrap_or_default()).collect::<Vec<_>>(), "the watcher knows the same: {now}");
+    steps_of(&t)
+}
+
+#[test]
+fn a_step_in_slightly_other_words_is_the_planned_one() {
+    let plan = ["Read code", "Fix bug", "Update the docs and tests", "Run tests"];
+    for now in ["Fix bug", "FIX BUG!", "**Fix bug**", "`Fix` bug…", "Fix-bug", "Fix bug (it crashes)"] {
+        assert_eq!(vec![Done, Now, Next, Next], after_step(&plan, now), "as before: {now}");
+    }
+    for now in ["Fix the bug", "fix a bug.", "Fix this bug", "2. Fix bug", "2) Fix the bug", "2/4: Fix bug", "#2 Fix bug"] {
+        assert_eq!(vec![Done, Now, Next, Next], after_step(&plan, now), "{now}");
+    }
+    assert_eq!(vec![Done, Done, Now, Next], after_step(&plan, "Update docs & tests"), "the plan can have the small words, too");
+    assert_eq!(vec![Done, Done, Done, Now], after_step(&["Fix", "Read code", "Fix it", "Fix bug"], "Fix the bug"), "better than one that only begins like it");
+    assert_eq!(vec![Now, Next, Next, Next], after_step(&plan, "Tests to run"), "the order of the words counts");
+}
+
+#[test]
+fn steps_that_only_small_words_tell_apart_stay_unclear() {
+    let plan = ["Read code", "Fix bug", "Fix the bug"];
+    assert_eq!(vec![Now, Next, Next], after_step(&plan, "Fix a bug"));
+    assert_eq!(vec![Done, Now, Next], after_step(&plan, "fix bug"));
+    assert_eq!(vec![Done, Done, Now], after_step(&plan, "Fix the bug."));
+    // The same words twice are not unclear: the one that is still to do is meant.
+    assert_eq!(vec![Done, Now, Next], after_step(&["Read code", "Run tests", "Run tests"], "Run the tests"));
+}
+
+#[test]
+fn a_list_told_again_in_slightly_other_words_goes_on() {
+    let again = |first: &[&str], now: &str, second: &[&str]| {
+        let t = test();
+        prompt(&t);
+        let mut kept = Todo::default();
+        for (words, now) in [(first, None), (&[], Some(now)), (second, None)] {
+            tell(&t, words, now, None);
+            let steps = words.iter().map(|words| TodoStep { words: (*words).into(), ..TodoStep::default() }).collect();
+            kept.add(&Todo { all: !words.is_empty(), told: !words.is_empty(), steps, now: now.map(str::to_owned), found: None }, false);
+        }
+        let states = steps_of(&t);
+        assert!(kept.steps.iter().zip(&states).all(|(s, state)| s.state.is_none_or(|s| s == *state)), "the watcher knows the same");
+        assert!(kept.steps.iter().any(|s| s.state == Some(Now)) == states.contains(&Now));
+        (states, steps(&t).into_iter().map(|s| s.2).collect::<Vec<_>>())
+    };
+    let plan = ["Read code", "Fix bug", "Run tests"];
+    let (states, took) = again(&plan, "Fix bug", &["Read the code", "Fix the bug", "Run tests", "Commit it"]);
+    assert_eq!(vec![Done, Now, Next, Next], states);
+    assert_eq!(vec![Some(SECOND), Some(SECOND), None, None], took, "its time goes on, too");
+    // The one with exactly these words comes first, wherever it stands.
+    assert_eq!(vec![Done, Next, Now], again(&plan, "Fix bug", &["Read code", "Fix a bug", "Fix bug"]).0);
+    assert_eq!(vec![Done, Now, Next], again(&["Run tests", "Fix it", "Run tests"], "Fix it", &["Run the tests", "Fix it", "Run the tests"]).0);
+    // Another step that only begins like it is not done.
+    assert_eq!(vec![Next, Now], again(&["Read", "Fix bug"], "Fix bug", &["Read docs", "Fix bug"]).0);
+}
+
+#[test]
+fn the_step_that_fits_best_is_meant() {
+    let plan = ["Test", "Test page", "Commit"];
+    assert_eq!(vec![Done, Now, Next], after_step(&plan, "Test page layout"));
+    assert_eq!(vec![Done, Done, Now], after_step(&["Read code", "Fix", "Fix login page"], "Fix login page on phones"));
+    assert_eq!(vec![Done, Now, Next], after_step(&["Read code", "Test page", "Test form"], "Test"), "the first of those that fit as well");
+}
+
+#[test]
+fn a_step_ends_with_a_whole_word() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Read code", "Level 1", "Level 2"], None);
+    tell_steps(&t, &[], Some("Level 12"));
+    let step = |words: &str, state| (words.to_owned(), state);
+    assert_eq!(vec![step("Read code", Done), step("Level 12", Now), step("Level 1", Next), step("Level 2", Next)], steps_with(&t));
+    let plan = ["Read code", "Run tests", "Level 1"];
+    assert_eq!(vec![Done, Done, Now], after_step(&plan, "Level 1 again"));
+    assert_eq!(vec![Done, Now, Next], after_step(&plan, "Run test"), "one or many is the same");
 }
