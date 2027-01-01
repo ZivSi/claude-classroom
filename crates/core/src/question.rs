@@ -69,7 +69,9 @@ impl Question {
             Some(NeedsYou) if call.is_empty() && report.activity.is_none() && !open.is_empty() => {}
             Some(NeedsYou) => {
                 open.retain(|q| !q.is_about(agent, call));
-                open.push(Question { agent: agent.into(), call: call.into(), at, activity: report.activity.clone(), action: report.action.clone(), error: report.error.clone(), reply: report.reply });
+                // Only a notice has no words.
+                let activity = report.activity.clone().or_else(|| Some("Needs your input".into()));
+                open.push(Question { agent: agent.into(), call: call.into(), at, activity, action: report.action.clone(), error: report.error.clone(), reply: report.reply });
                 if open.len() > 20 {
                     open.remove(0);
                 }
@@ -80,8 +82,14 @@ impl Question {
             }
             // The news of one agent answers nothing that another one asks.
             Some(Working) if report.goes_on => open.retain(|q| q.agent != agent),
-            // A prompt, an interruption or a new start.
+            // Claude Code starts again. What its last turn ended with waits for the next prompt.
+            Some(Idle) if report.activity.as_deref() == Some("") => open.retain(|q| q.reply || q.error.is_some()),
+            // A prompt or an interruption.
             _ => open.clear(),
+        }
+        // Whoever does not run any more asks nothing.
+        if let Some(running) = &report.running {
+            open.retain(|q| q.agent.is_empty() || running.iter().any(|r| r.id == q.agent));
         }
         // The end of a turn also ends what it still asked.
         if report.reply {

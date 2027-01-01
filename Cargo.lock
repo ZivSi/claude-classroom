@@ -134,6 +134,7 @@ name = "claude-reporter"
 version = "1.0.0"
 dependencies = [
  "classroom-core",
+ "classroom-gfx",
  "classroom-note",
  "classroom-scene",
  "libc",

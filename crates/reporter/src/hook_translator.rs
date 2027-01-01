@@ -137,8 +137,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             }
             Some("quota_auto_resume_fired" | "elicitation_complete" | "elicitation_response") => say(Working, words("Thinking"), None),
             // The matching PermissionRequest already said which tool it is, so keep that text.
-            Some("permission_prompt") => say(NeedsYou, None, None),
-            Some("elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input") => say(NeedsYou, words("Needs your input"), None),
+            Some("permission_prompt" | "agent_needs_input") => say(NeedsYou, None, None),
+            Some("elicitation_dialog" | "elicitation_url_dialog") => say(NeedsYou, words("Needs your input"), None),
             _ => return None,
         },
         "Stop" => {

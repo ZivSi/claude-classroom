@@ -122,6 +122,9 @@ pub struct Session {
     /// Its own turn is over, and it only goes on when its agents or its workflow are done.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub for_others: bool,
+    /// That is a workflow, which starts one agent after the other.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub for_workflow: bool,
     /// Its subagents, including some that have just ended.
     #[serde(deserialize_with = "json::list")]
     pub agents: Vec<SubAgent>,
@@ -256,7 +259,7 @@ impl Default for Session {
             waits: false,
             agents: Vec::new(),
             aides: Vec::new(),
-            for_others: false,
+            for_others: false, for_workflow: false,
             dod: String::new(),
             docs: Vec::new(),
             said: String::new(),
@@ -577,17 +580,26 @@ impl Session {
     pub(crate) fn go_on(&mut self, now: Time) {
         self.status = SessionStatus::Working;
         self.waits = false;
-        self.activity = match self.agents.iter().filter(|a| !a.done).count() {
-            _ if !self.for_others => "Thinking".into(),
-            0 => "Waiting for a workflow".into(),
-            1 => "Waiting for 1 agent".into(),
-            count => format!("Waiting for {count} agents"),
-        };
+        self.activity = "Thinking".into();
         if self.for_others {
             self.action.clear();
+            self.count_agents(now);
         }
         self.action_done = true;
         self.action_since = now;
+    }
+
+    /// While it waits for others: for how many.
+    pub(crate) fn count_agents(&mut self, now: Time) {
+        if self.for_others && self.status == SessionStatus::Working {
+            self.activity = if self.for_workflow { WORKFLOW.into() } else { waiting_for(self.agents_at_work(now).count()) };
+        }
+    }
+
+    /// Its own turn is over, and only its agents go on: what it does then.
+    pub fn waits_for_agents(&self, now: Time) -> Option<String> {
+        let is_over = self.status == SessionStatus::Finished && self.status_at(now) == SessionStatus::Working;
+        is_over.then(|| waiting_for(self.agents_at_work(now).count()))
     }
 
     /// Shows the latest open question.
@@ -607,7 +619,7 @@ impl Session {
             self.status = SessionStatus::Working;
             self.plan.reopen_end();
             self.questions = Vec::new();
-            self.activity = if team.len() == 1 { "Waiting for 1 agent".into() } else { format!("Waiting for {} agents", team.len()) };
+            self.activity = waiting_for(team.len());
             (self.ended_at, self.completed_at, self.last_beat) = (None, None, None);
         }
         // What the team does is a sign of life of the session, too.
@@ -643,7 +655,9 @@ impl Session {
         if known(&id).is_none() {
             // Nobody tells its end when somebody stops it.
             for aide in self.aides.iter_mut().filter(|a| a.status != SessionStatus::Finished && a.failure().is_none() && known(&a.session_id).is_some_and(|a| a.done)) {
-                Arc::make_mut(aide).status = SessionStatus::Idle;
+                let aide = Arc::make_mut(aide);
+                aide.status = SessionStatus::Idle;
+                aide.leave_work();
             }
             return false;
         }
@@ -699,7 +713,7 @@ impl Session {
         let is_between = report.task.is_some() && report.steers && !self.task.is_empty() && self.status_at(now) == SessionStatus::Working && !self.waits_for_others();
         self.trail.goes_on = is_between;
         let was_asked = (has_wish || self.waits_for_reply()) && !self.task.is_empty();
-        let questions = if self.ended_at.is_none() { &self.questions[..] } else { &[] };
+        let questions = if self.ended_at.is_none() || report.status == Some(SessionStatus::Idle) { &self.questions[..] } else { &[] };
         let (next, mut open) = Question::after(Some(was), questions, report, at);
         let status = next.unwrap_or(was);
         // Others go on working: show the question that is still open instead.
@@ -801,15 +815,17 @@ impl Session {
             self.waits = report.waits && status == SessionStatus::Working;
             let is_empty = report.action.as_ref().is_none_or(String::is_empty);
             self.for_others = report.status == Some(SessionStatus::Working) && is_empty && !report.waits && report.activity.as_ref().is_some_and(|a| a.starts_with("Waiting for "));
+            self.for_workflow = self.for_others && report.activity.as_deref() == Some(WORKFLOW);
         }
         if report.is_own() {
             self.jobs = crate::Job::after(&self.jobs, report, now);
         }
 
         let asked = open.last().filter(|_| still_waiting);
+        let shown = open.last().filter(|_| status == SessionStatus::NeedsYou);
         // What an agent does stands on its own card, and its Claude may do something else, or wait for it.
         let is_own = report.is_own() || report.status != Some(SessionStatus::Working);
-        set(&mut self.activity, asked.map_or(if is_own { &report.activity } else { &None }, |q| &q.activity), 200);
+        set(&mut self.activity, shown.map_or(if is_own { &report.activity } else { &None }, |q| &q.activity), 200);
         if let Some(action) = asked.and_then(|q| q.action.as_deref()) {
             self.action = clean(action, 60);
             self.action_done = false;
@@ -822,10 +838,14 @@ impl Session {
             self.action = action;
             self.action_done = report.action_done;
         }
-        if was == SessionStatus::NeedsYou && status == SessionStatus::Working && !is_own {
-            // The person has answered its agent. The question is no longer what it does.
+        // Its own turn was over, so it can only wait for that agent.
+        let has_stopped = was == SessionStatus::Finished || was == SessionStatus::Idle && !is_never(&self.own_sent_at);
+        if status == SessionStatus::Working && (was == SessionStatus::NeedsYou || has_stopped) && !report.is_own() {
+            // The person has answered its agent, or that one has left. The question is no longer what it does.
+            self.for_others |= has_stopped;
             self.go_on(now);
         }
+        self.count_agents(now);
         if report.agent.as_ref().is_none_or(|a| a.is_empty()) {
             self.plan_mode = report.plan_mode.unwrap_or(self.plan_mode);
         }
@@ -841,6 +861,17 @@ impl Session {
 /// Never shortened: a part of an id would open something else. Links take dots alone for a step back, even percent-encoded.
 fn is_t3_id(id: &str) -> bool {
     !matches!(id, "" | "." | "..") && len(id) <= 200 && !id.chars().any(char::is_control)
+}
+
+/// What it does while a workflow goes on.
+const WORKFLOW: &str = "Waiting for a workflow";
+
+fn waiting_for(agents: usize) -> String {
+    match agents {
+        0 => "Thinking".into(), // They are done, and Claude hears of it now.
+        1 => "Waiting for 1 agent".into(),
+        count => format!("Waiting for {count} agents"),
+    }
 }
 
 /// None means "unchanged".

@@ -46,7 +46,7 @@ exit or ignores `async`. The first install saves `settings.json.before-classroom
 
 | Hook event | Status |
 | --- | --- |
-| SessionStart | Idle (unchanged after compaction) |
+| SessionStart | Idle (unchanged after compaction). A question or error that ended the last turn stays until the next prompt |
 | UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure | Working. A tool that failed because of an interruption changes nothing. The prompt that says that something in the background is done (`goesOn`) is no new task |
 | PreToolUse for AskUserQuestion or ExitPlanMode | Needs you. T3 Code keeps a question with choices when it closes, so such a session goes on waiting, as with `reply` |
 | PermissionRequest, Notification that asks for input | Needs you |
@@ -75,7 +75,8 @@ that was not known adds it, so a lost start does no harm. Several agents report 
 order: a report that is late for the session can still be news about its agent. Agents that ended are remembered for
 2 minutes, so that a late report does not bring them back. An interruption or the end of the session ends them all, and one
 that was silent for 30 minutes is dropped. At the end of a turn, `SessionReport::running` names the agents that really go on, and
-all others are done. That repairs whatever was lost.
+all others are done, and their questions are over. That repairs whatever was lost.
+While a session only waits for its agents, its activity says for how many still (`Session::count_agents`).
 
 `Session::aides` holds what each agent does, as a small session with the agent's id: its title is the real name, its folder the type. Reports bring it in `own`.
 At most 50 are kept. They stand beside the sessions, for the page in `RoomState::aides` and in the file in `SavedSessions::aides`. The page reads sessions only from

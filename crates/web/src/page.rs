@@ -265,7 +265,9 @@ impl Page {
         let now = now();
         self.computers = std::mem::take(&mut state.computers);
         let is_away = |s: &Session| self.computers.iter().any(|c| c.away && s.t3_environment.as_ref() == Some(&c.id));
-        state.aides.iter_mut().for_each(|s| s.cut_off = is_away(s).then(|| s.last_heard()));
+        // An agent is on the computer of its Claude.
+        let far: HashSet<&str> = state.tables.iter().filter(|s| is_away(s)).flat_map(|s| s.agents.iter().map(|a| &*a.id)).collect();
+        state.aides.iter_mut().for_each(|s| s.cut_off = far.contains(s.key()).then(|| s.last_heard()));
         let mut seen = HashSet::new();
         for all in [&mut state.tables, &mut state.sofa, &mut state.helpers] {
             all.retain(|s| !s.session_id.is_empty() && seen.insert(s.session_id.clone()));
@@ -584,7 +586,7 @@ impl Page {
                 // An agent is as silent as its session.
                 let last = if rests || agent.is_some_and(|a| a.done) { None } else { [who, &**s].into_iter().find_map(|s| card::last_news(s, now)) };
                 let card = match agent {
-                    Some(agent) => card.of_agent(s, agent, who),
+                    Some(agent) => card.of_agent(s, agent, who, now),
                     None => card.sent(sent),
                 }.heard(last);
                 match &self.doc {
@@ -2206,6 +2208,21 @@ mod tests {
         let mut led = page_of(Finished, 9, true, json!([{ "id": "x", "at": at }]));
         assert_eq!("Offline", status(&mut led).0);
         assert_eq!(0, led.find("a").unwrap().crew(now()).count());
+        // So does its own card: an agent is where its Claude is.
+        let agent_of = |status: SessionStatus, minutes: i64, away: bool, more: Value| {
+            let at = iso(now() - minutes * MINUTE);
+            let mut boss = json!({ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "lastSentAt": at, "t3Environment": "far", "agents": [{ "id": "x", "at": at }] });
+            boss.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let aide = json!({ "sessionId": "x", "status": serde_json::to_value(Working).unwrap(), "activity": "Bash: ls", "firstSeen": at, "lastSeen": at, "lastSentAt": at });
+            let mut page = page(&json!({ "monitoring": true, "tables": [boss], "aides": [aide], "computers": [{ "id": "far", "away": away }] }));
+            page.select(Shown::Session("a".into(), Some("x".into())));
+            let card = said(&mut page)["card"].clone();
+            (card["status"].as_str().unwrap().to_owned(), card["insight"]["head"].as_str().unwrap_or_default().to_owned())
+        };
+        assert_eq!(is("Working", ""), agent_of(Working, 1, true, json!({})));
+        assert_eq!(is("Offline", "No news from it"), agent_of(Working, 9, true, json!({})));
+        assert_eq!(is("No signal", "No news from it"), agent_of(Working, 20, false, json!({})));
+        assert_eq!("Gone", agent_of(Working, 9, false, json!({ "lastBeat": iso(now() - 9 * MINUTE) })).0);
         // The helper itself is silent: the same for everybody here, until the next news.
         let mut here = page_of(Working, 0, false, json!([]));
         assert_eq!("Working", status(&mut here).0);
@@ -2215,6 +2232,26 @@ mod tests {
         let at = iso(now());
         assert!(here.set_state(json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(Working).unwrap(), "firstSeen": at, "lastSeen": at }] }).to_string().as_bytes()));
         assert_eq!("Working", status(&mut here).0);
+    }
+
+    #[test]
+    fn the_card_and_the_label_call_it_the_same() {
+        let at = iso(now() - MINUTE);
+        let verdict = json!({ "completedAt": at, "points": [{ "words": "It is tested", "proof": "missing" }] });
+        let of = |status: SessionStatus, more: Value| {
+            let mut one = json!({ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "lastSentAt": at, "completedAt": at, "verdict": verdict });
+            one.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let mut page = page(&json!({ "tables": [one] }));
+            page.select(Shown::Session("a".into(), None));
+            let (card, one) = (said(&mut page)["card"]["status"].clone(), page.find("a").unwrap().clone());
+            (card, if one.pull_for_you(now()).is_some() { "PR for you".to_owned() } else { classroom_scene::label::says(&one, now()) })
+        };
+        let long_ago = iso(now() - 9 * MINUTE);
+        let asks = json!({ "lastBeat": long_ago, "lastSeen": long_ago, "questions": [{ "at": at, "activity": "Which one?", "reply": true }] });
+        for (status, more, words) in [(SessionStatus::Finished, json!({}), "Not done"), (SessionStatus::Idle, json!({}), "Idle"),
+            (SessionStatus::Finished, json!({ "pull": { "link": "", "waits": true } }), "PR for you"), (SessionStatus::NeedsYou, asks, "Gone")] {
+            assert_eq!((json!(words), words.to_owned()), of(status, more));
+        }
     }
 
     #[test]

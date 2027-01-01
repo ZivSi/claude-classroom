@@ -12,6 +12,10 @@ serde_json.workspace = true
 # Finds words in long transcripts quickly. serde_json brings it along anyway.
 memchr = "2"
 
+[dev-dependencies]
+# For the card of the page, which the scenarios look at.
+classroom-gfx.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

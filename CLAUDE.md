@@ -246,7 +246,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - Memory: no needless copies per picture, no caches without a limit, and small stacks for threads.
 - Few and small dependencies, each with a reason. No async runtime, GPU, regex or date crate.
 - Everything must compile for Windows (`cargo check --target x86_64-pc-windows-gnu`) and Linux, the reporter also for macOS.
-- `crates/reporter/src/scenarios.rs` plays real hook input, `crates/core/tests/all/random_life.rs` whole random days.
+- `crates/reporter/src/scenarios.rs` plays real hook input, `card_scenarios.rs` beside it compares the card and the watcher after each event, and
+  `crates/core/tests/all/random_life.rs` plays whole random days.
   Extend them when a rule about sessions changes.
 - The watcher must never hold on to pipes of a hook, or Claude Code waits for it.
 - `claude-reporter ask` is the only command that may print a decision, and only one that a person made in the app.

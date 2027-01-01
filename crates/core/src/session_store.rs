@@ -820,7 +820,7 @@ impl Room {
         }
         if let Some(old) = old.as_ref().filter(|old| report.is_late_after(old.last_sent_at, old.last_rank)) {
             // Or by a tool that runs beside the one that asks.
-            let asks = report.is_own() && report.status == Some(SessionStatus::NeedsYou) && old.status == SessionStatus::Working && at > old.task_sent_at
+            let asks = report.is_own() && report.status == Some(SessionStatus::NeedsYou) && old.status == SessionStatus::Working && !old.waits && !old.for_others && at > old.task_sent_at
                 && old.last_sent_at - at < 2 * SECOND && report.call.as_ref().is_some_and(|call| *call != old.trail.call);
             if asks || report.is_overtaken_by_agents(old.own_sent_at) {
                 let mut late = Session::clone(old);
@@ -833,9 +833,9 @@ impl Room {
                 self.sessions.insert(key.into(), late);
                 return true;
             }
-            return self.apply_late(key, old, report, at, change);
+            return self.apply_late(key, old, report, at, now, change);
         }
-        if report.if_working && old.as_ref().is_none_or(|old| old.status != SessionStatus::Working || old.activity == "Waiting for a workflow" || old.waits && report.status.is_some()) {
+        if report.if_working && old.as_ref().is_none_or(|old| old.status != SessionStatus::Working || old.for_workflow || old.waits && report.status.is_some()) {
             return false;
         }
 
@@ -930,7 +930,7 @@ impl Room {
     }
 
     /// A report that was overtaken by another one can still tell something.
-    fn apply_late(&mut self, key: &str, old: &Session, report: &SessionReport, at: Time, change: &mut Option<StatusChange>) -> bool {
+    fn apply_late(&mut self, key: &str, old: &Session, report: &SessionReport, at: Time, now: Time, change: &mut Option<StatusChange>) -> bool {
         let mut late = old.clone();
         // The words in front of a quick step come after its end, and nobody tells them again if it was the last one.
         if report.status.is_none() && !report.agent_done && at > old.task_sent_at && (report.tip.is_some() || report.todo.is_some() || report.task_name.is_some()) {
@@ -945,8 +945,8 @@ impl Room {
             late.agents = clean_agents(&SubAgent::after(&old.agents, report, at));
             late.questions = rest;
             if late.questions.is_empty() {
-                late.activity = "Thinking".into();
                 late.action = String::new();
+                late.go_on(now);
             } else {
                 late.show_question();
             }
@@ -960,8 +960,11 @@ impl Room {
                 if late.status == SessionStatus::NeedsYou && !late.questions.is_empty() {
                     late.show_question();
                     late.action_done = false;
+                } else if (old.status, late.status) == (SessionStatus::NeedsYou, SessionStatus::Working) {
+                    late.go_on(now);
                 }
             }
+            late.count_agents(now);
         } else {
             // The prompt is only in this one report, so keep it even if a tool was quicker.
             let Some(task) = report.task.as_deref().filter(|_| at > old.task_sent_at) else { return false };

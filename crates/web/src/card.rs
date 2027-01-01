@@ -178,7 +178,7 @@ impl Details {
     }
 
     /// The card of an agent is like that of a session, as far as anything is known about it. Nobody checks its work. `own`: what it does.
-    pub fn of_agent(mut self, s: &Session, agent: &SubAgent, own: &Session) -> Details {
+    pub fn of_agent(mut self, s: &Session, agent: &SubAgent, own: &Session, now: Time) -> Details {
         // Nobody told its end.
         let is_stopped = agent.done && own.status == SessionStatus::Idle && !own.session_id.is_empty();
         if is_stopped {
@@ -186,6 +186,14 @@ impl Details {
         } else if own.status != SessionStatus::NeedsYou {
             let (status, color) = if agent.done { ("Done", "#15803D") } else { ("Working", "#2457D6") };
             (self.status, self.color) = (status.to_owned(), color.to_owned());
+        }
+        let leader = s.status_at(now);
+        if agent.done {
+            self.doing = String::new();
+        } else if matches!(leader, SessionStatus::Quiet | SessionStatus::Gone) {
+            // Nothing is heard of both.
+            let (status, color) = label::describe(leader);
+            (self.status, self.color, self.urgent) = (if s.is_offline(now) { label::OFFLINE } else { status }.to_owned(), hex(color), false);
         }
         s.key().clone_into(&mut self.key);
         if agent.name.is_empty() { "Agent" } else { &agent.name }.clone_into(&mut self.name);
@@ -345,6 +353,9 @@ fn how(s: &Session, suggests: bool, now: Time) -> Option<How> {
 
 /// What it does right now. Between two actions it only thinks, which says nothing: then it is the step that it is at, or nothing.
 fn doing(s: &Session, now: Time) -> String {
+    if let Some(words) = s.waits_for_agents(now) {
+        return words;
+    }
     // "Subagent · Thinking" as well.
     if s.activity.rsplit(" · ").next() != Some("Thinking") {
         return s.activity.clone();
@@ -409,10 +420,12 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
     let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
-    let (words, color) = if !rests && s.pull_for_you(now).is_some() { label::PULL } else { (words, color) };
-    let (words, color) = if !rests && s.verdict().is_some_and(classroom_core::Verdict::is_missing) { (label::NOT_DONE, label::describe(SessionStatus::Failed).1) } else { (words, color) };
+    // As on its label.
+    let (words, color) = if !rests && s.pull_for_you(now).is_some() { label::PULL } else if !rests && status == SessionStatus::Finished && s.verdict().is_some_and(classroom_core::Verdict::is_missing) { (label::NOT_DONE, label::describe(SessionStatus::Failed).1) } else { (words, color) };
     let (words, color) = if s.is_waiting(now) { label::WAITING } else { (words, color) };
     let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else if status == SessionStatus::Quiet && !rests && s.is_offline(now) { label::OFFLINE } else { words };
+    // Also if only its agents do.
+    let goes_on = matches!(status, SessionStatus::Working | SessionStatus::Quiet);
     let is_quiet = failed || s.is_waiting(now);
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: words.to_owned(), doing: if is_quiet { String::new() } else { doing(s, now) }, color: hex(color), naming, named: !s.nickname.is_empty(),
@@ -450,7 +463,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
             card.question = s.questions.last().and_then(|q| q.activity.clone()).unwrap_or_default();
         }
     }
-    if !s.waits_for_reply() && !s.is_done() {
+    if !s.waits_for_reply() && (!s.is_done() || goes_on) {
         card.said.clone_from(&s.said);
     }
     if !rests && matches!(status, SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Finished) {
@@ -589,7 +602,7 @@ impl Details {
         self.fact("Computer", &s.machine);
         self.fact("Working dir", s.working_dir());
         self.fact("Model", &s.model);
-        if let Some(done) = s.completed_at {
+        if let Some(done) = s.completed_at.filter(|_| !matches!(s.status_at(now), SessionStatus::Working | SessionStatus::Quiet)) {
             self.fact("Finished", &when(done));
         }
         if s.ended_at.is_none() && s.started_at > 0 {
