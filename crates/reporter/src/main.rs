@@ -22,6 +22,12 @@ mod process;
 mod reporter_config;
 mod restart;
 #[cfg(test)]
+#[path = "../../web/src/card.rs"]
+#[allow(dead_code)]
+mod card;
+#[cfg(test)]
+mod card_scenarios;
+#[cfg(test)]
 mod scenarios;
 mod sqlite;
 mod t3_api;

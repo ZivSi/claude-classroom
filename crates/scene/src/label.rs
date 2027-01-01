@@ -219,6 +219,25 @@ pub(crate) fn edge(selected: bool, hovered: bool) -> Option<Pen> {
     }
 }
 
+/// The words below the name. Whoever has finished shows only a sign for them.
+pub fn says(session: &Session, now: Time) -> String {
+    let status = session.status_at(now);
+    if let Some(worry) = session.worry(now) {
+        return worry.head.clone();
+    }
+    match status {
+        SessionStatus::Finished if Way::of(session, status, now) == Way::Alert => NOT_DONE.into(),
+        SessionStatus::NeedsYou if session.waits_for_reply() => ASKS.into(),
+        SessionStatus::Quiet if session.is_offline(now) => OFFLINE.into(),
+        // Only so many fit at the computer.
+        SessionStatus::Working => match session.crew(now).count() {
+            crew if crew > crate::crew::MAX_SHOWN => format!("{crew} agents"),
+            _ => Some(bubble::words(session, now)).filter(|words| !words.is_empty()).unwrap_or(describe(status).0).to_owned(),
+        },
+        _ => describe(status).0.into(),
+    }
+}
+
 /// `head`: whom it points at. `ghosts_stay_for` is in milliseconds.
 pub fn draw(c: &mut Canvas, center: Point, head: Point, session: &Session, now: Time, time: f64, selected: bool, hovered: bool, ghosts_stay_for: Option<i64>) {
     let status = session.status_at(now);
@@ -226,36 +245,18 @@ pub fn draw(c: &mut Canvas, center: Point, head: Point, session: &Session, now: 
     if way == Way::Pull {
         return draw_pull(c, center, session.name(), time, selected, hovered);
     }
-    let (mut text, color) = describe(status);
-    if let Some(worry) = session.worry(now) {
-        text = &worry.head;
-    } else if way == Way::Alert && status == SessionStatus::Finished {
-        text = NOT_DONE;
-    } else if session.waits_for_reply() {
-        text = ASKS;
-    } else if status == SessionStatus::Quiet && session.is_offline(now) {
-        text = OFFLINE;
-    }
+    let color = describe(status).1;
     let color = if session.is_waiting(now) { WAITING.1 } else { color };
     if way == Way::Alert {
         let close = has_close(session, status).then(|| close_area(center, session, status, now).center());
-        return draw_alert(c, shown(center, session, status, now), &lines(session, status, way), text, close, time, selected, hovered);
+        return draw_alert(c, shown(center, session, status, now), &lines(session, status, way), &says(session, now), close, time, selected, hovered);
     }
-    let mut text = text.to_string();
+    let mut text = says(session, now);
     let since = session.gone_since(now).filter(|_| status == SessionStatus::Gone);
     if let (Some(since), Some(stay)) = (since, ghosts_stay_for) {
         let seconds = since.saturating_add(stay).saturating_sub(now) as f64 / 1000.0;
         let left = if seconds > 60.0 { format!(" · {} min", (seconds / 60.0).ceil()) } else { format!(" · {} s", seconds.ceil().max(0.0) as i64) };
         text += &left;
-    }
-    // Only so many fit at the computer.
-    if status == SessionStatus::Working {
-        let crew = session.crew(now).count();
-        if crew > crate::crew::MAX_SHOWN {
-            text = format!("{crew} agents");
-        } else {
-            text = Some(bubble::words(session, now)).filter(|words| !words.is_empty()).unwrap_or(&text).to_owned();
-        }
     }
     let gone = has_close(session, status);
     let area = shown(center, session, status, now);
