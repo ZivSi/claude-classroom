@@ -155,7 +155,7 @@ With "Advanced monitoring" on, the card says in a few words how it goes, what to
 model: no tokens, and nothing leaves the network. Only the tip comes from Claude itself.
 
 - `trouble.rs`: the reporter looks for well-known words in the output of a step and sends only what kind of trouble it was (`trouble`), with the
-  name of a missing program or package. The output itself never travels.
+  name of a missing program or package, and how many tests or errors were left (`left`). The output itself never travels.
 - `insight.rs`: `Trail` counts the steps of the session itself since its latest prompt, not those of its agents. `Session::insight` makes a mood,
   a few words, one short line and the latest 8 steps as marks. Trouble is over when the same step goes well, or after some good ones.
 - `checks.rs`: what a step says about tests (`tests`: whether all of them ran, and whether they passed) and whether it surely changed no file (`looks`).
@@ -246,6 +246,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   `lesson.rs` is the teacher in the middle of the window, who explains something once, for 15 seconds or until a click.
 
 To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.
+`reporter/src/teacher_cases.txt` has made-up work, with something wrong or only looking like it, as real hooks tell it. Its test plays all of it and fails for each miss
+and each false alarm. Add a case there with each change of these rules.
 
 ## Actions
 

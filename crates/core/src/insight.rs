@@ -5,7 +5,7 @@ use crate::checks::Checks;
 use crate::doubt::{Doubt, GUESS, LOST, MAYBE, SURE, UNCLEAR};
 use crate::read_doc::{without_own, SLASHES};
 use crate::text::{self, clean};
-use crate::trouble::{few_words, parts, step_in_short, LOOKS, MINOR};
+use crate::trouble::{few_words, parts, program, step_in_short, LOOKS, MINOR};
 use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, DAY, HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +75,9 @@ struct Open {
     times: u32,
     /// Steps that went well since then.
     since: u32,
+    /// The fewest tests or errors that were left. With fewer each time, it gets on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    left: Option<u32>,
 }
 
 /// How often it changed something and the tests or the build still failed.
@@ -145,6 +148,7 @@ impl Open {
                     "tests" => has(&["test"]),
                     "build" => has(&["test", "build", "check", "tsc", "make"]),
                     "push" => has(&["push"]),
+                    "folder" => parts(&self.action).any(|before| program(before) == program(part)),
                     _ => false,
                 }
         })
@@ -407,9 +411,20 @@ impl Trail {
             self.tries.fail(trouble.kind == "tests");
         }
         let trouble = Trouble { kind: clean(&trouble.kind, 20), about: clean(&trouble.about, 40) };
-        let is_same = |o: &Open| o.trouble.kind == trouble.kind && (!matches!(&*trouble.kind, "" | "file") || o.action == action);
-        let times = self.open.iter().position(is_same).map_or(0, |at| self.open.remove(at).times);
-        self.open.push(Open { trouble, action, times: times.saturating_add(1), since: 0 });
+        let is_same = |o: &Open| o.trouble.kind == trouble.kind && match &*trouble.kind {
+            "" | "file" => o.action == action,
+            // Whoever looks for another one, or has installed the last one, gets on.
+            "program" | "package" => o.trouble.about == trouble.about,
+            _ => true,
+        };
+        let old = self.open.iter().position(is_same).map(|at| self.open.remove(at));
+        let (mut times, before) = old.map_or((0, None), |o| (o.times, o.left));
+        if report.left.zip(before).is_some_and(|(left, before)| left < before) {
+            (times, self.tries.failed, self.tries.blind) = (0, 0, 0);
+            (self.solved_at, self.solved_after) = (self.steps, 0);
+        }
+        let left = report.left.into_iter().chain(before).min();
+        self.open.push(Open { trouble, action, times: times.saturating_add(1), since: 0, left });
         if self.open.len() > 4 {
             self.open.remove(0);
         }
@@ -562,8 +577,9 @@ impl Session {
         if let Some(o) = worst {
             return say(Mood::Stuck, &o.trouble.head(), o.hint());
         }
-        // Not what went wrong before the last problem was solved.
+        // Not what went wrong before the last problem was solved. Tests and builds fail all the time at work, and have more patience above. Nor one missing thing after the other.
         let failed = (trail.recent & 0b11_1111).count_ones();
+        let failed = trail.kinds.iter().rev().take(failed as usize).filter(|kind| !matches!(&***kind, "tests" | "build" | "program" | "package")).count();
         if failed >= 3 && trail.steps.saturating_sub(trail.solved_at) >= 6 {
             return say(Mood::Stuck, FAILS_OFTEN, format!("{failed} of the last 6."));
         }

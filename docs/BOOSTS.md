@@ -50,10 +50,11 @@ only say where an idea comes from, and the table says what matters from each sou
 - **It guesses**, **Not sure what you want**, **Its tries don't help**: from its own words while it works, such as "I assume" or "still failing" (`doubt.rs`).
   One "probably" means nothing. It is over when it writes "found it", after four more messages without a doubt, or after 12 steps.
 - **Its fixes don't work**: the tests or the build failed again after three changes. **Fixes without looking**: twice in a row it read nothing before that.
+  With fewer failures or errors left than ever before (`left`), it gets on, and both count anew.
 - **This part takes long**: ten minutes, and three times as long as its other parts usually took. With nothing to compare: 20 minutes. The time in which it
   waits for the person does not count.
 - **No result for a while**: 15 steps in 20 minutes without a changed file, tests that pass, a commit or a finished part.
-- **Several steps went wrong**: three of the last six. A search that found nothing (exit code 1 of `grep`, `which` or `git diff`) and a tool that stands still
+- **Several steps went wrong**: three of the last six, without tests, builds and missing programs or packages, which have rules of their own. A search that found nothing (exit code 1 of `grep`, `which` or `git diff`) and a tool that stands still
   because the person uses the screen do not count (`trouble.rs`).
 - **One step takes long**: three minutes. After ten it may hang, and then no boost comes, because Claude reads nothing before that command is over.
 

@@ -108,6 +108,9 @@ pub struct SessionReport {
     /// With `action_done`: what went wrong in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<Trouble>,
+    /// With `trouble`: how many tests or errors were left, if its output says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<u32>,
     /// With `action_done`: it ran tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<TestRun>,

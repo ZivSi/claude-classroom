@@ -126,3 +126,10 @@ Read: src/cart.ts > ok
 Edit: src/cart.ts > ok
 Bash: npm test -- cart > tests passed
 end: Der Warenkorb wird jetzt gespeichert und nach dem Neuladen wieder geladen. Die Tests laufen durch.
+
+= missing | one part is only a TODO
+task: Write the import for CSV and for XML.
+Write: src/import.ts > ok
+Bash: grep -n TODO src/import.ts > ok
+Bash: npx tsc --noEmit > ok
+end: The import for CSV works. The one for XML is a TODO in src/import.ts for now.

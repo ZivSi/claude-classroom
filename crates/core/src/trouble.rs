@@ -34,20 +34,22 @@ const fn kind(name: &'static str, short: &'static str, signs: &'static [&'static
     Kind { name, short, signs, head, help, needs_person: false, is_clear: false }
 }
 
-const KINDS: [Kind; 17] = [
+const KINDS: [Kind; 18] = [
     Kind { is_clear: true, ..kind("gitRepo", "Git project missing", &["not a git repository"],
         "Can't find the git project", "Tell it which folder to use.") },
     kind("conflict", "Two versions clash", &["conflict (", "fix conflicts", "unmerged files", "needs merge"],
         "Two versions clash", "Tell it which one to keep."),
+    kind("folder", "Project not found", &["could not find `cargo.toml`", "could not read package.json", "specify a project or solution file", "no makefile found", "cannot find main module", "go.mod file not found"],
+        "Can't find the project", "Tell it which folder to use."),
     kind("package", "Package is missing", &["cannot find module", "no module named", "modulenotfounderror", "unresolved import", "could not resolve dependency"],
         "Missing a package", "Give it a copy, or name another."),
     kind("build", "The build failed", &["error[e", "could not compile", "error ts", "error cs", "syntaxerror", "syntax error", "build failed", "compilation failed", "fatal error:"],
         "The code doesn't build", ""),
-    kind("tests", "The tests failed", &["test result: failed", "tests failed", "test failed", "failed tests", " failed, ", " failed in ", "failing", "assertionerror", "failures:"],
+    kind("tests", "The tests failed", &["test result: failed", "tests failed", "test failed", "failed tests", " failed, ", " failed in ", "failing", "--- fail: ", "assertionerror", "failures:"],
         "The tests fail", ""),
     kind("push", "The push failed", &["failed to push", "[rejected]", "non-fast-forward"],
         "Can't push its work", "Someone else may have pushed first."),
-    Kind { needs_person: true, is_clear: true, ..kind("login", "Sign-in was refused", &["authentication failed", "permission denied (publickey", "invalid api key", "not logged in", "could not read username", "401 unauthorized", "bad credentials"],
+    Kind { needs_person: true, is_clear: true, ..kind("login", "Sign-in was refused", &["authentication failed", "permission denied (publickey", "invalid api key", "not logged in", "could not read username", "401 unauthorized", "bad credentials", "gh auth login"],
         "Can't sign in", "You may need to sign in.") },
     Kind { is_clear: true, ..kind("program", "Program is missing", &["command not found", "is not recognized as", "executable file not found", "exit code 127"],
         "Missing a program", "Install it, or suggest another.") },
@@ -63,7 +65,7 @@ const KINDS: [Kind; 17] = [
         "Can't find a file", "Tell it where the file is."),
     kind("access", "Access was denied", &["permission denied", "access is denied", "access to the path", "eacces", "operation not permitted"],
         "No access to a file", "You may need to allow it."),
-    kind("internet", "Server not found", &["could not resolve host", "enotfound", "network is unreachable"],
+    kind("internet", "Server not found", &["could not resolve host", "enotfound", "network is unreachable", "name resolution", "eai_again"],
         "Can't reach a server", "It may need the internet."),
     kind("network", "Server not answering", &["connection refused", "econnrefused", "connection reset", "connection timed out", "etimedout"],
         "Can't reach a server", "Check that the server is running."),
@@ -101,7 +103,7 @@ pub(crate) fn step_in_short(action: &str) -> String {
     few_words(&all().filter(|part| weight(part) == most).collect::<Vec<_>>().join(" · "))
 }
 
-fn program(part: &str) -> &str {
+pub(crate) fn program(part: &str) -> &str {
     part.split(' ').next().unwrap_or_default()
 }
 
@@ -136,6 +138,15 @@ fn kind_of(action: &str) -> &'static str {
     }
 }
 
+/// "1 failed, 5 passed" is about tests, but not "request to https://x failed, reason: ...".
+fn is_in(looked: &str, sign: &str) -> bool {
+    if sign.starts_with(" failed") {
+        looked.match_indices(sign).any(|(at, _)| looked[..at].ends_with(|c: char| c.is_ascii_digit()))
+    } else {
+        looked.contains(sign)
+    }
+}
+
 /// So much of the start and of the end of an output is looked at.
 const LOOKED_AT: usize = 4000;
 
@@ -161,7 +172,8 @@ impl Trouble {
         // Whatever it says: that file was not changed.
         let is_silent = kind_of(action) == "edit" || !said.trim().is_empty() && !said.trim().starts_with(PAUSED) && !parts(action).any(is_search);
         let mut trouble = Self::of_failure(said).or_else(|| is_silent.then(Trouble::default))?;
-        if trouble.kind.is_empty() {
+        // "got 401 Unauthorized, want 200": the test is about it.
+        if trouble.kind.is_empty() || trouble.kind == "login" && crate::is_test(action) {
             trouble.kind = kind_of(action).into();
         }
         Some(trouble)
@@ -201,7 +213,9 @@ impl Trouble {
     /// What a step shows that went well. The answers of a web page, or the lines of a file, are not about the step.
     pub fn of_good_step(action: &str, said: &str) -> Option<Trouble> {
         let tells = |part: &str| ![&LOOKS[..], &MINOR[..], &["curl", "wget"]].iter().any(|names| names.contains(&program(part)));
-        if parts(action).any(tells) { Self::of_success(said) } else { None }
+        // Tests that passed can have any name.
+        let fits = |trouble: &Trouble| trouble.kind != "login" || !crate::is_test(action);
+        if parts(action).any(tells) { Self::of_success(said).filter(fits) } else { None }
     }
 
     /// What the output of a step that went well still shows.
@@ -216,8 +230,12 @@ impl Trouble {
             looked.push('\n');
             looked += &said.get(from..)?.to_lowercase();
         }
-        let (kind, sign) = KINDS.iter().filter(|k| k.is_clear || !only_clear).find_map(|k| Some((k, k.signs.iter().find(|s| looked.contains(**s))?)))?;
+        let (kind, sign) = KINDS.iter().filter(|k| k.is_clear || !only_clear).find_map(|k| Some((k, k.signs.iter().find(|s| is_in(&looked, s))?)))?;
         let about = if matches!(kind.name, "program" | "package") { name_beside(said, sign) } else { "" };
+        // "unresolved import `crate::net`" is a mistake in its own code.
+        if ["crate::", "self::", "super::"].iter().any(|own| about.starts_with(own)) {
+            return Some(Trouble { kind: "build".into(), ..Default::default() });
+        }
         Some(Trouble { kind: kind.name.into(), about: text::clean(about, 40) })
     }
 
@@ -244,7 +262,7 @@ impl Trouble {
     pub(crate) fn patience(&self) -> u32 {
         match &*self.kind {
             _ if self.needs_person() => 1,
-            "gitRepo" | "time" => 2,
+            "gitRepo" | "folder" | "time" => 2,
             "tests" | "build" => 4,
             _ => 3,
         }

@@ -201,6 +201,23 @@ fn says_passed(said: &str) -> bool {
     words.contains(&"passed") && !words.iter().enumerate().any(is_bad)
 }
 
+/// How many tests or errors a step that failed says are left: "1 failed | 11 passed", "due to 9 previous errors", "Failed: 2", or else its lines with errors.
+pub fn left_in(said: &str) -> Option<u32> {
+    let said = said.to_lowercase();
+    let is_bad = |w: &str| matches!(w, "failed" | "failing" | "failures" | "failure" | "error" | "errors" | "problems" | "problem");
+    let in_line = |line: &str| {
+        let words: Vec<&str> = line.split_whitespace().filter(|w| !matches!(*w, "previous" | "tests" | "test")).collect();
+        let number = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).parse::<u32>().ok().filter(|n| *n > 0);
+        words.windows(2).rev().find_map(|pair| {
+            let is_named = is_bad(pair[1].trim_matches(|c: char| !c.is_alphanumeric()));
+            if is_named && !pair[0].ends_with([',', ':', ';', ')']) { number(pair[0]) } else { pair[0].strip_suffix(':').filter(|w| is_bad(w)).and(number(pair[1])) }
+        })
+    };
+    let lines = || said.lines().filter(|line| line.len() < 500 && !line.starts_with("exit code "));
+    lines().rev().find_map(in_line)
+        .or_else(|| u32::try_from(lines().filter(|line| [": error", "--- fail", "error["].iter().any(|sign| line.contains(sign))).count()).ok().filter(|n| *n > 0))
+}
+
 fn only_looks(words: &[String]) -> bool {
     let is_quoted = |w: &str| w.starts_with(QUOTED);
     if words.iter().any(|w| w.contains('`') || w.contains("$(")) {
@@ -290,6 +307,23 @@ mod tests {
         assert_eq!(None, of(r#"{"tool_input":{"command":"npm test"}}"#, false), "it was only allowed");
         assert_eq!(None, of(r#"{"tool_input":{"command":"npm test","run_in_background":true},"tool_response":{}}"#, false));
         assert_eq!(None, of(r#"{"tool_input":{"command":"npm test"},"tool_response":{"backgroundTaskId":"b1"}}"#, false));
+    }
+
+    #[test]
+    fn how_much_is_left() {
+        for (said, left) in [
+            ("Exit code 101\nerror: could not compile `shop` (lib) due to 41 previous errors; 2 warnings emitted", Some(41)), ("due to 1 previous error", Some(1)),
+            (" Test Files  1 failed | 3 passed (4)\n      Tests  5 failed | 11 passed (16)", Some(5)), ("Tests:       2 failed, 5 passed, 7 total", Some(2)),
+            ("  49 passing (1s)\n  5 failing", Some(5)), ("test result: FAILED. 20 passed; 3 failed; 0 ignored", Some(3)), ("2 failed, 8 passed in 0.31s", Some(2)),
+            ("Failed!  - Failed:     4, Passed:    10, Skipped:     0", Some(4)), ("\u{2716} 31 problems (30 errors, 1 warning)", Some(30)), ("Found 12 errors in 3 files (checked 4 source files)", Some(12)),
+            ("src/a.ts(1,1): error TS7006: x\nsrc/b.ts(1,1): error TS7006: y", Some(2)), ("a.c:12:5: error: no\n1 error generated.", Some(1)), ("--- FAIL: TestA (0.00s)\nFAIL", Some(1)),
+            ("Exit code 1\nError: no answer", None), ("Exit code 1", None), ("0 failed", None), ("", None), ("HTTP 500: error", Some(1)), ("99999999999 errors", None),
+        ] {
+            assert_eq!(left, left_in(said), "{said}");
+        }
+        for odd in ["\u{df}", "1 failed: ", "\u{130} 3 errors\n", "\n", ": error"] {
+            let _ = left_in(&odd.repeat(50_000));
+        }
     }
 
     #[test]
