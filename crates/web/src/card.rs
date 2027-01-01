@@ -65,8 +65,6 @@ pub struct Rules {
     pub all: Vec<Line>,
     /// Forgotten or refused: nothing like it is offered again.
     pub never: Vec<Line>,
-    /// What the person is after. The classroom adds to it and makes it shorter.
-    pub agenda: Vec<Line>,
     /// What it does for that now, or why that did not work.
     pub says: String,
     /// The projects on this computer, each with the key of a session there.

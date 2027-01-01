@@ -601,9 +601,7 @@ impl Room {
 
     /// Adds to the agenda of the person, or makes it shorter, if it is time.
     fn look_at_agenda(&self, now: Time) {
-        if self.agenda.look() {
-            self.ring(|state| state.news += 1);
-        }
+        self.agenda.look();
         let Some(ask) = self.agenda.next(&self.never(), now) else { return };
         let room = self.me.upgrade();
         let work = move || if let Some(room) = room { room.ask_for_agenda(&ask) };
@@ -618,9 +616,6 @@ impl Room {
         let said = self.agenda.desk.ask(self.state_dir(), &ask.text, &guide::WAY, &far, &is_wanted);
         let result = said.and_then(|said| if is_wanted() { self.agenda.learn(ask, &said, &self.never(), time::now()) } else { Ok(false) });
         self.agenda.is_over(result.is_ok());
-        if result == Ok(true) {
-            self.ring(|state| state.news += 1);
-        }
     }
 
     /// What else can speak on a card.
@@ -904,22 +899,11 @@ impl Room {
             }
             RoomAct::Drop { id } => not_done = self.way.drop(&id).err(),
             RoomAct::Rule { text } => not_done = self.way.write(&text).err(),
-            RoomAct::Back { id } => {
-                let old = self.way.never().into_iter().find(|r| r.id == id);
-                not_done = match old.map_or(Ok(false), |old| self.agenda.back(&old)) {
-                    Ok(true) => self.way.may_again(&id).err(),
-                    Ok(false) => self.way.back(&id).err(),
-                    Err(words) => Some(words),
-                };
-            }
+            RoomAct::Back { id } => not_done = self.way.back(&id).err(),
             RoomAct::Forget { id } => {
-                // A rule or a line of the agenda. What says the same goes from both.
-                let old = self.way.rules().into_iter().find(|r| r.id == id);
-                let result = match &old {
-                    Some(old) => self.agenda.forget_like(&old.words).and(self.way.forget(&id)),
-                    None => self.agenda.forget(&id).and_then(|line| line.map_or(Ok(()), |line| self.way.never_again(line))),
-                };
-                not_done = result.err();
+                // What says the same goes from the agenda too.
+                let agenda = self.way.rules().iter().find(|r| r.id == id).map_or(Ok(()), |old| self.agenda.forget_like(&old.words));
+                not_done = self.way.forget(&id).and(agenda).err();
                 self.forget_nudges(&id);
             }
             RoomAct::Gather { key } => not_done = self.gather(&key),
@@ -1359,7 +1343,6 @@ impl Room {
             state.no_start = self.no_start.load(Ordering::Relaxed);
             state.knows_way = self.way.is_on();
             if state.knows_way {
-                state.agenda = self.agenda.lines();
                 (state.way, state.offers, state.never) = (self.way.rules(), self.way.offers(), self.way.never());
                 state.way_says = self.asks.words();
             }
@@ -1824,30 +1807,19 @@ mod tests {
     }
 
     #[test]
-    fn a_line_of_the_agenda_can_be_forgotten_and_brought_back() {
+    fn a_forgotten_rule_goes_from_the_agenda_too_and_no_page_gets_that() {
         let temp = TempDir::new();
         let dir = PathBuf::from(temp.path(""));
         std::fs::create_dir(folder(&dir)).unwrap();
         let file = folder(&dir).join(agenda::FILE);
-        std::fs::write(&file, "## Goals\n- A page that needs no help (2026-05-04)\n").unwrap();
+        std::fs::write(&file, "## Goals\n- A page that needs no help (2026-05-04)\n- Zebras everywhere (2026-05-04)\n").unwrap();
         let room = Room::load(&dir, Weak::new());
-        assert!(state(&room).agenda.is_empty() && !room.latest().1.contains("needs no help"), "it is off at first");
         room.act(RoomAct::Way { on: true });
         room.act(RoomAct::Rule { text: "The page needs no help".into() });
-        let line = state(&room).agenda[0].clone();
-        assert_eq!(("A page that needs no help", "Agenda: Goals"), (&*line.words, &*line.because));
-        room.act(RoomAct::Forget { id: line.id.clone() });
-        let now = state(&room);
-        assert!(now.agenda.is_empty() && now.never[0].words == line.words && now.way.len() == 1 && !std::fs::read_to_string(&file).unwrap().contains("no help"));
-        room.act(RoomAct::Back { id: now.never[0].id.clone() });
-        let now = state(&room);
-        assert_eq!((1, 0, 1), (now.agenda.len(), now.never.len(), now.way.len()), "it is no rule");
-        // A forgotten rule takes the line that says the same with it.
-        room.act(RoomAct::Forget { id: now.way[0].id.clone() });
-        assert!(state(&room).agenda.is_empty() && state(&room).way.is_empty());
-        let written = std::fs::read_to_string(&file).unwrap();
-        room.act(RoomAct::Way { on: false });
-        assert_eq!(written, std::fs::read_to_string(&file).unwrap());
+        assert!(!room.latest().1.contains("Zebras"));
+        room.act(RoomAct::Forget { id: state(&room).way[0].id.clone() });
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(state(&room).way.is_empty() && !text.contains("no help") && text.contains("Zebras"));
     }
 
     #[test]

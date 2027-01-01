@@ -181,20 +181,6 @@ impl Way {
         lock(&self.all).never.clone()
     }
 
-    /// The person does not want to be reminded of this, which is no rule.
-    pub fn never_again(&self, rule: Rule) -> Result<(), &'static str> {
-        let mut all = lock(&self.all);
-        all.refuse(Rule { id: new_id(), ..rule });
-        self.save(&all)
-    }
-
-    /// It is no rule, and can come again.
-    pub fn may_again(&self, id: &str) -> Result<(), &'static str> {
-        let mut all = lock(&self.all);
-        all.never.retain(|r| r.id != id);
-        self.save(&all)
-    }
-
     /// The person wants it as a rule after all.
     pub fn back(&self, id: &str) -> Result<(), &'static str> {
         let mut all = lock(&self.all);

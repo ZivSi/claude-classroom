@@ -65,9 +65,6 @@ pub struct RoomState<S = Session> {
     pub way: Vec<Rule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::objects")]
     pub offers: Vec<Offer>,
-    /// What the person is after, line by line. `because` names the part.
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::objects")]
-    pub agenda: Vec<Rule>,
     /// What the person does not want to be remembered: nothing like it is offered again.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::objects")]
     pub never: Vec<Rule>,
@@ -259,7 +256,6 @@ impl<'a> RoomState<&'a Session> {
             way: Vec::new(),
             offers: Vec::new(),
             never: Vec::new(),
-            agenda: Vec::new(),
             way_says: String::new(),
             computers: Vec::new(),
         }
@@ -285,7 +281,7 @@ impl<S> RoomState<S> {
             look_at: self.look_at.clone(),
             knows_sofa: self.knows_sofa,
             serious: self.serious, no_sofa: self.no_sofa, changed_files: self.changed_files, watch: self.watch, watched: self.watched.clone(),
-            knows_way: self.knows_way, way: self.way.clone(), offers: self.offers.clone(), never: self.never.clone(), agenda: self.agenda.clone(), way_says: self.way_says.clone(),
+            knows_way: self.knows_way, way: self.way.clone(), offers: self.offers.clone(), never: self.never.clone(), way_says: self.way_says.clone(),
             computers: self.computers.clone(),
         }
     }

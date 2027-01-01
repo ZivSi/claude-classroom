@@ -1,4 +1,4 @@
-//! What the person is after, as the classroom knows it from what they write to their Claudes: one Markdown file that they can read and change.
+//! What the person is after, as the classroom knows it from what they write to their Claudes: one Markdown file inside the program. No page shows it, but the person can read and change it.
 //! Now and then a model adds lines to it, and every two hours it makes the file shorter (`guide.rs`). Both only while "Your way" is on. A line counts only
 //! if the program can check where it comes from. The questions by their rules are worded with it (`way_asks.rs`), but it is no rule itself.
 
@@ -7,8 +7,8 @@ use super::way::{self, is_like};
 use super::way_asks::{has_secret, is_plain, own_words, shown};
 use super::room::lock;
 use crate::files::{read_patiently, write_file};
-use crate::{fingerprint, guide::Desk, log};
-use classroom_core::{text, time, Rule, Time, HOUR, MINUTE};
+use crate::{guide::Desk, log};
+use classroom_core::{text, time, Time, HOUR, MINUTE};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,8 +39,6 @@ const MAX_TOLD: usize = 2000;
 const UNREADABLE: &str = "agenda.md is there, but could not be read.";
 const REST: Duration = Duration::from_secs(5 * 60);
 
-/// Before the part, where a line stands on the page.
-const FROM: &str = "Agenda: ";
 const PARTS: [(&str, &str); 4] = [
     ("Character", "how they like to work and what they care about, as they say it themselves"),
     ("Goals", "what they want to reach in the end"),
@@ -125,23 +123,22 @@ impl Agenda {
         agenda
     }
 
-    /// The person can have changed the file. Returns whether that is news.
-    pub fn look(&self) -> bool {
-        self.read(&mut lock(&self.state)).unwrap_or(false)
+    /// The person can have changed the file.
+    pub fn look(&self) {
+        let _ = self.read(&mut lock(&self.state));
     }
 
     /// Err: it is there, but cannot be read now, so nobody may write over it.
-    fn read(&self, state: &mut State) -> Result<bool, ()> {
+    fn read(&self, state: &mut State) -> Result<(), ()> {
         let text = match read_patiently(&self.folder.join(FILE)) {
             Ok(bytes) if bytes.len() <= MAX_FILE => String::from_utf8(bytes).map_err(|_| ())?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             _ => return Err(()),
         };
-        let is_news = text != state.text;
-        if is_news {
+        if text != state.text {
             (state.page, state.text, state.is_longer) = (Page::read(&text, time::now()), text, true);
         }
-        Ok(is_news)
+        Ok(())
     }
 
     fn write(&self, state: &mut State) -> Result<(), &'static str> {
@@ -152,17 +149,12 @@ impl Agenda {
         })
     }
 
-    /// For the page: the part stands in `because`.
-    pub fn lines(&self) -> Vec<Rule> {
-        let state = lock(&self.state);
-        (0..PARTS.len()).flat_map(|part| state.page.lines.iter().filter(move |l| l.part == part)).map(|l| Rule { id: id_of(l), words: l.words.clone(), because: format!("{FROM}{}", PARTS[l.part].0), at: l.at, folder: String::new() }).collect()
-    }
-
     /// For a question to a Claude. Ideas are no help there.
     pub fn told(&self) -> String {
         let mut all = String::new();
-        for l in self.lines().iter().filter(|l| !l.because.ends_with("Ideas") && !has_secret(&l.words)) {
-            let line = format!("- {}: {}\n", l.because.trim_start_matches(FROM), quoted(&l.words, MAX_LINE));
+        let state = lock(&self.state);
+        for l in state.page.lines.iter().filter(|l| PARTS[l.part].0 != "Ideas" && !has_secret(&l.words)) {
+            let line = format!("- {}: {}\n", PARTS[l.part].0, quoted(&l.words, MAX_LINE));
             if text::len(&all) + text::len(&line) <= MAX_TOLD {
                 all += &line;
             }
@@ -170,14 +162,7 @@ impl Agenda {
         all
     }
 
-    /// Takes the line away. Returns it.
-    pub fn forget(&self, id: &str) -> Result<Option<Rule>, &'static str> {
-        let Some(old) = self.lines().into_iter().find(|l| l.id == id) else { return Ok(None) };
-        self.forget_like(&old.words)?;
-        Ok(Some(old))
-    }
-
-    /// Nothing that says this stays here, also not in the copy.
+    /// The person has forgotten a rule. Nothing that says the same stays here, also not in the copy.
     pub fn forget_like(&self, words: &str) -> Result<(), &'static str> {
         let mut state = lock(&self.state);
         self.read(&mut state).map_err(|()| UNREADABLE)?;
@@ -188,15 +173,6 @@ impl Agenda {
         }
         let _ = std::fs::remove_file(self.folder.join(BEFORE));
         self.write(&mut state)
-    }
-
-    /// The person wants a forgotten line back. Returns whether it was one.
-    pub fn back(&self, rule: &Rule) -> Result<bool, &'static str> {
-        let Some(part) = rule.because.strip_prefix(FROM).and_then(part_of) else { return Ok(false) };
-        let mut state = lock(&self.state);
-        self.read(&mut state).map_err(|()| UNREADABLE)?;
-        state.page.lines.push(Line { part, words: rule.words.clone(), at: rule.at });
-        self.write(&mut state).map(|()| true)
     }
 
     /// The person has written this to a Claude.
@@ -308,10 +284,6 @@ fn part_of(name: &str) -> Option<usize> {
     PARTS.iter().position(|(part, _)| part.eq_ignore_ascii_case(name.trim()))
 }
 
-fn id_of(line: &Line) -> String {
-    format!("a{}", fingerprint::of(&line.words, 8))
-}
-
 fn day(at: Time) -> String {
     let day = time::local(at);
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
@@ -408,7 +380,8 @@ mod tests {
     }
 
     fn words(agenda: &Agenda) -> Vec<String> {
-        agenda.lines().into_iter().map(|l| l.words).collect()
+        let state = lock(&agenda.state);
+        (0..PARTS.len()).flat_map(|part| state.page.lines.iter().filter(move |l| l.part == part)).map(|l| l.words.clone()).collect()
     }
 
     fn add(part: &str, line: &str, message: u64, quote: &str) -> Value {
@@ -523,7 +496,7 @@ mod tests {
         let ask = agenda.next(&[], START + EVERY).unwrap();
         let said = json!({ "add": [add("Goals", "One classroom for all", 1, "one classroom for all")] }).to_string();
         assert!(agenda.learn(&ask, &said, &[], START).is_err());
-        let _ = agenda.back(&Rule { words: "Old".into(), because: "Agenda: Goals".into(), ..Rule::default() });
+        assert!(agenda.forget_like("Old").is_err());
         assert_eq!(3, std::fs::read(temp.path(FILE)).unwrap().len());
     }
 
