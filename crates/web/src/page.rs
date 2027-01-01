@@ -3,7 +3,7 @@
 use crate::card::{self, Card, Sent, Themes};
 use classroom_core::room_state::{Computer, RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
-use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, OFFLINE_AFTER, SECOND, SERIOUS_LESSON, SOFA_LESSON};
+use classroom_core::{Look, NextStep, Offer as RuleOffer, Productive, Rule, Session, SessionStatus, Time, OFFLINE_AFTER, SECOND, SERIOUS_LESSON, SOFA_LESSON};
 use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::figure::FigureTheme;
@@ -59,6 +59,10 @@ pub enum Command {
     Sofa { on: bool },
     Files { on: bool },
     Watch { on: bool },
+    /// The rules of the person.
+    ShowRules,
+    /// Only the helper has something to do.
+    Tell(RoomAct),
     /// The teacher was wrong about this one.
     Fine { key: String },
     Monitoring { on: bool },
@@ -119,6 +123,13 @@ impl TryFrom<Said> for Command {
             "sofa" => Command::Sofa { on: on? },
             "files" => Command::Files { on: on? },
             "watch" => Command::Watch { on: on? },
+            "showRules" => Command::ShowRules,
+            "way" => Command::Tell(RoomAct::Way { on: on? }),
+            "keep" => Command::Tell(RoomAct::Keep { id: key? }),
+            "drop" => Command::Tell(RoomAct::Drop { id: key? }),
+            "forget" => Command::Tell(RoomAct::Forget { id: key? }),
+            "gather" => Command::Tell(RoomAct::Gather { key: key? }),
+            "notNow" => Command::Tell(RoomAct::NotNow { key: key? }),
             "fine" => Command::Fine { key: key? },
             "monitoring" => Command::Monitoring { on: on? },
             "suggestions" => Command::Suggestions { on: on? },
@@ -177,6 +188,7 @@ enum Shown {
     Session(String, Option<String>),
     Finished,
     Themes,
+    Rules,
     /// The last hours, so many.
     Timeline(i64),
 }
@@ -220,6 +232,8 @@ pub struct Page {
     computers: Vec<Computer>,
     /// The teacher checks on the Claudes, and what came of it.
     watch: (bool, String),
+    /// The rules of the person and what was noticed. What came of that, or None while it is off.
+    way: (Option<String>, Vec<Rule>, Vec<RuleOffer>),
     /// The cards have a button for changed files.
     files: bool,
     /// The cards say how it goes, and with which steps.
@@ -257,7 +271,7 @@ impl Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
             look: Look::default(), aides: Vec::new(), resting: Default::default(), serious: false, no_sofa: false, shown: Shown::Nothing, doc: None, changes: false, more: false, naming: false, head: TOP, refreshed: time::MIN,
-            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), files: false, monitoring: false, suggests: true,
+            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), way: Default::default(), files: false, monitoring: false, suggests: true,
             productive: None, answered: Default::default(), reviewed: Default::default(), told: (false, true, false, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
@@ -298,6 +312,10 @@ impl Page {
         self.start = !state.no_start;
         self.watch = (state.watch, state.watched);
         self.files = state.changed_files;
+        // Without an id, nobody could do anything about it.
+        state.way.retain(|r| !r.id.is_empty());
+        state.offers.retain(|o| !o.rule.id.is_empty());
+        self.way = if state.knows_way { (Some(state.way_says), state.way, state.offers) } else { Default::default() };
         self.knows_sofa |= state.knows_sofa;
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
@@ -421,6 +439,7 @@ impl Page {
             Shown::Session(key, Some(id)) if self.doc.is_none() => self.find(key).is_some_and(|s| s.agents.iter().any(|a| a.id == *id)),
             Shown::Session(key, _) => self.find(key).is_some(),
             Shown::Finished => !self.look.sofa.is_empty(),
+            Shown::Rules => self.way.0.is_some(),
             Shown::Nothing | Shown::Themes | Shown::Timeline(_) => true,
         };
         if !is_here {
@@ -577,7 +596,8 @@ impl Page {
             Shown::Nothing => None,
             Shown::Finished => Some(card::finished(&self.look.sofa, self.sitting_today(now), now)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
-            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, files: self.files, watch: self.watch.0, watched: self.watch.1.clone(), computers: self.computers.clone() })),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, files: self.files, watch: self.watch.0, watched: self.watch.1.clone(), way: self.way.0.clone(), computers: self.computers.clone() })),
+            Shown::Rules => self.way.0.as_ref().map(|says| self.rules(says, now)),
             Shown::Session(key, agent) => self.find(key).map(|s| {
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
@@ -590,6 +610,7 @@ impl Page {
                 let last = if rests || agent.is_some_and(|a| a.done) { None } else { [who, &**s].into_iter().find_map(|s| card::last_news(s, now)) };
                 let card = match agent {
                     Some(agent) => card.of_agent(s, agent, who, now),
+                    None if self.way.0.is_some() => card.sent(sent).your_way(s, &self.way.2, rests, now),
                     None => card.sent(sent),
                 }.heard(last);
                 match &self.doc {
@@ -602,6 +623,21 @@ impl Page {
             self.card.clone_from(&card);
             self.news.card = Some(card);
         }
+    }
+
+    fn rules(&self, says: &str, now: Time) -> Card {
+        let is_here = |s: &&Arc<Session>| !self.computers.iter().any(|c| s.t3_environment.as_ref() == Some(&c.id));
+        let mut folders = Vec::new();
+        let mut projects = Vec::new();
+        for s in self.look.tables.iter().chain(&self.look.sofa).chain(&self.resting.0).filter(is_here) {
+            let name = card::project(&s.folder);
+            if !name.is_empty() && !folders.contains(&&*s.folder) && folders.len() < 12 {
+                folders.push(&*s.folder);
+                projects.push((s.key().to_owned(), name.to_owned()));
+            }
+        }
+        let (_, all, offers) = &self.way;
+        Card::Rules(card::Rules { offers: offers.iter().map(|o| card::rule(&o.rule, None)).collect(), all: all.iter().map(|r| card::rule(r, Some(now))).collect(), says: says.to_owned(), projects })
     }
 
     fn show(&mut self, shown: Shown) {
@@ -808,6 +844,8 @@ impl Page {
             Command::Start { on } => self.news.acts.push(RoomAct::Start { on }),
             Command::Watch { on } => self.news.acts.push(RoomAct::Watch { on }),
             Command::Files { on } => self.news.acts.push(RoomAct::Files { on }),
+            Command::ShowRules => self.select(Shown::Rules),
+            Command::Tell(act) => self.news.acts.push(act),
             Command::Fine { key } => self.news.acts.push(RoomAct::Fine { key }),
             Command::Serious { on } => {
                 self.switched = now();
@@ -1670,7 +1708,7 @@ mod tests {
                 "docs": [{ "path": "/a.md", "at": now }] });
             if kind == 5 { sofa.push(one) } else { tables.push(one) }
         }
-        json!({ "tables": tables, "sofa": sofa })
+        json!({ "tables": tables, "sofa": sofa, "knowsWay": true })
     }
 
     #[test]
@@ -1692,7 +1730,7 @@ mod tests {
                 let key = ["a", "b", "c", "d", "nobody"][roll(5) as usize];
                 let at = Point::new(roll(700) as f64, roll(900) as f64);
                 let is_on = roll(2) == 0;
-                let what = roll(31);
+                let what = roll(33);
                 let mut tell = |command: Value| page.command(command.to_string().as_bytes());
                 match what {
                     0 => tell(json!({ "do": "close" })),
@@ -1721,6 +1759,8 @@ mod tests {
                     27 => tell(json!({ "do": "fine", "key": key })),
                     28 => tell(json!({ "do": "sofa", "on": is_on })),
                     29 => tell(json!({ "do": "return", "key": key })),
+                    30 => tell(json!({ "do": "showRules" })),
+                    31 => tell(json!({ "do": "notNow", "key": key })),
                     _ => {
                         if roll(3) == 0 {
                             state = anybody(roll(6561));
@@ -1790,7 +1830,7 @@ mod tests {
                 assert!(shown.is_none_or(|key| page.find(&key).is_some() && card["key"] == *key), "{said}");
                 assert!(page.productive.is_some() || page.scene.teacher.is_none(), "{said}");
                 // News and the mouse never take somebody away who is there, nor what is read or written.
-                if (what == 3 || what == 6 || what == 9 || what == 12 || what == 17 || what > 20 && what != 24) && was.0 != page.shown {
+                if (what == 3 || what == 6 || what == 9 || what == 12 || what == 17 || what > 20 && what != 24 && what != 30) && was.0 != page.shown {
                     let is_gone = match &was.0 {
                         Shown::Session(key, agent) => agent.is_some() || page.find(key).is_none(),
                         Shown::Finished => page.look.sofa.is_empty(),
@@ -1968,6 +2008,134 @@ mod tests {
         assert!(page.set_state(with(true, some()).as_bytes()));
         page.select(Shown::Session("a".into(), Some("x".into())));
         assert!(said(&mut page)["card"].get("changed").is_none());
+    }
+
+    /// Everything of "Your way": one Claude at work and one that waits, rules, offers, and what `more` changes. "@" is the time of it all.
+    fn your_way(more: Value) -> Value {
+        let at = iso(now());
+        let one = |id: &str, status: SessionStatus| json!({ "sessionId": id, "folder": "/code/blog", "status": serde_json::to_value(status).unwrap(), "task": "Explain a Deny", "firstSeen": at, "lastSeen": at, "lastSentAt": at,
+            "taskSentAt": at, "t3Environment": "e", "t3Thread": id });
+        let mut state = json!({ "knowsWay": true, "tables": [one("a", SessionStatus::Working), one("b", SessionStatus::Working)] });
+        state["tables"][0]["nudge"] = json!({ "rule": "r1", "because": "No new button for what the chat can already do.", "say": "You added a button under Allow. Can the chat do that already?", "at": at, "taskSentAt": at });
+        state["way"] = json!([{ "id": "r1", "words": "No new button for what the chat can already do.", "because": "You said: \"I can just send the reason\"", "at": at, "folder": "/code/blog" },
+            { "id": "r0", "words": "Few controls, few words.", "because": "From CLAUDE.md", "at": "2026-05-04T12:00:00Z" }, { "words": "Nobody can forget this one." }]);
+        state["offers"] = json!([{ "key": "a", "rule": { "id": "o1", "words": "Lists stay closed until I click.", "because": "You said: \"do not open it by itself\"", "at": at } },
+            { "key": "a", "rule": { "id": "o2", "words": "Show me a picture of each change.", "because": "You asked 3 times", "at": at } }]);
+        for (name, value) in more.as_object().into_iter().flatten() {
+            match name.as_str() {
+                "a" => value.as_object().into_iter().flatten().for_each(|(name, value)| state["tables"][0][name] = value.clone()),
+                _ => state[name] = value.clone(),
+            }
+        }
+        serde_json::from_str(&state.to_string().replace("\"@\"", &json!(at).to_string())).unwrap()
+    }
+
+    /// The card of this one, as the script gets it.
+    fn card_of(state: &Value, key: &str) -> Value {
+        let mut page = page(state);
+        page.command(json!({ "do": "select", "key": key }).to_string().as_bytes());
+        said(&mut page)["card"].clone()
+    }
+
+    #[test]
+    fn a_question_by_a_rule_waits_for_everything_else_and_then_a_rule_is_offered() {
+        let question = json!({ "id": "", "words": "You added a button under Allow. Can the chat do that already?", "because": "No new button for what the chat can already do." });
+        let offer = json!({ "id": "o1", "words": "Lists stay closed until I click.", "because": "You said: \"do not open it by itself\"" });
+        let card = |more: Value| card_of(&your_way(more), "a");
+        let with = card(json!({}));
+        assert_eq!((&question, &json!("Working"), &json!(false)), (&with["your"], &with["status"], &with["urgent"]));
+        assert!(card_of(&your_way(json!({})), "b").get("your").is_none(), "only on its own card");
+        // Nobody is called because of it.
+        let header = |way: bool| { let page = page(&your_way(json!({ "monitoring": true, "knowsWay": way }))); (page.header.summary.clone(), page.header.waiting, page.header.next.clone() == NextStep::Nobody) };
+        assert_eq!((header(false), 0, true), (header(true), header(true).1, header(true).2));
+        // Then the first offer, and never both.
+        let without = json!({ "nudge": Value::Null });
+        assert_eq!(offer, card(json!({ "a": without }))["your"]);
+        let over = json!({ "nudge": { "say": "Why?", "at": "@", "taskSentAt": "@", "isOver": true } });
+        assert_eq!(offer, card(json!({ "a": over }))["your"]);
+        assert_eq!(offer, card(json!({ "a": { "taskSentAt": iso(now() - MINUTE) } }))["your"], "the question was about another prompt");
+        // What Claude or the teacher wants goes first.
+        let say = json!({ "head": "It is off track", "seen": "It writes a game.", "say": "Stop.", "taskSentAt": "@" });
+        let needs = serde_json::to_value(SessionStatus::NeedsYou).unwrap();
+        let verdict = |proof: &str| json!({ "status": serde_json::to_value(SessionStatus::Finished).unwrap(), "completedAt": "@", "verdict": { "points": [{ "words": "It works", "proof": proof, "seen": "" }], "completedAt": "@" } });
+        for (what, more) in [("a worry", json!({ "worry": say })), ("a tip of the teacher", json!({ "idea": say })), ("what is missing", verdict("missing")), ("a wish of Claude", json!({ "tip": "Give me a card" })),
+            ("a question", json!({ "status": needs, "questions": [{ "at": "@", "reply": true, "activity": "Which one?" }] })),
+            ("a permission", json!({ "status": needs, "questions": [{ "at": "@", "call": "c", "action": "rm" }] })), ("an error", json!({ "status": needs, "questions": [{ "at": "@", "error": "Overloaded" }] }))] {
+            let card = card(json!({ "monitoring": true, "a": more }));
+            assert!(card["kind"] == "session" && card.get("your").is_none(), "{what}: {card}");
+        }
+        for more in [json!({ "tip": "nothing, I'm good" }), verdict("met")] {
+            assert_eq!(question, card(json!({ "monitoring": true, "a": more }))["your"], "that asks for nothing");
+        }
+    }
+
+    #[test]
+    fn the_buttons_of_your_way_only_tell_the_helper() {
+        let mut page = page(&your_way(json!({})));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.take();
+        for (say, act) in [(json!({ "do": "way", "on": true }), json!({ "act": "way", "on": true })), (json!({ "do": "keep", "key": "o1" }), json!({ "act": "keep", "id": "o1" })),
+            (json!({ "do": "drop", "key": "o1" }), json!({ "act": "drop", "id": "o1" })), (json!({ "do": "forget", "key": "r1" }), json!({ "act": "forget", "id": "r1" })),
+            (json!({ "do": "gather", "key": "a" }), json!({ "act": "gather", "key": "a" })), (json!({ "do": "notNow", "key": "a" }), json!({ "act": "notNow", "key": "a" }))] {
+            page.command(say.to_string().as_bytes());
+            assert_eq!(json!({ "acts": [act] }), said(&mut page), "and the card stays until the helper has news");
+        }
+        // The script sends these two itself, because it has to show what went wrong: see `sendTo`.
+        let act = |json: Value| serde_json::from_value::<RoomAct>(json).unwrap();
+        assert!(matches!(act(json!({ "act": "rule", "key": "", "text": "Few words.", "id": "" })), RoomAct::Rule { text } if text == "Few words."));
+        assert!(matches!(act(json!({ "act": "say", "key": "a", "text": "Why?", "id": "1", "stop": false })), RoomAct::Say { key, text, stop: false, .. } if key == "a" && text == "Why?"));
+    }
+
+    #[test]
+    fn the_list_has_the_rules_the_offers_and_the_projects_of_this_computer() {
+        let mut state = your_way(json!({ "waySays": "Reading CLAUDE.md" }));
+        let far = json!({ "sessionId": "f", "folder": "/srv/shop", "status": "Working", "firstSeen": iso(now()), "lastSeen": iso(now()), "t3Environment": "far", "t3Thread": "f" });
+        state["tables"].as_array_mut().unwrap().push(far);
+        state["computers"] = json!([{ "id": "far", "name": "far", "state": "Connected", "fine": true }]);
+        let mut page = page(&state);
+        page.command(br#"{"do":"showThemes"}"#);
+        assert_eq!(json!("Reading CLAUDE.md"), said(&mut page)["card"]["way"]);
+        page.command(br#"{"do":"showRules"}"#);
+        let card = said(&mut page)["card"].clone();
+        assert_eq!(json!({ "kind": "rules", "says": "Reading CLAUDE.md", "projects": [["a", "blog"]],
+            "offers": [{ "id": "o1", "words": "Lists stay closed until I click.", "because": "You said: \"do not open it by itself\"" }, { "id": "o2", "words": "Show me a picture of each change.", "because": "You asked 3 times" }],
+            "all": [{ "id": "r1", "words": "No new button for what the chat can already do.", "because": "Today  ·  Only in blog  ·  You said: \"I can just send the reason\"" },
+                { "id": "r0", "words": "Few controls, few words.", "because": "4 May  ·  From CLAUDE.md" }] }), card);
+        // News change it where it is, and it closes when the switch goes off.
+        state["offers"] = json!([]);
+        assert!(page.set_state(state.to_string().as_bytes()));
+        assert_eq!(json!([]), said(&mut page)["card"]["offers"]);
+        state["knowsWay"] = json!(false);
+        assert!(page.set_state(state.to_string().as_bytes()));
+        assert_eq!(Some(&Value::Null), said(&mut page).get("card"));
+        page.command(br#"{"do":"showRules"}"#);
+        assert_eq!(Value::Null, said(&mut page));
+    }
+
+    #[test]
+    fn without_the_switch_there_is_no_trace_of_your_way() {
+        // Off, and an older helper, which knows none of it.
+        let mut older = your_way(json!({ "a": { "nudge": Value::Null } }));
+        older.as_object_mut().unwrap().retain(|name, _| name == "tables");
+        for state in [your_way(json!({ "knowsWay": false })), older] {
+            assert!(!card_of(&state, "a").to_string().contains("\"your\""));
+            let mut page = page(&state);
+            page.command(br#"{"do":"showThemes"}"#);
+            assert_eq!(Some(&Value::Null), said(&mut page)["card"].get("way"), "the switch is off");
+        }
+    }
+
+    #[test]
+    fn hostile_rules_are_only_text_and_never_a_crash() {
+        let bad = "<img src=x onerror=alert(1)>\u{202e}\u{0}".repeat(300);
+        for at in ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"] {
+            let rule = json!({ "id": bad, "words": bad, "because": bad, "at": at, "folder": format!("{bad}/\\//") });
+            let state = your_way(json!({ "way": [rule, null], "offers": [null, { "key": "b", "rule": rule }], "waySays": bad }));
+            assert_eq!(json!(bad), card_of(&state, "b")["your"]["words"]);
+            let mut page = page(&state);
+            page.command(br#"{"do":"showRules"}"#);
+            assert_eq!(json!(bad), said(&mut page)["card"]["all"][0]["words"]);
+        }
     }
 
     #[test]
