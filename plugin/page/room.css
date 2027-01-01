@@ -330,6 +330,7 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 .rule b { grid-column: 1 / -1 }
 .session .rule button { border-color: #0000; padding: 3px 8px; margin: -3px -8px -3px 0; align-self: end; color: var(--accent) }
 .session .rule .sure { color: #FFF; background: var(--bad) }
+.never { display: grid; gap: 6px; justify-items: start }
 .from { margin: 12px 0 6px }
 .session .link { margin: 0 }
 .link + .ways { margin-top: 10px }

@@ -63,6 +63,8 @@ pub struct Line {
 pub struct Rules {
     pub offers: Vec<Line>,
     pub all: Vec<Line>,
+    /// Forgotten or refused: nothing like it is offered again.
+    pub never: Vec<Line>,
     /// What it does for that now, or why that did not work.
     pub says: String,
     /// The projects on this computer, each with the key of a session there.

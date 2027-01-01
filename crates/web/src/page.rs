@@ -128,6 +128,7 @@ impl TryFrom<Said> for Command {
             "keep" => Command::Tell(RoomAct::Keep { id: key? }),
             "drop" => Command::Tell(RoomAct::Drop { id: key? }),
             "forget" => Command::Tell(RoomAct::Forget { id: key? }),
+            "back" => Command::Tell(RoomAct::Back { id: key? }),
             "gather" => Command::Tell(RoomAct::Gather { key: key? }),
             "notNow" => Command::Tell(RoomAct::NotNow { key: key? }),
             "fine" => Command::Fine { key: key? },
@@ -233,7 +234,7 @@ pub struct Page {
     /// The teacher checks on the Claudes, and what came of it.
     watch: (bool, String),
     /// The rules of the person and what was noticed. What came of that, or None while it is off.
-    way: (Option<String>, Vec<Rule>, Vec<RuleOffer>),
+    way: (Option<String>, Vec<Rule>, Vec<RuleOffer>, Vec<Rule>),
     /// The cards have a button for changed files.
     files: bool,
     /// The cards say how it goes, and with which steps.
@@ -315,7 +316,7 @@ impl Page {
         // Without an id, nobody could do anything about it.
         state.way.retain(|r| !r.id.is_empty());
         state.offers.retain(|o| !o.rule.id.is_empty());
-        self.way = if state.knows_way { (Some(state.way_says), state.way, state.offers) } else { Default::default() };
+        self.way = if state.knows_way { (Some(state.way_says), state.way, state.offers, state.never) } else { Default::default() };
         self.knows_sofa |= state.knows_sofa;
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
@@ -636,8 +637,8 @@ impl Page {
                 projects.push((s.key().to_owned(), name.to_owned()));
             }
         }
-        let (_, all, offers) = &self.way;
-        Card::Rules(card::Rules { offers: offers.iter().map(|o| card::offer(o, all)).collect(), all: all.iter().map(|r| card::rule(r, Some(now))).collect(), says: says.to_owned(), projects })
+        let (_, all, offers, never) = &self.way;
+        Card::Rules(card::Rules { offers: offers.iter().map(|o| card::offer(o, all)).collect(), all: all.iter().map(|r| card::rule(r, Some(now))).collect(), never: never.iter().filter(|r| !r.id.is_empty()).map(|r| card::rule(r, Some(now))).collect(), says: says.to_owned(), projects })
     }
 
     fn show(&mut self, shown: Shown) {
@@ -2078,7 +2079,7 @@ mod tests {
         page.command(br#"{"do":"select","key":"a"}"#);
         page.take();
         for (say, act) in [(json!({ "do": "way", "on": true }), json!({ "act": "way", "on": true })), (json!({ "do": "keep", "key": "o1" }), json!({ "act": "keep", "id": "o1" })),
-            (json!({ "do": "drop", "key": "o1" }), json!({ "act": "drop", "id": "o1" })), (json!({ "do": "forget", "key": "r1" }), json!({ "act": "forget", "id": "r1" })),
+            (json!({ "do": "drop", "key": "o1" }), json!({ "act": "drop", "id": "o1" })), (json!({ "do": "forget", "key": "r1" }), json!({ "act": "forget", "id": "r1" })), (json!({ "do": "back", "key": "n1" }), json!({ "act": "back", "id": "n1" })),
             (json!({ "do": "gather", "key": "a" }), json!({ "act": "gather", "key": "a" })), (json!({ "do": "notNow", "key": "a" }), json!({ "act": "notNow", "key": "a" }))] {
             page.command(say.to_string().as_bytes());
             assert_eq!(json!({ "acts": [act] }), said(&mut page), "and the card stays until the helper has news");
@@ -2103,7 +2104,10 @@ mod tests {
         assert_eq!(json!({ "kind": "rules", "says": "Reading CLAUDE.md", "projects": [["a", "blog"]],
             "offers": [{ "id": "o1", "words": "Lists stay closed until I click.", "because": "You said: \"do not open it by itself\"" }, { "id": "o2", "words": "Show me a picture of each change.", "because": "You asked 3 times" }],
             "all": [{ "id": "r1", "words": "No new button for what the chat can already do.", "because": "Today  ·  Only in blog  ·  You said: \"I can just send the reason\"" },
-                { "id": "r0", "words": "Few controls, few words.", "because": "4 May  ·  From CLAUDE.md" }] }), card);
+                { "id": "r0", "words": "Few controls, few words.", "because": "4 May  ·  From CLAUDE.md" }], "never": [] }), card);
+        state["never"] = json!([{ "id": "n1", "words": "Use tabs.", "because": "You wrote this.", "at": "2026-05-04T12:00:00Z" }, { "words": "Nobody can bring this back." }]);
+        assert!(page.set_state(state.to_string().as_bytes()));
+        assert_eq!(json!([{ "id": "n1", "words": "Use tabs.", "because": "4 May  ·  You wrote this." }]), said(&mut page)["card"]["never"]);
         // News change it where it is, and it closes when the switch goes off.
         state["offers"] = json!([]);
         assert!(page.set_state(state.to_string().as_bytes()));

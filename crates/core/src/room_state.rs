@@ -65,6 +65,9 @@ pub struct RoomState<S = Session> {
     pub way: Vec<Rule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::objects")]
     pub offers: Vec<Offer>,
+    /// What the person does not want to be remembered: nothing like it is offered again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "json::objects")]
+    pub never: Vec<Rule>,
     /// In words: what it does for that now, or why it did not work.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub way_says: String,
@@ -149,6 +152,8 @@ pub enum RoomAct {
     /// The person writes a rule, or has one forgotten.
     Rule { text: String },
     Forget { id: String },
+    /// A forgotten or refused one is a rule again.
+    Back { id: String },
     /// Looks for rules in the CLAUDE.md of this session's project. They come as offers.
     Gather { key: String },
     /// Not this question now.
@@ -204,6 +209,7 @@ impl RoomAct {
             RoomAct::Drop { .. } => "drop a rule",
             RoomAct::Rule { .. } => "write a rule",
             RoomAct::Forget { .. } => "forget a rule",
+            RoomAct::Back { .. } => "bring a rule back",
             RoomAct::Gather { .. } => "gather rules",
             RoomAct::NotNow { .. } => "not now",
             RoomAct::Fine { .. } => "fine",
@@ -249,6 +255,7 @@ impl<'a> RoomState<&'a Session> {
             knows_way: false,
             way: Vec::new(),
             offers: Vec::new(),
+            never: Vec::new(),
             way_says: String::new(),
             computers: Vec::new(),
         }
@@ -274,7 +281,7 @@ impl<S> RoomState<S> {
             look_at: self.look_at.clone(),
             knows_sofa: self.knows_sofa,
             serious: self.serious, no_sofa: self.no_sofa, changed_files: self.changed_files, watch: self.watch, watched: self.watched.clone(),
-            knows_way: self.knows_way, way: self.way.clone(), offers: self.offers.clone(), way_says: self.way_says.clone(),
+            knows_way: self.knows_way, way: self.way.clone(), offers: self.offers.clone(), never: self.never.clone(), way_says: self.way_says.clone(),
             computers: self.computers.clone(),
         }
     }

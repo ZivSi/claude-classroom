@@ -581,6 +581,7 @@ impl Room {
                 self.ring(|state| state.news += 1);
             }
         }
+        self.asks.refuses(self.never());
         let Some(ask) = self.asks.next(&sessions, &rules, self.around(), now) else { return };
         let room = self.me.upgrade();
         let work = move || if let Some(room) = room { room.ask_by_way(&ask) };
@@ -594,12 +595,17 @@ impl Room {
         way_asks::Around { boosts: self.wants_tips(), teacher: self.checks.is_on(), is_full: self.way.is_full() }
     }
 
+    fn never(&self) -> Vec<String> {
+        self.way.never().into_iter().map(|r| r.words).collect()
+    }
+
     fn ask_by_way(&self, ask: &way_asks::Ask) {
         let is_wanted = || self.asks.is_on() && !self.is_stopping();
         let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
         let said = self.asks.desk.ask(self.state_dir(), &ask.text, &guide::WAY, &far, &is_wanted);
         let result = said.and_then(|said| {
             let session = self.store.at_work(&ask.key).filter(|_| is_wanted());
+            self.asks.refuses(self.never());
             let news = session.map(|s| self.asks.learn(ask, &said, &s, &self.way.for_work(&s.folder), self.around(), time::now())).transpose()?.flatten();
             Ok(match news {
                 Some(News::Nudge(nudge)) if self.store.set_nudge(&ask.key, Some(nudge.clone())) => Some(News::Nudge(nudge)),
@@ -855,7 +861,7 @@ impl Room {
                 }
             }
             // The page shows none of this then.
-            RoomAct::Keep { .. } | RoomAct::Drop { .. } | RoomAct::Rule { .. } | RoomAct::Forget { .. } | RoomAct::Gather { .. } if !self.way.is_on() => {}
+            RoomAct::Keep { .. } | RoomAct::Drop { .. } | RoomAct::Rule { .. } | RoomAct::Forget { .. } | RoomAct::Back { .. } | RoomAct::Gather { .. } if !self.way.is_on() => {}
             RoomAct::Keep { id } => {
                 not_done = self.way.keep(&id).err();
                 if not_done.is_none() {
@@ -864,6 +870,7 @@ impl Room {
             }
             RoomAct::Drop { id } => not_done = self.way.drop(&id).err(),
             RoomAct::Rule { text } => not_done = self.way.write(&text).err(),
+            RoomAct::Back { id } => not_done = self.way.back(&id).err(),
             RoomAct::Forget { id } => {
                 not_done = self.way.forget(&id).err();
                 self.forget_nudges(&id);
@@ -1305,7 +1312,7 @@ impl Room {
             state.no_start = self.no_start.load(Ordering::Relaxed);
             state.knows_way = self.way.is_on();
             if state.knows_way {
-                (state.way, state.offers) = (self.way.rules(), self.way.offers());
+                (state.way, state.offers, state.never) = (self.way.rules(), self.way.offers(), self.way.never());
                 state.way_says = self.asks.words();
             }
             // Always the newest, for whoever comes now: with old heartbeats, everybody would be a ghost to them.
@@ -1826,8 +1833,12 @@ mod tests {
         let holds = |name: &str| std::fs::read_to_string(folder(&dir).join(name)).unwrap().contains("Zebra");
         assert!(holds(COPY) && holds("sessions.json") && holds(way::FILE));
         room.act(RoomAct::Forget { id: rule.id.clone() });
-        assert!(!holds(COPY) && !holds("sessions.json") && !holds(way::FILE) && !room.latest().1.contains("Zebra"));
-        assert_eq!(1, state(&room).way.len());
+        // Its question is gone. The words stay with what is never offered again, until the person brings them back.
+        assert!(!holds(COPY) && !holds("sessions.json"));
+        let now = state(&room);
+        assert_eq!((1, "No Zebra."), (now.way.len(), &*now.never[0].words));
+        room.act(RoomAct::Back { id: rule.id.clone() });
+        assert_eq!((2, 0), (state(&room).way.len(), state(&room).never.len()));
     }
 
     #[test]

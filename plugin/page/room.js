@@ -887,6 +887,7 @@ function yourBox({ id, words, because }, key, hasLink) {
 }
 
 /** "Your way": what the person has decided, and a line to write a rule. */
+let showsNever = false; // What was forgotten is in view
 let forgetting = ''; // The rule whose "Forget" was clicked once
 let adding; // The same line for as long as the page is open
 function rulesCard(c) {
@@ -927,7 +928,29 @@ function rulesCard(c) {
     return row;
   });
   if (!all.length && !c.offers.length) all.push(make('p', 'none', 'No rules yet. Write one, or just go on working.'));
-  return [head, ...c.offers.map(o => yourBox(o)), write, ...all];
+  const never = [];
+  if (c.never.length) {
+    const box = make('div', 'never');
+    const b = control((showsNever ? 'Hide' : 'Show') + ' forgotten rules', 0);
+    b.dataset.name = 'never';
+    b.ariaExpanded = showsNever;
+    b.onclick = () => {
+      showsNever = !showsNever;
+      showCard(waiting ?? card);
+    };
+    box.append(b, make('small', '', 'Nothing like them is offered again.'));
+    never.push(box);
+    if (showsNever) for (const { id, words, because } of c.never) {
+      const row = make('div', 'rule'), back = control('Bring back', 0);
+      back.dataset.name = 'back' + id;
+      back.ariaLabel = 'Bring back ' + words;
+      // The second half of a double click would hit the next one.
+      back.onclick = e => e.detail > 1 || command({ do: 'back', key: id });
+      row.append(make('b', 'text', words), make('small', 'text', because), back);
+      never.push(row);
+    }
+  }
+  return [head, ...c.offers.map(o => yourBox(o)), write, ...all, ...never];
 }
 
 /** The light around what waits for the person goes on where it was, also on a card that is made anew. */

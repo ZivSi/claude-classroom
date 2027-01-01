@@ -18,6 +18,7 @@ pub const FILE: &str = "way.json";
 pub const DAMAGED: &str = "way.json.damaged";
 const MAX_RULES: usize = 100;
 const MAX_OFFERS: usize = 20;
+const MAX_NEVER: usize = 100;
 /// So many words are never offered again, the latest ones.
 const MAX_GONE: usize = 500;
 pub const MAX_WORDS: usize = 200;
@@ -41,7 +42,9 @@ struct All {
     rules: Vec<Rule>,
     /// The oldest first.
     offers: Vec<Offer>,
-    /// What was dropped, forgotten or replaced, the oldest first. Only hashes: the words themselves are gone.
+    /// What the person has forgotten, or did not want after saying it, the newest first. With its words, so that the same wish is known in other words too.
+    never: Vec<Rule>,
+    /// What was replaced, or dropped from a file, the oldest first. Only hashes, because only the very same words have to be known.
     gone: Vec<String>,
 }
 
@@ -140,7 +143,7 @@ impl Way {
         let mut all = lock(&self.all);
         let Some(at) = all.offers.iter().position(|o| o.rule.id == id) else { return Ok(()) };
         let old = all.offers.remove(at);
-        all.is_gone(&old.rule.words);
+        if old.key.is_empty() { all.is_gone(&old.rule.words) } else { all.refuse(old.rule) }
         self.save(&all)
     }
 
@@ -160,6 +163,7 @@ impl Way {
         all.offers.retain(|o| self::plain(&o.rule.words) != plain);
         let hash = hash(&plain);
         all.gone.retain(|gone| *gone != hash);
+        all.never.retain(|r| !is_like(&r.words, &words));
         all.rules.insert(0, Rule { id, words, because: "You wrote this.".into(), at: time::now(), folder: String::new() });
         self.save(&all)
     }
@@ -168,9 +172,27 @@ impl Way {
         let mut all = lock(&self.all);
         let Some(at) = all.rules.iter().position(|r| r.id == id) else { return Ok(()) };
         let old = all.rules.remove(at);
-        all.is_gone(&old.words);
-        // It can stand in there as well.
-        let _ = std::fs::remove_file(self.folder.join(DAMAGED));
+        all.refuse(old);
+        self.save(&all)
+    }
+
+    /// The newest first.
+    pub fn never(&self) -> Vec<Rule> {
+        lock(&self.all).never.clone()
+    }
+
+    /// The person wants it as a rule after all.
+    pub fn back(&self, id: &str) -> Result<(), &'static str> {
+        let mut all = lock(&self.all);
+        let Some(at) = all.never.iter().position(|r| r.id == id) else { return Ok(()) };
+        if all.rules.len() >= MAX_RULES {
+            return Err(FULL);
+        }
+        let rule = all.never.remove(at);
+        // Written again meanwhile, it is there already.
+        if all.rules.iter().all(|r| plain(&r.words) != plain(&rule.words)) {
+            all.rules.insert(0, Rule { at: time::now(), ..rule });
+        }
         self.save(&all)
     }
 
@@ -219,6 +241,7 @@ impl All {
         struct Saved {
             rules: Vec<serde_json::Value>,
             offers: Vec<serde_json::Value>,
+            never: Vec<serde_json::Value>,
             gone: Vec<serde_json::Value>,
         }
         let saved: Saved = serde_json::from_slice(bytes).ok()?;
@@ -230,6 +253,11 @@ impl All {
                 all.rules.push(Rule { id, ..rule });
             }
         }
+        for rule in saved.never.into_iter().filter_map(|r| checked(serde_json::from_value(r).ok()?)).take(MAX_NEVER) {
+            let is_id = rule.id.len() == 16 && rule.id.bytes().all(|b| b.is_ascii_hexdigit()) && all.rules.iter().chain(&all.never).all(|r| r.id != rule.id);
+            let id = if is_id { rule.id } else { new_id() };
+            all.never.push(Rule { id, ..rule });
+        }
         let is_hash = |gone: &String| gone.len() == 32 && gone.bytes().all(|b| b.is_ascii_hexdigit());
         all.gone = saved.gone.iter().filter_map(|gone| gone.as_str().map(str::to_owned)).filter(is_hash).take(MAX_GONE).collect();
         for offer in saved.offers {
@@ -238,6 +266,18 @@ impl All {
             }
         }
         Some(all)
+    }
+
+    /// Nothing like it is offered again, and nothing like it waits.
+    fn refuse(&mut self, rule: Rule) {
+        self.offers.retain(|o| !is_like(&o.rule.words, &rule.words));
+        self.never.retain(|r| plain(&r.words) != plain(&rule.words));
+        self.never.insert(0, rule);
+        if self.never.len() > MAX_NEVER {
+            if let Some(oldest) = self.never.pop() {
+                self.is_gone(&oldest.words);
+            }
+        }
     }
 
     fn knows(&self, words: &str) -> bool {
@@ -251,7 +291,7 @@ impl All {
     }
 
     fn take(&mut self, offer: Offer) -> bool {
-        let Some(mut rule) = checked(offer.rule).filter(|r| !self.knows(&plain(&r.words))) else { return false };
+        let Some(mut rule) = checked(offer.rule).filter(|r| !self.knows(&plain(&r.words)) && !self.never.iter().any(|old| is_like(&old.words, &r.words))) else { return false };
         let key = text::clean(&offer.key, MAX_KEY);
         if self.rules.iter().any(|r| r.id == rule.id) {
             self.offers.retain(|o| o.rule.id != rule.id); // The newer decision is the one that counts.
@@ -295,6 +335,26 @@ fn checked(rule: Rule) -> Option<Rule> {
 /// The same for two texts that differ only in capitals, spaces and punctuation.
 fn plain(words: &str) -> String {
     words.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Two sentences that want the same with other small words or in another order. The opposite is not like it: "Never use tabs" is a new wish after
+/// "Use tabs" was forgotten. What only has the same meaning is for the model to see (`way_asks.rs`).
+fn is_like(one: &str, other: &str) -> bool {
+    const SMALL: [&str; 46] = ["a", "an", "the", "of", "to", "in", "on", "at", "for", "with", "by", "and", "or", "is", "are", "be", "it", "its", "this", "that", "i", "me", "my", "you", "your", "we", "please", "always", "every", "each", "all", "any",
+        "should", "must", "want", "like", "from", "now", "das", "die", "der", "immer", "תמיד", "את", "של", "כל"];
+    const NOT: [&str; 21] = ["no", "not", "never", "dont", "doesnt", "without", "avoid", "stop", "cannot", "cant", "nie", "nicht", "kein", "keine", "ohne", "לא", "בלי", "אל", "אף", "לעולם", "אסור"];
+    let read = |words: &str| {
+        let words = words.to_lowercase().replace(['\'', '\u{2019}'], "");
+        let (not, mut rest): (Vec<&str>, Vec<&str>) = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !SMALL.contains(w)).partition(|w| NOT.contains(w));
+        rest.iter_mut().filter(|w| w.len() > 3).for_each(|w| *w = ["ing", "ed", "es", "s"].iter().find_map(|end| w.strip_suffix(end)).filter(|w| w.len() > 2).unwrap_or(w));
+        rest.sort_unstable();
+        rest.dedup();
+        (!not.is_empty(), rest.into_iter().map(str::to_owned).collect::<Vec<_>>())
+    };
+    let ((is_not, a), (is_other_not, b)) = (read(one), read(other));
+    let both = a.iter().filter(|w| b.contains(w)).count();
+    // Most of all the words, so that one more condition makes it another rule.
+    plain(one) == plain(other) || is_not == is_other_not && both > 0 && both * 3 >= (a.len() + b.len() - both) * 2
 }
 
 fn hash(plain: &str) -> String {
@@ -489,24 +549,48 @@ mod tests {
     }
 
     #[test]
-    fn what_is_forgotten_or_dropped_leaves_no_word_and_never_comes_back_by_itself() {
+    fn nothing_like_a_forgotten_rule_comes_back_by_itself() {
         let temp = TempDir::new();
         let dir = PathBuf::from(temp.path(""));
         let way = Way::load(&dir);
-        way.write("Never use Zebra.").unwrap();
-        assert!(way.offer(Offer { rule: Rule { because: "No giraffes!".into(), ..offer("No Giraffe.").rule }, key: "a".into() }));
-        way.forget(&id_of(&way, "Never use Zebra.")).unwrap();
-        way.drop(&id_of(&way, "No Giraffe.")).unwrap();
-        for file in std::fs::read_dir(&dir).unwrap() {
-            let text = std::fs::read_to_string(file.unwrap().path()).unwrap().to_lowercase();
-            assert!(!text.contains("zebra") && !text.contains("giraffe"), "{text}");
-        }
+        way.write("Always send PNGs of each change.").unwrap();
+        assert!(way.offer(offer("Lists stay closed until I click.")) && way.offer(offer("Lists should be closed until I click on them.")) && way.offer(offer("Use tabs.")));
+        way.forget(&id_of(&way, "Always send PNGs of each change.")).unwrap();
+        way.drop(&id_of(&way, "Lists stay closed until I click.")).unwrap();
+        assert_eq!(vec!["Use tabs."], offered(&way), "what is like it goes too");
         for way in [&way, &Way::load(&dir)] {
-            assert!(way.rules().is_empty() && way.offers().is_empty());
-            assert!(!way.offer(offer("never use zebra")) && !way.offer(offer("No giraffe")));
+            assert_eq!(2, way.never().len());
+            for again in ["always send pngs of each change", "Please send me a PNG of every change", "Of each change, send PNGs", "The lists stay closed until I click"] {
+                assert!(!way.offer(offer(again)), "{again}");
+            }
         }
-        way.write("never use zebra").unwrap();
-        assert_eq!(vec!["never use zebra"], words(&Way::load(&dir)), "the person may say it again");
+        for new in ["Never send PNGs of changes.", "Send a video of each release.", "Send PNGs of each change to the designer before the review."] {
+            assert!(way.offer(offer(new)), "{new}");
+        }
+        // Only the person brings it back: with a click, or by writing it.
+        let way = Way::load(&dir);
+        let id = way.never()[1].id.clone();
+        way.back(&id).unwrap();
+        assert_eq!((vec!["Always send PNGs of each change.".to_owned()], 1), (words(&way), way.never().len()));
+        way.write("Lists stay closed until I click").unwrap();
+        assert!(way.never().is_empty() && Way::load(&dir).never().is_empty());
+    }
+
+    #[test]
+    fn a_line_of_a_file_that_was_dropped_leaves_only_a_hash() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        let way = Way::load(&dir);
+        assert!(way.offer(Offer { key: String::new(), ..offer("No Giraffe.") }));
+        way.drop(&id_of(&way, "No Giraffe.")).unwrap();
+        assert!(!std::fs::read_to_string(dir.join(FILE)).unwrap().contains("iraffe") && way.never().is_empty() && !Way::load(&dir).offer(offer("no giraffe")));
+    }
+
+    #[test]
+    fn old_forgotten_rules_are_still_known() {
+        let way = Way::default();
+        (0..MAX_NEVER + 5).for_each(|i| lock(&way.all).refuse(Rule { words: format!("Word{i} thing{i}"), ..Rule::default() }));
+        assert!(way.never().len() == MAX_NEVER && !way.offer(offer("word0 thing0")) && !way.offer(offer("Thing104 word104")));
     }
 
     #[test]
@@ -539,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_file_is_put_aside_until_a_rule_is_forgotten() {
+    fn a_damaged_file_is_put_aside() {
         let temp = TempDir::new();
         let dir = PathBuf::from(temp.path(""));
         Way::load(&dir).write("Never red.").unwrap();
@@ -548,8 +632,6 @@ mod tests {
         let way = Way::load(&dir);
         way.write("New").unwrap();
         assert!(std::fs::read_to_string(dir.join(DAMAGED)).unwrap().contains("Never red.") && words(&Way::load(&dir)) == ["New"]);
-        way.forget(&id_of(&way, "New")).unwrap();
-        assert!(!dir.join(DAMAGED).exists());
     }
 
     #[test]

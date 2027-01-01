@@ -62,7 +62,7 @@ The arrow keys work after a click into the room.
 
 ## The buttons at the top
 
-- **Timeline**: who worked how long in the last hours. Blue is work, orange is waiting for you. Click a row to go there.
+- **Timeline**: who worked how long in the last hours. Blue is work, orange is waiting. Click a row to go there.
 - **Settings** (the gear): see below.
 - **Advanced monitoring** (short: Monitor): a switch. See below.
 - **Suggestions**: a switch, only there while advanced monitoring is on. The "?" beside it explains it.
@@ -115,7 +115,7 @@ Fixed rules work out most of that, without a model.
 
 ### Next step
 
-It leads to the next who needs you. **Green, a light runs around it**: you are done here, click it. **Gray**: nobody else needs you, or the one in view waits for your answer, help or review. Closed is done. **Send to sofa** also takes you to the next one.
+**Green, a light runs around it**: you are done here, click it. **Gray**: nobody else needs you, or the one in view waits for your answer, help or review. Closed is done. **Send to sofa** also takes you to the next one.
 
 ### Tip from Claude
 
@@ -136,7 +136,7 @@ When nobody needs you, the Teacher says how much more got done in the last day b
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. A click goes to that Claude.
 - **Boosts**: the same as **Suggestions** at the top.
 - **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself. Without tokens, a tip also says if a program is missing for two Claudes on one computer: install it once.
-- **Your way** (off at first): it keeps rules from what you decide. **Remember this?** on a card, **Look in CLAUDE.md** or your own line make one, only by your click. If one fits a task, its card says what **you would ask**: **Send to Claude** or **Not now**. **Show your way** lists the rules, with **Forget**.
+- **Your way** (off at first): it keeps rules from what you decide. **Remember this?** on a card, **Look in CLAUDE.md** or your own line make one, only by your click. If one fits a task, its card says what **you would ask**: **Send to Claude** or **Not now**. **Show your way** lists the rules. **Forget** one, and nothing like it is offered again, until you **Bring back** or write it.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Sofa**: off, only the sofa goes.
 - **Changed files** (off at first): **More** lists files it edited since your last message, not its agents or commands. Click one to see its change.
@@ -181,7 +181,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## Privacy
 
 - The page and its helper talk only to this computer (127.0.0.1), and to other computers that you added. No website, no telemetry, no update check.
-- For **Ask**, **How can I improve?**, **Teacher checks** and **Your way**, your own Claude Code asks a model. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude, with your rules. Those stay in a file on this computer. If this computer has no Claude Code that can answer, an AI on a connected computer does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted at once.
+- For **Ask**, **How can I improve?**, **Teacher checks** and **Your way**, your own Claude Code asks a model. That Claude has no tools, sees no files, and is not saved. It reads your question, or the names, prompts, times and problems of your last day, or the prompts, steps and commands of a Claude, with your rules, also forgotten ones. Those stay in a file here. If this computer has no Claude Code that can answer, an AI on a connected computer does. That one starts in one of your projects there, may change nothing without permission, and its chat is deleted at once.
 - Your sign-in is never read.
 
 ## Install, update, remove
@@ -196,7 +196,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - **Somebody does not appear:** send that session a prompt or start it again. The line below the title says what is wrong. Sessions in WSL, in the claude.ai cloud and of other AIs on this computer are not shown.
 - **"Not connected":** wait a moment. If it stays, start T3 Code or Claude Code, or restart the computer.
 - **No Classroom in T3 Code's list:** open T3 Code, wait a minute. Let its list show all projects, and switch **Local environment** on in its Settings. Else see `failures.txt` below.
-- **Older T3 Code:** works from 0.0.28 on. Before 0.1.12, open Classroom's right panel once and maximize it. In 0.0.45, "Open in T3 Code" only brings T3 Code to the front.
+- **Older T3 Code:** from 0.0.28 on. Before 0.1.12, open Classroom's right panel once and maximize it. In 0.0.45, "Open in T3 Code" only brings T3 Code to the front.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are off, remove "disableAllHooks" from its settings.
 - **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list.
 - **An answer or boost was not sent:** the page says why. Try again, or write in the chat.
@@ -206,6 +206,5 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 
 ## Limits
 
-- On this computer, only Claude Code is shown.
 - The timeline knows only the time in which the classroom ran.
 - Questions behind the **?** can have up to 2,000 letters, one at a time. It does not know what your Claudes do right now.

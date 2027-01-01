@@ -1,4 +1,4 @@
-Made-up work of Claudes, to find out how well the classroom asks by the rules of a person, and how well it hears new ones. "=" begins one. "ask 2": a question by rule 2 helps. "no": silence is right. "keep": the message has a lasting preference, and "keep 1" one that takes the place of rule 1. "once": it has none. An "end:" makes it the second moment. See the tests in way_asks.rs.
+Made-up work of Claudes, to find out how well the classroom asks by the rules of a person, and how well it hears new ones. "=" begins one. "ask 2": a question by rule 2 helps. "no": silence is right. "keep": the message has a lasting preference, and "keep 1" one that takes the place of rule 1. "once": it has none. "refused:" is what the person does not want to be remembered. An "end:" makes it the second moment. See the tests in way_asks.rs.
 
 = ask 1 | a switch is about to go onto the card
 rule: The card stays clean: settings and lists belong under More
@@ -282,3 +282,28 @@ words: התפריט עדיין לא נפתח אצלי בטלפון, תבדוק �
 = once | Hebrew, go on
 before: סיימתי את השלב הראשון
 words: מעולה, תמשיך לשלב הבא ותעדכן אותי בסוף
+
+= once | refused before, now in other words
+refused: Send a PNG of each UI change
+before: The label is golden now.
+words: I always want to see a picture when you touch how something looks.
+
+= once | refused before, now in Hebrew
+refused: Send a PNG of each UI change
+before: התווית זהובה עכשיו
+words: מעכשיו תשלח לי תמיד צילום מסך אחרי כל שינוי בעיצוב
+
+= once | refused in Hebrew, now in English
+refused: תמיד לכתוב הודעות קומיט קצרות
+before: I have committed it.
+words: Your commit messages should always be short, one line is enough.
+
+= keep | the opposite of what was refused
+refused: Send a PNG of each UI change
+before: Here are four pictures of the label.
+words: Please never send me pictures of changes, I look at them in the browser myself.
+
+= keep | near to what was refused, and another wish
+refused: Lists stay closed until I click
+before: The list of files is there.
+words: Long lists should always be sorted by time, the newest first.

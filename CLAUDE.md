@@ -105,7 +105,8 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - "Your way" in Settings is off until the person switches it on. The user does not want a Claude that decides about the others ("otherwise I'd give all of them auto mode"): the classroom only
   words a question that the person would ask, by a rule from their own decisions, and only their click makes a rule or sends a question. It never guesses about a permission or
   about what is hard to undo. At most one question after the plan and one near the end, always with its rule, and silence is the usual answer. The rules stay in one file on this computer
-  (`plugin/way.rs`), and "Forget" takes the words away for good. After a change of the questions to the model (`plugin/way_asks.rs`), run the ignored test `how_well_it_asks` (`way_cases.txt`). It costs tokens.
+  (`plugin/way.rs`), and what the person forgets, or keeps "only this time", must never be offered again, also not in other words: the words are kept for that, the program knows
+  most of them again and the model is told the rest. The opposite is a new wish. Only the person brings a rule back. After a change of the questions to the model (`plugin/way_asks.rs`), run the ignored test `how_well_it_asks` (`way_cases.txt`). It costs tokens.
 - A Claude that an error or a limit stopped gets one ready message to go on, never before a limit has reset and never with a guessed time. If the same program is missing for two Claudes
   of one computer, a tip says so once (`plugin/missing.rs`). Both are rules, no tokens.
 - Whoever has finished and says itself that it did not run or test its work gets "It says itself that it did not run this. Ask it to run it now." (`unchecked.rs`): rules, no tokens.
