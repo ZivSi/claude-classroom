@@ -432,10 +432,11 @@ function showCard(news) {
   const chosen = same && news ? chosenWords() : null;
   if (!same || !canChat(news)) chatting = '';
   listed &&= same || isBack || news?.changes;
+  if (!same) forgetting = '';
   card = news;
   cardBox.hidden = !news;
-  cardBox.className = (/^(session|doc)$/.test(news?.kind) ? 'session' : '') + (chatting ? ' chat' : '');
-  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
+  cardBox.className = (/^(session|doc|rules)$/.test(news?.kind) ? 'session' : '') + (chatting ? ' chat' : '');
+  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, rules: rulesCard, timeline: timelineCard }[news.kind](news) : []));
   // The line for the answer is the same one as before.
   if (active !== cardBox && cardBox.contains(active)) active.focus({ preventScroll: true });
   const input = cardBox.querySelector('.naming input');
@@ -562,7 +563,7 @@ function sessionCard(c) {
     if (c.reply) box.append(make('small', '', SENT));
     else box.append(...aboutParts(key, c.about, c), make('h4', '', 'Claude asks'), make('p', 'question', c.question), ...answered(c.answers, replyBox(key, c.insight?.tip || '', c.answers.length ? OTHER : undefined)));
     all.push(lit(box));
-  }
+  } else if (c.your) all.push(yourBox(c.your, key, c.hasLink));
   // That it waits for the person stands above already.
   if (c.done || c.dod) all.push(doneBox(key, c, c.verdict));
   if (c.insight && !(c.verdict && !c.insight.tip) && !((c.asks || c.reply === false) && !c.insight.say && !c.insight.tip)) all.push(howBox(key, c.insight, c.hasLink));
@@ -841,11 +842,11 @@ function tokenBox({ new: fresh, parts, again }) {
 /** How it goes: a few words, one short line, the latest steps as marks, and what Claude asks for. */
 let hinted = { about: '', id: '', said: '' }; // The message of the teacher that is shown, and what became of it
 /** `idea`: what is open, if it is only a tip. Then nothing is wrong. */
-function hintBox(key, text, hasLink, stop, idea) {
-  const about = key + text, box = make('div', 'hint'), line = make('div', 'line'), said = make('small');
+function hintBox(key, text, hasLink, stop, idea, rule) {
+  const about = key + text, box = make('div', rule ? 'your' : 'hint'), line = make('div', 'line'), said = make('small');
   if (hinted.about !== about) hinted = { about, id: `${Date.now()} ${Math.random()}`, said: '' };
-  const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = control('No need', { do: 'fine', key });
-  fine.title = idea ? 'You do not want this tip.' : 'The teacher is wrong. It leaves this Claude alone for a while.';
+  const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = rule ? control('Not now', { do: 'notNow', key }) : control('No need', { do: 'fine', key });
+  if (!rule) fine.title = idea ? 'You do not want this tip.' : 'The teacher is wrong. It leaves this Claude alone for a while.';
   if (stop && hasLink) send.title = 'Stops the command that hangs, then sends the message.';
   said.setAttribute('role', 'status');
   said.textContent = hinted.said;
@@ -861,8 +862,62 @@ function hintBox(key, text, hasLink, stop, idea) {
     if (!problem) command({ do: 'answered', key, tip: card?.insight?.tip || '' });
   };
   line.append(send, fine);
-  box.append(make('h4', '', idea ? 'Tip from the teacher' : 'What the teacher would write'), ...idea ? [make('b', '', idea)] : [], make('p', 'text', text), line, said);
+  box.append(make('h4', '', rule ? 'You would ask' : idea ? 'Tip from the teacher' : 'What the teacher would write'), ...idea ? [make('b', '', idea)] : [], make('p', 'text', text), ...rule ? [make('small', 'text', rule)] : [], line, said);
   return box;
+}
+
+/** A question to a Claude by a rule of the person, or a rule that was noticed: that one has an id. */
+function yourBox({ id, words, because }, key, hasLink) {
+  if (!id) return hintBox(key, words, hasLink, false, '', 'From your way: ' + because);
+  const box = make('div', 'your'), line = make('div', 'line');
+  line.append(control('Remember', { do: 'keep', key: id }, 'main'), control('Only this time', { do: 'drop', key: id }));
+  for (const b of line.children) b.dataset.name = b.textContent + id;
+  box.append(make('h4', '', 'Remember this?'), make('p', 'text', words), make('small', 'text', because), line);
+  return box;
+}
+
+/** "Your way": what the person has decided, and a line to write a rule. */
+let forgetting = ''; // The rule whose "Forget" was clicked once
+let adding; // The same line for as long as the page is open
+function rulesCard(c) {
+  if (!adding) {
+    const input = make('input'), said = make('small', 'wrong');
+    adding = make('form', 'link');
+    [input.placeholder, input.ariaLabel, input.maxLength, input.autocomplete] = ['Add a rule', 'Add a rule', 200, 'off'];
+    input.onkeydown = blurOnEscape;
+    said.setAttribute('role', 'status');
+    adding.onsubmit = async e => {
+      e.preventDefault();
+      clean(input);
+      if (input.readOnly || !input.value.trim()) return;
+      input.readOnly = true;
+      said.textContent = await sendTo('', input.value, '', 'rule');
+      input.readOnly = false;
+      if (!said.textContent) input.value = '';
+    };
+    adding.append(input, make('button', '', 'Add'), said);
+  }
+  const head = make('div', 'head'), write = make('div'), says = make('small', '', c.says), look = make('div', 'ways'), many = c.projects.length > 1;
+  says.setAttribute('role', 'status');
+  head.append(title('Your way'), make('small', '', 'What you decided. The classroom asks your Claudes about it.'));
+  for (const [key, name] of c.projects) look.append(control(many ? name : 'Look in CLAUDE.md', { do: 'gather', key }));
+  write.append(adding, ...many ? [make('small', 'from', 'Look in the CLAUDE.md of')] : [], look, says);
+  const all = c.all.map(({ id, words, because }) => {
+    const row = make('div', 'rule'), isSure = forgetting === id, b = control(isSure ? 'Forget?' : 'Forget', 0, isSure ? 'sure' : '');
+    b.dataset.name = 'forget' + id;
+    b.ariaLabel = b.textContent + ' ' + words;
+    b.onclick = e => {
+      // A double click is no answer.
+      if (e.detail > 1) return;
+      if (isSure) return command({ do: 'forget', key: id });
+      forgetting = id;
+      showCard(waiting ?? card);
+    };
+    row.append(make('b', 'text', words), make('small', 'text', because), b);
+    return row;
+  });
+  if (!all.length && !c.offers.length) all.push(make('p', 'none', 'No rules yet. Write one, or just go on working.'));
+  return [head, ...c.offers.map(o => yourBox(o)), write, ...all];
 }
 
 /** The light around what waits for the person goes on where it was, also on a card that is made anew. */
@@ -934,6 +989,7 @@ const replies = new Map();
 /** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
 const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 const isWriting = () => thinks || lesson.matches(':popover-open') || isAsking() && $('question').value
+  || cardBox.contains(adding) && adding.querySelector('input').value
   || cardBox.contains(linking) && linking.querySelector('input').value
   || [...boosting.values()].some(({ busy }) => busy)
   || [...chats.values()].some(({ input, isBusy }) => isBusy || input.value && cardBox.contains(input))
@@ -1885,7 +1941,11 @@ function themesCard(c) {
   const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
   const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. With Suggestions on, it can also have a tip for that work. Each look costs a few thousand tokens. Nothing is sent without you.');
   if (c.watched) watch.append(make('small', '', c.watched));
-  return [title('Settings'), group('look', 'Look', choice, ...serious), group('suggest', 'Suggestions', suggests, watch), group('start', 'Start and reminders', ...turns),
+  const isOn = c.way !== null, way = turn('way', isOn, 'Your way', 'It notices rules in what you decide, and you keep or drop them. If one matters for a Claude, its card has a question for it. Nothing is sent without you.');
+  way.append(make('small', '', 'Asks what you would ask. Uses some of your Claude limit.'));
+  if (c.way) way.append(make('small', '', c.way));
+  if (isOn) way.append(control('Show your way', { do: 'showRules' }, 'show'));
+  return [title('Settings'), group('look', 'Look', choice, ...serious), group('suggest', 'Suggestions', suggests, watch, way), group('start', 'Start and reminders', ...turns),
     group('far', 'Other computers', ...computers(c.computers)), group('trouble', 'When something went wrong', ...failuresPart())];
 }
 

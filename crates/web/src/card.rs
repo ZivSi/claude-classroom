@@ -1,7 +1,7 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, without_own, Aside, Boost, DonePoint, Insight, Job, Mood, PlanStep, Proof, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
+use classroom_core::{in_view, without_own, Aside, Boost, DonePoint, Insight, Job, Mood, Offer, PlanStep, Proof, Question, ReadDoc, Rule, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
     HOUR, MINUTE, NO_NEWS};
 use classroom_gfx::Color;
 use classroom_scene::label;
@@ -22,6 +22,8 @@ pub enum Card {
     Finished { all: Vec<Task> },
     Doc(Doc),
     Themes(Themes),
+    /// Opened from the settings.
+    Rules(Rules),
     /// The script asks the helper for what is in it.
     Timeline { hours: i64 },
 }
@@ -43,7 +45,49 @@ pub struct Themes {
     /// The switch for the checks of the teacher, and what came of them.
     pub watch: bool,
     pub watched: String,
+    /// The switch for the rules of the person: what came of it, or None while it is off.
+    pub way: Option<String>,
     pub computers: Vec<classroom_core::room_state::Computer>,
+}
+
+/// A rule of the person with where it comes from, one that was noticed, or, without an id, a question that a rule makes.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Line {
+    id: String,
+    words: String,
+    because: String,
+}
+
+/// The card "Your way".
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Rules {
+    pub offers: Vec<Line>,
+    pub all: Vec<Line>,
+    /// What it does for that now, or why that did not work.
+    pub says: String,
+    /// The projects on this computer, each with the key of a session there.
+    pub projects: Vec<(String, String)>,
+}
+
+/// `now`: also since when it is one.
+pub fn rule(rule: &Rule, now: Option<Time>) -> Line {
+    let folder = project(&rule.folder);
+    let only = if folder.is_empty() { String::new() } else { format!("Only in {folder}") };
+    let day = now.filter(|_| rule.at > 0).map(|now| {
+        let day = local(rule.at);
+        match local(now).day_number - day.day_number {
+            0 => "Today".to_owned(),
+            1 => "Yesterday".to_owned(),
+            _ => format!("{} {}", day.day, month(day.month)),
+        }
+    });
+    let because: Vec<&str> = [day.as_deref().unwrap_or_default(), &only, &rule.because].into_iter().filter(|t| !t.is_empty()).collect();
+    Line { id: rule.id.clone(), words: rule.words.clone(), because: because.join("  ·  ") }
+}
+
+/// The name of a folder.
+pub fn project(folder: &str) -> &str {
+    split_path(folder.trim_end_matches(['/', '\\'])).1
 }
 
 /// The text of a file that somebody has read. The script asks the helper for it.
@@ -130,6 +174,9 @@ pub struct Details {
     unchecked: bool,
     /// The same, point by point.
     verdict: Option<classroom_core::Verdict>,
+    /// What the person would ask it by their own rules, or a rule that was noticed in its chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    your: Option<Line>,
     /// What it was asked by the way.
     aside: Option<Aside>,
     /// All tokens until now, with the facts.
@@ -173,6 +220,18 @@ impl Details {
             }
             Some(Sent::Boost) => self.boosts.iter_mut().for_each(|help| help.sent = true),
             None => {}
+        }
+        self
+    }
+
+    /// One thing at a time: what Claude or the teacher wants goes first, then the question by a rule, then a noticed rule.
+    pub fn your_way(mut self, s: &Session, offers: &[Offer], rests: bool, now: Time) -> Details {
+        let is_called = self.urgent || s.status_at(now) == SessionStatus::Failed || s.worry(now).is_some()
+            || self.insight.as_ref().is_some_and(|how| !how.say.is_empty() || how.answer && !how.answered)
+            || self.verdict.as_ref().is_some_and(|v| v.is_missing() || !v.say.is_empty());
+        if !is_called {
+            let nudge = s.nudge(now).filter(|_| !rests).map(|n| Line { id: String::new(), words: n.say.clone(), because: n.because.clone() });
+            self.your = nudge.or_else(|| offers.iter().find(|o| o.key == s.key()).map(|o| rule(&o.rule, None)));
         }
         self
     }
