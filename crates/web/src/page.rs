@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// Durations and the light change without any news.
 const REFRESH: i64 = 10 * SECOND;
+/// The same for a card that somebody reads. Only with the pictures that come anyway: nothing wakes up for it.
+const REFRESH_CARD: i64 = SECOND;
 /// So long the helper may still tell how a switch was before the person pressed it.
 const ECHO: i64 = 3 * SECOND;
 /// The room begins there.
@@ -361,7 +363,8 @@ impl Page {
             return REFRESH as f64;
         }
         let now = now();
-        if !(0..REFRESH).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != (self.monitoring, self.suggests, self.serious, self.no_sofa) {
+        let patience = if matches!(self.shown, Shown::Session(..)) { REFRESH_CARD } else { REFRESH };
+        if !(0..patience).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != (self.monitoring, self.suggests, self.serious, self.no_sofa) {
             self.refresh();
         }
         let size = self.size();
@@ -2252,6 +2255,19 @@ mod tests {
             (SessionStatus::Finished, json!({ "pull": { "link": "", "waits": true } }), "PR for you"), (SessionStatus::NeedsYou, asks, "Gone")] {
             assert_eq!((json!(words), words.to_owned()), of(status, more));
         }
+    }
+
+    #[test]
+    fn the_open_card_says_offline_within_a_second() {
+        let at = now() - OFFLINE_AFTER + 1500;
+        let mut page = page(&json!({ "tables": [{ "sessionId": "a", "status": "Working", "firstSeen": iso(at), "lastSeen": iso(at), "lastSentAt": iso(at), "t3Environment": "far" }],
+            "computers": [{ "id": "far", "away": true }] }));
+        page.resize(300, 200, 1.0);
+        page.select(Shown::Session("a".into(), None));
+        assert_eq!("Working", said(&mut page)["card"]["status"]);
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        page.draw();
+        assert_eq!("Offline", said(&mut page)["card"]["status"]);
     }
 
     #[test]

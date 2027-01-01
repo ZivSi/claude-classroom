@@ -58,6 +58,8 @@ const REST: Duration = Duration::from_millis(100);
 const QUIET: [Duration; 2] = [Duration::from_secs(if cfg!(test) { 1 } else { 3 }), Duration::from_secs(if cfg!(test) { 1 } else { 12 })];
 /// T3 Code does not tell every small step. Whoever works is looked at again after this time.
 const AGAIN: Duration = Duration::from_secs(5);
+/// The one whose card is open. If nothing is new, T3 Code answers only that (304).
+const AGAIN_IN_VIEW: Duration = Duration::from_secs(2);
 /// If T3 Code does not want to tell, or its news end after a moment, we ask as before for so long.
 const NO_NEWS: Duration = Duration::from_secs(60);
 const A_MOMENT: Duration = Duration::from_secs(10);
@@ -945,13 +947,13 @@ impl Reader {
         }
         let sequence = json!([shell["eventLogId"], shell["snapshotSequence"]]);
         let is_news = shell["snapshotSequence"].is_null() || sequence != self.sequence;
-        let is_due = |chat: &Chat| chat.is_shown && chat.looked.is_none_or(|at| at.elapsed() >= AGAIN);
         let watches = self.has_news && room.viewers() > 0;
         let mut is_complete = true;
         for thread in &all {
             let id = string(thread, "id");
-            let is_aide_due = || self.aides.get(id).is_some_and(|aide| aide.looked.is_none_or(|at| at.elapsed() >= AGAIN));
-            if !is_news && !(watches && takes_steps(thread) && (self.chats.get(id).is_some_and(is_due) || is_aide_due())) {
+            let is_due = |id: &str, looked: Option<Instant>| looked.is_none_or(|at| at.elapsed() >= self.again(room, id));
+            let is_aide_due = || self.aides.get(id).is_some_and(|aide| is_due(&aide.parent, aide.looked));
+            if !is_news && !(watches && takes_steps(thread) && (self.chats.get(id).is_some_and(|chat| chat.is_shown && is_due(id, chat.looked)) || is_aide_due())) {
                 continue;
             }
             let Err(problem) = self.look_at(room, link, api, thread, shell) else { continue };
@@ -998,6 +1000,11 @@ impl Reader {
         Ok(busy)
     }
 
+    /// How soon it looks again at a chat that takes steps.
+    fn again(&self, room: &Room, id: &str) -> Duration {
+        if room.is_viewed(&session_id(&self.environment, id)) { AGAIN_IN_VIEW } else { AGAIN }
+    }
+
     fn look_at(&mut self, room: &Room, link: &Link, api: &T3Api, thread: &Value, shell: &Value) -> Result<(), String> {
         let (id, lineage) = (string(thread, "id"), &thread["lineage"]);
         // The agents that Claude Code itself starts have a chat there too. They belong to their Claude, as at home.
@@ -1012,6 +1019,7 @@ impl Reader {
         let is_away = archived || thread["settledOverride"] == "settled";
         let key = session_id(&self.environment, id);
         let known = room.last_word(&key);
+        let again = self.again(room, id);
         let chat = self.chats.entry(id.to_owned()).or_default();
         if chat.is_shown && known.is_none() && is_busy(string(thread, "status")) {
             *chat = Chat::default();
@@ -1041,7 +1049,7 @@ impl Reader {
             room.apply(&SessionReport { sent_at: time::now(), t3_title: Some(title.clone()), if_working: true, ..about(link, id) });
         }
         let mark = ["updatedAt", "status", "latestRunId", "itemCount", "pendingRuntimeRequest", "runningSubagentCount", "hasActionableProposedPlan", "pendingBackgroundTasks"].map(|name| thread[name].to_string()).concat();
-        let is_due = self.has_news && takes_steps(thread) && chat.looked.is_some_and(|at| at.elapsed() >= AGAIN);
+        let is_due = self.has_news && takes_steps(thread) && chat.looked.is_some_and(|at| at.elapsed() >= again);
         if chat.mark == mark && !is_due {
             return Ok(());
         }
@@ -1161,9 +1169,10 @@ impl Reader {
     /// What an agent does, for its own card. Its Claude is as it was.
     fn look_at_aide(&mut self, room: &Room, link: &Link, api: &T3Api, thread: &Value) -> Result<(), String> {
         let id = string(thread, "id");
+        let Some(again) = self.aides.get(id).map(|aide| self.again(room, &aide.parent)) else { return Ok(()) };
         let Some(aide) = self.aides.get_mut(id).filter(|aide| !aide.is_closed) else { return Ok(()) };
         let mark = ["updatedAt", "status", "itemCount"].map(|name| thread[name].to_string()).concat();
-        let is_due = self.has_news && takes_steps(thread) && aide.looked.is_some_and(|at| at.elapsed() >= AGAIN);
+        let is_due = self.has_news && takes_steps(thread) && aide.looked.is_some_and(|at| at.elapsed() >= again);
         if aide.mark == mark && !is_due {
             return Ok(());
         }
@@ -2965,6 +2974,12 @@ mod tests {
         soon("both come", || state(&room).tables.len() == 2);
         lock(&there.says).chats.insert("one".into(), chat("one", "running", vec![prompt(), step("npm test")]));
         soon("the step is seen", || state(&room).tables.iter().any(|s| s.action == "npm test"));
+        // Whoever reads its card waits less. So many looks in a few seconds were not there before.
+        let count = || lock(&there.says).asked.iter().filter(|a| a.contains("/threads/one/")).count();
+        room.act(RoomAct::Viewed { key: state(&room).tables.into_iter().find(|s| s.action == "npm test").unwrap().session_id });
+        let before = count();
+        std::thread::sleep(AGAIN + Duration::from_millis(1500));
+        assert!(count() >= before + 2, "{} looks", count() - before);
         assert_eq!(1, lock(&there.says).asked.iter().filter(|a| a.contains("/threads/two/")).count(), "whoever waits takes no steps");
         room.stop();
     }

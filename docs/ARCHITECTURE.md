@@ -453,6 +453,8 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
 - `page.rs` has the rules of `main_window.rs`: what a click does, and which card is open. `card.rs` says what is on it, and `room.js` makes HTML of
   that, always as text and never as markup. The script decides nothing.
 - `Surface` paints into the memory of the program, in the order of bytes that a canvas wants, and only the changed areas are copied.
+- News go to the card as soon as they arrive, at most once in 15 ms, and the picture follows. The helper tells several events together, up to 40 ms late, but never
+  those of the Claude whose card is open (`Viewer::pause`). What time alone changes on an open card, such as "Offline", is looked at every second, only with a picture that comes anyway.
 - The next picture is due after `SceneView::next_frame`, and comes with the next refresh of the screen. Nothing is drawn while the page is hidden or the helper is gone.
 - A browser gives no outlines of letters. `system_browser.rs` has it paint a text in large, and `trace.rs` finds the outline. Inter is our own as always.
 - A click on a file asks the helper for its text (`GET /doc`) by its place among the files of the session. If that place changes about then, the
@@ -596,7 +598,7 @@ A plan is such a request too, `What::Plan`, though T3 Code has it as an item of 
   ports of `ssh` and `wslrelay`. If nobody is there, all other ports of this computer are asked too, at most once a minute. Before the key goes anywhere, that place has to give the right environment id without it.
 - **Reading.** One thread per computer (`Reader`) reads the list of chats once and then listens: `orchestration.subscribeShell` is what T3 Code's own
   windows use, and the reading key is enough for it. `take_in` keeps the list up to date, and one whole chat is read only when its entry changed, or every
-  5 seconds while it works. Without news (another version, or they end within 10 seconds) it asks for the list every 1 to 5 seconds, and tries the news again after
+  5 seconds while it works, or 2 while its card is open (T3 Code answers 304 if nothing is new). Without news (another version, or they end within 10 seconds) it asks for the list every 1 to 5 seconds, and tries the news again after
   a minute. After each look it rests for as long as the look took. Answers come packed (`gunzip.rs`), about fifteen times smaller.
   Each step of a chat becomes the event that Claude Code gives to a hook, and goes through `hook_translator`. So all rules about sessions are
   the same. A session is `t3-` and a hash, and its account is the environment. Its clock can be wrong: each answer has its date, which is compared with ours.
