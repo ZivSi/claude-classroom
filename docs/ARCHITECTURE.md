@@ -498,6 +498,11 @@ dangerous words. It is `Session::nudge`, and the card shows it after everything 
 a quote of their words it becomes an offer. `RoomAct::Say` sends a question as it does a tip, and `is_hint` keeps the task. Nothing of this is in the state while it is off. A call that fails is tried once more
 at that moment. A damaged `way.json` is kept as `way.json.damaged`.
 
+`plugin/agenda.rs` keeps `agenda.md` beside it, with the parts Character, Goals, Now and Ideas, and a date for each line. `Room::look_at_agenda` reads the file again at each look, because the person can
+change it. What they write to any Claude waits in memory, at most the last 20 messages and none with a secret. 10 minutes after the first one, and 30 after the last time, a model names up to 6 new lines. Each
+counts only with a quote from its message. Two hours after the last time, if it has got longer, a model puts lines together: each old line has to be named in a new one or as left out, and at most half may
+go, or else nothing changes. The file from before is `agenda.before.md`. If the person has changed the file meanwhile, the answer is thrown away. Headings of their own stay as they are. `told` gives up to 2,000 letters of it to the questions of `way_asks.rs`.
+
 `plugin/missing.rs` uses the same box without a model: once two chats of one computer have missed the same program (`trouble.rs` knows its name), one of those that work says so, once. Windows and its Linux are two
 computers. Warnings, wishes and tips of the teacher come first. Whoever an error or a limit stopped gets a ready message to go on there, in `worry()`: after a limit only once the time of its reset has passed.
 

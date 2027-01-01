@@ -887,7 +887,7 @@ function yourBox({ id, words, because }, key, hasLink) {
 }
 
 /** "Your way": what the person has decided, and a line to write a rule. */
-let showsNever = false; // What was forgotten is in view
+const unfolded = new Set(); // The lists that the person has opened there
 let forgetting = ''; // The rule whose "Forget" was clicked once
 let adding; // The same line for as long as the page is open
 function rulesCard(c) {
@@ -913,7 +913,7 @@ function rulesCard(c) {
   head.append(title('Your way'), make('small', '', 'What you decided. The classroom asks your Claudes about it.'));
   for (const [key, name] of c.projects) look.append(control(many ? name : 'Look in CLAUDE.md', { do: 'gather', key }));
   write.append(adding, ...many ? [make('small', 'from', 'Look in the CLAUDE.md of')] : [], look, says);
-  const all = c.all.map(({ id, words, because }) => {
+  const rowOf = ({ id, words, because }) => {
     const row = make('div', 'rule'), isSure = forgetting === id, b = control(isSure ? 'Forget?' : 'Forget', 0, isSure ? 'sure' : '');
     b.dataset.name = 'forget' + id;
     b.ariaLabel = b.textContent + ' ' + words;
@@ -926,31 +926,33 @@ function rulesCard(c) {
     };
     row.append(make('b', 'text', words), make('small', 'text', because), b);
     return row;
-  });
-  if (!all.length && !c.offers.length) all.push(make('p', 'none', 'No rules yet. Write one, or just go on working.'));
-  const never = [];
-  if (c.never.length) {
-    const box = make('div', 'never');
-    const b = control((showsNever ? 'Hide' : 'Show') + ' forgotten rules', 0);
-    b.dataset.name = 'never';
-    b.ariaExpanded = showsNever;
+  };
+  const backOf = ({ id, words, because }) => {
+    const row = make('div', 'rule'), b = control('Bring back', 0);
+    b.dataset.name = 'back' + id;
+    b.ariaLabel = 'Bring back ' + words;
+    // The second half of a double click would hit the next one.
+    b.onclick = e => e.detail > 1 || command({ do: 'back', key: id });
+    row.append(make('b', 'text', words), make('small', 'text', because), b);
+    return row;
+  };
+  // Closed at first: the card is about the rules.
+  const fold = (name, about, lines, rowOf) => {
+    const box = make('div', 'never'), isOpen = unfolded.has(name), b = control(`${isOpen ? 'Hide' : 'Show'} ${name}`, 0);
+    b.dataset.name = name;
+    b.ariaExpanded = isOpen;
     b.onclick = () => {
-      showsNever = !showsNever;
+      if (!unfolded.delete(name)) unfolded.add(name);
       showCard(waiting ?? card);
     };
-    box.append(b, make('small', '', 'Nothing like them is offered again.'));
-    never.push(box);
-    if (showsNever) for (const { id, words, because } of c.never) {
-      const row = make('div', 'rule'), back = control('Bring back', 0);
-      back.dataset.name = 'back' + id;
-      back.ariaLabel = 'Bring back ' + words;
-      // The second half of a double click would hit the next one.
-      back.onclick = e => e.detail > 1 || command({ do: 'back', key: id });
-      row.append(make('b', 'text', words), make('small', 'text', because), back);
-      never.push(row);
-    }
-  }
-  return [head, ...c.offers.map(o => yourBox(o)), write, ...all, ...never];
+    box.append(...lines.length ? [b] : [], make('small', '', about));
+    return [box, ...isOpen ? lines.map(rowOf) : []];
+  };
+  const all = c.all.map(rowOf);
+  if (!all.length && !c.offers.length) all.push(make('p', 'none', 'No rules yet. Write one, or just go on working.'));
+  const agenda = fold('your agenda', c.agenda.length ? 'What you are after. It grows with what you write, and gets shorter every two hours.' : 'Your agenda is still empty. It comes from what you write to your Claudes.', c.agenda, rowOf);
+  const never = c.never.length ? fold('forgotten rules', 'Nothing like them is offered again.', c.never, backOf) : [];
+  return [head, ...c.offers.map(o => yourBox(o)), write, ...all, ...agenda, ...never];
 }
 
 /** The light around what waits for the person goes on where it was, also on a card that is made anew. */

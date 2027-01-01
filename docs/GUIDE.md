@@ -96,7 +96,7 @@ Right-click a character, write a name (up to 40 letters), press **Save name**. *
 
 ### New tokens
 
-Under **More**: what Claude wrote and newly read in that chat. The line below is the old chat: sent again at every step, it costs much less.
+Under **More**: what Claude wrote and newly read in that chat. The line below is the old chat, which costs much less.
 
 ## Agents
 
@@ -136,7 +136,7 @@ When nobody needs you, the Teacher says how much more got done in the last day b
 - **Keep a reminder on my screen while a Claude needs me** (Windows only): a small note stays until you answer. A click goes to that Claude.
 - **Boosts**: the same as **Suggestions** at the top.
 - **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself. Without tokens, a tip also says if a program is missing for two Claudes on one computer: install it once.
-- **Your way** (off at first): it keeps rules from what you decide. **Remember this?** on a card, **Look in CLAUDE.md** or your own line make one, only by your click. If one fits a task, its card says what **you would ask**: **Send to Claude** or **Not now**. **Show your way** lists the rules. **Forget** one, and nothing like it is offered again, until you **Bring back** or write it.
+- **Your way** (off at first): it keeps rules from what you decide. **Remember this?** on a card, **Look in CLAUDE.md** or your own line make one, only by your click. If one fits a task, its card says what **you would ask**: **Send to Claude** or **Not now**. **Show your way** lists the rules. **Forget** one, and nothing like it is offered again, until you **Bring back** or write it. **Show your agenda**: what you are after. A model adds to it from what you write, at most every 30 minutes, and shortens it every 2 hours. It is `agenda.md` in `.claude-classroom/plugin`, and you can change it.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
 - **Sofa**: off, only the sofa goes.
 - **Changed files** (off at first): **More** lists files it edited since your last message, not its agents or commands. Click one to see its change.
@@ -159,11 +159,10 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## What is for fun, and what has a meaning
 
 - **Laboratory**: a Claude runs tests. Its label says "testing".
-- **Notebook**: a Claude in plan mode writes in a paper notebook.
+- **Notebook**: a Claude in plan mode.
 - **Whiteboard**: what a Claude does now, and after the arrow its next step.
-- Phone calls, high fives, games, sunglasses: only for fun.
-- Mug: conversation under 25 % full. The black can with the green claw: it has been there longest with a fuller conversation.
-- Dust, cobwebs: nothing happened there for over a day. Lamps: it is after six.
+- Mug: conversation under 25 % full. The black can: there longest, with a fuller one.
+- Dust, cobwebs: nothing happened there for over a day.
 
 ## Classroom in T3 Code's list
 
@@ -175,7 +174,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 ## What costs tokens
 
 - Looking at anything costs nothing.
-- While **Advanced monitoring** is on, a short text with each prompt asks Claude and its agents for their tip, steps, what came out of each, and a last line that says if it waits for you. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** and **Your way** (up to 2 questions a task, 6 of your messages an hour) use a bigger model, each time a few thousand tokens. Nothing else does.
+- While **Advanced monitoring** is on, a short text with each prompt asks Claude and its agents for their tip, steps, what came out of each, and a last line that says if it waits for you. Each working Claude is also asked how it goes, in a hidden side chat: every minute, or every 20 seconds while its card is open. **Teacher checks** and **Your way** (up to 2 questions a task, and about 9 looks an hour at what you write) use a bigger model, each time a few thousand tokens. Nothing else does.
 - What you send yourself: an answer, a boost, "By the way", and a question behind the violet **?** (a small model). **How can I improve?** uses a bigger one.
 
 ## Privacy
@@ -196,7 +195,7 @@ Chats that T3 Code runs on another computer, such as a Linux server, sit here to
 - **Somebody does not appear:** send that session a prompt or start it again. The line below the title says what is wrong. Sessions in WSL, in the claude.ai cloud and of other AIs on this computer are not shown.
 - **"Not connected":** wait a moment. If it stays, start T3 Code or Claude Code, or restart the computer.
 - **No Classroom in T3 Code's list:** open T3 Code, wait a minute. Let its list show all projects, and switch **Local environment** on in its Settings. Else see `failures.txt` below.
-- **Older T3 Code:** from 0.0.28 on. Before 0.1.12, open Classroom's right panel once and maximize it. In 0.0.45, "Open in T3 Code" only brings T3 Code to the front.
+- **Older T3 Code:** from 0.0.28 on. Before 0.1.12, open Classroom's right panel once and maximize it.
 - **Nobody new appears at all:** run the setup again. If Claude Code's hooks are off, remove "disableAllHooks" from its settings.
 - **"Open in T3 Code" shows no chat:** click the chat in T3 Code's list.
 - **An answer or boost was not sent:** the page says why. Try again, or write in the chat.

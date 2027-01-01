@@ -7,6 +7,7 @@ use super::sync::{Really, Sync};
 use crate::json::Json;
 use super::settings::{folder, Settings};
 use super::day::Day;
+use super::agenda::{self, Agenda};
 use super::answers::Answers;
 use super::itself::{self, Itself};
 use super::missing::{self, Place, Programs};
@@ -190,6 +191,8 @@ pub struct Room {
     pub checks: Checks,
     /// It asks the Claudes what the person would ask, by their own rules, if the person wants that.
     pub asks: Asks,
+    /// What the person is after: a file that grows with what they write, while the same switch is on.
+    agenda: Agenda,
     /// What those on other computers say about their own work.
     itself: Itself,
     repeats: Repeats,
@@ -353,13 +356,14 @@ impl Room {
         let changed_files = AtomicBool::new(folder.join(CHANGED_FILES).exists());
         let checks = Checks::new(folder.join(WATCHES).exists());
         let way = way::Way::load(&folder);
+        let agenda = Agenda::load(&folder, time::now());
         let room = Room {
             me: itself, remote: Remote::load(&folder), notes, wants_notes, monitoring, no_suggestions, no_start, serious, no_sofa, changed_files,
             store, folder, bell, told: Mutex::default(), theme: Mutex::new(theme), timeline: Mutex::new((timeline, Instant::now())), day: Mutex::new(day),
             trouble: Mutex::default(), missing: Mutex::default(), unsaved: AtomicBool::new(false), is_urgent,
             saved: Mutex::new((0, Instant::now())), opened: Mutex::default(), uncovering: Arc::default(), look_at: Mutex::default(),
             open: links::open_link_and_wait, browse: links::open_pull, say: plugin_t3::say, settle: plugin_t3::settle, unsettle: plugin_t3::unsettle, ask: plugin_t3::ask, guide: Desk::default(),
-            asked: Asked::default(), knows_sofa, checks, asks: Asks::default(), way, itself: Itself::default(), repeats: Repeats::default(), sync: Sync::default(), answers: Answers::default(), programs: Mutex::default(),
+            asked: Asked::default(), knows_sofa, checks, asks: Asks::default(), agenda, way, itself: Itself::default(), repeats: Repeats::default(), sync: Sync::default(), answers: Answers::default(), programs: Mutex::default(),
         };
         room.asks.set_on(room.way.is_on());
         let look = room.store.look();
@@ -393,7 +397,10 @@ impl Room {
             }
             if self.asks.is_on() {
                 if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)) {
-                    self.asks.note(report, &session);
+                    if let Some(words) = self.asks.note(report, &session) {
+                        let project = way::project_of(&session.folder);
+                        self.agenda.hear(&words, project.rsplit(['/', '\\']).next().unwrap_or_default(), report.sent_at);
+                    }
                 }
             }
             if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)).filter(|s| !s.is_aside()) {
@@ -581,12 +588,38 @@ impl Room {
                 self.ring(|state| state.news += 1);
             }
         }
+        self.look_at_agenda(now);
         self.asks.refuses(self.never());
+        self.asks.knows(self.agenda.told());
         let Some(ask) = self.asks.next(&sessions, &rules, self.around(), now) else { return };
         let room = self.me.upgrade();
         let work = move || if let Some(room) = room { room.ask_by_way(&ask) };
         if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
             self.asks.is_over(Err("Try again later."));
+        }
+    }
+
+    /// Adds to the agenda of the person, or makes it shorter, if it is time.
+    fn look_at_agenda(&self, now: Time) {
+        if self.agenda.look() {
+            self.ring(|state| state.news += 1);
+        }
+        let Some(ask) = self.agenda.next(&self.never(), now) else { return };
+        let room = self.me.upgrade();
+        let work = move || if let Some(room) = room { room.ask_for_agenda(&ask) };
+        if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
+            self.agenda.is_over(false);
+        }
+    }
+
+    fn ask_for_agenda(&self, ask: &agenda::Ask) {
+        let is_wanted = || self.asks.is_on() && !self.is_stopping();
+        let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
+        let said = self.agenda.desk.ask(self.state_dir(), &ask.text, &guide::WAY, &far, &is_wanted);
+        let result = said.and_then(|said| if is_wanted() { self.agenda.learn(ask, &said, &self.never(), time::now()) } else { Ok(false) });
+        self.agenda.is_over(result.is_ok());
+        if result == Ok(true) {
+            self.ring(|state| state.news += 1);
         }
     }
 
@@ -858,6 +891,7 @@ impl Room {
                 self.asks.set_on(on);
                 if !on {
                     self.store.clear_nudges(None);
+                    self.agenda.stop(time::now());
                 }
             }
             // The page shows none of this then.
@@ -870,9 +904,22 @@ impl Room {
             }
             RoomAct::Drop { id } => not_done = self.way.drop(&id).err(),
             RoomAct::Rule { text } => not_done = self.way.write(&text).err(),
-            RoomAct::Back { id } => not_done = self.way.back(&id).err(),
+            RoomAct::Back { id } => {
+                let old = self.way.never().into_iter().find(|r| r.id == id);
+                not_done = match old.map_or(Ok(false), |old| self.agenda.back(&old)) {
+                    Ok(true) => self.way.may_again(&id).err(),
+                    Ok(false) => self.way.back(&id).err(),
+                    Err(words) => Some(words),
+                };
+            }
             RoomAct::Forget { id } => {
-                not_done = self.way.forget(&id).err();
+                // A rule or a line of the agenda. What says the same goes from both.
+                let old = self.way.rules().into_iter().find(|r| r.id == id);
+                let result = match &old {
+                    Some(old) => self.agenda.forget_like(&old.words).and(self.way.forget(&id)),
+                    None => self.agenda.forget(&id).and_then(|line| line.map_or(Ok(()), |line| self.way.never_again(line))),
+                };
+                not_done = result.err();
                 self.forget_nudges(&id);
             }
             RoomAct::Gather { key } => not_done = self.gather(&key),
@@ -1312,6 +1359,7 @@ impl Room {
             state.no_start = self.no_start.load(Ordering::Relaxed);
             state.knows_way = self.way.is_on();
             if state.knows_way {
+                state.agenda = self.agenda.lines();
                 (state.way, state.offers, state.never) = (self.way.rules(), self.way.offers(), self.way.never());
                 state.way_says = self.asks.words();
             }
@@ -1773,6 +1821,33 @@ mod tests {
         work("off again");
         look();
         assert_eq!((None, before), (nudge("z"), count()));
+    }
+
+    #[test]
+    fn a_line_of_the_agenda_can_be_forgotten_and_brought_back() {
+        let temp = TempDir::new();
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let file = folder(&dir).join(agenda::FILE);
+        std::fs::write(&file, "## Goals\n- A page that needs no help (2026-05-04)\n").unwrap();
+        let room = Room::load(&dir, Weak::new());
+        assert!(state(&room).agenda.is_empty() && !room.latest().1.contains("needs no help"), "it is off at first");
+        room.act(RoomAct::Way { on: true });
+        room.act(RoomAct::Rule { text: "The page needs no help".into() });
+        let line = state(&room).agenda[0].clone();
+        assert_eq!(("A page that needs no help", "Agenda: Goals"), (&*line.words, &*line.because));
+        room.act(RoomAct::Forget { id: line.id.clone() });
+        let now = state(&room);
+        assert!(now.agenda.is_empty() && now.never[0].words == line.words && now.way.len() == 1 && !std::fs::read_to_string(&file).unwrap().contains("no help"));
+        room.act(RoomAct::Back { id: now.never[0].id.clone() });
+        let now = state(&room);
+        assert_eq!((1, 0, 1), (now.agenda.len(), now.never.len(), now.way.len()), "it is no rule");
+        // A forgotten rule takes the line that says the same with it.
+        room.act(RoomAct::Forget { id: now.way[0].id.clone() });
+        assert!(state(&room).agenda.is_empty() && state(&room).way.is_empty());
+        let written = std::fs::read_to_string(&file).unwrap();
+        room.act(RoomAct::Way { on: false });
+        assert_eq!(written, std::fs::read_to_string(&file).unwrap());
     }
 
     #[test]

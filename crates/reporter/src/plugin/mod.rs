@@ -4,6 +4,7 @@
 /// The start of the name of a chat in which the classroom itself asks something.
 pub use remote::QUESTION as OWN_QUESTION;
 
+mod agenda;
 mod answers;
 mod asked;
 mod autostart;

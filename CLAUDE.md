@@ -107,6 +107,10 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   about what is hard to undo. At most one question after the plan and one near the end, always with its rule, and silence is the usual answer. The rules stay in one file on this computer
   (`plugin/way.rs`), and what the person forgets, or keeps "only this time", must never be offered again, also not in other words: the words are kept for that, the program knows
   most of them again and the model is told the rest. The opposite is a new wish. Only the person brings a rule back. After a change of the questions to the model (`plugin/way_asks.rs`), run the ignored test `how_well_it_asks` (`way_cases.txt`). It costs tokens.
+- With "Your way", the program also keeps an agenda of the user: `agenda.md` in its own folder (`plugin/agenda.rs`), what they are after. The user wants it to grow by itself from what they write to
+  their Claudes, and to be made shorter every two hours. So nobody has to approve a line, but each one has to quote a message of theirs, nothing about their private life goes in, and a line can be
+  forgotten like a rule. What they write into the file themselves counts more than any answer of a model. It only helps to word questions, and is no rule.
+  After a change, run the ignored test `how_the_agenda_reads`.
 - A Claude that an error or a limit stopped gets one ready message to go on, never before a limit has reset and never with a guessed time. If the same program is missing for two Claudes
   of one computer, a tip says so once (`plugin/missing.rs`). Both are rules, no tokens.
 - Whoever has finished and says itself that it did not run or test its work gets "It says itself that it did not run this. Ask it to run it now." (`unchecked.rs`): rules, no tokens.

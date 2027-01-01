@@ -181,6 +181,20 @@ impl Way {
         lock(&self.all).never.clone()
     }
 
+    /// The person does not want to be reminded of this, which is no rule.
+    pub fn never_again(&self, rule: Rule) -> Result<(), &'static str> {
+        let mut all = lock(&self.all);
+        all.refuse(Rule { id: new_id(), ..rule });
+        self.save(&all)
+    }
+
+    /// It is no rule, and can come again.
+    pub fn may_again(&self, id: &str) -> Result<(), &'static str> {
+        let mut all = lock(&self.all);
+        all.never.retain(|r| r.id != id);
+        self.save(&all)
+    }
+
     /// The person wants it as a rule after all.
     pub fn back(&self, id: &str) -> Result<(), &'static str> {
         let mut all = lock(&self.all);
@@ -339,7 +353,7 @@ fn plain(words: &str) -> String {
 
 /// Two sentences that want the same with other small words or in another order. The opposite is not like it: "Never use tabs" is a new wish after
 /// "Use tabs" was forgotten. What only has the same meaning is for the model to see (`way_asks.rs`).
-fn is_like(one: &str, other: &str) -> bool {
+pub fn is_like(one: &str, other: &str) -> bool {
     const SMALL: [&str; 46] = ["a", "an", "the", "of", "to", "in", "on", "at", "for", "with", "by", "and", "or", "is", "are", "be", "it", "its", "this", "that", "i", "me", "my", "you", "your", "we", "please", "always", "every", "each", "all", "any",
         "should", "must", "want", "like", "from", "now", "das", "die", "der", "immer", "תמיד", "את", "של", "כל"];
     const NOT: [&str; 21] = ["no", "not", "never", "dont", "doesnt", "without", "avoid", "stop", "cannot", "cant", "nie", "nicht", "kein", "keine", "ohne", "לא", "בלי", "אל", "אף", "לעולם", "אסור"];
@@ -381,7 +395,7 @@ fn in_main(folder: &str) -> Option<String> {
 }
 
 /// The whole project around this folder. Without Git, it is the folder itself.
-fn project_of(folder: &str) -> String {
+pub fn project_of(folder: &str) -> String {
     let root = Path::new(folder).ancestors().filter(|_| local_doc::is_plain_local(folder)).find(|dir| dir.join(".git").exists());
     let root = root.and_then(Path::to_str).unwrap_or(folder);
     in_main(root).unwrap_or_else(|| root.to_owned())
