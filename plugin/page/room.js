@@ -189,17 +189,21 @@ function rest() {
   if (!canSleep && !asleep && !isLost && !card?.naming && !isWriting()) location.reload();
 }
 
+let heededAt = 0;
+function heed() {
+  if (!isNew) return;
+  heededAt = performance.now();
+  isNew = false;
+  if (isBack) room.skip_ahead();
+  isBack = false;
+  tell('set_state', state);
+  // The person has clicked a note on the screen, so nothing may stand before the card of that Claude.
+  const led = /"lookAt":\{[^{}]*"at":(-?\d+)/.exec(state)?.[1];
+  if (led && led !== ledAt) document.querySelector('[popover]:popover-open')?.hidePopover();
+  ledAt = led;
+}
 function draw() {
-  if (isNew) {
-    isNew = false;
-    if (isBack) room.skip_ahead();
-    isBack = false;
-    tell('set_state', state);
-    // The person has clicked a note on the screen, so nothing may stand before the card of that Claude.
-    const led = /"lookAt":\{[^{}]*"at":(-?\d+)/.exec(state)?.[1];
-    if (led && led !== ledAt) document.querySelector('[popover]:popover-open')?.hidePopover();
-    ledAt = led;
-  }
+  heed();
   drawnAt = performance.now();
   canvas.style.visibility = 'visible';
   const next = room.draw();
@@ -2127,6 +2131,8 @@ function take(text) {
   clearTimeout(silence);
   silence = 0;
   if (first) showHeader();
+  // The card does not wait for the picture of the room, which comes next. More than one in a picture would be work for nothing.
+  if (canDraw() && performance.now() - heededAt > 15) safely(() => { heed(); listen(); });
   drawSoon();
 }
 function connect() {

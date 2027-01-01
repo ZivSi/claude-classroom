@@ -34,7 +34,7 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Many hooks can run at the same moment. A page gets their news together, so late at most.
+/// Many hooks can run at the same moment. A page gets their news together, so late at most. Not those of the Claude whose card is open.
 const GATHER: Duration = Duration::from_millis(40);
 /// Also when all of it is urgent. No screen shows more pictures than this in a second.
 const AT_LEAST: Duration = Duration::from_millis(5);
@@ -369,8 +369,9 @@ impl Room {
         let is_news = self.store.apply(&news);
         let is_latest = || self.store.at_work(&text::clean(&report.session_id, 80)).is_some_and(|s| s.last_sent_at == report.sent_at);
         if is_news && !report.beat {
+            let is_viewed = self.itself.is_viewed(&report.session_id);
             // Whoever looks at its card sees soon what that means.
-            if (report.ended || is_latest()) && self.repeats.note(report) && self.itself.is_viewed(&report.session_id) {
+            if (report.ended || is_latest()) && self.repeats.note(report) && is_viewed {
                 self.ask_themselves();
             }
             if self.checks.is_on() {
@@ -389,7 +390,7 @@ impl Room {
             self.ring(|state| {
                 state.heard = true;
                 state.named |= report.ended;
-                state.urgent += u64::from(report.ended);
+                state.urgent += u64::from(report.ended || is_viewed); // The person reads its card, so its steps wait for nobody.
             });
             self.show_notes();
         }
@@ -785,6 +786,11 @@ impl Room {
     /// Something besides the sessions has changed.
     pub fn tell_page(&self) {
         self.ring(|state| state.news += 1);
+    }
+
+    /// Its card is open.
+    pub fn is_viewed(&self, key: &str) -> bool {
+        self.itself.is_viewed(key)
     }
 
     /// When a session has last said something, whether nobody sees it, and whether its last turn is over. None: nobody knows it.
@@ -1818,6 +1824,12 @@ mod tests {
         };
         let step = || room.apply(&SessionReport { activity: Some(format!("{:?}", time::now())), ..report("a", SessionStatus::Working) });
         assert!(pause(&|| {}) >= GATHER && pause(&step) >= GATHER);
+        room.act(RoomAct::Viewed { key: "b".into() });
+        assert!(pause(&step) >= GATHER, "the card of another one is open");
+        room.act(RoomAct::Viewed { key: "a".into() });
+        let time = pause(&step);
+        assert!((AT_LEAST..GATHER).contains(&time), "its card is open: {time:?}");
+        room.act(RoomAct::Viewed { key: String::new() });
         let asks = std::cell::Cell::new(false);
         let turn = || {
             asks.set(!asks.get());
