@@ -137,8 +137,8 @@ When nobody needs you, the Teacher offers one. It says how much more got done in
 - **Boosts**: the same as **Suggestions** at the top.
 - **Teacher checks** (off at first): every 3 minutes, a Claude reads what each working Claude and its agents did. If one is stuck or off track, it lights up with a message: **Send to Claude**, **Stop it and send** if a command hangs, or **No need**. With **Suggestions** on, it can also give a tip for that work. Nothing is sent by itself. Without tokens, a tip also says if a program is missing for two Claudes on one computer: install it once.
 - **Serious mode**: no sofa, high fives or waving, and a normal walk. **Remove Claude** replaces **Send to sofa** and does the same with the chat: un-settle it in T3 Code, and the Claude is back.
-- **Sofa**: switched off, only the sofa goes.
-- **Changed files** (off at first): **More** lists files it edited since your last message, without its agents and commands.
+- **Sofa**: off, only the sofa goes.
+- **Changed files** (off at first): **More** lists files it edited since your last message, not its agents or commands. Click one to see its change.
 - **Other computers**: see below.
 
 ## Other computers

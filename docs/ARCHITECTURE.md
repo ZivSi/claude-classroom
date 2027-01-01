@@ -453,6 +453,8 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
 - A browser gives no outlines of letters. `system_browser.rs` has it paint a text in large, and `trace.rs` finds the outline. Inter is our own as always.
 - A click on a file asks the helper for its text (`GET /doc`) by its place among the files of the session. If that place changes about then, the
   script asks again, because the answer may have been that of another file.
+- A click on a changed file asks the helper for its change (`GET /changes`, `plugin/changes.rs`): what Git knows and is not committed. The page names the file, and the helper only
+  compares that with the files of the session. Git starts nothing of the project, and ignored files are never shown. It asks again after each edit.
 - When the helper is silent for 2.5 seconds, the room pales and stands still. After 3 minutes `Page::offline` makes whoever worked "Offline", and the room is drawn again, so that nobody
   stays in the middle of a movement. The same for whoever works on a computer that does not answer (`Session::cut_off`, which only the page knows). It never turns people into ghosts by itself: only the helper knows about heartbeats.
 - If the program ever fails, the script starts it again with the last news.

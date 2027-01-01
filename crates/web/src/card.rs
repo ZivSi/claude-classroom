@@ -54,6 +54,9 @@ pub struct Doc {
     pub name: String,
     /// Its place in the files of the session, which changes when more are read. None: it is not among them any more.
     pub n: Option<usize>,
+    /// What was changed in it, and not its text. Then `n` is how often that happened so far.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub changes: bool,
     /// How its reader is meanwhile, as on the card of that one.
     pub status: String,
     pub color: String,
@@ -496,9 +499,9 @@ pub fn last_news(s: &Session, now: Time) -> Option<String> {
 }
 
 /// `of`: the card from which the file was opened.
-pub fn doc(s: &Session, path: &str, of: Details) -> Card {
-    Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: s.docs.iter().position(|d| d.path == path),
-        status: of.status, color: of.color, urgent: of.urgent, heard: of.heard })
+pub fn doc(s: &Session, path: &str, changes: bool, of: Details) -> Card {
+    Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: if changes { s.trail.edits_of(path).map(|n| n as usize) } else { s.docs.iter().position(|d| d.path == path) },
+        changes, status: of.status, color: of.color, urgent: of.urgent, heard: of.heard })
 }
 
 /// All finished tasks, the latest first, with the day above the first one of each: those on the sofa, which are in that order, and `sitting`, who

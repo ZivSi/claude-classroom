@@ -1,6 +1,7 @@
 //! Who is in the room, for everybody who looks at the page.
 
 use super::asked::{self, Asked, Way};
+use super::changes;
 use super::remote::{self, Remote};
 use super::sync::{Really, Sync};
 use crate::json::Json;
@@ -875,6 +876,15 @@ impl Room {
     pub fn doc(&self, key: &str, number: usize) -> Option<String> {
         let session = self.find(key).filter(|s| self.is_here(s))?;
         session.docs.get(number).map(|doc| local_doc::read(&doc.path))
+    }
+
+    /// What is changed in a file that Claude has edited. The page only names one of those: what it says is compared, and never used as a path.
+    pub fn changes(&self, key: &str, file: &str) -> Result<String, &'static str> {
+        let session = self.find(key).filter(|s| s.trail.edits_of(file).is_some()).ok_or("This file is not on the list any more.")?;
+        if !self.is_here(&session) {
+            return Err("This file is on another computer. Open the chat in T3 Code to see it.");
+        }
+        changes::of_file(&session.folder, file)
     }
 
     /// Only the link that we make for a session that we know. Nothing of the request gets into it.

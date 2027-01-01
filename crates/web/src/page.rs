@@ -43,6 +43,8 @@ pub enum Command {
     Rename { key: String, name: String },
     /// The text of a file on the card, and the way back.
     Doc { path: String },
+    /// What was changed in a file.
+    Changes { path: String },
     CloseDoc,
     ClearSofa,
     ShowThemes,
@@ -103,6 +105,7 @@ impl TryFrom<Said> for Command {
             "remove" => Command::Remove { key: key? },
             "rename" => Command::Rename { key: key?, name: name? },
             "doc" => Command::Doc { path: path.ok_or("no path")? },
+            "changes" => Command::Changes { path: path.ok_or("no path")? },
             "closeDoc" => Command::CloseDoc,
             "clearSofa" => Command::ClearSofa,
             "showThemes" => Command::ShowThemes,
@@ -196,6 +199,8 @@ pub struct Page {
     shown: Shown,
     /// The path of the file whose text is on the card.
     doc: Option<String>,
+    /// What was changed in it is shown, and not its text.
+    changes: bool,
     more: bool,
     naming: bool,
     /// Where the header ends.
@@ -249,7 +254,7 @@ impl Page {
     pub fn new() -> Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
-            look: Look::default(), aides: Vec::new(), resting: Default::default(), serious: false, no_sofa: false, shown: Shown::Nothing, doc: None, more: false, naming: false, head: TOP, refreshed: time::MIN,
+            look: Look::default(), aides: Vec::new(), resting: Default::default(), serious: false, no_sofa: false, shown: Shown::Nothing, doc: None, changes: false, more: false, naming: false, head: TOP, refreshed: time::MIN,
             news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), files: false, monitoring: false, suggests: true,
             productive: None, answered: Default::default(), reviewed: Default::default(), told: (false, true, false, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
@@ -583,7 +588,7 @@ impl Page {
                     None => card.sent(sent),
                 }.heard(last);
                 match &self.doc {
-                    Some(path) => card::doc(s, path, card),
+                    Some(path) => card::doc(s, path, self.changes, card),
                     None => Card::Session(Box::new(card)),
                 }
             }),
@@ -769,7 +774,14 @@ impl Page {
             Command::Doc { path } => {
                 let is_there = matches!(&self.shown, Shown::Session(key, _) if self.find(key).is_some_and(|s| s.docs.iter().any(|d| d.path == path)));
                 if is_there {
-                    self.doc = Some(path);
+                    (self.doc, self.changes) = (Some(path), false);
+                    self.refresh();
+                }
+            }
+            Command::Changes { path } => {
+                let is_there = matches!(&self.shown, Shown::Session(key, None) if self.find(key).is_some_and(|s| s.trail.edits_of(&path).is_some()));
+                if is_there && self.files {
+                    (self.doc, self.changes) = (Some(path), true);
                     self.refresh();
                 }
             }
@@ -1935,6 +1947,15 @@ mod tests {
         let mut card = said(&mut page)["card"].clone();
         assert_eq!(Some(json!(["2", [["b.rs", 1], ["src/a.rs", 2]], ""])), card.as_object_mut().unwrap().remove("changed"));
         assert_eq!(before, card);
+        // A click on one of them shows what was changed in it, and later edits are news. What is on no list is not asked for.
+        page.command(br#"{"do":"changes","path":"/etc/passwd"}"#);
+        assert_eq!(Value::Null, said(&mut page));
+        page.command(br#"{"do":"changes","path":"src/a.rs"}"#);
+        let card = said(&mut page)["card"].clone();
+        assert_eq!((&json!("doc"), &json!("src/a.rs"), &json!("a.rs"), &json!(true), &json!(2)), (&card["kind"], &card["path"], &card["name"], &card["changes"], &card["n"]));
+        assert!(page.set_state(with(true, json!([["src/a.rs", 3]])).as_bytes()));
+        assert_eq!(json!(3), said(&mut page)["card"]["n"]);
+        page.command(br#"{"do":"closeDoc"}"#);
         for (on, files) in [(true, json!([])), (false, some())] {
             assert!(page.set_state(with(true, some()).as_bytes()) && page.set_state(with(on, files).as_bytes()));
             assert_eq!(before, said(&mut page)["card"]);

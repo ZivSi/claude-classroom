@@ -79,7 +79,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
 - "Changed files" in Settings is off until the person switches it on. Then "More" has a button of its own that opens the list, never by itself: names only, because
   the card stays clean and easy to read.
-  Each file has a sign with its kind, its folder and how often it was edited: not just text.
+  Each file has a sign with its kind, its folder and how often it was edited: not just text. A click shows what is not committed yet in it, with - and +, and says that this can also be from others.
 - Whoever worked and has no connection for 3 minutes is "Offline" and sits still: never a character that is stuck in the middle of a movement. A long step on a computer that answers is not that.
 - The card of an agent is like that of a Claude: its real name, task, what it does now, steps and DoD. The DoD is only what its prompt says, or else
   the agent itself: never made up, and never called met: a done one says "Not checked". Whoever looks at the card can still read what it reported.

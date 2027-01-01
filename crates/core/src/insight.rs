@@ -482,6 +482,11 @@ impl Trail {
         (all > 0).then(|| (format!("{all}{}", if is_full { "+" } else { "" }), files, more))
     }
 
+    /// How often it changed this file. None: it did not.
+    pub fn edits_of(&self, file: &str) -> Option<u32> {
+        self.files.iter().find(|f| f.0 == file).map(|f| f.1)
+    }
+
     /// What went wrong in each of the latest steps, the newest last, and what the step was. None: it went well.
     fn latest(&self) -> (Vec<Option<&'static str>>, Vec<String>) {
         let (mut kinds, mut did) = (self.kinds.iter().rev(), self.did.iter().rev());

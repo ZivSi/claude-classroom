@@ -7,6 +7,7 @@ pub use remote::QUESTION as OWN_QUESTION;
 mod answers;
 mod asked;
 mod autostart;
+mod changes;
 mod chat;
 mod day;
 mod helper;

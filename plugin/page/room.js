@@ -427,7 +427,7 @@ function showCard(news) {
   const active = document.activeElement, focused = same && active !== old && cardBox.contains(active) ? nameOf(active) : '';
   const chosen = same && news ? chosenWords() : null;
   if (!same || !canChat(news)) chatting = '';
-  listed &&= same;
+  listed &&= same || isBack || news?.changes;
   card = news;
   cardBox.hidden = !news;
   cardBox.className = (/^(session|doc)$/.test(news?.kind) ? 'session' : '') + (chatting ? ' chat' : '');
@@ -599,7 +599,7 @@ function sessionCard(c) {
     if (listed) {
       for (const [path, times] of c.changed[1]) {
         const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1, name = path.slice(at), kind = name.split('.').pop().slice(0, 4);
-        const row = make('div', 'file'), sign = make('i', '', kind), words = make('div');
+        const row = control(undefined, { do: 'changes', path }, 'file'), sign = make('i', '', kind), words = make('div');
         // Each kind of file has a colour of its own.
         sign.style.setProperty('--hue', [...kind].reduce((sum, c) => sum * 7 + c.charCodeAt(), 0) % 360);
         words.append(make('b', '', name), make('small', '', path.slice(0, at ? at - 1 : 0)));
@@ -1570,13 +1570,15 @@ function docCard(c) {
 let reading = null;
 async function load(c) {
   const mine = reading;
-  if (c.n === mine.n || performance.now() - mine.loadedAt > 3000) return;
+  // What is changed goes on while somebody looks, but not under the mouse of whoever marks words in it.
+  if (c.n === mine.n || performance.now() - mine.loadedAt > 3000 && !(c.changes && c.n && getSelection().isCollapsed)) return;
   mine.n = c.n;
-  let words = 'This file is not on the list any more.';
+  let words = 'This file is not on the list any more.', parts;
   if (c.n !== null) {
     try {
-      const answer = await fetch(`doc?key=${encodeURIComponent(c.key)}&n=${c.n}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
-      words = answer.ok ? await answer.text() : 'This file cannot be read here.';
+      const of = encodeURIComponent, answer = await fetch(c.changes ? `changes?key=${of(c.key)}&file=${of(c.path)}` : `doc?key=${of(c.key)}&n=${c.n}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      words = answer.ok || c.changes && answer.status === 503 ? await answer.text() : 'This file cannot be read here.';
+      if (answer.ok && c.changes) parts = changed(words);
     } catch {
       words = 'This file cannot be read now. Go back and try again.';
     }
@@ -1584,8 +1586,18 @@ async function load(c) {
   // Another card, or another place since then.
   if (reading !== mine || mine.n !== c.n) return;
   mine.loadedAt = performance.now();
-  mine.box.replaceChildren(...paragraphs(words));
+  mine.box.replaceChildren(...(parts || paragraphs(words)));
   cover();
+}
+
+/** What git says about a file: each line with its sign, and a line above each place. */
+function changed(words) {
+  const box = make('div', 'whole diff');
+  for (const line of words.replace(/\n$/, '').split('\n')) {
+    const kind = { '-': 'del', '+': 'ins', '@': 'hunk' }[line[0]] || '';
+    box.append(make('div', kind, kind === 'hunk' ? line.replace(/^@@ (-.*? @@ ?)?/, '') || '…' : line));
+  }
+  return [make('small', '', 'All that is not committed yet, also from you or another Claude.'), box];
 }
 
 /** A Markdown file as a small page: headings, lists, code and quotes. Only ever text, never a link or HTML. As in `core/markdown.rs`. */
