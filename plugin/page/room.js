@@ -1865,7 +1865,7 @@ function themesCard(c) {
   const serious = [turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".')];
   // Serious mode has none anyway.
   if (!c.serious) serious.push(turn('sofa', c.sofa, 'Sofa', 'Whoever is done rests on the sofa. Without it, "Remove Claude" takes the place of "Send to sofa", and they leave the room.'));
-  serious.push(turn('files', c.files, 'Changed files', 'A button on the card shows the files that a Claude edited itself, without those of its agents and commands.'));
+  serious.push(turn('files', c.files, 'Changed files', 'A button under "More" shows the files that a Claude edited itself, without those of its agents and commands.'));
   const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
   const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. With Suggestions on, it can also have a tip for that work. Each look costs a few thousand tokens. Nothing is sent without you.');
   if (c.watched) watch.append(make('small', '', c.watched));

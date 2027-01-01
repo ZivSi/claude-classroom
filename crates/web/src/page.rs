@@ -1930,6 +1930,7 @@ mod tests {
         assert_eq!(json!(true), said(&mut page)["card"]["files"]);
         // Everything else on the card stays as it was. The script shows the list only after a click.
         page.command(br#"{"do":"select","key":"a"}"#);
+        assert!(said(&mut page)["card"].get("changed").is_none(), "only under More");
         page.command(br#"{"do":"more"}"#);
         let mut card = said(&mut page)["card"].clone();
         assert_eq!(Some(json!(["2", [["b.rs", 1], ["src/a.rs", 2]], ""])), card.as_object_mut().unwrap().remove("changed"));

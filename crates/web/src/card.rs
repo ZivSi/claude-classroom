@@ -476,7 +476,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
         card.read(s, &s.docs.iter().collect::<Vec<_>>(), "");
         card.add_more(s, now);
     }
-    card.changed = s.trail.changed().filter(|_| on.files);
+    card.changed = s.trail.changed().filter(|_| on.files && more);
     card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
     card.leave = if card.to_sofa { if on.is_bare { "Remove Claude" } else { "Send to sofa" } } else if rests { "Delete from Classroom" } else { "" };
     card.can_return = rests;

@@ -77,7 +77,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 - The task stands right below the name on the card: a short name from Claude itself, not the prompt, which is only there without one or under "More".
 - The card of a character shows the .md files it has read, but only under "More". The card of one of its agents shows them at once. Clicking a file shows it as
   formatted Markdown (`markdown.rs`, and the same in `room.js`). In the app, bold words within a line are plain.
-- "Changed files" in Settings is off until the person switches it on. Then the card has a button of its own that opens the list, never by itself and never under "More": names only, because
+- "Changed files" in Settings is off until the person switches it on. Then "More" has a button of its own that opens the list, never by itself: names only, because
   the card stays clean and easy to read.
   Each file has a sign with its kind, its folder and how often it was edited: not just text.
 - Whoever worked and has no connection for 3 minutes is "Offline" and sits still: never a character that is stuck in the middle of a movement. A long step on a computer that answers is not that.
