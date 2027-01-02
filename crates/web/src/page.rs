@@ -3,7 +3,7 @@
 use crate::card::{self, Card, Sent, Themes};
 use classroom_core::room_state::{Computer, RoomAct, RoomState};
 use classroom_core::time::{self, local, now};
-use classroom_core::{Look, NextStep, Productive, Session, SessionStatus, Time, SECOND, SERIOUS_LESSON, SOFA_LESSON};
+use classroom_core::{Look, NextStep, Offer as RuleOffer, Productive, Rule, Session, SessionStatus, Time, OFFLINE_AFTER, SECOND, SERIOUS_LESSON, SOFA_LESSON};
 use classroom_gfx::{Brush, Canvas, Color, PixelRect, Point, Rect, Size, Surface};
 use classroom_scene::failure::Offer;
 use classroom_scene::figure::FigureTheme;
@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// Durations and the light change without any news.
 const REFRESH: i64 = 10 * SECOND;
+/// The same for a card that somebody reads. Only with the pictures that come anyway: nothing wakes up for it.
+const REFRESH_CARD: i64 = SECOND;
 /// So long the helper may still tell how a switch was before the person pressed it.
 const ECHO: i64 = 3 * SECOND;
 /// The room begins there.
@@ -43,6 +45,8 @@ pub enum Command {
     Rename { key: String, name: String },
     /// The text of a file on the card, and the way back.
     Doc { path: String },
+    /// What was changed in a file.
+    Changes { path: String },
     CloseDoc,
     ClearSofa,
     ShowThemes,
@@ -53,7 +57,12 @@ pub enum Command {
     Start { on: bool },
     Serious { on: bool },
     Sofa { on: bool },
+    Files { on: bool },
     Watch { on: bool },
+    /// The rules of the person.
+    ShowRules,
+    /// Only the helper has something to do.
+    Tell(RoomAct),
     /// The teacher was wrong about this one.
     Fine { key: String },
     Monitoring { on: bool },
@@ -102,6 +111,7 @@ impl TryFrom<Said> for Command {
             "remove" => Command::Remove { key: key? },
             "rename" => Command::Rename { key: key?, name: name? },
             "doc" => Command::Doc { path: path.ok_or("no path")? },
+            "changes" => Command::Changes { path: path.ok_or("no path")? },
             "closeDoc" => Command::CloseDoc,
             "clearSofa" => Command::ClearSofa,
             "showThemes" => Command::ShowThemes,
@@ -111,7 +121,16 @@ impl TryFrom<Said> for Command {
             "start" => Command::Start { on: on? },
             "serious" => Command::Serious { on: on? },
             "sofa" => Command::Sofa { on: on? },
+            "files" => Command::Files { on: on? },
             "watch" => Command::Watch { on: on? },
+            "showRules" => Command::ShowRules,
+            "way" => Command::Tell(RoomAct::Way { on: on? }),
+            "keep" => Command::Tell(RoomAct::Keep { id: key? }),
+            "drop" => Command::Tell(RoomAct::Drop { id: key? }),
+            "forget" => Command::Tell(RoomAct::Forget { id: key? }),
+            "back" => Command::Tell(RoomAct::Back { id: key? }),
+            "gather" => Command::Tell(RoomAct::Gather { key: key? }),
+            "notNow" => Command::Tell(RoomAct::NotNow { key: key? }),
             "fine" => Command::Fine { key: key? },
             "monitoring" => Command::Monitoring { on: on? },
             "suggestions" => Command::Suggestions { on: on? },
@@ -170,6 +189,7 @@ enum Shown {
     Session(String, Option<String>),
     Finished,
     Themes,
+    Rules,
     /// The last hours, so many.
     Timeline(i64),
 }
@@ -194,6 +214,8 @@ pub struct Page {
     shown: Shown,
     /// The path of the file whose text is on the card.
     doc: Option<String>,
+    /// What was changed in it is shown, and not its text.
+    changes: bool,
     more: bool,
     naming: bool,
     /// Where the header ends.
@@ -211,6 +233,10 @@ pub struct Page {
     computers: Vec<Computer>,
     /// The teacher checks on the Claudes, and what came of it.
     watch: (bool, String),
+    /// The rules of the person and what was noticed. What came of that, or None while it is off.
+    way: (Option<String>, Vec<Rule>, Vec<RuleOffer>, Vec<Rule>),
+    /// The cards have a button for changed files.
+    files: bool,
     /// The cards say how it goes, and with which steps.
     monitoring: bool,
     /// The boosts too.
@@ -237,12 +263,16 @@ fn stands(s: &Session) -> (Time, Time, Option<Time>) {
     (s.task_sent_at, s.questions.last().map_or(0, |q| q.at), s.completed_at)
 }
 
+fn is_from(s: &Session, day: i64) -> bool {
+    s.completed_at.is_some_and(|at| local(at).day_number == day)
+}
+
 impl Page {
     pub fn new() -> Page {
         Page {
             scene: SceneView::new(), surface: Surface::new(), pixels: Vec::new(), is_kept: false, areas: Vec::new(), width: 0, height: 0, scale: 1.0,
-            look: Look::default(), aides: Vec::new(), resting: Default::default(), serious: false, no_sofa: false, shown: Shown::Nothing, doc: None, more: false, naming: false, head: TOP, refreshed: time::MIN,
-            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), monitoring: false, suggests: true,
+            look: Look::default(), aides: Vec::new(), resting: Default::default(), serious: false, no_sofa: false, shown: Shown::Nothing, doc: None, changes: false, more: false, naming: false, head: TOP, refreshed: time::MIN,
+            news: News::default(), header: Header::default(), card: None, notes: None, start: true, looked_at: time::MIN, is_led: false, computers: Vec::new(), watch: Default::default(), way: Default::default(), files: false, monitoring: false, suggests: true,
             productive: None, answered: Default::default(), reviewed: Default::default(), told: (false, true, false, false), switched: time::MIN, is_pressed: false, offers: false, knows_sofa: false,
         }
     }
@@ -250,10 +280,16 @@ impl Page {
     pub fn set_state(&mut self, json: &[u8]) -> bool {
         let Ok(mut state) = serde_json::from_slice::<RoomState>(json) else { return false };
         let now = now();
+        self.computers = std::mem::take(&mut state.computers);
+        let is_away = |s: &Session| self.computers.iter().any(|c| c.away && s.t3_environment.as_ref() == Some(&c.id));
+        // An agent is on the computer of its Claude.
+        let far: HashSet<&str> = state.tables.iter().filter(|s| is_away(s)).flat_map(|s| s.agents.iter().map(|a| &*a.id)).collect();
+        state.aides.iter_mut().for_each(|s| s.cut_off = far.contains(s.key()).then(|| s.last_heard()));
         let mut seen = HashSet::new();
         for all in [&mut state.tables, &mut state.sofa, &mut state.helpers] {
             all.retain(|s| !s.session_id.is_empty() && seen.insert(s.session_id.clone()));
             for s in all {
+                s.cut_off = is_away(s).then(|| s.last_heard());
                 // The helper listens to heartbeats and says when somebody is lost. Without news, everybody is as well as before.
                 if s.last_beat.is_some() && s.gone_since(now).is_none() {
                     s.last_beat = Some(time::MAX);
@@ -275,8 +311,12 @@ impl Page {
         self.scene.table_order = state.order;
         self.notes = state.notes;
         self.start = !state.no_start;
-        self.computers = state.computers;
         self.watch = (state.watch, state.watched);
+        self.files = state.changed_files;
+        // Without an id, nobody could do anything about it.
+        state.way.retain(|r| !r.id.is_empty());
+        state.offers.retain(|o| !o.rule.id.is_empty());
+        self.way = if state.knows_way { (Some(state.way_says), state.way, state.offers, state.never) } else { Default::default() };
         self.knows_sofa |= state.knows_sofa;
         let theme = FigureTheme::parse(&state.theme).unwrap_or_default();
         if theme != self.scene.characters() {
@@ -297,6 +337,18 @@ impl Page {
             None => self.refresh(),
         }
         true
+    }
+
+    /// The helper has been silent for too long, so nobody here is still known to work. The next news end that.
+    pub fn offline(&mut self) {
+        let at = now() - OFFLINE_AFTER;
+        for s in self.look.tables.iter_mut().chain(&mut self.look.helpers) {
+            Arc::make_mut(s).cut_off.get_or_insert(at);
+        }
+        for s in &mut self.aides {
+            s.cut_off.get_or_insert(at);
+        }
+        self.refresh();
     }
 
     pub fn resize(&mut self, width: u32, height: u32, scale: f64) {
@@ -330,7 +382,8 @@ impl Page {
             return REFRESH as f64;
         }
         let now = now();
-        if !(0..REFRESH).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != (self.monitoring, self.suggests, self.serious, self.no_sofa) {
+        let patience = if matches!(self.shown, Shown::Session(..)) { REFRESH_CARD } else { REFRESH };
+        if !(0..patience).contains(&(now - self.refreshed)) || !self.waits_for_echo(now) && self.told != (self.monitoring, self.suggests, self.serious, self.no_sofa) {
             self.refresh();
         }
         let size = self.size();
@@ -387,6 +440,7 @@ impl Page {
             Shown::Session(key, Some(id)) if self.doc.is_none() => self.find(key).is_some_and(|s| s.agents.iter().any(|a| a.id == *id)),
             Shown::Session(key, _) => self.find(key).is_some(),
             Shown::Finished => !self.look.sofa.is_empty(),
+            Shown::Rules => self.way.0.is_some(),
             Shown::Nothing | Shown::Themes | Shown::Timeline(_) => true,
         };
         if !is_here {
@@ -506,13 +560,17 @@ impl Page {
         }
     }
 
+    /// Who has finished today and is still at the table. Somebody who finished yesterday can sit there too.
+    fn sitting_today(&self, now: Time) -> impl Iterator<Item = &Arc<Session>> {
+        let today = local(now).day_number;
+        self.look.tables.iter().filter(move |s| s.status_at(now) == SessionStatus::Finished && is_from(s, today))
+    }
+
     fn update_header(&mut self, now: Time) {
         let look = &self.look;
         let count = |status| look.tables.iter().filter(|s| s.status_at(now) == status).count();
         let today = local(now).day_number;
-        // Somebody who finished yesterday can still sit at the table.
-        let sitting = look.tables.iter().filter(|s| s.status_at(now) == SessionStatus::Finished);
-        let finished = sitting.chain(&look.sofa).chain(&self.resting.0).filter(|s| s.completed_at.is_some_and(|at| local(at).day_number == today)).count();
+        let finished = self.sitting_today(now).count() + look.sofa.iter().chain(&self.resting.0).filter(|s| is_from(s, today)).count();
         let counts = [(count(SessionStatus::Working), "working"), (count(SessionStatus::NeedsYou), "waiting for you"), (count(SessionStatus::Failed), "stopped"), (finished, "finished today")];
         let summary: Vec<String> = counts.iter().filter(|c| c.0 > 0).map(|(n, what)| format!("{n} {what}")).collect();
         let empty = look.tables.is_empty() && look.sofa.is_empty();
@@ -537,30 +595,50 @@ impl Page {
     fn update_card(&mut self, now: Time) {
         let card = match &self.shown {
             Shown::Nothing => None,
-            Shown::Finished => Some(card::finished(&self.look.sofa)),
+            Shown::Finished => Some(card::finished(&self.look.sofa, self.sitting_today(now), now)),
             Shown::Timeline(hours) => Some(Card::Timeline { hours: *hours }),
-            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, watch: self.watch.0, watched: self.watch.1.clone(), computers: self.computers.clone() })),
+            Shown::Themes => Some(Card::Themes(Themes { chosen: self.scene.characters().name(), all: FigureTheme::ALL.map(FigureTheme::name), notes: self.notes, start: self.start, serious: self.serious, sofa: !self.no_sofa, suggestions: self.suggests, files: self.files, watch: self.watch.0, watched: self.watch.1.clone(), way: self.way.0.clone(), computers: self.computers.clone() })),
+            Shown::Rules => self.way.0.as_ref().map(|says| self.rules(says, now)),
             Shown::Session(key, agent) => self.find(key).map(|s| {
-                if let Some(path) = &self.doc {
-                    return card::doc(s, path);
-                }
                 let agent = agent.as_ref().and_then(|id| s.agents.iter().find(|a| a.id == *id));
                 let rests = self.look.sofa.iter().any(|r| r.key() == s.key());
                 let sent = self.answered.get(s.key()).map(|a| a.1);
-                let on = card::Switches { monitoring: self.monitoring, suggests: self.suggests, watches: self.watch.0, is_bare: self.is_bare() };
+                let on = card::Switches { monitoring: self.monitoring, suggests: self.suggests, watches: self.watch.0, is_bare: self.is_bare(), files: self.files };
                 let nobody = Session::default();
                 let who = agent.map_or(&**s, |a| self.aides.iter().find(|s| s.session_id == a.id).unwrap_or(&nobody));
                 let card = card::session(who, rests, self.naming, self.more, on, now);
-                Card::Session(Box::new(match agent {
-                    Some(agent) => card.of_agent(s, agent, who),
+                // An agent is as silent as its session.
+                let last = if rests || agent.is_some_and(|a| a.done) { None } else { [who, &**s].into_iter().find_map(|s| card::last_news(s, now)) };
+                let card = match agent {
+                    Some(agent) => card.of_agent(s, agent, who, now),
+                    None if self.way.0.is_some() => card.sent(sent).your_way(s, &self.way.1, &self.way.2, rests, now),
                     None => card.sent(sent),
-                }))
+                }.heard(last);
+                match &self.doc {
+                    Some(path) => card::doc(s, path, self.changes, card),
+                    None => Card::Session(Box::new(card)),
+                }
             }),
         };
         if card != self.card {
             self.card.clone_from(&card);
             self.news.card = Some(card);
         }
+    }
+
+    fn rules(&self, says: &str, now: Time) -> Card {
+        let is_here = |s: &&Arc<Session>| !self.computers.iter().any(|c| s.t3_environment.as_ref() == Some(&c.id));
+        let mut folders = Vec::new();
+        let mut projects = Vec::new();
+        for s in self.look.tables.iter().chain(&self.look.sofa).chain(&self.resting.0).filter(is_here) {
+            let name = card::project(&s.folder);
+            if !name.is_empty() && !folders.contains(&&*s.folder) && folders.len() < 12 {
+                folders.push(&*s.folder);
+                projects.push((s.key().to_owned(), name.to_owned()));
+            }
+        }
+        let (_, all, offers, never) = &self.way;
+        Card::Rules(card::Rules { offers: offers.iter().map(|o| card::offer(o, all)).collect(), all: all.iter().map(|r| card::rule(r, Some(now))).collect(), never: never.iter().filter(|r| !r.id.is_empty()).map(|r| card::rule(r, Some(now))).collect(), says: says.to_owned(), projects })
     }
 
     fn show(&mut self, shown: Shown) {
@@ -738,7 +816,14 @@ impl Page {
             Command::Doc { path } => {
                 let is_there = matches!(&self.shown, Shown::Session(key, _) if self.find(key).is_some_and(|s| s.docs.iter().any(|d| d.path == path)));
                 if is_there {
-                    self.doc = Some(path);
+                    (self.doc, self.changes) = (Some(path), false);
+                    self.refresh();
+                }
+            }
+            Command::Changes { path } => {
+                let is_there = matches!(&self.shown, Shown::Session(key, None) if self.find(key).is_some_and(|s| s.trail.edits_of(&path).is_some()));
+                if is_there && self.files {
+                    (self.doc, self.changes) = (Some(path), true);
                     self.refresh();
                 }
             }
@@ -759,6 +844,9 @@ impl Page {
             Command::Notes { on } => self.news.acts.push(RoomAct::Notes { on }),
             Command::Start { on } => self.news.acts.push(RoomAct::Start { on }),
             Command::Watch { on } => self.news.acts.push(RoomAct::Watch { on }),
+            Command::Files { on } => self.news.acts.push(RoomAct::Files { on }),
+            Command::ShowRules => self.select(Shown::Rules),
+            Command::Tell(act) => self.news.acts.push(act),
             Command::Fine { key } => self.news.acts.push(RoomAct::Fine { key }),
             Command::Serious { on } => {
                 self.switched = now();
@@ -1621,7 +1709,7 @@ mod tests {
                 "docs": [{ "path": "/a.md", "at": now }] });
             if kind == 5 { sofa.push(one) } else { tables.push(one) }
         }
-        json!({ "tables": tables, "sofa": sofa })
+        json!({ "tables": tables, "sofa": sofa, "knowsWay": true })
     }
 
     #[test]
@@ -1643,7 +1731,7 @@ mod tests {
                 let key = ["a", "b", "c", "d", "nobody"][roll(5) as usize];
                 let at = Point::new(roll(700) as f64, roll(900) as f64);
                 let is_on = roll(2) == 0;
-                let what = roll(31);
+                let what = roll(33);
                 let mut tell = |command: Value| page.command(command.to_string().as_bytes());
                 match what {
                     0 => tell(json!({ "do": "close" })),
@@ -1672,6 +1760,8 @@ mod tests {
                     27 => tell(json!({ "do": "fine", "key": key })),
                     28 => tell(json!({ "do": "sofa", "on": is_on })),
                     29 => tell(json!({ "do": "return", "key": key })),
+                    30 => tell(json!({ "do": "showRules" })),
+                    31 => tell(json!({ "do": "notNow", "key": key })),
                     _ => {
                         if roll(3) == 0 {
                             state = anybody(roll(6561));
@@ -1741,7 +1831,7 @@ mod tests {
                 assert!(shown.is_none_or(|key| page.find(&key).is_some() && card["key"] == *key), "{said}");
                 assert!(page.productive.is_some() || page.scene.teacher.is_none(), "{said}");
                 // News and the mouse never take somebody away who is there, nor what is read or written.
-                if (what == 3 || what == 6 || what == 9 || what == 12 || what == 17 || what > 20 && what != 24) && was.0 != page.shown {
+                if (what == 3 || what == 6 || what == 9 || what == 12 || what == 17 || what > 20 && what != 24 && what != 30) && was.0 != page.shown {
                     let is_gone = match &was.0 {
                         Shown::Session(key, agent) => agent.is_some() || page.find(key).is_none(),
                         Shown::Finished => page.look.sofa.is_empty(),
@@ -1806,7 +1896,7 @@ mod tests {
         page.command(br#"{"do":"doc","path":"/etc/other.md"}"#);
         assert_eq!(Value::Null, said(&mut page), "nobody has read it");
         page.command(br#"{"do":"doc","path":"/code/blog/b.md"}"#);
-        assert_eq!(json!({ "kind": "doc", "key": "a", "path": "/code/blog/b.md", "name": "b.md", "n": 1 }), said(&mut page)["card"]);
+        assert_eq!(json!({ "kind": "doc", "key": "a", "path": "/code/blog/b.md", "name": "b.md", "n": 1, "status": "Idle", "color": "#4A5868", "urgent": false }), said(&mut page)["card"]);
         // Another one was read, and later it is not listed any more.
         assert!(page.set_state(state(json!([doc("/c.md", ""), doc("/code/blog/docs/a.md", ""), doc("/code/blog/b.md", "x")])).as_bytes()));
         assert_eq!(json!(2), said(&mut page)["card"]["n"]);
@@ -1814,6 +1904,245 @@ mod tests {
         assert_eq!((json!("doc"), Value::Null), { let c = &said(&mut page)["card"]; (c["kind"].clone(), c["n"].clone()) });
         page.command(br#"{"do":"closeDoc"}"#);
         assert_eq!(json!("session"), said(&mut page)["card"]["kind"]);
+    }
+
+    #[test]
+    fn whoever_reads_a_file_sees_how_its_reader_is() {
+        let at = iso(now());
+        let state = |status: SessionStatus| json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "completedAt": at,
+            "docs": [{ "path": "/b.md", "at": at }] }] }).to_string();
+        let mut page = Page::new();
+        assert!(page.set_state(state(SessionStatus::Working).as_bytes()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.command(br#"{"do":"doc","path":"/b.md"}"#);
+        for status in [SessionStatus::Working, SessionStatus::NeedsYou, SessionStatus::Finished] {
+            assert!(page.set_state(state(status).as_bytes()));
+            let doc = said(&mut page)["card"].clone();
+            assert_eq!((&json!("doc"), &json!(0)), (&doc["kind"], &doc["n"]));
+            page.command(br#"{"do":"closeDoc"}"#);
+            let card = said(&mut page)["card"].clone();
+            for part in ["status", "color", "urgent"] {
+                assert_eq!(card[part], doc[part], "{status:?}");
+            }
+            page.command(br#"{"do":"doc","path":"/b.md"}"#);
+        }
+    }
+
+    #[test]
+    fn a_card_that_can_be_old_says_since_when() {
+        let now = now();
+        let heard = |status: SessionStatus, minutes: i64, more: Value| {
+            let at = iso(now - minutes * classroom_core::MINUTE);
+            let mut state = json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "lastSentAt": at, "t3Environment": "far",
+                "agents": [{ "id": "x", "at": at }] }] });
+            let (session, room): (Vec<_>, Vec<_>) = more.as_object().unwrap().clone().into_iter().partition(|(name, _)| !matches!(&**name, "monitoring" | "computers"));
+            state["tables"][0].as_object_mut().unwrap().extend(session.into_iter().map(|(name, value)| if name == "ago" { ("endedAt".into(), json!(at)) } else { (name, value) }));
+            state.as_object_mut().unwrap().extend(room);
+            let mut page = page(&state);
+            [None, Some("x".to_owned())].map(|agent| {
+                page.select(Shown::Session("a".into(), agent));
+                said(&mut page)["card"]["heard"].as_str().unwrap_or_default().to_owned()
+            })
+        };
+        use SessionStatus::{Finished, NeedsYou, Working};
+        let away = |away: bool| json!({ "computers": [{ "id": "far", "away": away }] });
+        let none = [String::new(), String::new()];
+        let some = |words: &str| [words.to_owned(), words.to_owned()];
+        // All is well, also during a long step. An older helper does not know whether a computer is away.
+        for more in [json!({}), away(false), json!({ "computers": [{ "id": "far", "state": "Connected" }] }), json!({ "computers": [{ "id": "other", "away": true }] })] {
+            assert_eq!(none, heard(Working, 9, more.clone()), "{more}");
+            assert_eq!(none, heard(NeedsYou, 600, more));
+        }
+        assert_eq!(some("Last news 9 min ago"), heard(Working, 9, away(true)));
+        assert_eq!(some("Last news 2 h 5 min ago"), heard(NeedsYou, 125, away(true)));
+        assert_eq!(none, heard(Working, 0, away(true)), "it has only just gone");
+        assert_eq!(none[0], heard(Finished, 600, away(true))[0]);
+        // Silent, or closed in the middle of its work
+        assert_eq!(some("Last news 20 min ago"), heard(Working, 20, json!({})));
+        assert_eq!(some("Last news 3 min ago"), heard(Working, 3, json!({ "ago": 0 })));
+        // How it goes says the same.
+        assert_eq!("", heard(Working, 20, json!({ "monitoring": true }))[0]);
+        // Hostile times
+        for at in ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"] {
+            heard(Working, 3, json!({ "lastSeen": at, "lastBeat": at, "computers": [{ "id": "far", "away": true }] }));
+        }
+    }
+
+    #[test]
+    fn changed_files_are_only_told_while_the_person_wants_them() {
+        let at = iso(now());
+        // An older helper does not know the switch.
+        let state = |files: Value| json!({ "tables": [{ "sessionId": "a", "firstSeen": at, "lastSeen": at, "trail": { "files": files }, "agents": [{ "id": "x", "at": at }] }] });
+        let with = |on: bool, files: Value| { let mut state = state(files); state["changedFiles"] = on.into(); state.to_string() };
+        let some = || json!([["src/a.rs", 2], ["b.rs", 1]]);
+        let mut page = page(&state(some()));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.command(br#"{"do":"more"}"#);
+        let before = said(&mut page)["card"].clone();
+        assert!(before.get("changed").is_none() && !before.to_string().contains("b.rs"), "off at first, and then there is no trace of it");
+        page.command(br#"{"do":"showThemes"}"#);
+        assert_eq!(json!(false), said(&mut page)["card"]["files"]);
+        page.command(br#"{"do":"files","on":true}"#);
+        assert_eq!(json!([{ "act": "files", "on": true }]), said(&mut page)["acts"]);
+        assert!(page.set_state(with(true, some()).as_bytes()));
+        assert_eq!(json!(true), said(&mut page)["card"]["files"]);
+        // Everything else on the card stays as it was. The script shows the list only after a click.
+        page.command(br#"{"do":"select","key":"a"}"#);
+        assert!(said(&mut page)["card"].get("changed").is_none(), "only under More");
+        page.command(br#"{"do":"more"}"#);
+        let mut card = said(&mut page)["card"].clone();
+        assert_eq!(Some(json!(["2", [["b.rs", 1], ["src/a.rs", 2]], ""])), card.as_object_mut().unwrap().remove("changed"));
+        assert_eq!(before, card);
+        // A click on one of them shows what was changed in it, and later edits are news. What is on no list is not asked for.
+        page.command(br#"{"do":"changes","path":"/etc/passwd"}"#);
+        assert_eq!(Value::Null, said(&mut page));
+        page.command(br#"{"do":"changes","path":"src/a.rs"}"#);
+        let card = said(&mut page)["card"].clone();
+        assert_eq!((&json!("doc"), &json!("src/a.rs"), &json!("a.rs"), &json!(true), &json!(2)), (&card["kind"], &card["path"], &card["name"], &card["changes"], &card["n"]));
+        assert!(page.set_state(with(true, json!([["src/a.rs", 3]])).as_bytes()));
+        assert_eq!(json!(3), said(&mut page)["card"]["n"]);
+        page.command(br#"{"do":"closeDoc"}"#);
+        for (on, files) in [(true, json!([])), (false, some())] {
+            assert!(page.set_state(with(true, some()).as_bytes()) && page.set_state(with(on, files).as_bytes()));
+            assert_eq!(before, said(&mut page)["card"]);
+        }
+        assert!(page.set_state(with(true, some()).as_bytes()));
+        page.select(Shown::Session("a".into(), Some("x".into())));
+        assert!(said(&mut page)["card"].get("changed").is_none());
+    }
+
+    /// Everything of "Your way": one Claude at work and one that waits, rules, offers, and what `more` changes. "@" is the time of it all.
+    fn your_way(more: Value) -> Value {
+        let at = iso(now());
+        let one = |id: &str, status: SessionStatus| json!({ "sessionId": id, "folder": "/code/blog", "status": serde_json::to_value(status).unwrap(), "task": "Explain a Deny", "firstSeen": at, "lastSeen": at, "lastSentAt": at,
+            "taskSentAt": at, "t3Environment": "e", "t3Thread": id });
+        let mut state = json!({ "knowsWay": true, "tables": [one("a", SessionStatus::Working), one("b", SessionStatus::Working)] });
+        state["tables"][0]["nudge"] = json!({ "rule": "r1", "because": "No new button for what the chat can already do.", "say": "You added a button under Allow. Can the chat do that already?", "at": at, "taskSentAt": at });
+        state["way"] = json!([{ "id": "r1", "words": "No new button for what the chat can already do.", "because": "You said: \"I can just send the reason\"", "at": at, "folder": "/code/blog" },
+            { "id": "r0", "words": "Few controls, few words.", "because": "From CLAUDE.md", "at": "2026-05-04T12:00:00Z" }, { "words": "Nobody can forget this one." }]);
+        state["offers"] = json!([{ "key": "a", "rule": { "id": "o1", "words": "Lists stay closed until I click.", "because": "You said: \"do not open it by itself\"", "at": at } },
+            { "key": "a", "rule": { "id": "o2", "words": "Show me a picture of each change.", "because": "You asked 3 times", "at": at } }]);
+        for (name, value) in more.as_object().into_iter().flatten() {
+            match name.as_str() {
+                "a" => value.as_object().into_iter().flatten().for_each(|(name, value)| state["tables"][0][name] = value.clone()),
+                _ => state[name] = value.clone(),
+            }
+        }
+        serde_json::from_str(&state.to_string().replace("\"@\"", &json!(at).to_string())).unwrap()
+    }
+
+    /// The card of this one, as the script gets it.
+    fn card_of(state: &Value, key: &str) -> Value {
+        let mut page = page(state);
+        page.command(json!({ "do": "select", "key": key }).to_string().as_bytes());
+        said(&mut page)["card"].clone()
+    }
+
+    #[test]
+    fn a_question_by_a_rule_waits_for_everything_else_and_then_a_rule_is_offered() {
+        let question = json!({ "id": "", "words": "You added a button under Allow. Can the chat do that already?", "because": "No new button for what the chat can already do." });
+        let offer = json!({ "id": "o1", "words": "Lists stay closed until I click.", "because": "You said: \"do not open it by itself\"" });
+        let card = |more: Value| card_of(&your_way(more), "a");
+        let with = card(json!({}));
+        assert_eq!((&question, &json!("Working"), &json!(false)), (&with["your"], &with["status"], &with["urgent"]));
+        assert!(card_of(&your_way(json!({})), "b").get("your").is_none(), "only on its own card");
+        // Nobody is called because of it.
+        let header = |way: bool| { let page = page(&your_way(json!({ "monitoring": true, "knowsWay": way }))); (page.header.summary.clone(), page.header.waiting, page.header.next.clone() == NextStep::Nobody) };
+        assert_eq!((header(false), 0, true), (header(true), header(true).1, header(true).2));
+        // Then the first offer, and never both.
+        let without = json!({ "nudge": Value::Null });
+        assert_eq!(offer, card(json!({ "a": without }))["your"]);
+        let over = json!({ "nudge": { "say": "Why?", "at": "@", "taskSentAt": "@", "isOver": true } });
+        assert_eq!(offer, card(json!({ "a": over }))["your"]);
+        assert_eq!(offer, card(json!({ "a": { "taskSentAt": iso(now() - MINUTE) } }))["your"], "the question was about another prompt");
+        // Nobody loses a rule without seeing which one.
+        let replaces = json!([{ "key": "a", "rule": { "id": "r0", "words": "Many controls.", "because": "You wrote it" } }]);
+        assert_eq!(json!("You wrote it\nReplaces your rule: Few controls, few words."), card(json!({ "a": without, "offers": replaces }))["your"]["because"]);
+        // What Claude or the teacher wants goes first.
+        let say = json!({ "head": "It is off track", "seen": "It writes a game.", "say": "Stop.", "taskSentAt": "@" });
+        let needs = serde_json::to_value(SessionStatus::NeedsYou).unwrap();
+        let verdict = |proof: &str| json!({ "status": serde_json::to_value(SessionStatus::Finished).unwrap(), "completedAt": "@", "verdict": { "points": [{ "words": "It works", "proof": proof, "seen": "" }], "completedAt": "@" } });
+        for (what, more) in [("a worry", json!({ "worry": say })), ("a tip of the teacher", json!({ "idea": say })), ("what is missing", verdict("missing")), ("a wish of Claude", json!({ "tip": "Give me a card" })),
+            ("a question", json!({ "status": needs, "questions": [{ "at": "@", "reply": true, "activity": "Which one?" }] })),
+            ("a permission", json!({ "status": needs, "questions": [{ "at": "@", "call": "c", "action": "rm" }] })), ("an error", json!({ "status": needs, "questions": [{ "at": "@", "error": "Overloaded" }] }))] {
+            let card = card(json!({ "monitoring": true, "a": more }));
+            assert!(card["kind"] == "session" && card.get("your").is_none(), "{what}: {card}");
+        }
+        for more in [json!({ "tip": "nothing, I'm good" }), verdict("met")] {
+            assert_eq!(question, card(json!({ "monitoring": true, "a": more }))["your"], "that asks for nothing");
+        }
+    }
+
+    #[test]
+    fn the_buttons_of_your_way_only_tell_the_helper() {
+        let mut page = page(&your_way(json!({})));
+        page.command(br#"{"do":"select","key":"a"}"#);
+        page.take();
+        for (say, act) in [(json!({ "do": "way", "on": true }), json!({ "act": "way", "on": true })), (json!({ "do": "keep", "key": "o1" }), json!({ "act": "keep", "id": "o1" })),
+            (json!({ "do": "drop", "key": "o1" }), json!({ "act": "drop", "id": "o1" })), (json!({ "do": "forget", "key": "r1" }), json!({ "act": "forget", "id": "r1" })), (json!({ "do": "back", "key": "n1" }), json!({ "act": "back", "id": "n1" })),
+            (json!({ "do": "gather", "key": "a" }), json!({ "act": "gather", "key": "a" })), (json!({ "do": "notNow", "key": "a" }), json!({ "act": "notNow", "key": "a" }))] {
+            page.command(say.to_string().as_bytes());
+            assert_eq!(json!({ "acts": [act] }), said(&mut page), "and the card stays until the helper has news");
+        }
+        // The script sends these two itself, because it has to show what went wrong: see `sendTo`.
+        let act = |json: Value| serde_json::from_value::<RoomAct>(json).unwrap();
+        assert!(matches!(act(json!({ "act": "rule", "key": "", "text": "Few words.", "id": "" })), RoomAct::Rule { text } if text == "Few words."));
+        assert!(matches!(act(json!({ "act": "say", "key": "a", "text": "Why?", "id": "1", "stop": false })), RoomAct::Say { key, text, stop: false, .. } if key == "a" && text == "Why?"));
+    }
+
+    #[test]
+    fn the_list_has_the_rules_the_offers_and_the_projects_of_this_computer() {
+        let mut state = your_way(json!({ "waySays": "Reading CLAUDE.md" }));
+        let far = json!({ "sessionId": "f", "folder": "/srv/shop", "status": "Working", "firstSeen": iso(now()), "lastSeen": iso(now()), "t3Environment": "far", "t3Thread": "f" });
+        state["tables"].as_array_mut().unwrap().push(far);
+        state["computers"] = json!([{ "id": "far", "name": "far", "state": "Connected", "fine": true }]);
+        let mut page = page(&state);
+        page.command(br#"{"do":"showThemes"}"#);
+        assert_eq!(json!("Reading CLAUDE.md"), said(&mut page)["card"]["way"]);
+        page.command(br#"{"do":"showRules"}"#);
+        let card = said(&mut page)["card"].clone();
+        assert_eq!(json!({ "kind": "rules", "says": "Reading CLAUDE.md", "projects": [["a", "blog"]],
+            "offers": [{ "id": "o1", "words": "Lists stay closed until I click.", "because": "You said: \"do not open it by itself\"" }, { "id": "o2", "words": "Show me a picture of each change.", "because": "You asked 3 times" }],
+            "all": [{ "id": "r1", "words": "No new button for what the chat can already do.", "because": "Today  ·  Only in blog  ·  You said: \"I can just send the reason\"" },
+                { "id": "r0", "words": "Few controls, few words.", "because": "4 May  ·  From CLAUDE.md" }], "never": [] }), card);
+        state["never"] = json!([{ "id": "n1", "words": "Use tabs.", "because": "You wrote this.", "at": "2026-05-04T12:00:00Z" }, { "words": "Nobody can bring this back." }]);
+        assert!(page.set_state(state.to_string().as_bytes()));
+        assert_eq!(json!([{ "id": "n1", "words": "Use tabs.", "because": "4 May  ·  You wrote this." }]), said(&mut page)["card"]["never"]);
+        // News change it where it is, and it closes when the switch goes off.
+        state["offers"] = json!([]);
+        assert!(page.set_state(state.to_string().as_bytes()));
+        assert_eq!(json!([]), said(&mut page)["card"]["offers"]);
+        state["knowsWay"] = json!(false);
+        assert!(page.set_state(state.to_string().as_bytes()));
+        assert_eq!(Some(&Value::Null), said(&mut page).get("card"));
+        page.command(br#"{"do":"showRules"}"#);
+        assert_eq!(Value::Null, said(&mut page));
+    }
+
+    #[test]
+    fn without_the_switch_there_is_no_trace_of_your_way() {
+        // Off, and an older helper, which knows none of it.
+        let mut older = your_way(json!({ "a": { "nudge": Value::Null } }));
+        older.as_object_mut().unwrap().retain(|name, _| name == "tables");
+        for state in [your_way(json!({ "knowsWay": false })), older] {
+            assert!(!card_of(&state, "a").to_string().contains("\"your\""));
+            let mut page = page(&state);
+            page.command(br#"{"do":"showThemes"}"#);
+            assert_eq!(Some(&Value::Null), said(&mut page)["card"].get("way"), "the switch is off");
+        }
+    }
+
+    #[test]
+    fn hostile_rules_are_only_text_and_never_a_crash() {
+        let bad = "<img src=x onerror=alert(1)>\u{202e}\u{0}".repeat(300);
+        for at in ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"] {
+            let rule = json!({ "id": bad, "words": bad, "because": bad, "at": at, "folder": format!("{bad}/\\//") });
+            let state = your_way(json!({ "way": [rule, null], "offers": [null, { "key": "b", "rule": rule }], "waySays": bad }));
+            assert_eq!(json!(bad), card_of(&state, "b")["your"]["words"]);
+            let mut page = page(&state);
+            page.command(br#"{"do":"showRules"}"#);
+            assert_eq!(json!(bad), said(&mut page)["card"]["all"][0]["words"]);
+        }
     }
 
     #[test]
@@ -1900,6 +2229,220 @@ mod tests {
         let mut page = page(&json!({ "sofa": [{ "sessionId": "a" }, { "sessionId": "b" }] }));
         page.command(br#"{"do":"clearSofa"}"#);
         assert_eq!(json!([{ "act": "clearSofa" }]), said(&mut page)["acts"]);
+    }
+
+    #[test]
+    fn the_list_has_all_work_of_today_also_from_the_tables() {
+        let now = now();
+        // Milliseconds apart, so that midnight is hardly ever between them.
+        let today = |order: i64| iso(now - order);
+        let one = |id: &str, status: &str, at: String| json!({ "sessionId": id, "status": status, "completedAt": at, "firstSeen": at, "lastSeen": at, "lastSentAt": at });
+        let old = iso(now - 24 * 60 * MINUTE);
+        let mut late = one("late", "Finished", old.clone());
+        late["lastSeen"] = json!(iso(now));
+        let tables = json!([one("third", "Finished", today(2)), one("first", "Finished", today(0)), one("works", "Working", today(0)), late]);
+        let sofa = json!([one("second", "Finished", today(1)), one("old", "Finished", old)]);
+        let mut page = page(&json!({ "tables": tables, "sofa": sofa }));
+        page.select(Shown::Finished);
+        let news = said(&mut page);
+        let all: Vec<_> = news["card"]["all"].as_array().unwrap().iter().map(|t| (t["key"].as_str().unwrap(), t["day"].as_str().unwrap())).collect();
+        let key = |id: &str| page.look.tables.iter().chain(&page.look.sofa).find(|s| s.session_id == id).unwrap().key().to_owned();
+        let keys = ["first", "second", "third", "old"].map(key);
+        assert_eq!(vec![(&*keys[0], "Today"), (&*keys[1], ""), (&*keys[2], ""), (&*keys[3], "Yesterday")], all);
+        // A click leads to the one at its table, and the sofa is cleared as before: the list goes, and nobody at the tables.
+        page.command(json!({ "do": "select", "key": keys[0] }).to_string().as_bytes());
+        assert!(matches!(&page.shown, Shown::Session(key, _) if *key == keys[0]));
+        page.select(Shown::Finished);
+        page.command(br#"{"do":"clearSofa"}"#);
+        assert_eq!((json!([{ "act": "clearSofa" }]), 4), (said(&mut page)["acts"].clone(), page.look.tables.len()));
+    }
+
+    /// The rows of the card: what came of it, the time, and the day above it.
+    fn rows(sofa: &[Arc<Session>], now: Time) -> Vec<(String, String, String)> {
+        let card = serde_json::to_value(card::finished(sofa, [].iter(), now)).unwrap();
+        let text = |task: &Value, part: &str| task[part].as_str().unwrap().to_owned();
+        card["all"].as_array().unwrap().iter().map(|t| (text(t, "result"), text(t, "when"), text(t, "day"))).collect()
+    }
+
+    fn rested(more: Value) -> Arc<Session> {
+        let mut all = json!({ "sessionId": "a", "status": "Finished", "dismissed": true });
+        all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        Arc::new(serde_json::from_value(all).unwrap())
+    }
+
+    #[test]
+    fn finished_tasks_stand_below_their_day() {
+        let noon = {
+            let at = local(1_790_000_000_000);
+            1_790_000_000_000 - i64::from(at.hour) * 60 * MINUTE - i64::from(at.minute) * MINUTE - i64::from(at.second) * SECOND - i64::from(at.ms) + 12 * 60 * MINUTE
+        };
+        let midnight = noon - 12 * 60 * MINUTE;
+        let sofa: Vec<_> = [noon, midnight, midnight - MINUTE, midnight - 24 * 60 * MINUTE, midnight - 24 * 60 * MINUTE - MINUTE].map(|at| rested(json!({ "completedAt": iso(at) }))).into();
+        let days = |now: Time| -> Vec<(String, String)> { rows(&sofa, now).into_iter().map(|(_, when, day)| (when, day)).collect() };
+        let before = { let at = local(midnight - 30 * 60 * MINUTE); format!("{} {} {}", time::WEEKDAYS[at.weekday as usize], at.day, time::MONTHS[at.month as usize - 1]) };
+        let row = |when: &str, day: &str| (when.to_owned(), day.to_owned());
+        assert_eq!(vec![row("12:00", "Today"), row("00:00", ""), row("23:59", "Yesterday"), row("00:00", ""), row("23:59", &before)], days(noon + MINUTE));
+        // One minute changes the day.
+        assert_eq!(["Today", "Yesterday"], [midnight - MINUTE, midnight].map(|now| days(now)[2].1.clone()).each_ref().map(|d| &**d));
+        assert_eq!(vec![(String::new(), String::new(), String::new())], rows(&[rested(json!({}))], noon));
+    }
+
+    #[test]
+    fn a_finished_task_says_what_came_of_it_or_nothing() {
+        let at = now();
+        let point = |proof: &str, words: &str| json!({ "words": words, "proof": proof, "seen": "" });
+        let verdict = |completed: Time, over: bool, points: Value| json!({ "points": points, "say": "", "completedAt": iso(completed), "isOver": over });
+        let missing = json!([point("met", "The page is blue"), point("missing", "The logout works"), point("missing", "The tests pass")]);
+        let proof = "The page is blue.";
+        for (more, result) in [
+            (json!({ "proof": proof, "said": "Done." }), proof),
+            (json!({ "said": "Now I run the tests." }), ""),
+            (json!({}), ""),
+            (json!({ "proof": proof, "verdict": verdict(at, false, missing.clone()) }), "Not done: The logout works, The tests pass"),
+            (json!({ "proof": proof, "verdict": verdict(at, true, missing.clone()) }), proof),
+            (json!({ "proof": proof, "verdict": verdict(at - MINUTE, false, missing) }), proof),
+            (json!({ "proof": proof, "verdict": verdict(at, false, json!([point("open", "The tests pass")])) }), proof),
+        ] {
+            let mut more = more;
+            more["completedAt"] = json!(iso(at));
+            assert_eq!(result, rows(&[rested(more.clone())], at)[0].0, "{more}");
+        }
+    }
+
+    #[test]
+    fn what_an_early_step_found_is_not_what_came_of_the_task() {
+        use classroom_core::{FakeClock, SessionReport, SessionStore, StepState, Todo, TodoStep};
+        let step = |words: &str, state: StepState, found: Option<&str>| TodoStep { words: words.into(), state: Some(state), found: found.map(Into::into), ..Default::default() };
+        for (last, result) in [(step("Fix it", StepState::Done, None), ""), (step("Fix it", StepState::Next, None), ""), (step("Fix it", StepState::Done, Some("Login works")), "Login works")] {
+            let clock = Arc::new(FakeClock::new(now()));
+            let store = SessionStore::new(clock.clone());
+            let steps = vec![step("Find the bug", StepState::Done, Some("Nobody can log in")), last];
+            for report in [
+                SessionReport { status: Some(SessionStatus::Working), task: Some("Fix the login".into()), ..Default::default() },
+                SessionReport { status: Some(SessionStatus::Working), todo: Some(Todo { all: true, steps, ..Default::default() }), ..Default::default() },
+                SessionReport { status: Some(SessionStatus::Finished), said: Some("Done.".into()), ..Default::default() },
+            ] {
+                clock.add(SECOND);
+                store.apply(&SessionReport { sent_at: classroom_core::Clock::now(&*clock), machine: "pc".into(), session_id: "a".into(), ..report });
+            }
+            store.dismiss("a");
+            assert_eq!(result, rows(&store.look().sofa, classroom_core::Clock::now(&*clock))[0].0);
+        }
+    }
+
+    #[test]
+    fn what_came_of_it_is_still_there_after_the_sofa_and_a_restart() {
+        use classroom_core::{FakeClock, SessionReport, SessionStore, StepState, Todo, TodoStep};
+        let clock = Arc::new(FakeClock::new(now()));
+        let store = SessionStore::new(clock.clone());
+        let tell = |id: &str, report: SessionReport| {
+            clock.add(SECOND);
+            store.apply(&SessionReport { sent_at: classroom_core::Clock::now(&*clock), machine: "pc".into(), session_id: id.into(), ..report })
+        };
+        let list = || Todo { all: true, steps: vec![TodoStep { words: "Read the code".into(), state: Some(StepState::Done), found: Some("3 old links".into()), ..Default::default() }], ..Default::default() };
+        for (id, proof) in [("old", None), ("found", None), ("long", Some("é tests pass ".repeat(500)))] {
+            tell(id, SessionReport { status: Some(SessionStatus::Working), task: Some("Fix it".into()), ..Default::default() });
+            tell(id, SessionReport { status: Some(SessionStatus::Working), todo: Some(list()), ..Default::default() });
+            tell(id, SessionReport { status: Some(SessionStatus::Finished), said: Some("Done.".into()), proof, ..Default::default() });
+            if id == "old" {
+                // What it found was for another task.
+                tell(id, SessionReport { status: Some(SessionStatus::Working), task: Some("Write the letter".into()), ..Default::default() });
+                tell(id, SessionReport { status: Some(SessionStatus::Finished), said: Some("Done.".into()), ..Default::default() });
+            }
+            store.dismiss(id);
+        }
+        let again = SessionStore::new(clock.clone());
+        again.load(&store.save());
+        let now = classroom_core::Clock::now(&*clock) + 60 * MINUTE;
+        for store in [&store, &again] {
+            let look = store.look();
+            let sent = serde_json::to_string(&RoomState::new(&look, Vec::new(), String::new())).unwrap();
+            let rows = rows(&serde_json::from_str::<RoomState>(&sent).unwrap().look().sofa, now);
+            assert_eq!(3, rows.len());
+            assert!(rows[0].0.starts_with("é tests pass") && rows[0].0.chars().count() <= 320, "{}", rows[0].0);
+            assert_eq!(("3 old links", ""), (&*rows[1].0, &*rows[2].0));
+        }
+    }
+
+    #[test]
+    fn whoever_is_cut_off_for_three_minutes_is_offline() {
+        use SessionStatus::{Finished, NeedsYou, Working};
+        let page_of = |status: SessionStatus, minutes: i64, away: bool, agents: Value| {
+            let at = iso(now() - minutes * MINUTE);
+            page(&json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "lastSentAt": at, "completedAt": at, "t3Environment": "far", "agents": agents }],
+                "computers": [{ "id": "far", "away": away }] }))
+        };
+        let status = |page: &mut Page| { page.select(Shown::Session("a".into(), None)); let card = said(page)["card"].clone(); (card["status"].as_str().unwrap().to_owned(), card["heard"].as_str().unwrap_or_default().to_owned()) };
+        let is = |status: &str, heard: &str| (status.to_owned(), heard.to_owned());
+        assert_eq!(is("Working", "Last news 2 min ago"), status(&mut page_of(Working, 2, true, json!([]))));
+        assert_eq!(is("Offline", "Last news 4 min ago"), status(&mut page_of(Working, 4, true, json!([]))));
+        assert_eq!(is("Working", ""), status(&mut page_of(Working, 9, false, json!([]))), "a long step on a computer that answers");
+        assert_eq!(is("No signal", "Last news 20 min ago"), status(&mut page_of(Working, 20, false, json!([]))));
+        // What waits for the person stays, and whoever is done is done.
+        assert_eq!("Needs you", status(&mut page_of(NeedsYou, 9, true, json!([]))).0);
+        assert_eq!("Finished", status(&mut page_of(Finished, 9, true, json!([]))).0);
+        // Its agents worked: that is not "Finished", and they do not go on either.
+        let at = iso(now() - 9 * MINUTE);
+        let mut led = page_of(Finished, 9, true, json!([{ "id": "x", "at": at }]));
+        assert_eq!("Offline", status(&mut led).0);
+        assert_eq!(0, led.find("a").unwrap().crew(now()).count());
+        // So does its own card: an agent is where its Claude is.
+        let agent_of = |status: SessionStatus, minutes: i64, away: bool, more: Value| {
+            let at = iso(now() - minutes * MINUTE);
+            let mut boss = json!({ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "lastSentAt": at, "t3Environment": "far", "agents": [{ "id": "x", "at": at }] });
+            boss.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let aide = json!({ "sessionId": "x", "status": serde_json::to_value(Working).unwrap(), "activity": "Bash: ls", "firstSeen": at, "lastSeen": at, "lastSentAt": at });
+            let mut page = page(&json!({ "monitoring": true, "tables": [boss], "aides": [aide], "computers": [{ "id": "far", "away": away }] }));
+            page.select(Shown::Session("a".into(), Some("x".into())));
+            let card = said(&mut page)["card"].clone();
+            (card["status"].as_str().unwrap().to_owned(), card["insight"]["head"].as_str().unwrap_or_default().to_owned())
+        };
+        assert_eq!(is("Working", ""), agent_of(Working, 1, true, json!({})));
+        assert_eq!(is("Offline", "No news from it"), agent_of(Working, 9, true, json!({})));
+        assert_eq!(is("No signal", "No news from it"), agent_of(Working, 20, false, json!({})));
+        assert_eq!("Gone", agent_of(Working, 9, false, json!({ "lastBeat": iso(now() - 9 * MINUTE) })).0);
+        // The helper itself is silent: the same for everybody here, until the next news.
+        let mut here = page_of(Working, 0, false, json!([]));
+        assert_eq!("Working", status(&mut here).0);
+        here.offline();
+        assert_eq!(is("Offline", "Last news 3 min ago"), status(&mut here));
+        assert!(!here.header.summary.contains("working"), "{}", here.header.summary);
+        let at = iso(now());
+        assert!(here.set_state(json!({ "tables": [{ "sessionId": "a", "status": serde_json::to_value(Working).unwrap(), "firstSeen": at, "lastSeen": at }] }).to_string().as_bytes()));
+        assert_eq!("Working", status(&mut here).0);
+    }
+
+    #[test]
+    fn the_card_and_the_label_call_it_the_same() {
+        let at = iso(now() - MINUTE);
+        let verdict = json!({ "completedAt": at, "points": [{ "words": "It is tested", "proof": "missing" }] });
+        let of = |status: SessionStatus, more: Value| {
+            let mut one = json!({ "sessionId": "a", "status": serde_json::to_value(status).unwrap(), "firstSeen": at, "lastSeen": at, "lastSentAt": at, "completedAt": at, "verdict": verdict });
+            one.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let mut page = page(&json!({ "tables": [one] }));
+            page.select(Shown::Session("a".into(), None));
+            let (card, one) = (said(&mut page)["card"]["status"].clone(), page.find("a").unwrap().clone());
+            (card, if one.pull_for_you(now()).is_some() { "PR for you".to_owned() } else { classroom_scene::label::says(&one, now()) })
+        };
+        let long_ago = iso(now() - 9 * MINUTE);
+        let asks = json!({ "lastBeat": long_ago, "lastSeen": long_ago, "questions": [{ "at": at, "activity": "Which one?", "reply": true }] });
+        for (status, more, words) in [(SessionStatus::Finished, json!({}), "Not done"), (SessionStatus::Idle, json!({}), "Idle"),
+            (SessionStatus::Finished, json!({ "pull": { "link": "", "waits": true } }), "PR for you"), (SessionStatus::NeedsYou, asks, "Gone")] {
+            assert_eq!((json!(words), words.to_owned()), of(status, more));
+        }
+    }
+
+    #[test]
+    fn the_open_card_says_offline_within_a_second() {
+        let at = now() - OFFLINE_AFTER + 1500;
+        let mut page = page(&json!({ "tables": [{ "sessionId": "a", "status": "Working", "firstSeen": iso(at), "lastSeen": iso(at), "lastSentAt": iso(at), "t3Environment": "far" }],
+            "computers": [{ "id": "far", "away": true }] }));
+        page.resize(300, 200, 1.0);
+        page.select(Shown::Session("a".into(), None));
+        assert_eq!("Working", said(&mut page)["card"]["status"]);
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        page.draw();
+        assert_eq!("Offline", said(&mut page)["card"]["status"]);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! What the card says, as data. The words are those of the desktop app (`main_window/details.rs`), and the script makes HTML of them.
 
 use classroom_core::time::{local, MONTHS, WEEKDAYS};
-use classroom_core::{in_view, Aside, Boost, DonePoint, Insight, Job, Mood, PlanStep, Proof, Question, ReadDoc, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
-    HOUR, MINUTE};
+use classroom_core::{in_view, without_own, Aside, Boost, DonePoint, Insight, Job, Mood, Offer, PlanStep, Proof, Question, ReadDoc, Rule, Session, SessionStatus, StepState, SubAgent, Time, TokenUse, DAY,
+    HOUR, MINUTE, NO_NEWS};
 use classroom_gfx::Color;
 use classroom_scene::label;
 use serde::Serialize;
@@ -22,6 +22,8 @@ pub enum Card {
     Finished { all: Vec<Task> },
     Doc(Doc),
     Themes(Themes),
+    /// Opened from the settings.
+    Rules(Rules),
     /// The script asks the helper for what is in it.
     Timeline { hours: i64 },
 }
@@ -38,10 +40,65 @@ pub struct Themes {
     pub serious: bool,
     pub sofa: bool,
     pub suggestions: bool,
+    /// The switch for the button with the changed files.
+    pub files: bool,
     /// The switch for the checks of the teacher, and what came of them.
     pub watch: bool,
     pub watched: String,
+    /// The switch for the rules of the person: what came of it, or None while it is off.
+    pub way: Option<String>,
     pub computers: Vec<classroom_core::room_state::Computer>,
+}
+
+/// A rule of the person with where it comes from, one that was noticed, or, without an id, a question that a rule makes.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Line {
+    id: String,
+    words: String,
+    because: String,
+}
+
+/// The card "Your way".
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Rules {
+    pub offers: Vec<Line>,
+    pub all: Vec<Line>,
+    /// Forgotten or refused: nothing like it is offered again.
+    pub never: Vec<Line>,
+    /// What it does for that now, or why that did not work.
+    pub says: String,
+    /// The projects on this computer, each with the key of a session there.
+    pub projects: Vec<(String, String)>,
+}
+
+/// `now`: also since when it is one.
+pub fn rule(rule: &Rule, now: Option<Time>) -> Line {
+    let folder = project(&rule.folder);
+    let only = if folder.is_empty() { String::new() } else { format!("Only in {folder}") };
+    let day = now.filter(|_| rule.at > 0).map(|now| {
+        let day = local(rule.at);
+        match local(now).day_number - day.day_number {
+            0 => "Today".to_owned(),
+            1 => "Yesterday".to_owned(),
+            _ => format!("{} {}", day.day, month(day.month)),
+        }
+    });
+    let because: Vec<&str> = [day.as_deref().unwrap_or_default(), &only, &rule.because].into_iter().filter(|t| !t.is_empty()).collect();
+    Line { id: rule.id.clone(), words: rule.words.clone(), because: because.join("  ·  ") }
+}
+
+/// What was noticed. It can take the place of a rule, and then the person has to see which one goes.
+pub fn offer(offer: &Offer, rules: &[Rule]) -> Line {
+    let mut line = rule(&offer.rule, None);
+    if let Some(old) = rules.iter().find(|r| r.id == offer.rule.id && !r.id.is_empty()) {
+        line.because += &format!("\nReplaces your rule: {}", old.words);
+    }
+    line
+}
+
+/// The name of a folder.
+pub fn project(folder: &str) -> &str {
+    split_path(folder.trim_end_matches(['/', '\\'])).1
 }
 
 /// The text of a file that somebody has read. The script asks the helper for it.
@@ -52,6 +109,15 @@ pub struct Doc {
     pub name: String,
     /// Its place in the files of the session, which changes when more are read. None: it is not among them any more.
     pub n: Option<usize>,
+    /// What was changed in it, and not its text. Then `n` is how often that happened so far.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub changes: bool,
+    /// How its reader is meanwhile, as on the card of that one.
+    pub status: String,
+    pub color: String,
+    pub urgent: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub heard: String,
 }
 
 /// One session, or one of its agents.
@@ -62,6 +128,9 @@ pub struct Details {
     name: String,
     status: String,
     color: String,
+    /// How long ago the last news came, only if what stands here can be old.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    heard: String,
     /// The name is being changed.
     naming: bool,
     /// It has a name from the person.
@@ -91,6 +160,9 @@ pub struct Details {
     task: Option<TaskPart>,
     /// Titles with a text each.
     rows: Vec<(String, String)>,
+    /// How many files it has changed, their names with how often, and how many more. Only if the person wants that, and the script shows the names only after a click.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<(String, Vec<(String, u32)>, String)>,
     /// What only matters now and then: names with what they are.
     facts: Vec<(String, String)>,
     /// It waits in T3 Code for an answer that can be given here. The script asks the helper what it is, and again when this text changes.
@@ -113,6 +185,9 @@ pub struct Details {
     unchecked: bool,
     /// The same, point by point.
     verdict: Option<classroom_core::Verdict>,
+    /// What the person would ask it by their own rules, or a rule that was noticed in its chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    your: Option<Line>,
     /// What it was asked by the way.
     aside: Option<Aside>,
     /// All tokens until now, with the facts.
@@ -140,6 +215,12 @@ pub struct Running {
 }
 
 impl Details {
+    /// `last`: see `last_news`. Not if how it goes says the same.
+    pub fn heard(mut self, last: Option<String>) -> Details {
+        self.heard = last.filter(|_| self.insight.as_ref().is_none_or(|how| how.head != NO_NEWS)).unwrap_or_default();
+        self
+    }
+
     /// What the person has sent to it since its latest prompt.
     pub fn sent(mut self, sent: Option<Sent>) -> Details {
         match sent {
@@ -154,8 +235,20 @@ impl Details {
         self
     }
 
+    /// One thing at a time: what Claude or the teacher wants goes first, then the question by a rule, then a noticed rule.
+    pub fn your_way(mut self, s: &Session, rules: &[Rule], offers: &[Offer], rests: bool, now: Time) -> Details {
+        let is_called = self.urgent || s.status_at(now) == SessionStatus::Failed || s.worry(now).is_some()
+            || self.insight.as_ref().is_some_and(|how| !how.say.is_empty() || how.answer && !how.answered)
+            || self.verdict.as_ref().is_some_and(|v| v.is_missing() || !v.say.is_empty());
+        if !is_called {
+            let nudge = s.nudge(now).filter(|_| !rests).map(|n| Line { id: String::new(), words: n.say.clone(), because: n.because.clone() });
+            self.your = nudge.or_else(|| offers.iter().find(|o| o.key == s.key()).map(|o| offer(o, rules)));
+        }
+        self
+    }
+
     /// The card of an agent is like that of a session, as far as anything is known about it. Nobody checks its work. `own`: what it does.
-    pub fn of_agent(mut self, s: &Session, agent: &SubAgent, own: &Session) -> Details {
+    pub fn of_agent(mut self, s: &Session, agent: &SubAgent, own: &Session, now: Time) -> Details {
         // Nobody told its end.
         let is_stopped = agent.done && own.status == SessionStatus::Idle && !own.session_id.is_empty();
         if is_stopped {
@@ -163,6 +256,14 @@ impl Details {
         } else if own.status != SessionStatus::NeedsYou {
             let (status, color) = if agent.done { ("Done", "#15803D") } else { ("Working", "#2457D6") };
             (self.status, self.color) = (status.to_owned(), color.to_owned());
+        }
+        let leader = s.status_at(now);
+        if agent.done {
+            self.doing = String::new();
+        } else if matches!(leader, SessionStatus::Quiet | SessionStatus::Gone) {
+            // Nothing is heard of both.
+            let (status, color) = label::describe(leader);
+            (self.status, self.color, self.urgent) = (if s.is_offline(now) { label::OFFLINE } else { status }.to_owned(), hex(color), false);
         }
         s.key().clone_into(&mut self.key);
         if agent.name.is_empty() { "Agent" } else { &agent.name }.clone_into(&mut self.name);
@@ -173,7 +274,7 @@ impl Details {
             self.done = "";
         }
         self.dod.clone_from(&own.dod);
-        (self.unchecked, self.more, self.boosts) = (false, None, None);
+        (self.unchecked, self.more, self.boosts, self.changed) = (false, None, None, None);
         self.way = self.way.take().filter(|way| !way.steps.is_empty());
         self.rows.retain(|row| row.0 == "Error");
         (self.leave, self.to_sofa) = ("", false);
@@ -291,7 +392,11 @@ pub struct Task {
     key: String,
     name: String,
     task: String,
+    /// What came of it. Empty: it did not say.
+    result: String,
     when: String,
+    /// The day, above the first one that finished then. Or empty.
+    day: String,
 }
 
 fn hex(c: Color) -> String {
@@ -318,6 +423,9 @@ fn how(s: &Session, suggests: bool, now: Time) -> Option<How> {
 
 /// What it does right now. Between two actions it only thinks, which says nothing: then it is the step that it is at, or nothing.
 fn doing(s: &Session, now: Time) -> String {
+    if let Some(words) = s.waits_for_agents(now) {
+        return words;
+    }
     // "Subagent · Thinking" as well.
     if s.activity.rsplit(" · ").next() != Some("Thinking") {
         return s.activity.clone();
@@ -362,6 +470,8 @@ pub struct Switches {
     pub watches: bool,
     /// There is no sofa.
     pub is_bare: bool,
+    /// Also the changed files.
+    pub files: bool,
 }
 
 /// Whether the definition of done was met, as far as the teacher knows. Nothing after the person has answered that.
@@ -380,10 +490,12 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
     let status = s.status_at(now);
     let failed = status == SessionStatus::Failed;
     let (words, color) = if rests { label::SETTLED } else { label::describe(status) };
-    let (words, color) = if !rests && s.pull_for_you(now).is_some() { label::PULL } else { (words, color) };
-    let (words, color) = if !rests && s.verdict().is_some_and(classroom_core::Verdict::is_missing) { (label::NOT_DONE, label::describe(SessionStatus::Failed).1) } else { (words, color) };
+    // As on its label.
+    let (words, color) = if !rests && s.pull_for_you(now).is_some() { label::PULL } else if !rests && status == SessionStatus::Finished && s.verdict().is_some_and(classroom_core::Verdict::is_missing) { (label::NOT_DONE, label::describe(SessionStatus::Failed).1) } else { (words, color) };
     let (words, color) = if s.is_waiting(now) { label::WAITING } else { (words, color) };
-    let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else { words };
+    let words = if s.waits_for_reply() && status == SessionStatus::NeedsYou && !rests { label::ASKS } else if status == SessionStatus::Quiet && !rests && s.is_offline(now) { label::OFFLINE } else { words };
+    // Also if only its agents do.
+    let goes_on = matches!(status, SessionStatus::Working | SessionStatus::Quiet);
     let is_quiet = failed || s.is_waiting(now);
     let mut card = Details {
         key: s.key().to_owned(), name: s.name().to_owned(), status: words.to_owned(), doing: if is_quiet { String::new() } else { doing(s, now) }, color: hex(color), naming, named: !s.nickname.is_empty(),
@@ -421,7 +533,7 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
             card.question = s.questions.last().and_then(|q| q.activity.clone()).unwrap_or_default();
         }
     }
-    if !s.waits_for_reply() && !s.is_done() {
+    if !s.waits_for_reply() && (!s.is_done() || goes_on) {
         card.said.clone_from(&s.said);
     }
     if !rests && matches!(status, SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Finished) {
@@ -450,20 +562,71 @@ pub fn session(s: &Session, rests: bool, naming: bool, more: bool, on: Switches,
         card.read(s, &s.docs.iter().collect::<Vec<_>>(), "");
         card.add_more(s, now);
     }
+    card.changed = s.trail.changed().filter(|_| on.files && more);
     card.to_sofa = !rests && s.waits_to_be_seen() && status != SessionStatus::Working;
     card.leave = if card.to_sofa { if on.is_bare { "Remove Claude" } else { "Send to sofa" } } else if rests { "Delete from Classroom" } else { "" };
     card.can_return = rests;
     card
 }
 
-pub fn doc(s: &Session, path: &str) -> Card {
-    Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: s.docs.iter().position(|d| d.path == path) })
+/// How long ago the last news came from somebody whose card can be out of date: it is silent or lost, or its computer does not answer. Whoever has finished
+/// has nothing more to tell.
+pub fn last_news(s: &Session, now: Time) -> Option<String> {
+    let is_old = match s.status_at(now) {
+        SessionStatus::Quiet | SessionStatus::Gone => true,
+        SessionStatus::Working | SessionStatus::NeedsYou | SessionStatus::Failed => s.cut_off.is_some(),
+        _ => false,
+    };
+    let ago = now.saturating_sub(s.cut_off.unwrap_or_else(|| s.last_heard()));
+    (is_old && ago >= MINUTE).then(|| format!("Last news {} ago", duration(ago)))
 }
 
-/// All finished tasks.
-pub fn finished(sofa: &[Arc<Session>]) -> Card {
-    let task = |s: &Arc<Session>| Task { key: s.key().to_owned(), name: s.name().to_owned(), task: s.task_in_short().to_owned(), when: s.completed_at.map(when).unwrap_or_default() };
-    Card::Finished { all: sofa.iter().map(task).collect() }
+/// `of`: the card from which the file was opened.
+pub fn doc(s: &Session, path: &str, changes: bool, of: Details) -> Card {
+    Card::Doc(Doc { key: s.key().to_owned(), path: path.to_owned(), name: split_path(path).1.to_owned(), n: if changes { s.trail.edits_of(path).map(|n| n as usize) } else { s.docs.iter().position(|d| d.path == path) },
+        changes, status: of.status, color: of.color, urgent: of.urgent, heard: of.heard })
+}
+
+/// All finished tasks, the latest first, with the day above the first one of each: those on the sofa, which are in that order, and `sitting`, who
+/// finished today and are still at their table.
+pub fn finished<'a>(sofa: &'a [Arc<Session>], sitting: impl Iterator<Item = &'a Arc<Session>>, now: Time) -> Card {
+    let mut all: Vec<_> = sofa.iter().collect();
+    for s in sitting {
+        all.insert(all.iter().position(|other| other.completed_at < s.completed_at).unwrap_or(all.len()), s);
+    }
+    let today = local(now).day_number;
+    let mut above = None;
+    let mut heading = |at: Time| {
+        let day = local(at).day_number;
+        if above.replace(day) == Some(day) {
+            return String::new();
+        }
+        match today - day {
+            0 => "Today".to_owned(),
+            1 => "Yesterday".to_owned(),
+            _ => date(at),
+        }
+    };
+    let task = |s: &Arc<Session>| Task {
+        key: s.key().to_owned(), name: s.name().to_owned(), task: s.task_in_short().to_owned(), result: result(s, now),
+        when: s.completed_at.map(clock).unwrap_or_default(), day: s.completed_at.map(&mut heading).unwrap_or_default(),
+    };
+    Card::Finished { all: all.into_iter().map(task).collect() }
+}
+
+/// What came of its task: what is missing, as far as the teacher knows, or else Claude's own words about the end or about its last step. Never what it
+/// wrote on the way, which can be a plan.
+fn result(s: &Session, now: Time) -> String {
+    if let Some(verdict) = s.verdict().filter(|v| v.is_missing()) {
+        let missing: Vec<&str> = verdict.points.iter().filter(|p| p.proof == Proof::Missing).map(|p| &*p.words).collect();
+        return format!("{}: {}", label::NOT_DONE, missing.join(", "));
+    }
+    if !s.proof.is_empty() {
+        return s.proof.clone();
+    }
+    // A list from before the latest prompt is about another task.
+    let steps = if s.has_old_plan() { Vec::new() } else { s.steps(now) };
+    steps.into_iter().last().filter(|p| p.state == StepState::Done).and_then(|p| p.found).unwrap_or_default()
 }
 
 impl Details {
@@ -509,7 +672,7 @@ impl Details {
         self.fact("Computer", &s.machine);
         self.fact("Working dir", s.working_dir());
         self.fact("Model", &s.model);
-        if let Some(done) = s.completed_at {
+        if let Some(done) = s.completed_at.filter(|_| !matches!(s.status_at(now), SessionStatus::Working | SessionStatus::Quiet)) {
             self.fact("Finished", &when(done));
         }
         if s.ended_at.is_none() && s.started_at > 0 {
@@ -526,15 +689,6 @@ fn split_path(path: &str) -> (&str, &str) {
     path.rfind(['/', '\\']).and_then(|at| Some((path.get(..at)?, path.get(at + 1..)?))).unwrap_or(("", path))
 }
 
-/// A folder without the part that is the folder of the session.
-fn without_own<'a>(folder: &'a str, own: &str) -> &'a str {
-    const SLASHES: [char; 2] = ['/', '\\'];
-    match folder.split_at_checked(own.len()) {
-        Some((start, rest)) if !own.is_empty() && start.eq_ignore_ascii_case(own) && (rest.is_empty() || rest.starts_with(SLASHES)) => rest.trim_start_matches(SLASHES),
-        _ => folder,
-    }
-}
-
 fn month(month: u32) -> &'static str {
     MONTHS.get((month as usize).wrapping_sub(1)).copied().unwrap_or_default()
 }
@@ -544,9 +698,13 @@ fn clock(at: Time) -> String {
     format!("{:02}:{:02}", at.hour, at.minute)
 }
 
+fn date(at: Time) -> String {
+    let at = local(at);
+    format!("{} {} {}", WEEKDAYS.get(at.weekday as usize).copied().unwrap_or_default(), at.day, month(at.month))
+}
+
 fn when(time: Time) -> String {
-    let at = local(time);
-    format!("{} {} {}, {}", WEEKDAYS.get(at.weekday as usize).copied().unwrap_or_default(), at.day, month(at.month), clock(time))
+    format!("{}, {}", date(time), clock(time))
 }
 
 fn duration(ms: i64) -> String {

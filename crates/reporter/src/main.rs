@@ -22,11 +22,21 @@ mod process;
 mod reporter_config;
 mod restart;
 #[cfg(test)]
+mod boost_cases;
+#[cfg(test)]
+#[path = "../../web/src/card.rs"]
+#[allow(dead_code)]
+mod card;
+#[cfg(test)]
+mod card_scenarios;
+#[cfg(test)]
 mod scenarios;
 mod sqlite;
 mod t3_api;
 mod t3_threads;
 mod waiting;
+#[cfg(test)]
+mod teacher_cases;
 #[cfg(test)]
 mod testing;
 mod watcher;

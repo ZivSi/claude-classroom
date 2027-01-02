@@ -640,6 +640,14 @@ fn steps_that_only_small_words_tell_apart_stay_unclear() {
 }
 
 #[test]
+fn signs_tell_steps_apart_that_have_the_same_letters() {
+    for (one, other) in [("Fix C++ build", "Fix C# build"), ("Use v1.2", "Use v12"), ("🚀", "✅")] {
+        assert_eq!(vec![Done, Now, Next], after_step(&["Read code", one, other], one));
+        assert_eq!(vec![Done, Done, Now], after_step(&["Read code", one, other], other), "{other}");
+    }
+}
+
+#[test]
 fn a_list_told_again_in_slightly_other_words_goes_on() {
     let again = |first: &[&str], now: &str, second: &[&str]| {
         let t = test();
@@ -685,4 +693,124 @@ fn a_step_ends_with_a_whole_word() {
     let plan = ["Read code", "Run tests", "Level 1"];
     assert_eq!(vec![Done, Done, Now], after_step(&plan, "Level 1 again"));
     assert_eq!(vec![Done, Now, Next], after_step(&plan, "Run test"), "one or many is the same");
+}
+
+fn create(id: &str, words: &str, state: Option<StepState>) -> TodoStep {
+    TodoStep { id: id.into(), words: words.into(), state, ..TodoStep::default() }
+}
+
+#[test]
+fn the_list_of_its_tool_takes_the_place_of_the_one_it_told() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Read code", "Fix bug"], None);
+    news(&t, false, &[("1", "Read the code", "", Some(Next))]);
+    news(&t, false, &[("2", "Fix the bug", "", Some(Next))]);
+    news(&t, false, &[("1", "", "", Some(Now))]);
+    assert_eq!(vec![("Read code".to_owned(), Now), ("Fix bug".to_owned(), Next)], steps_with(&t));
+    // Told again, its tool still knows better. After the next prompt it can be about something else.
+    tell_steps(&t, &["Other words", "For it"], None);
+    assert_eq!("Read code", steps(&t)[0].0);
+    prompt(&t);
+    tell_steps(&t, &["Draw page", "Show it"], None);
+    assert_eq!("Draw page", steps(&t)[0].0);
+    let mut kept = Todo { all: true, told: true, steps: vec![create("", "Read code", Some(Now))], ..Todo::default() };
+    kept.add(&Todo { steps: vec![create("1", "Read the code", Some(Next))], ..Todo::default() }, false);
+    assert_eq!((false, 1), (kept.told, kept.steps.len()));
+}
+
+#[test]
+fn a_step_that_begins_with_the_last_words_is_done_at_the_end() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Read code", "Compare both", "Tell result", "Ask team"], Some("Compare both"));
+    t.clock.add(SECOND);
+    let last = Todo { now: some("Tell the result"), found: some("Both are slow"), ..Todo::default() };
+    t.store.apply(&SessionReport { todo: Some(last.clone()), ..t.report(Some(Finished), 0) });
+    assert_eq!((vec![Done, Done, Done, Next], some("Both are slow")), (steps_of(&t), found(&t)[1].clone()));
+    // A question at the end is a step that goes on.
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Read code", "Tell result"], None);
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { todo: Some(last), reply: true, ..t.report(Some(NeedsYou), 0) });
+    assert_eq!(vec![Done, Now], steps_of(&t));
+}
+
+#[test]
+fn what_it_did_while_the_helper_was_closed_is_on_its_list() {
+    let missed = |t: &Test, kept: &Todo, status, task: &str| {
+        t.clock.add(MINUTE);
+        t.store.apply(&SessionReport { todo: Some(kept.clone()), status: Some(status), task: some(task), happened_at: Some(t.now() - 10 * SECOND), ..t.beat() });
+        steps_with(t)
+    };
+    let of = |words: &str, state| (words.to_owned(), state);
+    // With its tool
+    let t = test();
+    prompt(&t);
+    news(&t, false, &[("1", "Read code", "", Some(Now))]);
+    news(&t, false, &[("2", "Fix bug", "", Some(Next))]);
+    let mut kept = Todo { steps: vec![create("1", "Read code", Some(Done)), create("2", "Fix bug", Some(Now)), create("3", "Run tests", Some(Next))], ..Todo::default() };
+    assert_eq!(vec![of("Read code", Done), of("Fix bug", Now), of("Run tests", Next)], missed(&t, &kept, Working, "Fix it"));
+    news(&t, false, &[("2", "", "", Some(Done))]);
+    assert_eq!(vec![Done, Done, Next], steps_of(&t));
+    // Another heartbeat is no news.
+    kept.steps.remove(0);
+    t.store.apply(&SessionReport { todo: Some(kept), status: Some(Working), happened_at: Some(t.now() - SECOND), ..t.beat() });
+    assert_eq!(3, steps_of(&t).len());
+    // In its own words
+    let told = |states: [Option<StepState>; 3]| Todo { all: true, told: true, steps: ["Read code", "Fix bug", "Run tests"].iter().zip(states).map(|(words, state)| create("", words, state)).collect(), ..Todo::default() };
+    for (status, last) in [(Working, Now), (Finished, Done)] {
+        let t = test();
+        prompt(&t);
+        tell_steps(&t, &["Read code", "Fix bug", "Run tests"], None);
+        assert_eq!(vec![Done, Done, last], missed(&t, &told([Some(Done), Some(Done), Some(Now)]), status, "Fix it").into_iter().map(|s| s.1).collect::<Vec<_>>());
+    }
+    // What the kind of its work has shown since then is not known there.
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Read code", "Fix bug", "Run tests"], None);
+    work(&t, "read a.rs", true);
+    work(&t, "edit a.rs", true);
+    missed(&t, &told([Some(Now), None, None]), Working, "Fix it");
+    assert_eq!(vec![Done, Now, Next], steps_of(&t));
+    // The steps of a task that is over are gone.
+    missed(&t, &Todo { all: true, told: true, ..Todo::default() }, Working, "Write a page");
+    assert!(!t.only().has_plan());
+}
+
+#[test]
+fn words_in_the_middle_of_the_work_take_nothing_from_the_list() {
+    let t = test();
+    prompt(&t);
+    news(&t, true, &[("", "Read code", "", Some(Now)), ("", "Fix bug", "", Some(Next))]);
+    t.clock.add(MINUTE);
+    news(&t, true, &[("", "Read code", "", Some(Done)), ("", "Fix bug", "", Some(Now))]);
+    let before = steps(&t)[0].clone();
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { task: some("Use the new one"), steers: true, ..t.report(Some(Working), 0) });
+    assert_eq!((vec![Done, Now], before), (steps_of(&t), steps(&t)[0].clone()));
+}
+
+#[test]
+fn of_two_steps_that_fit_as_well_the_open_one_is_meant() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Test page", "Fix page", "Test form"], Some("Fix page"));
+    tell_steps(&t, &[], Some("Test"));
+    assert_eq!(vec![Done, Done, Now], steps_of(&t));
+}
+
+#[test]
+fn what_it_said_of_an_earlier_step_goes_with_that_step() {
+    let t = test();
+    prompt(&t);
+    tell_steps(&t, &["Read code", "Run tests"], None);
+    let standing = Standing { state: "Stuck".into(), words: "Reads the parser".into(), ..Standing::default() };
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { standing: Some(standing), if_working: true, ..t.report(None, 0) });
+    work(&t, "read a.rs", true);
+    assert!(t.only().standing(t.now()).is_some());
+    tell_steps(&t, &[], Some("Run tests"));
+    assert_eq!(None, t.only().standing(t.now()));
 }

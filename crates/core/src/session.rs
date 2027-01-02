@@ -90,6 +90,9 @@ pub struct Session {
     /// Hub clock: the last heartbeat, or None if this session sends none.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     pub last_beat: Option<Time>,
+    /// Since when nothing can come from it, because its computer or the helper does not answer. Only the page knows that.
+    #[serde(skip)]
+    pub cut_off: Option<Time>,
     /// Hub clock: when it said goodbye.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Time>,
@@ -119,6 +122,9 @@ pub struct Session {
     /// Its own turn is over, and it only goes on when its agents or its workflow are done.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub for_others: bool,
+    /// That is a workflow, which starts one agent after the other.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub for_workflow: bool,
     /// Its subagents, including some that have just ended.
     #[serde(deserialize_with = "json::list")]
     pub agents: Vec<SubAgent>,
@@ -174,6 +180,9 @@ pub struct Session {
     /// A tip of the teacher for this work. Use `idea()` to know whether it still fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idea: Option<crate::Worry>,
+    /// What the person would ask it, by their own rules. Use `nudge()` to know whether it still fits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nudge: Option<crate::Nudge>,
     /// Whether its task is really done. Use `verdict()` to know whether it still counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::Verdict>,
@@ -186,6 +195,8 @@ const QUIET_AFTER: i64 = 15 * MINUTE;
 const WAITS_FOR: i64 = 12 * HOUR;
 const IDLE_AFTER: i64 = 30 * MINUTE;
 const SHOW_ACTION_FOR: i64 = 4 * SECOND;
+/// Whoever is cut off for so long is offline, and does not look as if it still worked.
+pub const OFFLINE_AFTER: i64 = 3 * MINUTE;
 /// Several missed heartbeats: that computer is off, asleep or away from the network.
 const LOST_AFTER: i64 = 2 * MINUTE;
 
@@ -238,6 +249,7 @@ impl Default for Session {
             first_seen: time::MIN,
             last_seen: time::MIN,
             last_beat: None,
+            cut_off: None,
             ended_at: None,
             completed_at: None,
             dismissed: false, tip_answered: false, about: String::new(), answers: Vec::new(),
@@ -250,7 +262,7 @@ impl Default for Session {
             waits: false,
             agents: Vec::new(),
             aides: Vec::new(),
-            for_others: false,
+            for_others: false, for_workflow: false,
             dod: String::new(),
             docs: Vec::new(),
             said: String::new(),
@@ -263,6 +275,7 @@ impl Default for Session {
             trail: Trail::default(),
             worry: None,
             idea: None,
+            nudge: None,
             verdict: None,
             plan: Plan::default(),
         }
@@ -351,6 +364,12 @@ impl Session {
 
     /// Like `crew_at`, without making a list.
     pub fn crew(&self, now: Time) -> impl Iterator<Item = &SubAgent> {
+        let is_offline = self.is_offline(now);
+        self.agents_at_work(now).filter(move |_| !is_offline)
+    }
+
+    /// Also those of whom nothing can be heard.
+    fn agents_at_work(&self, now: Time) -> impl Iterator<Item = &SubAgent> {
         let (gone, there) = (self.gone_since(now).is_some(), self.last_sent_at + (now - self.last_seen));
         self.agents.iter().filter(move |a| !gone && !a.done && !a.is_old_at(there))
     }
@@ -462,10 +481,11 @@ impl Session {
             _ if self.waits_to_be_seen() && self.gone_since(now).is_some() => SessionStatus::Finished,
             _ if !self.waits_closed() && self.gone_since(now).is_some() => SessionStatus::Gone,
             SessionStatus::NeedsYou if self.failure().is_some() => SessionStatus::Failed,
+            SessionStatus::Working if self.is_offline(now) => SessionStatus::Quiet,
             // Whoever waits for a long download says nothing.
             SessionStatus::Working if now - self.last_heard() > if self.waits { WAITS_FOR } else { QUIET_AFTER } => SessionStatus::Quiet,
             // Its agents go on. New versions of Claude Code say so themselves.
-            SessionStatus::Finished if self.crew(now).next().is_some() => SessionStatus::Working,
+            SessionStatus::Finished if self.agents_at_work(now).next().is_some() => if self.is_offline(now) { SessionStatus::Quiet } else { SessionStatus::Working },
             SessionStatus::Finished if !self.waits_to_be_seen() && now - self.last_seen > IDLE_AFTER => SessionStatus::Idle,
             status => status,
         }
@@ -474,6 +494,11 @@ impl Session {
     /// Last sign of life of any kind.
     pub fn last_heard(&self) -> Time {
         self.last_beat.map_or(self.last_seen, |beat| beat.max(self.last_seen))
+    }
+
+    /// Nothing can come from it for some minutes now.
+    pub fn is_offline(&self, now: Time) -> bool {
+        self.cut_off.is_some_and(|at| now.saturating_sub(at) >= OFFLINE_AFTER)
     }
 
     /// When it became a ghost, or None if it is not one. Silence only means something for sessions that send
@@ -559,17 +584,26 @@ impl Session {
     pub(crate) fn go_on(&mut self, now: Time) {
         self.status = SessionStatus::Working;
         self.waits = false;
-        self.activity = match self.agents.iter().filter(|a| !a.done).count() {
-            _ if !self.for_others => "Thinking".into(),
-            0 => "Waiting for a workflow".into(),
-            1 => "Waiting for 1 agent".into(),
-            count => format!("Waiting for {count} agents"),
-        };
+        self.activity = "Thinking".into();
         if self.for_others {
             self.action.clear();
+            self.count_agents(now);
         }
         self.action_done = true;
         self.action_since = now;
+    }
+
+    /// While it waits for others: for how many.
+    pub(crate) fn count_agents(&mut self, now: Time) {
+        if self.for_others && self.status == SessionStatus::Working {
+            self.activity = if self.for_workflow { WORKFLOW.into() } else { waiting_for(self.agents_at_work(now).count()) };
+        }
+    }
+
+    /// Its own turn is over, and only its agents go on: what it does then.
+    pub fn waits_for_agents(&self, now: Time) -> Option<String> {
+        let is_over = self.status == SessionStatus::Finished && self.status_at(now) == SessionStatus::Working;
+        is_over.then(|| waiting_for(self.agents_at_work(now).count()))
     }
 
     /// Shows the latest open question.
@@ -589,7 +623,7 @@ impl Session {
             self.status = SessionStatus::Working;
             self.plan.reopen_end();
             self.questions = Vec::new();
-            self.activity = if team.len() == 1 { "Waiting for 1 agent".into() } else { format!("Waiting for {} agents", team.len()) };
+            self.activity = waiting_for(team.len());
             (self.ended_at, self.completed_at, self.last_beat) = (None, None, None);
         }
         // What the team does is a sign of life of the session, too.
@@ -625,7 +659,9 @@ impl Session {
         if known(&id).is_none() {
             // Nobody tells its end when somebody stops it.
             for aide in self.aides.iter_mut().filter(|a| a.status != SessionStatus::Finished && a.failure().is_none() && known(&a.session_id).is_some_and(|a| a.done)) {
-                Arc::make_mut(aide).status = SessionStatus::Idle;
+                let aide = Arc::make_mut(aide);
+                aide.status = SessionStatus::Idle;
+                aide.leave_work();
             }
             return false;
         }
@@ -657,9 +693,9 @@ impl Session {
         } else {
             aide.set_title(&own.t3_title);
             aide.update(&own, report.sent_at, now);
-            aide.trail.follow(&own);
+            aide.trail.follow(&own, "");
         }
-        aide.plan.follow(&own, at);
+        aide.plan.follow(&own, false, at);
         true
     }
 
@@ -681,7 +717,7 @@ impl Session {
         let is_between = report.task.is_some() && report.steers && !self.task.is_empty() && self.status_at(now) == SessionStatus::Working && !self.waits_for_others();
         self.trail.goes_on = is_between;
         let was_asked = (has_wish || self.waits_for_reply()) && !self.task.is_empty();
-        let questions = if self.ended_at.is_none() { &self.questions[..] } else { &[] };
+        let questions = if self.ended_at.is_none() || report.status == Some(SessionStatus::Idle) { &self.questions[..] } else { &[] };
         let (next, mut open) = Question::after(Some(was), questions, report, at);
         let status = next.unwrap_or(was);
         // Others go on working: show the question that is still open instead.
@@ -783,15 +819,17 @@ impl Session {
             self.waits = report.waits && status == SessionStatus::Working;
             let is_empty = report.action.as_ref().is_none_or(String::is_empty);
             self.for_others = report.status == Some(SessionStatus::Working) && is_empty && !report.waits && report.activity.as_ref().is_some_and(|a| a.starts_with("Waiting for "));
+            self.for_workflow = self.for_others && report.activity.as_deref() == Some(WORKFLOW);
         }
         if report.is_own() {
             self.jobs = crate::Job::after(&self.jobs, report, now);
         }
 
         let asked = open.last().filter(|_| still_waiting);
+        let shown = open.last().filter(|_| status == SessionStatus::NeedsYou);
         // What an agent does stands on its own card, and its Claude may do something else, or wait for it.
         let is_own = report.is_own() || report.status != Some(SessionStatus::Working);
-        set(&mut self.activity, asked.map_or(if is_own { &report.activity } else { &None }, |q| &q.activity), 200);
+        set(&mut self.activity, shown.map_or(if is_own { &report.activity } else { &None }, |q| &q.activity), 200);
         if let Some(action) = asked.and_then(|q| q.action.as_deref()) {
             self.action = clean(action, 60);
             self.action_done = false;
@@ -804,10 +842,14 @@ impl Session {
             self.action = action;
             self.action_done = report.action_done;
         }
-        if was == SessionStatus::NeedsYou && status == SessionStatus::Working && !is_own {
-            // The person has answered its agent. The question is no longer what it does.
+        // Its own turn was over, so it can only wait for that agent.
+        let has_stopped = was == SessionStatus::Finished || was == SessionStatus::Idle && !is_never(&self.own_sent_at);
+        if status == SessionStatus::Working && (was == SessionStatus::NeedsYou || has_stopped) && !report.is_own() {
+            // The person has answered its agent, or that one has left. The question is no longer what it does.
+            self.for_others |= has_stopped;
             self.go_on(now);
         }
+        self.count_agents(now);
         if report.agent.as_ref().is_none_or(|a| a.is_empty()) {
             self.plan_mode = report.plan_mode.unwrap_or(self.plan_mode);
         }
@@ -823,6 +865,17 @@ impl Session {
 /// Never shortened: a part of an id would open something else. Links take dots alone for a step back, even percent-encoded.
 fn is_t3_id(id: &str) -> bool {
     !matches!(id, "" | "." | "..") && len(id) <= 200 && !id.chars().any(char::is_control)
+}
+
+/// What it does while a workflow goes on.
+pub(crate) const WORKFLOW: &str = "Waiting for a workflow";
+
+fn waiting_for(agents: usize) -> String {
+    match agents {
+        0 => "Thinking".into(), // They are done, and Claude hears of it now.
+        1 => "Waiting for 1 agent".into(),
+        count => format!("Waiting for {count} agents"),
+    }
 }
 
 /// None means "unchanged".

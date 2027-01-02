@@ -83,8 +83,9 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             let prompt = hook.text("prompt");
             report.goes_on = prompt.as_ref().is_some_and(|p| p.trim_start().starts_with("<task-notification>"));
             report.job_done = prompt.as_ref().filter(|p| report.goes_on && p.contains("<status>")).and_then(|p| Some(p.split_once("<task-id>")?.1.split_once('<')?.0.trim().to_owned()));
+            report.not_typed = prompt.as_ref().is_some_and(|p| p.starts_with("[T3 Code: "));
             let prompt = prompt.filter(|_| include_text && !report.goes_on);
-            report.detail = prompt.as_ref().map(|p| text::head(&plain_task(p), MAX_PROMPT).to_owned());
+            report.detail = prompt.as_ref().map(|p| both_ends(&plain_task(p), MAX_PROMPT));
             report.task = prompt.map(|p| text::head(&plain_task(&p), 300).to_owned());
         }
         "PreToolUse" if tool == "AskUserQuestion" => say(NeedsYou, words("Asked you a question"), action()),
@@ -115,6 +116,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             report.action_done = true;
             report.detail = detail();
             report.trouble = trouble(hook, report.action.as_deref().unwrap_or_default(), event == "PostToolUseFailure", include_text);
+            report.left = report.trouble.as_ref().and_then(|_| checks::left_in(&hook.text("error")?));
             if include_text {
                 (report.tests, report.looks) = checks::of_step(tool, hook, event == "PostToolUseFailure");
             }
@@ -136,8 +138,8 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
             }
             Some("quota_auto_resume_fired" | "elicitation_complete" | "elicitation_response") => say(Working, words("Thinking"), None),
             // The matching PermissionRequest already said which tool it is, so keep that text.
-            Some("permission_prompt") => say(NeedsYou, None, None),
-            Some("elicitation_dialog" | "elicitation_url_dialog" | "agent_needs_input") => say(NeedsYou, words("Needs your input"), None),
+            Some("permission_prompt" | "agent_needs_input") => say(NeedsYou, None, None),
+            Some("elicitation_dialog" | "elicitation_url_dialog") => say(NeedsYou, words("Needs your input"), None),
             _ => return None,
         },
         "Stop" => {
@@ -181,7 +183,7 @@ pub fn translate(hook: &Json, sent_at: Time, machine: &str, include_text: bool) 
                     (report.said, report.doubt, report.proof) = (in_short(&words.said), classroom_core::doubt(&words.said), classroom_core::proof(&words.said));
                     report.pull = classroom_core::pull_opened(&words.said);
                     // The teacher compares all of it with what was asked for.
-                    report.detail = (report.status == Some(Finished)).then(|| text::head(&words.said, MAX_PROMPT).to_owned()).filter(|said| !said.is_empty());
+                    report.detail = (report.status == Some(Finished)).then(|| both_ends(&words.said, MAX_PROMPT)).filter(|said| !said.is_empty());
                 }
             }
         }
@@ -238,10 +240,20 @@ fn todo(tool: &str, hook: &Json) -> Option<Todo> {
     }
 }
 
+/// With "timeout" and at most half a minute. With more, it was to be done by then.
+fn is_a_try(command: &str) -> bool {
+    let words = command.split("timeout ").nth(1).unwrap_or_default().split_whitespace();
+    let limit = words.take(6).find(|word| word.starts_with(|c: char| c.is_ascii_digit())).unwrap_or_default();
+    limit.trim_end_matches('s').parse::<f64>().is_ok_and(|seconds| seconds <= 30.0)
+}
+
 /// What went wrong in a step. A command such as "git log | head" counts as fine and only its output tells.
 fn trouble(hook: &Json, action: &str, failed: bool, include_text: bool) -> Option<Trouble> {
     let found = if failed {
-        Trouble::of_failed_step(action, &hook.text("error").unwrap_or_default())
+        let error = hook.text("error").unwrap_or_default();
+        // "timeout 5 node server.js" ends it on purpose, to see how it starts.
+        let is_planned = error.starts_with("Exit code 124") && hook.get("tool_input").and_then(|input| input.text("command")).is_some_and(|command| is_a_try(&command));
+        Trouble::of_failed_step(action, &error).filter(|trouble| !is_planned || !trouble.kind.is_empty())
     } else {
         let result = hook.get("tool_response").filter(|r| r.is_object())?;
         if result.is_true("outputIndicatesFailure") {
@@ -451,7 +463,7 @@ pub fn sort_out(said: &str) -> Words {
         } else if let Some(found) = marked("FOUND").map(|found| text::clean(found, 200)) {
             todo.found = Some(found).filter(|found| !is_nothing(found)).or(todo.found);
         } else if let Some(now) = marked("STEP") {
-            todo.now = Some(text::clean(now, 80));
+            todo.now = Some(text::clean(now, 80)).filter(|now| !is_nothing(now)).or(todo.now);
         } else {
             words.said.push_str(line);
             words.said.push('\n');
@@ -471,7 +483,11 @@ fn is_nothing(said: &str) -> bool {
 /// "Read code (to see how it works) > Fix bug (it crashes)"
 fn told_steps(line: &str) -> Vec<TodoStep> {
     let step = |part: &str| {
-        let part = part.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')' | ' '));
+        let part = part.trim();
+        let rest = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        // "2. Fix bug", but not "3D viewer" or "404 page"
+        let is_number = rest.starts_with(['.', ')']) || rest.starts_with(' ') && part.len() - rest.len() < 3;
+        let part = if is_number { rest.trim_start_matches(['.', ')', ' ']) } else { part };
         let (words, why) = part.split_once('(').unwrap_or((part, ""));
         // "Fix bug [done]"
         let words = words.split(" [").next().unwrap_or(words);
@@ -566,6 +582,20 @@ pub fn call_id(tool: &str, input: Option<&Json>) -> String {
 /// So much of a prompt goes along for the teacher: what must not be done often stands at its end.
 const MAX_PROMPT: usize = 1500;
 
+/// Limits often stand at the end of a long prompt, and "git push" at the end of a long command, so the middle goes.
+pub fn both_ends(words: &str, most: usize) -> String {
+    const GAP: &str = " [...] ";
+    if text::len(words) <= most {
+        return words.to_owned();
+    }
+    let (mut left, mut from) = (most / 3, words.len());
+    for (at, c) in words.char_indices().rev() {
+        let Some(rest) = left.checked_sub(c.len_utf16()) else { break };
+        (left, from) = (rest, at);
+    }
+    [text::head(words, most.saturating_sub(most / 3 + GAP.len())), GAP, &words[from..]].concat()
+}
+
 /// What a step really does. Its description can be anything, and several files have the same name.
 fn detail(tool: &str, hook: &Json) -> Option<String> {
     let input = hook.get("tool_input").filter(|i| i.is_object())?;
@@ -575,7 +605,7 @@ fn detail(tool: &str, hook: &Json) -> Option<String> {
     });
     let what = path("file_path").or_else(|| path("notebook_path"));
     let what = what.or_else(|| ["command", "pattern", "query", "url", "description"].iter().find_map(|part| owned(input, part)))?;
-    Some(format!("{}: {}", tool.rsplit("__").next().unwrap_or(tool), text::head(&what, 300)))
+    Some(format!("{}: {}", tool.rsplit("__").next().unwrap_or(tool), both_ends(&what, 300)))
 }
 
 fn describe(tool: &str, hook: &Json, include_text: bool) -> String {
@@ -627,6 +657,17 @@ mod tests {
         assert_eq!(Some(false), mode(r#","permission_mode":"acceptEdits""#));
         assert_eq!(None, mode(""));
         assert_eq!(None, mode(r#","permission_mode":"plan","agent_id":"x""#));
+    }
+
+    #[test]
+    fn of_long_words_only_the_middle_goes() {
+        assert_eq!("short", both_ends("short", 5));
+        assert_eq!("aaaaaaaaaaaaa [...] bbbbbbbbbb", both_ends(&format!("{}{}", "a".repeat(50), "b".repeat(50)), 30));
+        for odd in ["\u{1F600}", "\u{df}", "a\u{1F600}"] {
+            for most in [11, 20, 31] {
+                assert!(text::len(&both_ends(&odd.repeat(90), most)) <= most);
+            }
+        }
     }
 
     #[test]
@@ -819,6 +860,20 @@ mod tests {
         ] {
             assert_eq!(plain_task(prompt), task);
         }
+        let prompt = |words: &str| t(&serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": words }).to_string());
+        assert!(prompt("[T3 Code: the agent in T3 thread \"a\" sent this message, not the user.]\n\nFix it").not_typed && !prompt("Fix it").not_typed);
+    }
+
+    #[test]
+    fn a_file_that_was_not_changed_is_never_called_changed() {
+        let failed = r#"{"hook_event_name":"PostToolUseFailure","tool_name":"Edit","cwd":"/a","tool_input":{"file_path":"/a/src/b.rs"},"error":"String to replace not found in file."}"#;
+        for hook in [failed.to_owned(), failed.replace("String to replace not found in file.", ""), failed.replace("Edit", "Write")] {
+            assert_eq!("edit", t(&hook).trouble.unwrap().kind, "{hook}");
+        }
+        let done = failed.replace("Failure", "");
+        assert_eq!((None, Some("edit b.rs".into()), Some("Edit: src/b.rs".into())), { let r = t(&done); (r.trouble, r.action, r.detail) });
+        let private = translate_text(&done, false).unwrap();
+        assert_eq!((Some("edit"), None), (private.action.as_deref(), private.detail));
     }
 
     #[test]
@@ -961,6 +1016,9 @@ mod tests {
         assert_eq!(("Found it.", Some("Fix bug".to_owned()), false), (&*next.said, next.todo.as_ref().unwrap().now.clone(), next.todo.unwrap().all));
         assert_eq!("Fix bug", sort_out("STEPS: Read code [done] > Fix bug [running] (it fails)").todo.unwrap().steps[1].words);
         assert_eq!(None, sort_out("STEPS: one\nNothing else").todo, "one step is no plan");
+        assert_eq!([None, None], ["STEP: none", "STEP: **Nothing**"].map(|said| sort_out(said).todo), "that is no step");
+        let words = |line: &str| told_steps(line).into_iter().map(|s| s.words).collect::<Vec<_>>();
+        assert_eq!(["3D viewer", "2FA login", "Fix it", "Test it", "Push it", "404 page"], *words("3D viewer > 2. 2FA login > 3.Fix it > 4) Test it > 5 Push it > 404 page"));
     }
 
     #[test]
@@ -985,5 +1043,12 @@ mod tests {
         assert_eq!(Some((true, vec![(String::new(), "A".into(), String::new(), Some(StepState::Now), false)])), one(&all));
         assert_eq!(None, translate_text(&all, false).unwrap().todo);
         assert_eq!(None, one(&format!(r#"{start}"TaskCreate","tool_input":{{}}}}"#)));
+    }
+
+    #[test]
+    fn only_a_short_time_limit_is_a_try() {
+        for (command, is) in [("timeout 5 node server.js", true), ("cd a && timeout -k 2 10s ./x", true), ("timeout 300 ./deploy.sh", false), ("timeout 5m ./x", false), ("timeout", false), ("./x 5", false)] {
+            assert_eq!(is, is_a_try(command), "{command}");
+        }
     }
 }

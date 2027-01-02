@@ -37,6 +37,8 @@ pub struct Question {
     steps: u32,
     /// What it had written last.
     said: String,
+    /// The step that it was at.
+    present: String,
     is_viewed: bool,
 }
 
@@ -106,7 +108,7 @@ impl Itself {
         let is_open = |s: &Session| open.iter().any(|o| o.key == s.key() && (o.is_viewed || s.key() != viewed));
         let is_free = |s: &Session| (s.key() == viewed || !is_held) && !is_open(s) && asked.get(s.key()).is_none_or(|last| now >= last.rests_until);
         let session = sessions.iter().filter(|s| is_free(s) && can_tell(s) && is_due(s)).min_by_key(|s| (s.key() != viewed, since(s).0))?;
-        let question = Question { key: session.key().into(), environment: session.t3_environment.clone()?, thread: session.t3_thread.clone()?, text: question(session, now), task_sent_at: session.task_sent_at, steps: session.trail.steps(), said: session.said.clone(), is_viewed: session.key() == viewed };
+        let question = Question { key: session.key().into(), environment: session.t3_environment.clone()?, thread: session.t3_thread.clone()?, text: question(session, now), task_sent_at: session.task_sent_at, steps: session.trail.steps(), said: session.said.clone(), present: session.present_step().into(), is_viewed: session.key() == viewed };
         let in_vain = asked.get(session.key()).filter(|last| last.steps == session.trail.steps() && last.said == session.said && last.task == session.task_sent_at).map_or(0, |last| last.in_vain + 1);
         asked.insert(question.key.clone(), Asked { in_vain, task: session.task_sent_at, steps: session.trail.steps(), at: now, said: session.said.clone(), rests_until: 0 });
         open.push(Open { key: question.key.clone(), is_viewed: question.is_viewed, since: now });
@@ -128,7 +130,7 @@ impl Itself {
 
 /// With what it has said before, and what the room knows: then it seldom has to look at its chat first, which costs the most.
 fn question(s: &Session, now: Time) -> String {
-    let steps: Vec<String> = s.steps(now).iter().filter(|_| s.has_plan()).map(|step| format!("{} ({})", step.words, match step.state { StepState::Done => "done", StepState::Now => "now", _ => "open" })).collect();
+    let steps: Vec<String> = s.steps(now).iter().zip(s.told_words()).map(|(step, words)| format!("{words} ({})", match step.state { StepState::Done => "done", StepState::Now => "now", _ => "open" })).collect();
     let runs = if s.action_done { "nothing, it thinks".into() } else { format!("{} (for {} s)", s.activity, (now - s.action_since).max(0) / SECOND) };
     let known: String = [("It wrote last", &s.said), ("It runs now", &runs), ("Its steps", &steps.join(" > "))].iter().filter(|(_, words)| !words.is_empty()).map(|(name, words)| format!("\n{name}: {words}")).collect();
     format!("{}\n\nWhat the user can see of the main work right now:{known}\nTool calls since the task began: {}", asked_before(s), s.trail.steps())
@@ -153,7 +155,9 @@ pub fn learn(question: &Question, session: &Session, words: Words, now: Time) ->
         // Its own list is better than what it remembers of it, and each answer has other words for the same steps.
         todo.iter_mut().for_each(|t| (t.all, t.told, t.steps) = (false, false, Vec::new()));
     }
-    if is_newer {
+    // Or its work has gone on to another step meanwhile.
+    let has_moved = !question.present.is_empty() && session.present_step() != question.present;
+    if is_newer || has_moved {
         todo.iter_mut().for_each(|t| t.now = None);
     }
     let about = SessionReport {
@@ -170,7 +174,7 @@ pub fn learn(question: &Question, session: &Session, words: Words, now: Time) ->
     let name = words.name.map(|name| SessionReport { task_name: Some(name), ..about.clone() });
     // It was asked before it has read what the person answered. A new wish still comes with its own words.
     let tip = words.tip.filter(|_| !session.tip_answered && !is_newer);
-    let standing = words.standing.map(|s| Standing { steps: question.steps, ..s });
+    let standing = words.standing.filter(|_| !has_moved).map(|s| Standing { steps: question.steps, ..s });
     let todo = todo.filter(|t| t.now.is_some() || !t.steps.is_empty());
     let blocker = words.blocker.filter(|_| !is_newer);
     name.into_iter().chain([SessionReport { tip, todo, blocker, standing, ..about }]).collect()
@@ -359,5 +363,44 @@ mod tests {
         assert!(none());
         store.apply(&SessionReport { task: Some("Now write the docs for all of it, please".into()), ..report("a", now + 3) });
         assert!(none());
+    }
+
+    /// What an answer changes of the steps of a Claude.
+    fn steps_after(store: &SessionStore, question: &Question, said: &str, now: Time) -> Vec<(String, classroom_core::StepState)> {
+        learn(question, &store.at_work("a").unwrap(), sort_out(said), now).iter().for_each(|r| _ = store.apply(r));
+        store.at_work("a").unwrap().steps(now).into_iter().map(|s| (s.words, s.state)).collect()
+    }
+
+    #[test]
+    fn a_late_answer_does_not_bring_back_a_step() {
+        use classroom_core::StepState::*;
+        let (store, itself) = (SessionStore::new(Arc::new(SystemClock)), Itself::default());
+        let now = classroom_core::time::now();
+        let acts = |action: &str, at: Time| assert!(store.apply(&SessionReport { action: Some(action.into()), action_done: true, ..report("a", at) }));
+        work(&store, "a", now - MINUTE, 0);
+        store.apply(&SessionReport { todo: sort_out("STEPS: Read code > Fix bug > Run tests").todo, ..report("a", now - 50 * SECOND) });
+        acts("read a.rs", now - 40 * SECOND);
+        let question = itself.next(&store.snapshot(), now).unwrap();
+        // It goes on while it is asked.
+        acts("edit a.rs", now - 30 * SECOND);
+        let states = |said: &str, question: &Question| steps_after(&store, question, said, now).into_iter().map(|s| s.1).collect::<Vec<_>>();
+        assert_eq!(vec![Done, Now, Next], states("STEP: Read code\nDOING: Reads the parser", &question));
+        assert!(store.at_work("a").unwrap().standing.is_none(), "these words are about the step before");
+        // Asked after that, it knows better.
+        itself.is_over();
+        more(&store, "a", now, 3);
+        let question = itself.next(&store.snapshot(), now + 2 * MINUTE).unwrap();
+        assert_eq!(vec![Now, Next, Next], states("STEP: Read code", &question));
+    }
+
+    #[test]
+    fn it_is_asked_with_the_whole_words_of_its_steps() {
+        let (store, itself) = (SessionStore::new(Arc::new(SystemClock)), Itself::default());
+        let now = classroom_core::time::now();
+        work(&store, "a", now - MINUTE, 3);
+        store.apply(&SessionReport { todo: sort_out("STEPS: Set up database > Clean up the code > Log in").todo, ..report("a", now) });
+        let question = itself.next(&store.snapshot(), now).unwrap();
+        assert!(question.text.contains("Its steps: Set up database (now) > Clean up the code (open) > Log in (open)"), "{}", question.text);
+        assert_eq!(classroom_core::StepState::Now, steps_after(&store, &question, "STEP: Clean up the code", now)[1].1);
     }
 }

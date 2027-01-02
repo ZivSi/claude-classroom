@@ -211,6 +211,8 @@ impl SessionStore {
                 return true;
             }
             let mut only_beat = false;
+            // It happened after all that is known here.
+            let is_missed = report.beat && room.sessions.get(&key).zip(report.happened_at).is_some_and(|(s, at)| (s.last_sent_at + 1..=report.sent_at).contains(&at));
             let mut applied = if report.beat {
                 room.apply_beat(&key, report, now, &mut change, &mut only_beat)
             } else {
@@ -236,9 +238,15 @@ impl SessionStore {
                 if applied || has_more || report.action_done || report.own.is_some() {
                     let at = now - (now - report.sent_at).clamp(0, 5 * SECOND);
                     let session = Arc::make_mut(session);
-                    has_more |= session.trail.follow(report);
+                    let is_between = report.steers && session.trail.goes_on;
+                    has_more |= session.trail.follow(report, &session.folder);
                     has_more |= session.follow_pull(report);
-                    has_more |= session.plan.follow(report, at);
+                    let before = session.plan.present().map(str::to_owned);
+                    has_more |= if is_missed { session.plan.catch_up(report, at) } else { session.plan.follow(report, is_between, at) };
+                    // What it said about that step is over as well.
+                    if report.standing.is_none() && before.is_some() && session.plan.present() != before.as_deref() {
+                        session.standing = None;
+                    }
                     has_more |= session.follow_agent(report, at, now);
                     // The app was off or could not be reached when the turn ended, or the words of a quick turn came after its end.
                     let (is_over, is_stopped) = (session.status == SessionStatus::Finished, session.status == SessionStatus::Idle);
@@ -553,6 +561,32 @@ impl SessionStore {
         is_news
     }
 
+    /// The person has sent the question, or does not want it now.
+    pub fn end_nudge(&self, key: &str) -> bool {
+        let nudge = self.at_work(key).and_then(|s| s.nudge.clone()).filter(|w| !w.is_over);
+        nudge.is_some_and(|w| self.set_nudge(key, Some(crate::Nudge { is_over: true, ..w })))
+    }
+
+    /// What the person would ask it, or None. Returns whether that is news.
+    pub fn set_nudge(&self, key: &str, nudge: Option<crate::Nudge>) -> bool {
+        let is_news = self.room().sessions.get_mut(key).filter(|s| s.nudge != nudge).map(|s| Arc::make_mut(s).nudge = nudge).is_some();
+        if is_news {
+            self.tell(None);
+        }
+        is_news
+    }
+
+    /// Takes the questions of this rule from everybody, also from those on the sofa. None: all questions.
+    pub fn clear_nudges(&self, rule: Option<&str>) {
+        let mut room = self.room();
+        let room = &mut *room;
+        for session in room.sessions.values_mut().chain(room.lost.values_mut()).chain(room.completed.values_mut()) {
+            if session.nudge.as_ref().is_some_and(|nudge| rule.is_none_or(|rule| nudge.rule == rule)) {
+                Arc::make_mut(session).nudge = None;
+            }
+        }
+    }
+
     /// The person has done something about what is missing.
     pub fn end_verdict(&self, key: &str) -> bool {
         let verdict = self.at_work(key).and_then(|s| s.verdict.clone()).filter(|v| !v.is_over);
@@ -670,6 +704,8 @@ impl SessionStore {
                     s = s.followed_by(news);
                 }
                 s.nickname = room.name_of(s.key());
+                // An older app did not save this by itself.
+                s.for_workflow |= s.for_others && s.activity == crate::session::WORKFLOW;
                 // Heartbeats could not arrive while the app was off, but ghosts stay ghosts.
                 if s.last_beat.is_some() && s.gone_since(saved.saved_at).is_none() {
                     s.last_beat = Some(now);
@@ -812,7 +848,7 @@ impl Room {
         }
         if let Some(old) = old.as_ref().filter(|old| report.is_late_after(old.last_sent_at, old.last_rank)) {
             // Or by a tool that runs beside the one that asks.
-            let asks = report.is_own() && report.status == Some(SessionStatus::NeedsYou) && old.status == SessionStatus::Working && at > old.task_sent_at
+            let asks = report.is_own() && report.status == Some(SessionStatus::NeedsYou) && old.status == SessionStatus::Working && !old.waits && !old.for_others && at > old.task_sent_at
                 && old.last_sent_at - at < 2 * SECOND && report.call.as_ref().is_some_and(|call| *call != old.trail.call);
             if asks || report.is_overtaken_by_agents(old.own_sent_at) {
                 let mut late = Session::clone(old);
@@ -825,9 +861,9 @@ impl Room {
                 self.sessions.insert(key.into(), late);
                 return true;
             }
-            return self.apply_late(key, old, report, at, change);
+            return self.apply_late(key, old, report, at, now, change);
         }
-        if report.if_working && old.as_ref().is_none_or(|old| old.status != SessionStatus::Working || old.activity == "Waiting for a workflow" || old.waits && report.status.is_some()) {
+        if report.if_working && old.as_ref().is_none_or(|old| old.status != SessionStatus::Working || old.for_workflow || old.waits && report.status.is_some()) {
             return false;
         }
 
@@ -922,7 +958,7 @@ impl Room {
     }
 
     /// A report that was overtaken by another one can still tell something.
-    fn apply_late(&mut self, key: &str, old: &Session, report: &SessionReport, at: Time, change: &mut Option<StatusChange>) -> bool {
+    fn apply_late(&mut self, key: &str, old: &Session, report: &SessionReport, at: Time, now: Time, change: &mut Option<StatusChange>) -> bool {
         let mut late = old.clone();
         // The words in front of a quick step come after its end, and nobody tells them again if it was the last one.
         if report.status.is_none() && !report.agent_done && at > old.task_sent_at && (report.tip.is_some() || report.todo.is_some() || report.task_name.is_some()) {
@@ -937,8 +973,8 @@ impl Room {
             late.agents = clean_agents(&SubAgent::after(&old.agents, report, at));
             late.questions = rest;
             if late.questions.is_empty() {
-                late.activity = "Thinking".into();
                 late.action = String::new();
+                late.go_on(now);
             } else {
                 late.show_question();
             }
@@ -952,8 +988,11 @@ impl Room {
                 if late.status == SessionStatus::NeedsYou && !late.questions.is_empty() {
                     late.show_question();
                     late.action_done = false;
+                } else if (old.status, late.status) == (SessionStatus::NeedsYou, SessionStatus::Working) {
+                    late.go_on(now);
                 }
             }
+            late.count_agents(now);
         } else {
             // The prompt is only in this one report, so keep it even if a tool was quicker.
             let Some(task) = report.task.as_deref().filter(|_| at > old.task_sent_at) else { return false };

@@ -84,7 +84,7 @@ pub struct SessionReport {
     /// What is happening right now, such as "Bash: dotnet test".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
-    /// The whole command, path or prompt that this is about, for the checks of the teacher. No session keeps it.
+    /// The whole command, path or prompt that this is about, for the checks of the teacher. A session only keeps the paths of files that were changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// A few words for the speech bubble, such as "cd · find". Empty clears it.
@@ -102,12 +102,18 @@ pub struct SessionReport {
     /// With a task: the person surely wrote it in the middle of a turn, and it helps the work along.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steers: bool,
+    /// With a task: another Claude or a program has sent it, and not the person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_typed: bool,
     /// True when `action` has just ended.
     #[serde(default)]
     pub action_done: bool,
     /// With `action_done`: what went wrong in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<Trouble>,
+    /// With `trouble`: how many tests or errors were left, if its output says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<u32>,
     /// With `action_done`: it ran tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<TestRun>,

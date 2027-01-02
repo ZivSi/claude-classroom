@@ -50,6 +50,46 @@ fn a_session_that_does_not_find_the_repository() {
 }
 
 #[test]
+fn the_files_that_it_changed() {
+    let t = test();
+    t.store.apply(&SessionReport { task: some("Fix it"), folder: some("/code/shop/"), ..t.report(Some(Working), 0) });
+    let act = |action: &str, detail: Option<&str>, cwd: &str, trouble: Option<Trouble>| {
+        t.clock.add(SECOND);
+        t.store.apply(&SessionReport { action: some(action), action_done: true, detail: detail.map(Into::into), cwd: some(cwd), trouble, ..t.report(Some(Working), 0) });
+    };
+    let found = || t.only().trail.changed();
+    let changed = || found().map_or(String::new(), |(_, files, more)| files.iter().map(|f| &*f.0).chain([&*more].into_iter().filter(|m| !m.is_empty())).collect::<Vec<_>>().join("\n"));
+    act("read a.rs", Some("Read: a.rs"), "/code/shop", None);
+    act("edit a.rs", Some("Edit: a.rs"), "/code/shop", Trouble::of_failed_step("edit a.rs", ""));
+    act("edit", Some("Edit: May I change a.rs?"), "/code/shop", None);
+    assert_eq!(None, found(), "it only read, failed or asked");
+    act("edit a.rs", Some("Edit: src/a.rs"), "/code/shop", None);
+    act("write b.rs", Some("Write: b.rs"), "/code/shop/src/new", None);
+    act("edit c.rs", Some("Edit: /code/shop/c.rs"), "/code/shop/src", None);
+    act("edit d.rs", Some("Edit: /code/shopping/d.rs"), "/code/shop", None);
+    act("notebookedit", Some("NotebookEdit: e.ipynb"), "/code/shop", None);
+    act("edit f.rs", None, "/code/shop", None);
+    act("edit g.rs", Some(&format!("Edit: {}/g.rs", "long".repeat(80))), "/code/shop", None);
+    act("edit h.rs", Some("Edit: \u{202E}x/h.rs"), "/code/shop", None);
+    assert_eq!("x/h.rs\n…/g.rs\nf.rs\ne.ipynb\n/code/shopping/d.rs\nc.rs\nsrc/new/b.rs\nsrc/a.rs", changed());
+    act("edit a.rs", Some("Edit: a.rs"), "/code/shop/src", None);
+    assert!(changed().starts_with("src/a.rs\nx/h.rs\n"), "the latest first, and each only once");
+    assert_eq!([2, 1], [found().unwrap().1[0].1, found().unwrap().1[1].1], "how often");
+    // The same after a restart of the app
+    let other = t.another();
+    other.load(&t.store.save());
+    assert_eq!(found(), other.snapshot()[0].trail.changed());
+    act("edit i.rs", None, "/code/shop", None);
+    assert!(changed().ends_with("\nc.rs\nand 1 more"));
+    assert_eq!("9", found().unwrap().0);
+    (0..50).for_each(|i| act(&format!("edit {i}.rs"), None, "/code/shop", None));
+    assert!(changed().ends_with("\n42.rs\nand more"), "nobody knows how many");
+    assert_eq!("30+", found().unwrap().0);
+    prompt(&t);
+    assert_eq!(None, found());
+}
+
+#[test]
 fn a_failed_step_says_what_it_was() {
     let t = test();
     prompt(&t);
@@ -173,6 +213,13 @@ fn what_went_wrong() {
         ("Exit code 101\ntest result: FAILED. 3 passed; 1 failed", "tests", ""),
         ("CONFLICT (content): Merge conflict in a.rs", "conflict", ""),
         ("File does not exist.", "file", ""),
+        ("Exit code 101\nerror: could not find `Cargo.toml` in `/home/me` or any parent directory", "folder", ""),
+        ("npm error enoent Could not read package.json: Error: ENOENT: no such file or directory", "folder", ""),
+        ("Exit code 101\nerror[E0432]: unresolved import `crate::net`", "build", ""),
+        ("npm error network request to https://x failed, reason: getaddrinfo ENOTFOUND x", "internet", ""),
+        ("Exit code 1\n1 failed, 30 passed in 0.41s", "tests", ""),
+        ("Failed to establish a new connection: [Errno -3] Temporary failure in name resolution", "internet", ""),
+        ("Exit code 4\nTo get started with GitHub CLI, please run:  gh auth login", "login", ""),
         ("Exit code 1\nfatal: Authentication failed for 'https://x'", "login", ""),
         ("Exit code 3\nI am İ odd ß \u{1F600}", "", ""),
     ] {
@@ -323,6 +370,23 @@ fn fixes_that_do_not_work() {
 }
 
 #[test]
+fn fewer_errors_each_time_is_progress() {
+    let fix = |left: &[u32]| {
+        let t = test();
+        prompt(&t);
+        for left in left {
+            step(&t, "edit a.rs", None);
+            t.clock.add(SECOND);
+            t.store.apply(&SessionReport { action: some("cargo check"), action_done: true, left: Some(*left), trouble: Trouble::of_failure("error[E1]"), ..t.report(Some(Working), 0) });
+        }
+        words(&t)
+    };
+    assert_eq!("Going well / 1 file changed", fix(&[41, 23, 9, 2, 1]));
+    assert_eq!("Its fixes don't work / Still wrong after 3 changes.", fix(&[2, 2, 2]));
+    assert_eq!("Its fixes don't work / Still wrong after 4 changes.", fix(&[3, 2, 3, 2, 3, 2]), "there and back is none");
+}
+
+#[test]
 fn a_part_that_takes_far_longer_than_the_others() {
     let list = |t: &Test, now: usize| {
         let state = |i: usize| Some(if i < now { StepState::Done } else if i == now { StepState::Now } else { StepState::Next });
@@ -373,4 +437,30 @@ fn a_search_that_may_never_have_run_hides_nothing() {
         assert!(Trouble::of_failed_step(action, said).is_some(), "{action}: {said}");
     }
     assert_eq!(None, Trouble::of_failed_step("npm run lint · grep", "Exit code 1"), "nothing says that something went wrong");
+}
+
+#[test]
+fn what_hides_a_real_problem_is_told() {
+    // Nothing at all works: one missing program after the other is no progress then.
+    let t = test();
+    prompt(&t);
+    for name in ["cargo", "gcc", "make", "cmake", "ninja", "clang", "zig"] {
+        step(&t, name, Some(&format!("Exit code 127\nbash: {name}: command not found")));
+    }
+    assert_eq!((Mood::Stuck, "Several steps went wrong / 6 of the last 6."), (mood(&t), &*words(&t)));
+    // The tests did not ask for a sign-in, the push did. But a test about it can say anything.
+    let kind = |action: &str| Trouble::of_failed_step(action, "Exit code 128\nfatal: Authentication failed for 'https://github.com/a/b'").unwrap().kind;
+    assert_eq!("login", kind("cargo test · git push"));
+    assert_ne!("login", kind("cargo test"));
+}
+
+#[test]
+fn the_question_of_an_agent_outlives_the_turn_while_a_workflow_runs() {
+    let t = test();
+    prompt(&t);
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { agent: some("a"), call: some("c"), activity: some("Allow Bash: rm?"), ..t.report(Some(NeedsYou), 0) });
+    t.clock.add(SECOND);
+    t.store.apply(&SessionReport { activity: some("Waiting for a workflow"), ..t.report(Some(Working), 0) });
+    assert_eq!((NeedsYou, "Allow Bash: rm?"), (t.only().status_at(t.now()), &*t.only().activity));
 }

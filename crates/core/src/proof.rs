@@ -91,9 +91,9 @@ impl Session {
         self.completed_at.is_some() && matches!(self.status, SessionStatus::Finished | SessionStatus::Idle)
     }
 
-    /// For one that is done. None: nothing is known.
+    /// For one that is done. None: nothing is known, or its agents go on.
     pub fn why_it_is_done(&self, now: Time) -> Option<Cow<'_, str>> {
-        if !self.is_done() || self.status_at(now) == SessionStatus::Failed {
+        if !self.is_done() || matches!(self.status_at(now), SessionStatus::Failed | SessionStatus::Working | SessionStatus::Quiet) {
             return None;
         }
         let words = if self.proof.is_empty() { &self.said } else { &self.proof };

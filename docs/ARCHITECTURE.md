@@ -46,7 +46,7 @@ exit or ignores `async`. The first install saves `settings.json.before-classroom
 
 | Hook event | Status |
 | --- | --- |
-| SessionStart | Idle (unchanged after compaction) |
+| SessionStart | Idle (unchanged after compaction). A question or error that ended the last turn stays until the next prompt |
 | UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure | Working. A tool that failed because of an interruption changes nothing. The prompt that says that something in the background is done (`goesOn`) is no new task |
 | PreToolUse for AskUserQuestion or ExitPlanMode | Needs you. T3 Code keeps a question with choices when it closes, so such a session goes on waiting, as with `reply` |
 | PermissionRequest, Notification that asks for input | Needs you |
@@ -75,7 +75,8 @@ that was not known adds it, so a lost start does no harm. Several agents report 
 order: a report that is late for the session can still be news about its agent. Agents that ended are remembered for
 2 minutes, so that a late report does not bring them back. An interruption or the end of the session ends them all, and one
 that was silent for 30 minutes is dropped. At the end of a turn, `SessionReport::running` names the agents that really go on, and
-all others are done. That repairs whatever was lost.
+all others are done, and their questions are over. That repairs whatever was lost.
+While a session only waits for its agents, its activity says for how many still (`Session::count_agents`).
 
 `Session::aides` holds what each agent does, as a small session with the agent's id: its title is the real name, its folder the type. Reports bring it in `own`.
 At most 50 are kept. They stand beside the sessions, for the page in `RoomState::aides` and in the file in `SavedSessions::aides`. The page reads sessions only from
@@ -155,7 +156,7 @@ With "Advanced monitoring" on, the card says in a few words how it goes, what to
 model: no tokens, and nothing leaves the network. Only the tip comes from Claude itself.
 
 - `trouble.rs`: the reporter looks for well-known words in the output of a step and sends only what kind of trouble it was (`trouble`), with the
-  name of a missing program or package. The output itself never travels.
+  name of a missing program or package, and how many tests or errors were left (`left`). The output itself never travels.
 - `insight.rs`: `Trail` counts the steps of the session itself since its latest prompt, not those of its agents. `Session::insight` makes a mood,
   a few words, one short line and the latest 8 steps as marks. Trouble is over when the same step goes well, or after some good ones.
 - `checks.rs`: what a step says about tests (`tests`: whether all of them ran, and whether they passed) and whether it surely changed no file (`looks`).
@@ -169,7 +170,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   most three words, with the reason and the time. Without a list they are the kinds of work it did, and what usually comes next is a `Guess`.
   Claude Code switches its to-do list off in sessions that a program starts, as T3 Code does, and for models after Claude 4.7 (`has_list`, seen
   in version 2.1.358). There `ASK_FOR_STEPS` asks for the steps in one line of text: "STEPS: Read code (why) > Fix bug (why)", and later "STEP: Fix bug" (`Todo::told`, `Todo::now`). They count for one task only.
-  Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning.
+  Reports overtake each other, so the times of the reporter decide. The watcher keeps the list for an app that missed its beginning, or a part while it was closed
+  (`Plan::catch_up`). A list of the tool takes the place of a told one, and never the other way round within a task. `core/tests/all/steps_in_sync.rs` plays random tasks and compares the card after each event.
 - The steps go on while it works, also if Claude forgets its "STEP:" line: `Plan::move_on` compares the kind of each action with the words of the steps. It
   skips at most one step, and only after the present one had a success. Such a step is `guessed`: a later "STEP:" line may go back to it.
 - `Todo::found`: what came out of a step, Claude's line "FOUND: ..." (`ASK_FOR_FINDS`, about 70 tokens with each prompt, also where Claude has a to-do list). It belongs to the step that
@@ -236,7 +238,7 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   Whoever has just finished keeps it gray until the person closes the card, writes to it or sends it to the sofa.
   Otherwise it is gray and off.
 - `boost.rs`: messages that make a Claude work better, from Anthropic's guides and from papers (docs/BOOSTS.md). `Session::boosts` chooses the first one
-  from the reported steps, and lists the others that make sense. Whoever needs nothing but has a first one comes last in "Next step", and only once.
+  from the reported steps, and lists the others that make sense. The `Trail` remembers which it got (`got`), so none is offered again at once. Whoever needs nothing but has a first one comes last in "Next step", and only once.
   `Boosts::chosen` is what the person has picked, and `Boosts::text` joins it to one message, which `is_boost` knows again.
   A click sends it on the way of an answer to a tip. Without such a way, the card copies it. Nothing is sent by itself.
 - In the picture, `spotlight.rs` draws the light on the one in view and the darker room around it, and tells the figures when to wave:
@@ -246,6 +248,8 @@ model: no tokens, and nothing leaves the network. Only the tip comes from Claude
   `lesson.rs` is the teacher in the middle of the window, who explains something once, for 15 seconds or until a click.
 
 To teach it a new kind of trouble, add a line to `KINDS` and an example to `core/tests/all/insight.rs`.
+`reporter/src/teacher_cases.txt` has made-up work, with something wrong or only looking like it, as real hooks tell it. Its test plays all of it and fails for each miss
+and each false alarm. Add a case there with each change of these rules.
 
 ## Actions
 
@@ -441,7 +445,7 @@ what the settings file holds.
 
 ### The page
 
-`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,210,000 bytes.
+`scripts/page.sh` builds `crates/web` and copies it with `plugin/page/` to `dist/page/`, without comments and indentation: at most 1,220,000 bytes.
 There is no
 wasm-bindgen: the program asks for six things (the module `page` in `room.js`: time, and the browser's fonts), and the script calls the functions of
 `exports.rs`. Texts go both ways as JSON.
@@ -449,11 +453,16 @@ wasm-bindgen: the program asks for six things (the module `page` in `room.js`: t
 - `page.rs` has the rules of `main_window.rs`: what a click does, and which card is open. `card.rs` says what is on it, and `room.js` makes HTML of
   that, always as text and never as markup. The script decides nothing.
 - `Surface` paints into the memory of the program, in the order of bytes that a canvas wants, and only the changed areas are copied.
+- News go to the card as soon as they arrive, at most once in 15 ms, and the picture follows. The helper tells several events together, up to 40 ms late, but never
+  those of the Claude whose card is open (`Viewer::pause`). What time alone changes on an open card, such as "Offline", is looked at every second, only with a picture that comes anyway.
 - The next picture is due after `SceneView::next_frame`, and comes with the next refresh of the screen. Nothing is drawn while the page is hidden or the helper is gone.
 - A browser gives no outlines of letters. `system_browser.rs` has it paint a text in large, and `trace.rs` finds the outline. Inter is our own as always.
 - A click on a file asks the helper for its text (`GET /doc`) by its place among the files of the session. If that place changes about then, the
   script asks again, because the answer may have been that of another file.
-- When the helper is silent for 2.5 seconds, the room pales and stands still. It never turns people into ghosts by itself: only the helper knows about heartbeats.
+- A click on a changed file asks the helper for its change (`GET /changes`, `plugin/changes.rs`): what Git knows and is not committed. The page names the file, and the helper only
+  compares that with the files of the session. Git starts nothing of the project, and ignored files are never shown. It asks again after each edit.
+- When the helper is silent for 2.5 seconds, the room pales and stands still. After 3 minutes `Page::offline` makes whoever worked "Offline", and the room is drawn again, so that nobody
+  stays in the middle of a movement. The same for whoever works on a computer that does not answer (`Session::cut_off`, which only the page knows). It never turns people into ghosts by itself: only the helper knows about heartbeats.
 - If the program ever fails, the script starts it again with the last news.
 
 The arrow keys send `step` to the page, and `SceneView::neighbour` finds who comes next. `room.js` leaves out presses with Ctrl, Alt, Meta or Shift, and
@@ -468,7 +477,7 @@ last 24 hours in `day.json`: each prompt with its work, waits and problems, and 
 not if most of its words are in an earlier one. It is asked in the same way as a question, but with the model of `TEACH`.
 
 With "Teacher checks" on (the file `teacher-checks`, off at first), `plugin/watch.rs` keeps a diary of the last 90 steps of each session and its agents, in memory only. It takes the whole
-command, path or prompt from `detail` of a report, which no file keeps and the old app never gets. The helper's
+command, path or prompt from `detail` of a report, which the old app never gets and no file keeps, except for the paths of changed files (`Trail::changed`). The helper's
 loop calls `Room::look_after`: one look at a time, 3 minutes after the last one (1 if the rules see a problem or it was unsure), only for who works and has 3 new steps (1 if it was unsure). A step that runs for 5 minutes gets a look of its own, and another one after 15. If a
 command hangs (`Worry::HANGS`), the button sends with `stop`: T3 Code ends the command first (`deliveryIntent: restart`, or `thread.turn.interrupt` up to 0.0.45, where a
 message would wait for the command). The answer is strict
@@ -480,6 +489,20 @@ prompt, a sent message or "No need" (then 40 minutes of peace) ends it. After a 
 The same answer can hold a tip (`plugin/tips.rs`, `Session::idea`), if monitoring and suggestions are on, nothing is wrong and Claude asks for nothing. A look comes also 90 s after the last one once
 a step of its plan is done. A tip only counts with words copied from the diary, without files, addresses or dangerous words that are not there. It goes after 10 minutes, a new prompt, a worry or a wish,
 and stays at least 3 minutes, also if the next look has none, so that nothing changes or goes under the mouse. The question also has what each step found, which files changed and whether tests ran since then, and what failed more than once.
+
+With "Your way" on (the file `way`, off at first), `plugin/way.rs` keeps the rules of the person in `way.json`: at most 100, with at most 20 offers and, in `never`, the last 100 that were forgotten or refused, with their words. `is_like`
+compares the words that matter of each new offer with those, and the model that reads a message gets them as `<refused>`. Of older ones, of replaced ones and of dropped lines of a file, only hashes are left, which know the very same words. A rule from a project counts in all of its worktrees. "Look in CLAUDE.md" reads points below headings about rules or decisions, without a model, and only
+as offers. `plugin/way_asks.rs` has a diary of its own, so it works without the teacher. `Room::look_after` asks a model (`guide::WAY`) at two moments of a task, and only if a rule counts
+there: once it has looked around and has a plan or changes a file, and when it has one step left or is done. The answer only counts with the number of a rule and words copied from the diary, as a question without
+dangerous words. It is `Session::nudge`, and the card shows it after everything else that speaks there. A later message of the person is read for a lasting wish, at most 6 in an hour and never one with a secret, and with
+a quote of their words it becomes an offer. `RoomAct::Say` sends a question as it does a tip, and `is_hint` keeps the task. Nothing of this is in the state while it is off. A call that fails is tried once more
+at that moment. A damaged `way.json` is kept as `way.json.damaged`.
+
+`plugin/agenda.rs` keeps `agenda.md` beside it, with the parts Character, Goals, Now and Ideas. Only lines such as "- Ship it (2026-05-04)" in these parts are the program's. All else is the person's and stays letter by letter
+where it is, and only what they wrote in the four parts goes to a model. What they write to any Claude waits in `agenda.json`, at most the last 40 messages for 3 days, with `[hidden]` in the place of what looks like a password (`hide`).
+10 minutes after the first one, and 30 after the last time, a model names up to 6 new lines. Each counts only with a quote from its message. Two hours after the last time, if it has got longer, a model puts lines together (`shorter`):
+what it does not name stays, and at most half may just go. The file from before is `agenda.before.md`. If the person has changed the file meanwhile, or forgotten a rule, the answer is thrown away. `look` takes out what is like a refused rule, also
+from the copy. A hook only ever waits for the lock of `State`, never for that of `Doc`. `told` gives up to 2,000 letters to the questions of `way_asks.rs`, of each part its share. At most 12 times an hour, a model is asked whether a question fits (`LOOKS_PER_HOUR`).
 
 `plugin/missing.rs` uses the same box without a model: once two chats of one computer have missed the same program (`trouble.rs` knows its name), one of those that work says so, once. Windows and its Linux are two
 computers. Warnings, wishes and tips of the teacher come first. Whoever an error or a limit stopped gets a ready message to go on there, in `worry()`: after a limit only once the time of its reset has passed.
@@ -526,7 +549,7 @@ as `docs/plugin/PLAN.md` says.
 | `%APPDATA%\ClaudeClassroom\notes.json` | Which notes were put away |
 | `<Claude config>/claude-classroom.json` | Reporter: address, pairing key, options |
 | `~/.claude-classroom/` | Reporter: installed program (`bin/`) and beside it `failures.txt`, `address-*`, and the watcher's `sessions/` |
-| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes`, `no-suggestions` and `no-start` (switched off), `monitoring` and `serious` (switched on) and `knows-sofa` (explained). `t3/` and `t3-room.json` beside it: its place in T3 Code |
+| `~/.claude-classroom/plugin/` | Helper: `settings.json` (port and keys, only for its owner), `sessions.json` (with a copy from the last start, in case of damage), `theme`, `timeline.json`, `notes.json` (what was put away), `no-notes`, `no-suggestions` and `no-start` (switched off), `monitoring`, `serious` and `changed-files` (switched on) and `knows-sofa` (explained). `t3/` and `t3-room.json` beside it: its place in T3 Code |
 
 On Linux, the app uses `~/.config/ClaudeClassroom`. A `settings.json` that cannot be read is kept as `settings.json.damaged`.
 
@@ -589,7 +612,7 @@ A plan is such a request too, `What::Plan`, though T3 Code has it as an item of 
   ports of `ssh` and `wslrelay`. If nobody is there, all other ports of this computer are asked too, at most once a minute. Before the key goes anywhere, that place has to give the right environment id without it.
 - **Reading.** One thread per computer (`Reader`) reads the list of chats once and then listens: `orchestration.subscribeShell` is what T3 Code's own
   windows use, and the reading key is enough for it. `take_in` keeps the list up to date, and one whole chat is read only when its entry changed, or every
-  5 seconds while it works. Without news (another version, or they end within 10 seconds) it asks for the list every 1 to 5 seconds, and tries the news again after
+  5 seconds while it works, or 2 while its card is open (T3 Code answers 304 if nothing is new). Without news (another version, or they end within 10 seconds) it asks for the list every 1 to 5 seconds, and tries the news again after
   a minute. After each look it rests for as long as the look took. Answers come packed (`gunzip.rs`), about fifteen times smaller.
   Each step of a chat becomes the event that Claude Code gives to a hook, and goes through `hook_translator`. So all rules about sessions are
   the same. A session is `t3-` and a hash, and its account is the environment. Its clock can be wrong: each answer has its date, which is compared with ours.

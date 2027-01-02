@@ -178,18 +178,51 @@ const TOLD: usize = 300;
 /// After somebody has switched a chat to Auto, which stops Claude for a moment.
 pub const GO_ON: &str = "Go on with what you were doing.";
 
+/// The ids of those at the start of a prompt, and the rest of it.
+pub(crate) fn boosts_in(prompt: &str) -> (Vec<&'static str>, &str) {
+    let (mut rest, mut ids) = (prompt.trim(), Vec::new());
+    while let Some((id, after)) = ALL.iter().find_map(|boost| Some((boost.id, rest.strip_prefix(boost.text)?))) {
+        rest = after.trim_start();
+        ids.push(id);
+    }
+    (ids, rest)
+}
+
+/// Words for a test, and for an agent, in the languages that are most likely here.
+const TESTS: [&str; 9] = ["test", "tests", "testing", "testen", "testet", "pruebas", "בדיקות", "טסטים", "טסט"];
+const AGENTS: [&str; 10] = ["agent", "agents", "subagent", "subagents", "agenten", "subagenten", "agentes", "subagentes", "agenti", "סוכנים"];
+
+/// Whether the person said that it should do without these: "no tests", "don't write any tests". Not "don't break the tests". In doubt, no.
+fn forbids(task: &str, what: &[&str]) -> bool {
+    const NONE: [&str; 14] = ["no", "without", "skip", "kein", "keine", "keinen", "ohne", "sans", "sin", "senza", "sem", "בלי", "ללא", "אין"];
+    const NOT: [&str; 7] = ["don't", "dont", "not", "never", "nicht", "pas", "אל"];
+    const DO: [&str; 13] = ["write", "run", "add", "create", "use", "start", "spawn", "launch", "need", "do", "תכתוב", "תריץ", "תשתמש"];
+    /// "There are no tests yet", "no tests may fail": that says how it is or has to be.
+    const IS: [&str; 15] = ["are", "is", "has", "have", "there's", "gibt", "hat", "hay", "fail", "fails", "break", "failing", "may", "should", "exist"];
+    let small = task.to_lowercase().replace('\u{2019}', "'");
+    small.split(['.', '!', '?', ',', ';', ':', '\n', '(', ')']).any(|part| {
+        let words: Vec<&str> = part.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
+        words.iter().enumerate().filter(|(_, word)| what.contains(word)).any(|(at, _)| {
+            let Some(no) = words[..at].iter().rposition(|w| NONE.contains(w) || NOT.contains(w)).filter(|no| at - no <= 6) else { return false };
+            let (before, between) = (no.checked_sub(1).map_or("", |i| words[i]), &words[no + 1..at]);
+            if NOT.contains(&words[no]) {
+                between.is_empty() || between.iter().any(|w| DO.contains(w))
+            } else {
+                between.len() <= 2 && !IS.contains(&before) && !words.get(at + 1).is_some_and(|next| IS.contains(next))
+            }
+        })
+    })
+}
+
 /// Such a prompt, one or several together, helps with the task that is there. It is no new one.
 pub(crate) fn is_boost(prompt: &str) -> bool {
-    let (mut rest, mut count) = (prompt.trim(), 0);
+    let (ids, rest) = boosts_in(prompt);
     if rest == GO_ON {
         return true;
     }
-    while let Some(after) = ALL.iter().find_map(|boost| rest.strip_prefix(boost.text)) {
-        (rest, count) = (after.trim_start(), count + 1);
-    }
     // Several are longer than what is told, so the last one can be cut off, perhaps at a space.
     let is_cut = !rest.is_empty() && text::len(prompt) + 1 >= TOLD && ALL.iter().any(|boost| boost.text.starts_with(rest));
-    count > 0 && (rest.is_empty() || is_cut)
+    !ids.is_empty() && (rest.is_empty() || is_cut)
 }
 
 /// From here on, Claude's memory counts as full.
@@ -237,21 +270,27 @@ impl Boosts {
 
 impl Session {
     pub fn boosts(&self, now: Time) -> Boosts {
-        // A question or an error comes first, and has buttons of its own. Whoever has finished needs no boost.
-        if !matches!(self.status_at(now), SessionStatus::Working | SessionStatus::Quiet) {
+        // A question or an error comes first, and has buttons of its own. Whoever has finished needs no boost, and whoever is not heard of gets none.
+        if self.status_at(now) != SessionStatus::Working {
             return Boosts::default();
         }
-        let has_changed = self.plan.is_tested().is_some();
         let is_long = self.fullness().unwrap_or_default() >= 0.6;
         let fitting = self.fitting_boosts(now);
         let first = fitting.first().copied();
         // These two belong to one moment, and would be wrong at any other.
         let insight = self.insight(now);
         let is_now = |head: &str| insight.as_ref().is_some_and(|i| i.head == head);
-        let all: [(&'static Boost, bool); 16] = [(&FAN_OUT, true), (&WRAP_UP, is_now(TESTS_PASSED)), (&NEEDED_TESTS, is_now(ALL_TESTS)),
-            (&RETHINK, true), (&STEPS, true), (&ASK, true), (&LOOK, true), (&OFFLINE, true), (&CAUSE, true),
-            (&TEST, has_changed), (&REVIEW, has_changed), (&LIST, true), (&NOTES, true), (&FRESH, is_long), (&THINK, true), (&WAIT, true)];
-        let others = all.iter().filter(|(boost, fits)| *fits && !fitting.contains(boost)).map(|(boost, _)| *boost);
+        // It reads nothing before that step is over.
+        if is_now(HANGS) {
+            return Boosts::default();
+        }
+        // Without what a message speaks of, it is wrong: a failure that never came, or a check that has just been made.
+        let (has_changed, has_failed) = (self.plan.is_tested().is_some(), |kinds: &[&str]| self.trail.has_failed(kinds));
+        let all: [(&'static Boost, bool); 16] = [(&FAN_OUT, self.crew(now).next().is_none()), (&WRAP_UP, is_now(TESTS_PASSED)), (&NEEDED_TESTS, is_now(ALL_TESTS)),
+            (&RETHINK, has_failed(&[])), (&STEPS, !is_now(TESTS_PASSED)), (&ASK, !has_changed), (&LOOK, true), (&OFFLINE, has_failed(&["internet", "package"])),
+            (&CAUSE, has_failed(&["tests", "build"])), (&TEST, self.trail.has_made() && has_changed && !self.trail.has_passed()), (&REVIEW, has_changed),
+            (&LIST, has_changed), (&NOTES, true), (&FRESH, is_long), (&THINK, true), (&WAIT, true)];
+        let others = all.iter().filter(|(boost, fits)| *fits && !fitting.contains(boost) && self.may_get(boost)).map(|(boost, _)| *boost);
         let more = fitting.iter().skip(1).copied().chain(others).collect();
         Boosts { first, fits: fitting.len(), more }
     }
@@ -263,6 +302,10 @@ impl Session {
     /// Those that help right now, the best first. Only with a reason that can be seen in its steps or its words: asking for a check again without
     /// one makes answers worse, as papers show.
     fn fitting_boosts(&self, now: Time) -> Vec<&'static Boost> {
+        // It has just got one, and needs some steps to follow it.
+        if self.trail.is_boosted() {
+            return Vec::new();
+        }
         // What Claude itself asks for helps more than anything from here, and so does the message of the teacher.
         if self.wish().is_some() || self.worry(now).is_some() || self.waits || self.status_at(now) != SessionStatus::Working {
             return Vec::new();
@@ -301,7 +344,17 @@ impl Session {
             ALL_TESTS => &[&NEEDED_TESTS],
             _ => &[],
         };
-        all.to_vec()
+        all.iter().copied().filter(|boost| self.may_get(boost)).collect()
+    }
+
+    /// Not what it has just got, and not what the person does not want.
+    fn may_get(&self, boost: &Boost) -> bool {
+        let no = match boost.id {
+            "test" => &TESTS[..],
+            "fan-out" | "review" => &AGENTS[..],
+            _ => &[],
+        };
+        !self.trail.has_got(boost.id) && !forbids(&self.task, no)
     }
 
     /// Whether words can be sent to it while it works. Only T3 Code takes them then.
@@ -325,6 +378,19 @@ mod tests {
             assert!(boost.id == "offline" || !["web", "internet", "online", "download", "install", "http"].iter().any(|w| says.contains(w)), "{}", boost.id);
             assert!(guide.contains(&format!("**{}**", boost.name)), "docs/BOOSTS.md says where \"{}\" comes from", boost.name);
         }
+    }
+
+    #[test]
+    fn what_the_person_does_not_want_is_known_by_its_words() {
+        for no in ["Add a filter. Don't write or run any tests.", "Add it, no tests yet please", "Don\u{2019}t test it", "Do not add tests", "Baue es ein, bitte keine Tests schreiben", "Ajoute le champ, sans tests",
+            "Agrega un campo, sin tests", "תוסיף כפתור, בלי בדיקות", "Skip the tests"] {
+            assert!(forbids(no, &TESTS), "{no}");
+        }
+        for yes in ["", "Don't break the existing tests", "There are no tests yet. Add some.", "Make sure that no tests fail", "Do not change the API. Write tests", "Fix the tests", "Write it without jQuery, then run the tests", "Es gibt keine Tests",
+            "It is not fast. Test it"] {
+            assert!(!forbids(yes, &TESTS), "{yes}");
+        }
+        assert!(forbids("Do it yourself, don't use any sub-agents", &AGENTS) && forbids("Aber ohne Agenten", &AGENTS) && !forbids("Use agents, no tests", &AGENTS));
     }
 
     #[test]

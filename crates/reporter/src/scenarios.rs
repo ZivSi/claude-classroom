@@ -6,81 +6,81 @@ use classroom_core::*;
 use std::sync::{Arc, Mutex};
 use SessionStatus::*;
 
-const PROMPT: &str = r#"{"hook_event_name":"UserPromptSubmit","prompt":"go"}"#;
+pub const PROMPT: &str = r#"{"hook_event_name":"UserPromptSubmit","prompt":"go"}"#;
 
-fn e(event: &str, extra: &str) -> String {
+pub fn e(event: &str, extra: &str) -> String {
     let comma = if extra.is_empty() { "" } else { "," };
     format!(r#"{{"hook_event_name":"{event}"{comma}{extra}}}"#)
 }
 
 /// About a tool, in the main conversation.
-fn t(event: &str, command: &str) -> String {
+pub fn t(event: &str, command: &str) -> String {
     e(event, &format!(r#""tool_name":"Bash","tool_input":{{"command":"{command}"}}"#))
 }
 
 /// About a tool of a subagent.
-fn ta(event: &str, command: &str, agent: &str) -> String {
+pub fn ta(event: &str, command: &str, agent: &str) -> String {
     e(event, &format!(r#""tool_name":"Bash","tool_input":{{"command":"{command}"}},"agent_id":"{agent}""#))
 }
 
-fn agent(event: &str, id: &str) -> String {
+pub fn agent(event: &str, id: &str) -> String {
     e(event, &format!(r#""agent_id":"{id}","agent_type":"Explore""#))
 }
 
-fn notice(kind: &str) -> String {
+pub fn notice(kind: &str) -> String {
     e("Notification", &format!(r#""notification_type":"{kind}""#))
 }
 
-struct Room {
-    clock: Arc<FakeClock>,
-    store: SessionStore,
+pub struct Room {
+    pub clock: Arc<FakeClock>,
+    pub store: SessionStore,
 }
 
 impl Room {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let clock = Arc::new(FakeClock::new(1_767_268_800_000)); // 2026-01-01, 12:00
         Room { store: SessionStore::new(clock.clone()), clock }
     }
 
     /// After these hooks, one second apart.
-    fn after(hooks: &[String]) -> Self {
+    pub fn after(hooks: &[String]) -> Self {
         let mut room = Room::new();
         room.play(hooks);
         room
     }
 
-    fn play(&mut self, hooks: &[String]) {
+    pub fn play(&mut self, hooks: &[String]) {
         for hook in hooks {
             self.go(hook);
         }
     }
 
-    fn try_hook(&self, json: &str, ms: i64, id: &str) -> Option<SessionReport> {
+    pub fn try_hook(&self, json: &str, ms: i64, id: &str) -> Option<SessionReport> {
         let json = json.replacen('{', &format!(r#"{{"session_id":"{id}","#), 1);
         let report = translate(&Json::parse(&json).unwrap(), self.clock.now() + ms, "PC", true)?;
         Some(serde_json::from_str(&serde_json::to_string(&report).unwrap()).unwrap())
     }
 
     /// The report of a hook that starts some milliseconds from now.
-    fn hook(&self, json: &str, ms: i64) -> SessionReport {
+    pub fn hook(&self, json: &str, ms: i64) -> SessionReport {
         self.try_hook(json, ms, "s").unwrap()
     }
 
-    fn at(&self, json: &str, ms: i64) -> bool {
+    pub fn at(&self, json: &str, ms: i64) -> bool {
         self.store.apply(&self.hook(json, ms))
     }
 
-    fn go(&self, json: &str) -> bool {
+    pub fn go(&self, json: &str) -> bool {
         self.wait(SECOND);
         self.at(json, 0)
     }
 
-    fn wait(&self, ms: i64) {
+    pub fn wait(&self, ms: i64) {
         self.clock.add(ms);
     }
 
     /// The app looks every ten seconds, the watcher reports every twenty.
-    fn pass(&self, ms: i64, beating: Option<&SessionReport>) {
+    pub fn pass(&self, ms: i64, beating: Option<&SessionReport>) {
         for i in 0..ms / (10 * SECOND) {
             self.wait(10 * SECOND);
             if let Some(state) = beating.filter(|_| i % 2 == 0) {
@@ -91,7 +91,7 @@ impl Room {
     }
 
     /// What the watcher sends: the last state again.
-    fn beat(&self, state: &SessionReport) {
+    pub fn beat(&self, state: &SessionReport) {
         self.store.apply(&SessionReport {
             questions: Some(Question::after(None, &[], state, state.sent_at).1),
             beat: true,
@@ -104,13 +104,13 @@ impl Room {
         });
     }
 
-    fn restart(&mut self) {
+    pub fn restart(&mut self) {
         let saved = self.store.save();
         self.store = SessionStore::new(self.clock.clone());
         self.store.load(&saved);
     }
 
-    fn only(&self) -> Arc<Session> {
+    pub fn only(&self) -> Arc<Session> {
         let mut all = self.store.snapshot();
         assert_eq!(1, all.len());
         all.remove(0)
@@ -120,11 +120,11 @@ impl Room {
         self.store.snapshot().is_empty()
     }
 
-    fn status(&self) -> SessionStatus {
+    pub fn status(&self) -> SessionStatus {
         self.only().status_at(self.clock.now())
     }
 
-    fn crew(&self) -> String {
+    pub fn crew(&self) -> String {
         self.only().crew_at(self.clock.now()).iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(",")
     }
 }

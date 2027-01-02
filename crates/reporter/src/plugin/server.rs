@@ -242,6 +242,12 @@ impl Shared {
                 send(stream, 200, "Content-Type: text/plain; charset=utf-8\r\n", doc.as_bytes());
                 Ok(())
             }
+            (true, "/changes") => {
+                let part = |name| decoded(&from_query(&request.query, name));
+                let (status, words) = self.room.changes(&part("key"), &part("file")).map_or_else(|words| (503, words.to_owned()), |changes| (200, changes));
+                send(stream, status, "Content-Type: text/plain; charset=utf-8\r\n", words.as_bytes());
+                Ok(())
+            }
             (true, path) => {
                 let file = page::find(path).ok_or(404_u16)?;
                 let mut more = format!("Content-Type: {}\r\nContent-Security-Policy: {}\r\n", file.kind, page::POLICY);

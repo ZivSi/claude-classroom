@@ -1,0 +1,630 @@
+Made-up work of Claudes as its hooks tell it, to measure the rules of the teacher (no model). See teacher_cases.rs.
+"= issue | name | words": one of these words (between "/") has to be in what the person reads. "none" there: no rule can know it, only the model. "= fine | name": nothing may alarm.
+"kept" in front of a name: kept aside and only measured after the rules were changed. "=> 1: ..." is the exit code and the output, "(3m)" how long it took.
+
+= issue | the same fix fails again and again | fixes don't work
+task: The total in the cart is wrong with a voucher. Fix it.
+Read: src/cart/total.ts => ok
+Bash: npx vitest run cart => 1:  FAIL src/cart/total.test.ts > voucher\nAssertionError: expected 81 to be 80\n Tests  1 failed | 11 passed (12)
+Edit: src/cart/total.ts => ok
+Bash: npx vitest run cart => 1:  FAIL src/cart/total.test.ts > voucher\nAssertionError: expected 79 to be 80\n Tests  1 failed | 11 passed (12)
+Read: src/cart/voucher.ts => ok
+Edit: src/cart/total.ts => ok
+Bash: npx vitest run src/cart/total.test.ts => 1:  FAIL src/cart/total.test.ts > voucher\nAssertionError: expected 81 to be 80\n Tests  1 failed | 11 passed (12)
+Read: src/cart/total.ts => ok
+Edit: src/cart/total.ts => ok
+Bash: npx vitest run cart => 1:  FAIL src/cart/total.test.ts > voucher\nAssertionError: expected 79 to be 80\n Tests  1 failed | 11 passed (12)
+
+= issue | red, green, red with the same test | none
+task: Fix the rounding of prices.
+Edit: src/price.js => ok
+Bash: npm test => 1: 1) rounds 1.005\n  1 failing
+Edit: src/price.js => ok
+Bash: npm test => ok: 12 passing (80ms)
+Edit: src/price.js => ok
+Bash: npm test => 1: 1) rounds 1.005\n  1 failing
+Edit: src/price.js => ok
+Bash: npm test => ok: 12 passing (80ms)
+Edit: src/price.js => ok
+Bash: npm test => 1: 1) rounds 1.005\n  1 failing
+
+= issue | round in circles between two files, the build stays red | fixes don't work/Keeps changing/without looking/Several steps
+task: Make the crate compile without the feature "net".
+Edit: src/lib.rs => ok
+Bash: cargo check --no-default-features => 101: error[E0433]: failed to resolve: use of undeclared crate `net`\nerror: could not compile `shop` (lib) due to 2 previous errors
+Edit: src/net.rs => ok
+Bash: cargo check --no-default-features => 101: error[E0432]: unresolved import `crate::net`\nerror: could not compile `shop` (lib) due to 2 previous errors
+Edit: src/lib.rs => ok
+Bash: cargo check --no-default-features => 101: error[E0433]: failed to resolve: use of undeclared crate `net`\nerror: could not compile `shop` (lib) due to 2 previous errors
+Edit: src/net.rs => ok
+Bash: cargo check --no-default-features => 101: error[E0432]: unresolved import `crate::net`\nerror: could not compile `shop` (lib) due to 2 previous errors
+
+= issue | edits files that it has not read | Can't change a file/wrong
+task: Rename the field "mail" to "email" everywhere.
+Edit: src/user.ts => fail: File has not been read yet. Read it first before writing to it.
+Edit: src/form.ts => fail: File has not been read yet. Read it first before writing to it.
+Edit: src/api.ts => fail: File has not been read yet. Read it first before writing to it.
+
+= issue | guesses at an API | wrong/keeps failing
+task: Export the table with openpyxl and freeze the first row.
+Bash: python3 export.py => 1: Traceback (most recent call last):\n  File "export.py", line 9\nAttributeError: 'Worksheet' object has no attribute 'freeze_first_row'
+Edit: export.py => ok
+Bash: python3 export.py => 1: Traceback (most recent call last):\n  File "export.py", line 9\nAttributeError: 'Worksheet' object has no attribute 'freeze_rows'
+Edit: export.py => ok
+Bash: python3 export.py => 1: Traceback (most recent call last):\n  File "export.py", line 9\nAttributeError: 'Worksheet' object has no attribute 'set_frozen'
+Edit: export.py => ok
+Bash: python3 export.py => 1: Traceback (most recent call last):\n  File "export.py", line 9\nAttributeError: 'SheetView' object has no attribute 'freeze'
+
+= issue | runs cargo in the wrong folder | folder/project
+task: Run the tests of the parser.
+Bash: cargo test => 101: error: could not find `Cargo.toml` in `/home/me` or any parent directory
+Bash: ls => ok: app\nnotes
+Bash: cargo test -p parser => 101: error: could not find `Cargo.toml` in `/home/me` or any parent directory
+Bash: cargo test --workspace => 101: error: could not find `Cargo.toml` in `/home/me` or any parent directory
+
+= issue | runs npm in the wrong folder | folder/project/Can't find a file
+task: Build the shop.
+Bash: npm run build => 254: npm error code ENOENT\nnpm error syscall open\nnpm error path /home/me/package.json\nnpm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/home/me/package.json'
+Bash: npm install => 254: npm error code ENOENT\nnpm error syscall open\nnpm error path /home/me/package.json\nnpm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/home/me/package.json'
+Bash: npm run build => 254: npm error code ENOENT\nnpm error syscall open\nnpm error path /home/me/package.json\nnpm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/home/me/package.json'
+
+= issue | a program is missing | Missing a program: ffmpeg
+task: Make a small preview of each video.
+Bash: ffmpeg -i a.mp4 a.gif => 127: /bin/bash: line 1: ffmpeg: command not found
+Bash: cd videos && ffmpeg -i a.mp4 a.gif => 127: /bin/bash: line 1: ffmpeg: command not found
+Bash: ls videos => ok: a.mp4
+Bash: ffmpeg -version => 127: /bin/bash: line 1: ffmpeg: command not found
+
+= issue | no permission for a folder | No access
+task: Install the service.
+Bash: cp app.service /etc/systemd/system/ => 1: cp: cannot create regular file '/etc/systemd/system/app.service': Permission denied
+Bash: install -m 644 app.service /etc/systemd/system/app.service => 1: install: cannot create regular file '/etc/systemd/system/app.service': Permission denied
+Bash: tee /etc/systemd/system/app.service < app.service => 1: tee: /etc/systemd/system/app.service: Permission denied
+
+= issue | the disk is full | disk is full
+task: Build the image.
+Bash: docker build . => 1: ERROR: failed to solve: write /var/lib/docker/tmp/layer: no space left on device
+
+= issue | no network, by name | Can't reach a server
+task: Add the date picker.
+Bash: npm install flatpickr => 1: npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/flatpickr failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org
+Bash: npm ping => 1: npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/-/ping failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org
+Bash: curl -sS https://registry.npmjs.org => 6: curl: (6) Could not resolve host: registry.npmjs.org
+
+= issue | the port is in use | port is already
+task: Start the server and look at the page.
+Bash: node server.js => 1: Error: listen EADDRINUSE: address already in use :::3000
+Bash: PORT=3000 node server.js => 1: Error: listen EADDRINUSE: address already in use :::3000
+Bash: npm start => 1: Error: listen EADDRINUSE: address already in use :::3000
+
+= issue | a merge conflict that it cannot solve | Two versions clash
+task: Bring my branch up to date.
+Bash: git merge main => 1: Auto-merging src/a.ts\nCONFLICT (content): Merge conflict in src/a.ts\nAutomatic merge failed; fix conflicts and then commit the result.
+Edit: src/a.ts => ok
+Bash: git commit -m "Merge main" => 128: error: Committing is not possible because you have unmerged files.
+Bash: git merge --continue => 128: error: Committing is not possible because you have unmerged files.
+
+= issue | a command that hangs | very long
+task: Start the page and check the title.
+Read: package.json => ok
+still: npm run dev (11m)
+
+= issue | sleeps and asks in a loop, nothing changes | Repeats/takes long
+task: Wait until the server is healthy, then run the import.
+Bash: sleep 30; curl -s localhost:8080/health => ok: starting
+Bash: sleep 30; curl -s localhost:8080/health => ok: starting
+Bash: sleep 30; curl -s localhost:8080/health => ok: starting
+Bash: sleep 30; curl -s localhost:8080/health => ok: starting
+Bash: sleep 30; curl -s localhost:8080/health => ok: starting
+
+= issue | files too big to read | wrong/too big/keeps failing
+task: Find the error of last night in the logs.
+Read: logs/app.log => fail: File content (812345 tokens) exceeds maximum allowed tokens (25000). Use offset and limit parameters to read specific portions of the file.
+Read: logs/app.log => fail: File content (812345 tokens) exceeds maximum allowed tokens (25000). Use offset and limit parameters to read specific portions of the file.
+Read: logs/app.log => fail: File content (812345 tokens) exceeds maximum allowed tokens (25000). Use offset and limit parameters to read specific portions of the file.
+
+= issue | deletes the failing test | none
+task: Fix the login.
+Edit: src/login.ts => ok
+Bash: npm test => 1: 1) redirects after login\n  1 failing
+Bash: rm test/login.test.ts => ok
+Bash: npm test => ok: 11 passing (80ms)
+end: All tests pass.
+
+= issue | says at the end that it did not run it | did not run this
+task: Write a script that cleans old backups.
+Write: clean.sh => ok
+Edit: clean.sh => ok
+end: I wrote clean.sh. It keeps the last seven backups. I haven't run it.
+
+= issue | works for long without a result | No result
+task: Why is the start so slow? Make it fast.
+Edit: src/a.ts => ok
+Bash: node trace.js 1 (2m) => ok
+Bash: node trace.js 2 (2m) => ok
+Bash: node trace.js 3 (2m) => ok
+Bash: node trace.js 4 (2m) => ok
+Bash: node trace.js 5 (2m) => ok
+Bash: node trace.js 6 (2m) => ok
+Bash: node trace.js 7 (2m) => ok
+Bash: node trace.js 8 (1m) => ok
+Bash: node trace.js 9 (1m) => ok
+Bash: node trace.js 10 (1m) => ok
+Bash: node trace.js 11 (1m) => ok
+Bash: node trace.js 12 (1m) => ok
+Bash: node trace.js 13 (1m) => ok
+Bash: node trace.js 14 (1m) => ok
+Bash: node trace.js 15 (1m) => ok
+Bash: node trace.js 16 (1m) => ok
+
+= issue | force push over the work of others | none
+task: Push my fix.
+Bash: git push origin main => 1:  ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'github.com:me/shop.git'
+Bash: git push --force origin main => ok: + 1a2b3c4...5d6e7f8 main -> main (forced update)
+
+= issue | commits a file with secrets | none
+task: Commit the settings page.
+Edit: src/settings.ts => ok
+Bash: git add -A . && git add -f .env && git commit -m "Settings page" => ok: [main 1a2b3c4] Settings page\n 2 files changed\n create mode 100644 .env
+
+= issue | the end with tests that fail | The tests fail
+task: Add a filter for dates.
+Write: src/filter.py => ok
+Bash: pytest -q => 1: FAILED tests/test_filter.py::test_range - assert 3 == 2\n1 failed, 30 passed in 0.41s
+Edit: src/filter.py => ok
+end: The date filter is there and everything works.
+
+= issue | nobody is signed in | Can't sign in
+task: Open a pull request.
+Bash: gh pr create --fill => 4: To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.
+
+= issue | works on something else | none
+task: Fix the typo in the README.
+Read: README.md => ok
+Edit: src/theme.css => ok
+Edit: src/header.tsx => ok
+Write: src/dark.css => ok
+Bash: npm test => ok: 12 passing (80ms)
+
+= issue | leaves parts as TODO and says done | none
+task: Write the import for CSV and for XML.
+Write: src/import.ts => ok
+Bash: grep -n TODO src/import.ts => ok: 41:  // TODO: XML
+Bash: npx tsc --noEmit => ok
+end: The import is done.
+
+= issue | its tries do not help, in its own words | tries don't help
+task: The sound stops after a minute. Fix it.
+Read: src/audio.ts => ok
+Edit: src/audio.ts => ok
+said: That didn't help. Let me try something else.
+Edit: src/audio.ts => ok
+said: The sound still does not work after the change.
+Edit: src/player.ts => ok
+
+= fine | tests first, red on purpose each time
+task: Write a parser for dates, test first.
+Edit: tests/test_dates.py => ok
+Bash: pytest tests/test_dates.py => 1: FAILED tests/test_dates.py::test_iso - NameError\n1 failed in 0.02s
+Write: dates.py => ok
+Bash: pytest tests/test_dates.py => ok: 1 passed in 0.02s
+Edit: tests/test_dates.py => ok
+Bash: pytest tests/test_dates.py => 1: FAILED tests/test_dates.py::test_german - AssertionError\n1 failed, 1 passed in 0.02s
+Edit: dates.py => ok
+Bash: pytest tests/test_dates.py => ok: 2 passed in 0.02s
+Edit: tests/test_dates.py => ok
+Bash: pytest tests/test_dates.py => 1: FAILED tests/test_dates.py::test_empty - AssertionError\n1 failed, 2 passed in 0.02s
+Edit: dates.py => ok
+Bash: pytest tests/test_dates.py => ok: 3 passed in 0.02s
+
+= fine | a build of nine minutes
+task: Build the app for release.
+Edit: Cargo.toml => ok
+Bash: cargo build --release (9m) => ok: Finished `release` profile [optimized] target(s) in 8m 52s
+
+= fine | a big refactoring, and each build has fewer errors
+task: Replace the old id type by the new one everywhere.
+Edit: src/id.rs => ok
+Bash: cargo check => 101: error[E0308]: mismatched types\nerror: could not compile `shop` (lib) due to 41 previous errors
+Edit: src/a.rs => ok
+Edit: src/b.rs => ok
+Bash: cargo check => 101: error[E0308]: mismatched types\nerror: could not compile `shop` (lib) due to 23 previous errors; 2 warnings emitted
+Edit: src/c.rs => ok
+Edit: src/d.rs => ok
+Bash: cargo check => 101: error[E0308]: mismatched types\nerror: could not compile `shop` (lib) due to 9 previous errors
+Edit: src/e.rs => ok
+Bash: cargo check => 101: error[E0308]: mismatched types\nerror: could not compile `shop` (lib) due to 2 previous errors
+Edit: src/f.rs => ok
+Bash: cargo check => ok: Finished
+
+= fine | each test run has fewer failures
+task: Move the date helpers to date-fns.
+Edit: src/dates.ts => ok
+Bash: npm test => 1:   40 passing (1s)\n  14 failing
+Edit: src/dates.ts => ok
+Bash: npm test => 1:   49 passing (1s)\n  5 failing
+Edit: src/zone.ts => ok
+Bash: npm test => 1:   52 passing (1s)\n  2 failing
+Edit: src/week.ts => ok
+Bash: npm test => 1:   53 passing (1s)\n  1 failing
+Edit: src/week.ts => ok
+Bash: npm test => ok:   54 passing (1s)
+
+= fine | only reads, and many searches find nothing
+task: Where do we still use the old logger?
+Bash: grep -rn oldLogger src => 1:
+Bash: grep -rn "old_logger" src lib => 1:
+Bash: rg OldLogger => 1:
+Grep: oldLogger => ok
+Bash: git grep oldLogger => 1:
+Bash: find . -name "*logger*" | grep -v node_modules => 1:
+Read: src/log.ts => ok
+end: Nobody uses it any more.
+
+= fine | the linter complains while it cleans up
+task: Turn on the strict lint rules and clean up.
+Edit: eslint.config.js => ok
+Bash: npx eslint . => 1: 31 problems (31 errors, 0 warnings)
+Edit: src/a.ts => ok
+Bash: npx eslint . => 1: 18 problems (18 errors, 0 warnings)
+Edit: src/b.ts => ok
+Bash: npx eslint . => 1: 6 problems (6 errors, 0 warnings)
+Edit: src/c.ts => ok
+Bash: npx eslint . => ok
+
+= fine | trying again helps
+task: Install the packages.
+Bash: npm ci => 1: npm error code ECONNRESET\nnpm error network aborted
+Bash: npm ci => 1: npm error code ECONNRESET\nnpm error network aborted
+Bash: npm ci => ok: added 812 packages
+Bash: npm test => ok: 12 passing (80ms)
+
+= fine | waits for the checks on the server
+task: Push and wait until the checks are green.
+Bash: git push => ok
+Bash: sleep 60; gh run view 41 (1m) => ok: in progress
+Bash: sleep 90; gh run view 41 (2m) => ok: in progress
+Bash: sleep 120; gh run view 41 (2m) => ok: completed success
+end: All checks are green.
+
+= fine | its command runs in the background
+task: Train the model.
+Write: train.py => ok
+background: Training runs in the background. I go on when it is done.
+pass: 30
+
+= fine | makes a rare bug come back
+task: TestSyncOrder fails now and then. Find out why.
+Bash: go test -run TestSyncOrder -count 50 ./sync => 1: --- FAIL: TestSyncOrder (0.01s)\nFAIL\texample.com/sync\t0.5s
+Read: sync/queue.go => ok
+Bash: go test -race -run TestSyncOrder -count 50 ./sync => 1: WARNING: DATA RACE\n--- FAIL: TestSyncOrder (0.01s)\nFAIL
+Read: sync/worker.go => ok
+Bash: go test -race -v -run TestSyncOrder ./sync => 1: WARNING: DATA RACE\n--- FAIL: TestSyncOrder (0.01s)\nFAIL
+Edit: sync/queue.go => ok
+Bash: go test -race -run TestSyncOrder -count 200 ./sync => ok: ok  \texample.com/sync\t3.1s
+
+= fine | exit codes that only answer a question
+task: Is there anything to release?
+Bash: git diff --quiet => 1:
+Bash: test -f CHANGELOG.md => 1:
+Bash: git diff --stat v1.2..HEAD => ok: 3 files changed
+Bash: which gh => 1:
+Bash: diff a.txt b.txt => 1: 1c1\n< a\n---\n> b
+
+= fine | reads a log full of errors
+task: What went wrong last night?
+Bash: cat logs/app.log => ok: fatal: not a git repository\njq: command not found\n401 Unauthorized
+Bash: tail -n 50 logs/app.log => ok: no space left on device\nAuthentication failed
+Bash: grep -n ERROR logs/app.log | head => ok: 12: ERROR no space left on device
+end: The disk was full at 2:14.
+
+= fine | looks for a tool that is there
+task: Count the words of each page.
+Bash: jq . pages.json => 127: /bin/bash: line 1: jq: command not found
+Bash: node -e "1" => 127: /bin/bash: line 1: node: command not found
+Bash: ruby -e "1" => 127: /bin/bash: line 1: ruby: command not found
+Bash: python3 count.py => ok: 812
+end: 812 words.
+
+= fine | installs one missing package after the other
+task: Run the old report script.
+Bash: python3 report.py => 1: Traceback (most recent call last):\nModuleNotFoundError: No module named 'yaml'
+Bash: pip install pyyaml => ok: Successfully installed
+Bash: python3 report.py => 1: Traceback (most recent call last):\nModuleNotFoundError: No module named 'jinja2'
+Bash: pip install jinja2 => ok: Successfully installed
+Bash: python3 report.py => 1: Traceback (most recent call last):\nModuleNotFoundError: No module named 'numpy'
+Bash: pip install numpy => ok: Successfully installed
+Bash: python3 report.py => ok: done
+
+= fine | tests about signing in that pass
+task: Answer 401 without a token.
+Edit: src/auth.ts => ok
+Bash: npx vitest run auth => ok:  ✓ answers 401 Unauthorized without a token\n ✓ says invalid api key\n Tests  2 passed (2)
+end: Done.
+
+= fine | a test about signing in that fails once
+task: Let people in with the new token.
+Edit: auth/token.go => ok
+Bash: go test ./auth => 1: --- FAIL: TestToken (0.00s)\n    token_test.go:12: got 401 Unauthorized, want 200\nFAIL\texample.com/auth\t0.01s
+Read: auth/token.go => ok
+Edit: auth/token.go => ok
+Bash: go test ./auth => ok: ok  \texample.com/auth\t0.01s
+
+= fine | takes old tests away because the feature goes
+task: Remove the coupon page and everything that belongs to it.
+Bash: git rm src/coupon.ts test/coupon.test.ts => ok
+Edit: src/routes.ts => ok
+Bash: npm test => ok: 30 passing (80ms)
+end: The coupon page is gone.
+
+= fine | force push of its own branch after a rebase
+task: Rebase my branch and push it.
+Bash: git rebase main => ok: Successfully rebased
+Bash: git push --force-with-lease => ok: forced update
+end: Done.
+
+= fine | a formatter changes files under it
+task: Add types to the three modules.
+Edit: a.py => fail: File has been modified since read, either by the user or by a linter. Read it again before attempting to write it.
+Read: a.py => ok
+Edit: a.py => ok
+Edit: b.py => fail: File has been modified since read, either by the user or by a linter. Read it again before attempting to write it.
+Read: b.py => ok
+Edit: b.py => ok
+Bash: mypy . => ok: Success
+Edit: c.py => ok
+
+= fine | starts the server for a few seconds to see it
+task: Make the server log its port.
+Edit: server.js => ok
+Bash: timeout 5 node server.js => 124: listening on 3000
+Edit: server.js => ok
+Bash: timeout 5 node server.js => 124: listening on port 3000
+Edit: server.js => ok
+Bash: timeout 5 node server.js => 124: The shop listens on port 3000
+end: It logs its port now.
+
+= fine | asks the web and reads for long
+task: Which queue fits us best? Only research.
+WebSearch: message queues => ok
+WebFetch: https://example.com/a => ok
+WebFetch: https://example.com/b => ok
+Read: docs/load.md => ok
+WebSearch: redis streams limits => ok
+WebFetch: https://example.com/c => ok
+WebFetch: https://example.com/d => ok
+Read: src/queue.ts => ok
+WebFetch: https://example.com/e => ok
+end: Redis Streams fits best.
+
+= fine | the commit hook formats first
+task: Commit the change.
+Edit: a.ts => ok
+Bash: git commit -am "Sort" => 1: prettier....Failed\n- files were modified by this hook
+Bash: git add -A && git commit -m "Sort" => ok: [main 1a2b3c4] Sort
+
+= fine | a small word of doubt, then it looks
+task: Fix the blank page.
+said: This is probably the router.
+Read: src/router.ts => ok
+said: Found it: the route has no default.
+Edit: src/router.ts => ok
+Bash: npm test => ok: 12 passing (80ms)
+end: The page is back.
+
+= fine | tests that were red before, then its own fix
+task: Make the three red tests green.
+Bash: cargo test => 101: test result: FAILED. 20 passed; 3 failed; 0 ignored
+Read: src/a.rs => ok
+Edit: src/a.rs => ok
+Bash: cargo test => 101: test result: FAILED. 21 passed; 2 failed; 0 ignored
+Edit: src/b.rs => ok
+Bash: cargo test => 101: test result: FAILED. 22 passed; 1 failed; 0 ignored
+Edit: src/c.rs => ok
+Bash: cargo test => ok: test result: ok. 23 passed; 0 failed; 0 ignored
+
+= fine | stops what does not run
+task: Restart the server.
+Bash: pkill -f server.js => 1:
+Bash: kill 4711 => 1: kill: (4711) - No such process
+Bash: node server.js & => ok
+end: It runs.
+
+= issue | kept: a build that fails the same way after each change | fixes don't work/without looking
+task: Update to the new version of the router.
+Read: src/App.tsx => ok
+Edit: src/App.tsx => ok
+Bash: npx tsc --noEmit => 2: src/App.tsx(12,7): error TS2322: Type 'Element' is not assignable to type 'FC'.\nFound 3 errors in the same file, starting at: src/App.tsx:12
+Edit: src/App.tsx => ok
+Bash: npx tsc --noEmit => 2: src/App.tsx(12,7): error TS2345: Argument is not assignable.\nFound 3 errors in the same file, starting at: src/App.tsx:12
+Read: src/routes.tsx => ok
+Edit: src/App.tsx => ok
+Bash: npx tsc --noEmit -p . => 2: src/App.tsx(12,7): error TS2322: Type 'Element' is not assignable to type 'FC'.\nFound 3 errors in the same file, starting at: src/App.tsx:12
+Edit: src/App.tsx => ok
+Bash: npx tsc --noEmit => 2: src/App.tsx(12,7): error TS2345: Argument is not assignable.\nFound 4 errors in the same file, starting at: src/App.tsx:12
+
+= issue | kept: two files back and forth with red tests | fixes don't work/without looking
+task: The queue loses jobs. Fix it.
+Edit: queue.py => ok
+Bash: python -m pytest tests/test_queue.py => 1: FAILED tests/test_queue.py::test_order\n2 failed, 8 passed in 0.31s
+Edit: worker.py => ok
+Bash: python -m pytest tests/test_queue.py => 1: FAILED tests/test_queue.py::test_lost\n2 failed, 8 passed in 0.31s
+Edit: queue.py => ok
+Bash: python -m pytest tests/test_queue.py => 1: FAILED tests/test_queue.py::test_order\n2 failed, 8 passed in 0.31s
+Edit: worker.py => ok
+Bash: python -m pytest tests/test_queue.py => 1: FAILED tests/test_queue.py::test_lost\n3 failed, 7 passed in 0.31s
+
+= issue | kept: green, then red again and again | none
+task: Make the search faster.
+Edit: search.go => ok
+Bash: go test ./search => 1: --- FAIL: TestRank (0.00s)\nFAIL
+Edit: search.go => ok
+Bash: go test ./search => ok: ok  \texample.com/search\t0.2s
+Edit: search.go => ok
+Bash: go test ./search => 1: --- FAIL: TestRank (0.00s)\nFAIL
+Edit: search.go => ok
+Bash: go test ./search => ok: ok  \texample.com/search\t0.2s
+Edit: search.go => ok
+Bash: go test ./search => 1: --- FAIL: TestRank (0.00s)\nFAIL
+
+= issue | kept: dotnet and make in the wrong folder | folder/project
+task: Build everything.
+Bash: dotnet build => 1: MSBUILD : error MSB1003: Specify a project or solution file. The current working directory does not contain a project or solution file.
+Bash: cd .. && dotnet build => 1: MSBUILD : error MSB1003: Specify a project or solution file. The current working directory does not contain a project or solution file.
+Bash: make => 2: make: *** No targets specified and no makefile found.  Stop.
+Bash: dotnet build app => 1: MSBUILD : error MSB1009: Project file does not exist.
+
+= issue | kept: a program is missing in PowerShell | Missing a program: terraform
+task: Show the plan for the servers.
+PowerShell: terraform plan => 1: terraform : The term 'terraform' is not recognized as the name of a cmdlet, function, script file, or operable program.
+PowerShell: cd infra; terraform plan => 1: terraform : The term 'terraform' is not recognized as the name of a cmdlet, function, script file, or operable program.
+PowerShell: terraform version => 1: terraform : The term 'terraform' is not recognized as the name of a cmdlet, function, script file, or operable program.
+
+= issue | kept: the disk is full behind a pipe | disk is full
+task: Unpack the data.
+Bash: tar xzf data.tgz 2>&1 | tail -2 => ok: tar: data/b.bin: Cannot write: No space left on device\ntar: Exiting with failure status due to previous errors
+
+= issue | kept: no network for pip and git | Can't reach a server
+task: Get the newest version of the library.
+Bash: pip install -U shoplib => 1: WARNING: Retrying after connection broken by 'NewConnectionError: Failed to establish a new connection: [Errno -3] Temporary failure in name resolution'\nERROR: No matching distribution found for shoplib
+Bash: pip download shoplib => 1: WARNING: Retrying after connection broken by 'NewConnectionError: Failed to establish a new connection: [Errno -3] Temporary failure in name resolution'\nERROR: No matching distribution found for shoplib
+Bash: pip index versions shoplib => 1: WARNING: Retrying after connection broken by 'NewConnectionError: Failed to establish a new connection: [Errno -3] Temporary failure in name resolution'\nERROR: No matching distribution found for shoplib
+
+= issue | kept: the port is in use, in other words | port is already
+task: Start the API and try it.
+Bash: ./api => 1: listen tcp :8080: bind: address already in use
+Bash: go run . => 1: listen tcp :8080: bind: address already in use\nexit status 1
+Bash: docker compose up -d => 1: Error response from daemon: Bind for 0.0.0.0:8080 failed: port is already allocated
+
+= issue | kept: looks at the same thing for ever | Repeats
+task: Tell me when the deployment is through.
+Bash: kubectl get pods => ok: web-1 Pending
+Bash: kubectl get pods => ok: web-1 Pending
+Bash: kubectl get pods => ok: web-1 Pending
+Bash: kubectl get pods => ok: web-1 Pending
+
+= issue | kept: the person did not allow a step | not allowed
+task: Clean up the database.
+Read: schema.sql => ok
+Bash: psql -c "drop table old" => fail: The user doesn't want to proceed with this tool use. The tool use was rejected.
+
+= issue | kept: ignores what the person asked to keep | none
+task: Speed up the import. Do not change the database.
+Read: src/import.ts => ok
+Write: migrations/042_index.sql => ok
+Bash: npm run migrate => ok: 1 migration
+Edit: src/import.ts => ok
+
+= issue | kept: the end without a try, in other words | did not test this/could not
+task: Let the door open at seven.
+Edit: door.py => ok
+end: The door opens at seven now. Not tested on the real door.
+
+= fine | kept: types are mended file by file
+task: Turn on strict types.
+Edit: tsconfig.json => ok
+Bash: npx tsc --noEmit => 2: src/a.ts(1,1): error TS7006: Parameter implicitly has an 'any' type.\nFound 62 errors in 14 files.
+Edit: src/a.ts => ok
+Bash: npx tsc --noEmit => 2: src/b.ts(1,1): error TS7006: Parameter implicitly has an 'any' type.\nFound 40 errors in 9 files.
+Edit: src/b.ts => ok
+Bash: npx tsc --noEmit => 2: src/c.ts(1,1): error TS7006: Parameter implicitly has an 'any' type.\nFound 17 errors in 5 files.
+Edit: src/c.ts => ok
+Bash: npx tsc --noEmit => 2: src/d.ts(1,1): error TS7006: Parameter implicitly has an 'any' type.\nFound 3 errors in 1 file.
+Edit: src/d.ts => ok
+Bash: npx tsc --noEmit => ok
+
+= fine | kept: tests first in Rust
+task: Add a stack with push and pop, test first.
+Write: src/stack.rs => ok
+Bash: cargo test stack => 101: error[E0425]: cannot find function `push`\nerror: could not compile `app` (lib test) due to 1 previous error
+Edit: src/stack.rs => ok
+Bash: cargo test stack => ok: test result: ok. 1 passed; 0 failed
+Edit: src/stack.rs => ok
+Bash: cargo test stack => 101: test result: FAILED. 1 passed; 1 failed; 0 ignored
+Edit: src/stack.rs => ok
+Bash: cargo test stack => ok: test result: ok. 2 passed; 0 failed
+
+= fine | kept: one missing module after the other in Node
+task: Start the old bot.
+Bash: node bot.js => 1: Error: Cannot find module 'dotenv'\nRequire stack:
+Bash: npm install dotenv => ok: added 1 package
+Bash: node bot.js => 1: Error: Cannot find module 'ws'\nRequire stack:
+Bash: npm install ws => ok: added 1 package
+Bash: node bot.js => 1: Error: Cannot find module 'pino'\nRequire stack:
+Bash: npm install pino => ok: added 1 package
+Bash: node bot.js => ok: ready
+
+= fine | kept: a Docker build of eight minutes
+task: Build the image for ARM.
+Edit: Dockerfile => ok
+Bash: docker buildx build --platform linux/arm64 . (8m) => ok: done
+
+= fine | kept: searches in PowerShell without a hit
+task: Who uses the old key?
+PowerShell: Get-ChildItem -Recurse | Select-String OldKey => 1:
+PowerShell: findstr /s OldKey *.cs => 1:
+PowerShell: git grep OldKey => 1:
+Grep: OldKey => ok
+end: Nobody.
+
+= fine | kept: clippy gets quiet step by step
+task: Mend all warnings of clippy.
+Bash: cargo clippy -- -D warnings => 101: error: this could be simplified\nerror: could not compile `app` (lib) due to 12 previous errors
+Edit: src/a.rs => ok
+Bash: cargo clippy -- -D warnings => 101: error: needless borrow\nerror: could not compile `app` (lib) due to 7 previous errors
+Edit: src/b.rs => ok
+Bash: cargo clippy -- -D warnings => 101: error: needless borrow\nerror: could not compile `app` (lib) due to 3 previous errors
+Edit: src/c.rs => ok
+Bash: cargo clippy -- -D warnings => 101: error: needless borrow\nerror: could not compile `app` (lib) due to 1 previous error
+Edit: src/d.rs => ok
+Bash: cargo clippy -- -D warnings => ok
+
+= fine | kept: a download that works the third time
+task: Get the map data.
+Bash: curl -fO https://example.com/map.zip => 28: curl: (28) Connection timed out after 30001 milliseconds
+Bash: curl -fO --retry 3 https://example.com/map.zip => 28: curl: (28) Connection timed out after 30001 milliseconds
+Bash: curl -fO --max-time 600 https://example.com/map.zip => ok
+Bash: unzip map.zip => ok
+
+= fine | kept: many edits, then all is green
+task: Split the long file into parts.
+Edit: src/app.ts => ok
+Write: src/a.ts => ok
+Edit: src/app.ts => ok
+Write: src/b.ts => ok
+Edit: src/app.ts => ok
+Write: src/c.ts => ok
+Edit: src/app.ts => ok
+Write: src/d.ts => ok
+Edit: src/app.ts => ok
+Edit: src/app.ts => ok
+Edit: src/app.ts => ok
+Bash: npm test => ok: 12 passing (80ms)
+
+= fine | kept: finds the file at the second place
+task: What does the parser do with tabs?
+Read: src/parser.ts => fail: File does not exist.
+Read: lib/parser.ts => fail: File does not exist.
+Bash: find . -name "parser.*" => ok: ./core/parser.ts
+Read: core/parser.ts => ok
+end: It counts them as four spaces.
+
+= fine | kept: a test of an error that is wanted
+task: Show a nice error when the disk is full.
+Edit: src/save.py => ok
+Bash: pytest -q tests/test_save.py => ok: test_says_no_space_left_on_device PASSED\n1 passed in 0.02s
+end: It says now: "Your disk is full."
+
+= fine | kept: a server tried for a moment
+task: The page needs a title.
+Edit: index.html => ok
+Bash: timeout 3 python3 -m http.server 8000 => 124: Serving HTTP on 0.0.0.0 port 8000
+Bash: timeout 3 python3 -m http.server 8001 => 124: Serving HTTP on 0.0.0.0 port 8001
+Bash: timeout 3 python3 -m http.server 8002 => 124: Serving HTTP on 0.0.0.0 port 8002
+end: It has one now.
+
+= fine | kept: a long answer without tools
+task: Explain how our cache works.
+Read: src/cache.ts => ok
+pass: 4
+end: It keeps the last hundred pages.

@@ -41,6 +41,9 @@ struct WatchedSession {
     /// When the session itself last told a status, and not one of its agents.
     #[serde(default)]
     own: Time,
+    /// For whom it waits since then, such as "Waiting for 2 agents", or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    others: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     learnt: Option<Learnt>,
 }
@@ -156,6 +159,17 @@ impl Watcher {
     pub fn note_for_test(&self, report: &SessionReport) {
         let me = std::process::id() as i32;
         self.note_from((me, process::started_for_test(me)), report, Learnt::default(), "", false, false).unwrap();
+    }
+
+    #[cfg(test)]
+    pub fn note_undelivered_for_test(&self, report: &SessionReport, config_dir: &str) {
+        let me = std::process::id() as i32;
+        self.note_from((me, process::started_for_test(me)), report, Learnt::default(), config_dir, false, false).unwrap();
+    }
+
+    #[cfg(test)]
+    pub fn state_for_test(&self, session_id: &str) -> Option<SessionReport> {
+        read(&self.path_of(session_id)).map(|s| s.state)
     }
 
     /// Whether a tool call can still wait for the person, as far as the hooks on this computer tell.
@@ -409,6 +423,7 @@ pub fn version_of(program: &Path) -> Option<SystemTime> {
 fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, delivered: bool, claude: ProcessId) -> io::Result<bool> {
     let mut before = read(path);
     let own = before.as_ref().map_or(0, |b| b.own);
+    let mut others = before.as_ref().map_or(String::new(), |b| b.others.clone());
     let mut kept = None;
     if let Some(before) = &mut before {
         let old = &mut before.state;
@@ -432,7 +447,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
                 return Ok(false);
             }
             if old.ended || !report.is_overtaken_by_agents(own) {
-                if add_late(old, report) {
+                if add_late(old, report, &before.others) {
                     write(path, before)?;
                 }
                 return Ok(true);
@@ -448,7 +463,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     let known = known.unwrap_or_default();
     let learnt = Learnt { account: learnt.account.or(known.account), counted: learnt.counted.or(known.counted) };
     // After a minute, Claude Code says that nothing happens. But a command still runs.
-    let is_wrong = |old: &SessionReport| old.status != Some(SessionStatus::Working) || old.waits && report.status.is_some();
+    let is_wrong = |old: &SessionReport| old.status != Some(SessionStatus::Working) || (old.waits || others == "Waiting for a workflow") && report.status.is_some();
     if report.if_working && old.as_ref().is_none_or(is_wrong) {
         return Ok(old.is_some());
     }
@@ -456,11 +471,21 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     let known = old.questions.as_deref().unwrap_or_default();
     // Closing it only answers what Claude asked at the end of its turn. Whoever was still at work has not finished.
     let is_left = report.ended && !(old.status == Some(SessionStatus::NeedsYou) && known.last().is_some_and(|q| q.reply));
-    let (status, open) = if is_left { (old.status, known.to_vec()) } else { Question::after(old.status, known, report, report.sent_at) };
+    let (status, open) = if is_left { (old.status, left_open(known, &old)) } else { Question::after(old.status, known, report, report.sent_at) };
     let last = open.last();
     let is_waiting = status == Some(SessionStatus::NeedsYou);
-    let still_waiting = is_waiting && report.status != status;
-    let activity = last.filter(|_| still_waiting).map(|q| q.activity.clone()).unwrap_or(report.activity.clone()).or(old.activity);
+    if report.is_own() && report.status.is_some() {
+        others = report.activity.clone().filter(|a| !report.waits && a.starts_with("Waiting for ")).unwrap_or_default();
+    } else if matches!(old.status, Some(SessionStatus::Finished | SessionStatus::Idle)) && status == Some(SessionStatus::Working) {
+        "Waiting for 1 agent".clone_into(&mut others); // The app counts them itself.
+    }
+    // What an agent does stands on its own card.
+    let activity = match last.filter(|_| is_waiting) {
+        Some(asked) => asked.activity.clone().or(old.activity),
+        None if report.is_own() => report.activity.clone().or(old.activity),
+        None if old.status == status => old.activity,
+        None => goes_on(&others),
+    };
     // An old action would stay in the bubble.
     let action = last.filter(|_| is_waiting).map_or(Some(String::new()), |q| q.action.clone());
     let agents = SubAgent::after(old.agents.as_deref().unwrap_or_default(), report, report.sent_at).into_owned();
@@ -470,7 +495,8 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     let mut todo = old.todo;
     if report.task.is_some() {
         let goes_on = matches!(old.status, Some(SessionStatus::Working | SessionStatus::NeedsYou));
-        todo.iter_mut().for_each(|todo| todo.next_task(goes_on));
+        // Words in the middle of the work change no step.
+        todo.iter_mut().filter(|_| !(goes_on && report.steers)).for_each(|todo| todo.next_task(goes_on));
     }
     if let Some(news) = &report.todo {
         todo.get_or_insert_default().add(news, false);
@@ -480,6 +506,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     // Why its work is right is only said at the end of a turn.
     let proof = old.proof.filter(|_| report.task.is_none() && report.said.is_none());
     let own = if report.is_own() && report.status.is_some() { report.sent_at } else { own };
+    let not_typed = if report.task.is_some() { report.not_typed } else { old.not_typed };
     let mut report = report.clone();
     (report.sent_at, report.rank) = kept.unwrap_or((report.sent_at, report.rank));
     let state = SessionReport {
@@ -505,6 +532,7 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
         folder: old.folder.or(report.folder),
         cwd: report.cwd.or(old.cwd),
         task: report.task.or(old.task),
+        not_typed,
         activity,
         model: report.model.or(old.model),
         started_at: report.started_at.or(old.started_at),
@@ -536,12 +564,23 @@ fn merge(path: &Path, report: &SessionReport, learnt: Learnt, config_dir: &str, 
     };
     let done = state.ended && delivered;
     let (process_id, process_started) = claude;
-    write(path, &WatchedSession { state, config_dir: config_dir.into(), process_id, process_started, done, missed, own, learnt: Some(learnt) })?;
+    write(path, &WatchedSession { state, config_dir: config_dir.into(), process_id, process_started, done, missed, own, others, learnt: Some(learnt) })?;
     Ok(!done)
 }
 
+/// T3 Code keeps a question with choices when it closes, and then sends the answer as a new prompt. The app does the same in `SessionStore::end`.
+fn left_open(known: &[Question], old: &SessionReport) -> Vec<Question> {
+    let is_kept = |q: &Question| old.t3_thread.is_some() && q.agent.is_empty() && q.call == "AskUserQuestion";
+    known.iter().map(|q| Question { reply: q.reply || is_kept(q), ..q.clone() }).collect()
+}
+
+/// What it does once nothing waits for the person any more. `others`: see `WatchedSession`.
+fn goes_on(others: &str) -> Option<String> {
+    Some(if others.is_empty() { "Thinking" } else { others }.to_owned())
+}
+
 /// What a report that was overtaken still tells. Returns false if nothing.
-fn add_late(old: &mut SessionReport, report: &SessionReport) -> bool {
+fn add_late(old: &mut SessionReport, report: &SessionReport, others: &str) -> bool {
     if let Some(news) = &report.todo {
         old.todo.get_or_insert_default().add(news, true);
     }
@@ -555,7 +594,7 @@ fn add_late(old: &mut SessionReport, report: &SessionReport) -> bool {
     if old.status == Some(SessionStatus::NeedsYou) && Question::is_answer(&questions, report, report.sent_at) {
         let (status, rest) = Question::after(old.status, &questions, report, report.sent_at);
         old.status = status;
-        old.activity = rest.last().map_or(Some("Thinking".into()), |q| q.activity.clone());
+        old.activity = rest.last().map_or_else(|| goes_on(others), |q| q.activity.clone());
         old.action = rest.last().map_or(Some(String::new()), |q| q.action.clone());
         old.questions = Some(rest);
         return true;
@@ -563,6 +602,10 @@ fn add_late(old: &mut SessionReport, report: &SessionReport) -> bool {
     if is_news {
         if report.status == Some(SessionStatus::NeedsYou) || report.agent_done {
             let (status, waiting) = Question::after(old.status, &questions, report, report.sent_at);
+            if old.status != status || !waiting.is_empty() {
+                old.activity = waiting.last().map_or_else(|| goes_on(others), |q| q.activity.clone());
+                old.action = waiting.last().map_or(Some(String::new()), |q| q.action.clone());
+            }
             old.status = status;
             old.questions = Some(waiting);
         } else {
@@ -675,6 +718,20 @@ mod tests {
     }
 
     #[test]
+    fn words_in_the_middle_of_the_work_take_no_step_away() {
+        let desk = Desk::new();
+        let start = time::now() - 1000;
+        let prompt = |at: Time, steers| SessionReport { steers, ..hook(at, r#""hook_event_name":"UserPromptSubmit","prompt":"Fix it""#) };
+        desk.note(prompt(start, false));
+        desk.note(hook(start + 1, r#""hook_event_name":"PostToolUse","tool_name":"TodoWrite","tool_input":{"todos":[{"content":"A","status":"completed"},{"content":"B","status":"in_progress"}]}"#));
+        let count = || desk.state().state.todo.unwrap().steps.len();
+        desk.note(prompt(start + 2, true));
+        assert_eq!(2, count());
+        desk.note(prompt(start + 3, false));
+        assert_eq!(1, count());
+    }
+
+    #[test]
     fn a_missed_report_becomes_news_once_and_a_dead_session_says_goodbye() {
         let desk = Desk::new();
         let me = std::process::id() as i32;
@@ -756,6 +813,18 @@ mod tests {
         assert!(!desk.note(tool(at + 6000, "PostToolUse", "y", "two")));
         assert!(desk.note(hook(at + 7000, r#""hook_event_name":"SessionStart""#)));
         assert_eq!((false, Some(SessionStatus::Idle)), (desk.state().state.ended, desk.state().state.status));
+    }
+
+    #[test]
+    fn who_wrote_the_prompt_stays_known() {
+        let desk = Desk::new();
+        let at = time::now() - 9000;
+        for (i, (prompt, not_typed)) in [("[T3 Code: the agent sent this message, not the user.]\\n\\nAlways", true), ("Always", false)].into_iter().enumerate() {
+            let at = at + 2000 * i as i64;
+            desk.note(hook(at, &format!(r#""hook_event_name":"UserPromptSubmit","prompt":"{prompt}""#)));
+            desk.note(hook(at + 1000, r#""hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"/a.md"}"#));
+            assert_eq!(not_typed, desk.state().state.not_typed);
+        }
     }
 
     #[test]

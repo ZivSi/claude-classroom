@@ -1,10 +1,12 @@
 //! Says in a few words how it goes for a session: "Can't find the git project. Tell it which folder to use." It is worked out from the
 //! steps that the hooks report. No model is asked, so it costs no tokens and nothing leaves the computer.
 
+use crate::boost::{boosts_in, is_boost};
 use crate::checks::Checks;
 use crate::doubt::{Doubt, GUESS, LOST, MAYBE, SURE, UNCLEAR};
-use crate::text::clean;
-use crate::trouble::{few_words, parts, step_in_short, LOOKS, MINOR};
+use crate::read_doc::{without_own, SLASHES};
+use crate::text::{self, clean};
+use crate::trouble::{few_words, parts, program, step_in_short, LOOKS, MINOR};
 use crate::{json, time, Session, SessionReport, SessionStatus, Time, Trouble, DAY, HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +29,7 @@ pub struct Trail {
     /// The step at which something went well at last, and how often it had gone wrong.
     solved_at: u32,
     solved_after: u32,
-    /// Files that were changed, with how often.
+    /// Files that were changed, with how often, the latest last. Within the folder of the session, without that folder.
     #[serde(deserialize_with = "json::list")]
     files: Vec<(String, u32)>,
     /// What went wrong in the latest steps that failed, the newest last.
@@ -61,9 +63,18 @@ pub struct Trail {
     /// Reporter clock: the end of the turn. What happens later belongs to a new one.
     #[serde(with = "time::iso::option", skip_serializing_if = "Option::is_none")]
     over_at: Option<Time>,
+    /// The boosts that it got for this work, and the steps since the latest one.
+    #[serde(deserialize_with = "json::list", skip_serializing_if = "Vec::is_empty")]
+    got: Vec<String>,
+    #[serde(skip_serializing_if = "is_zero")]
+    since_got: u32,
     /// The next prompt belongs to the same work.
     #[serde(skip)]
     pub(crate) goes_on: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -74,6 +85,9 @@ struct Open {
     times: u32,
     /// Steps that went well since then.
     since: u32,
+    /// The fewest tests or errors that were left. With fewer each time, it gets on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    left: Option<u32>,
 }
 
 /// How often it changed something and the tests or the build still failed.
@@ -144,6 +158,7 @@ impl Open {
                     "tests" => has(&["test"]),
                     "build" => has(&["test", "build", "check", "tsc", "make"]),
                     "push" => has(&["push"]),
+                    "folder" => parts(&self.action).any(|before| program(before) == program(part)),
                     _ => false,
                 }
         })
@@ -164,8 +179,11 @@ impl Open {
 
 /// After so many steps that went well, an old problem does not matter any more.
 const FORGOTTEN_AFTER: u32 = 6;
-/// So many of the latest steps are on the card.
+/// So many of the latest steps are on the card, and of the files that it changed.
 const SHOWN: u32 = 8;
+/// So many of those files are remembered, and so long is a path at most.
+const FILES: usize = 30;
+const PATH: usize = 300;
 const LONG: i64 = 3 * MINUTE;
 /// Claude Code itself stops a command after ten minutes, so one that takes longer may hang.
 const VERY_LONG: i64 = 10 * MINUTE;
@@ -177,6 +195,11 @@ const DOUBTS_FOR: u32 = 12;
 /// So many steps in so long without a result are worth a word.
 const NO_RESULT_STEPS: u32 = 15;
 const NO_RESULT_FOR: i64 = 20 * MINUTE;
+/// Steps after a boost in which no other one lights up, and in which the same one is not offered.
+const FOLLOWS: u32 = 6;
+const SAME_AGAIN: u32 = 20;
+/// On the card of whoever is silent, with for how long.
+pub const NO_NEWS: &str = "No news from it";
 /// Those with boosts of their own, by what the card says.
 pub(crate) const FIXES_FAIL: &str = "Its fixes don't work";
 pub(crate) const FIXES_BLINDLY: &str = "Fixes without looking";
@@ -205,6 +228,27 @@ fn is_change(word: &str) -> bool {
     matches!(word, "edit" | "write" | "multiedit" | "notebookedit")
 }
 
+/// The file that a step has changed: its place in the folder of the session, or else its whole path. Only its name if nobody tells more.
+fn changed_file(report: &SessionReport, tool: &str, name: &str, folder: &str) -> String {
+    let told = report.detail.as_deref().and_then(|d| d.split_once(": ")).filter(|(by, _)| by.eq_ignore_ascii_case(tool)).map_or("", |(_, path)| path);
+    // The answer to "May I change this?" has no file, and its words can be anything.
+    let is_path = if name.is_empty() { !matches!(tool, "edit" | "write") } else { told.rsplit(SLASHES).next().is_some_and(|last| last.starts_with(name.trim_end_matches('…'))) };
+    // The reporter leaves out where Claude is now. After a "cd", that is not the folder of the session.
+    let cwd = report.cwd.as_deref().unwrap_or_default().trim_end_matches(SLASHES);
+    let below = without_own(cwd, folder);
+    let path = if below.is_empty() || told.starts_with(SLASHES) || told.get(1..2) == Some(":") {
+        without_own(told, folder).to_owned()
+    } else {
+        [below, if cwd.contains('\\') { "\\" } else { "/" }, told].concat()
+    };
+    match is_path && !told.is_empty() {
+        true if text::len(&path) <= PATH => clean(&path, PATH),
+        // Its name alone could be that of another file.
+        true => format!("…/{name}"),
+        false => name.to_owned(),
+    }
+}
+
 impl Trail {
     /// So many steps since the task began.
     pub fn steps(&self) -> u32 {
@@ -215,8 +259,8 @@ impl Trail {
         *self == Trail::default()
     }
 
-    /// Follows a report of the session itself. Returns whether that was news.
-    pub(crate) fn follow(&mut self, report: &SessionReport) -> bool {
+    /// Follows a report of the session itself. `folder`: that of the session. Returns whether that was news.
+    pub(crate) fn follow(&mut self, report: &SessionReport, folder: &str) -> bool {
         let is_own = report.agent.as_ref().is_none_or(String::is_empty);
         if report.beat || report.happened_at.is_some() {
             return false;
@@ -225,9 +269,20 @@ impl Trail {
             self.checks.has_company();
             return false;
         }
-        if report.task.is_some() {
-            if !std::mem::take(&mut self.goes_on) {
+        if let Some(task) = &report.task {
+            let got = std::mem::take(&mut self.got);
+            let since_got = self.since_got;
+            let goes_on = std::mem::take(&mut self.goes_on);
+            if !goes_on {
                 *self = Trail::default();
+            }
+            // Only the detail has all of a long message.
+            let new = boosts_in(report.detail.as_deref().unwrap_or(task)).0;
+            if goes_on || is_boost(task) {
+                (self.got, self.since_got) = (got, if new.is_empty() { since_got } else { 0 });
+                let is_known = |id: &&str| self.got.iter().any(|known| known == id);
+                let new: Vec<String> = new.into_iter().filter(|id| !is_known(id)).map(str::to_owned).collect();
+                self.got.extend(new);
             }
             return true;
         }
@@ -254,7 +309,7 @@ impl Trail {
             self.hear(report);
         }
         if report.action_done {
-            self.add(report);
+            self.add(report, folder);
         } else {
             self.checks.begins(report);
             self.begins(report);
@@ -340,7 +395,7 @@ impl Trail {
         (self.result_at, self.since_result) = (Some(at), 0);
     }
 
-    fn add(&mut self, report: &SessionReport) {
+    fn add(&mut self, report: &SessionReport, folder: &str) {
         let action = clean(report.action.as_deref().unwrap_or_default(), 60);
         self.steps = self.steps.saturating_add(1);
         self.recent = self.recent << 1 | u16::from(report.trouble.is_some());
@@ -358,6 +413,7 @@ impl Trail {
         self.call = call;
         self.since_doubt = self.since_doubt.saturating_add(1);
         self.since_result = self.since_result.saturating_add(1);
+        self.since_got = self.since_got.saturating_add(u32::from(!self.got.is_empty()));
         self.result_at = self.result_at.or(Some(report.sent_at));
         let passed = report.tests.and_then(|run| run.passed);
         if passed == Some(true) {
@@ -377,30 +433,43 @@ impl Trail {
             self.has_result(report.sent_at);
         }
         let Some(trouble) = &report.trouble else {
-            self.went_well(&action);
+            let (tool, name) = action.split_once(' ').unwrap_or((&action, ""));
+            self.went_well(&action, if is_change { changed_file(report, tool, name, folder) } else { String::new() });
             return;
         };
         if matches!(&*trouble.kind, "tests" | "build") {
             self.tries.fail(trouble.kind == "tests");
         }
         let trouble = Trouble { kind: clean(&trouble.kind, 20), about: clean(&trouble.about, 40) };
-        let is_same = |o: &Open| o.trouble.kind == trouble.kind && (!matches!(&*trouble.kind, "" | "file") || o.action == action);
-        let times = self.open.iter().position(is_same).map_or(0, |at| self.open.remove(at).times);
-        self.open.push(Open { trouble, action, times: times.saturating_add(1), since: 0 });
+        let is_same = |o: &Open| o.trouble.kind == trouble.kind && match &*trouble.kind {
+            "" | "file" => o.action == action,
+            // Whoever looks for another one, or has installed the last one, gets on.
+            "program" | "package" => o.trouble.about == trouble.about,
+            _ => true,
+        };
+        let old = self.open.iter().position(is_same).map(|at| self.open.remove(at));
+        let (mut times, before) = old.map_or((0, None), |o| (o.times, o.left));
+        if report.left.zip(before).is_some_and(|(left, before)| left < before) {
+            (times, self.tries.failed, self.tries.blind) = (0, 0, 0);
+            (self.solved_at, self.solved_after) = (self.steps, 0);
+        }
+        let left = report.left.into_iter().chain(before).min();
+        self.open.push(Open { trouble, action, times: times.saturating_add(1), since: 0, left });
         if self.open.len() > 4 {
             self.open.remove(0);
         }
     }
 
-    fn went_well(&mut self, action: &str) {
-        let (word, rest) = action.split_once(' ').unwrap_or((action, ""));
+    /// `file`: the one that it changed.
+    fn went_well(&mut self, action: &str, file: String) {
+        let word = action.split(' ').next().unwrap_or_default();
         if is_change(word) {
             self.changes = self.changes.saturating_add(1);
-            let times = self.files.iter().position(|f| f.0 == rest).map_or(0, |at| self.files.remove(at).1);
-            if !rest.is_empty() {
-                self.files.push((rest.into(), times.saturating_add(1)));
+            let times = self.files.iter().position(|f| f.0 == file).map_or(0, |at| self.files.remove(at).1);
+            if !file.is_empty() {
+                self.files.push((file, times.saturating_add(1)));
             }
-            if self.files.len() > 12 {
+            if self.files.len() > FILES {
                 self.files.remove(0);
             }
         } else if LOOKS.contains(&word) {
@@ -439,12 +508,48 @@ impl Trail {
         !self.open.iter().any(|o| o.trouble.needs_person()) && self.worst(|o| o.times >= o.trouble.patience()).is_none_or(|o| o.trouble.help().is_empty())
     }
 
+    /// Whether one of its latest failures was of these kinds, or of any without a kind.
+    pub(crate) fn has_failed(&self, kinds: &[&str]) -> bool {
+        self.kinds.iter().any(|kind| kinds.is_empty() || kinds.contains(&&**kind))
+    }
+
+    /// The tests passed, and no file has changed since.
+    pub(crate) fn has_passed(&self) -> bool {
+        self.checks.has_passed()
+    }
+
+    /// It has got a boost, and had no time to follow it.
+    pub(crate) fn is_boosted(&self) -> bool {
+        !self.got.is_empty() && self.since_got < FOLLOWS
+    }
+
+    /// It has got this one for the same work not long ago.
+    pub(crate) fn has_got(&self, id: &str) -> bool {
+        self.since_got < SAME_AGAIN && self.got.iter().any(|got| got == id)
+    }
+
     pub(crate) fn has_made(&self) -> bool {
         self.made
     }
 
     pub(crate) fn changed_files(&self) -> usize {
         self.files.len()
+    }
+
+    /// How many files it changed since the latest prompt, the latest ones with how often, and how many more. Never one where that failed. None: it changed none.
+    pub fn changed(&self) -> Option<(String, Vec<(String, u32)>, String)> {
+        let all = self.files.len();
+        let files: Vec<(String, u32)> = self.files.iter().rev().take(SHOWN as usize).cloned().collect();
+        let more = all - files.len();
+        // Earlier ones are forgotten, so nobody knows how many there were.
+        let is_full = all >= FILES;
+        let more = if more == 0 { String::new() } else if is_full { "and more".to_owned() } else { format!("and {more} more") };
+        (all > 0).then(|| (format!("{all}{}", if is_full { "+" } else { "" }), files, more))
+    }
+
+    /// How often it changed this file. None: it did not.
+    pub fn edits_of(&self, file: &str) -> Option<u32> {
+        self.files.iter().find(|f| f.0 == file).map(|f| f.1)
     }
 
     /// What went wrong in each of the latest steps, the newest last, and what the step was. None: it went well.
@@ -497,7 +602,8 @@ impl Session {
             _ if self.worry(now).is_some() => self.worry(now).map(|w| (Mood::Stuck, w.head.clone(), w.seen.clone()))?,
             SessionStatus::Finished if self.verdict().is_some() => self.verdict().map(|v| v.words()).map(|(mood, head, hint)| (mood, head.to_owned(), hint))?,
             SessionStatus::Working => self.insight_at_work(now)?,
-            SessionStatus::Quiet => (Mood::Stuck, "No news from it".into(), format!("For {}. It may hang.", about(now - self.last_heard()))),
+            SessionStatus::Quiet if self.is_offline(now) => (Mood::Stuck, NO_NEWS.into(), format!("For {}. No connection to it.", about(now.saturating_sub(self.cut_off?)))),
+            SessionStatus::Quiet => (Mood::Stuck, NO_NEWS.into(), format!("For {}. It may hang.", about(now - self.last_heard()))),
             SessionStatus::Finished if trail.steps > 0 => match trail.worst(|o| o.trouble.is_lasting() || o.times > 1 && o.since < 3) {
                 Some(o) => (Mood::Stuck, "Stopped with a problem".into(), format!("{}.", o.trouble.head())),
                 None => (Mood::Good, "Done".into(), trail.sum().replace(" so far", "")),
@@ -526,14 +632,18 @@ impl Session {
         if let Some(o) = worst {
             return say(Mood::Stuck, &o.trouble.head(), o.hint());
         }
-        // Not what went wrong before the last problem was solved.
+        // Not what went wrong before the last problem was solved. Tests and builds fail all the time at work, and have more patience above. Nor one missing thing after the other.
         let failed = (trail.recent & 0b11_1111).count_ones();
+        // But if nothing at all goes well, something is wrong.
+        let is_all = failed == 6;
+        let failed = trail.kinds.iter().rev().take(failed as usize).filter(|kind| !matches!(&***kind, "tests" | "build") && (is_all || !matches!(&***kind, "program" | "package"))).count();
         if failed >= 3 && trail.steps.saturating_sub(trail.solved_at) >= 6 {
             return say(Mood::Stuck, FAILS_OFTEN, format!("{failed} of the last 6."));
         }
         let is_lost = trail.open.iter().any(|o| matches!(&*o.trouble.kind, "tests" | "build"));
         if let Some((file, times)) = trail.files.iter().max_by_key(|f| f.1).filter(|f| f.1 >= 6 && is_lost) {
-            return say(Mood::Stuck, ONE_FILE, format!("{}, {times} times.", clean(file, 24)));
+            let name = file.rsplit(SLASHES).next().unwrap_or_default();
+            return say(Mood::Stuck, ONE_FILE, format!("{}, {times} times.", clean(name, 24)));
         }
         // Asked how it goes, it was honest.
         let says_so = || "It says so itself.".to_owned();

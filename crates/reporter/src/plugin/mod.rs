@@ -4,9 +4,11 @@
 /// The start of the name of a chat in which the classroom itself asks something.
 pub use remote::QUESTION as OWN_QUESTION;
 
+mod agenda;
 mod answers;
 mod asked;
 mod autostart;
+mod changes;
 mod chat;
 mod day;
 mod helper;
@@ -21,6 +23,8 @@ pub mod ssh;
 mod itself;
 mod missing;
 mod sync;
+mod way;
+mod way_asks;
 mod watch;
 mod tips;
 #[cfg(test)]

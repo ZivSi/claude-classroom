@@ -172,6 +172,8 @@ input, textarea { width: 100%; font: 14px/20px Classroom, "Segoe UI", system-ui,
 :is(input, textarea):focus { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0 }
 .task { width: 100%; text-align: left; font-weight: 400; padding: 8px 12px }
 .task b, .docs b { display: block; font-weight: 600 }
+.tasks h4 button { float: right; padding: 3px 12px }
+.task small:first-child { float: right; margin-left: 8px }
 .tasks { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere }
 .reply input { padding: 6px 38px 6px 12px; border-radius: 17px; background: #FFF; font-size: 13px }
 .reply button { background: var(--accent); position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center }
@@ -318,6 +320,22 @@ label.switch input:checked { background: radial-gradient(circle at 27px 11px, #F
 #card.session .said h4 { color: #1D4ED8 }
 .session :is(.task-part, .said) p { font-weight: 600 }
 
+/* What comes from the rules of the person. */
+.session .your { display: grid; gap: 7px; background: #FFF7E0 }
+#card.session .your h4:not([class]) { margin: 0 }
+.your p { font-size: 16px; font-weight: 600 }
+.your .line { margin-top: 5px }
+.your small:empty, .link small:empty, .ways:empty { display: none }
+.rule { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; align-items: center }
+.rule b { grid-column: 1 / -1 }
+.session .rule button { border-color: #0000; padding: 3px 8px; margin: -3px -8px -3px 0; align-self: end; color: var(--accent) }
+.session .rule .sure { color: #FFF; background: var(--bad) }
+.never { display: grid; gap: 6px; justify-items: start }
+.from { margin: 12px 0 6px }
+.session .link { margin: 0 }
+.link + .ways { margin-top: 10px }
+.reminder .show { margin-top: 8px }
+
 /* While the teacher speaks in front, all behind it is dark. */
 body.lesson :is(h1, #summary) { color: #EAF2FF }
 /* The small chat, and the button beside the card that opens it. */
@@ -454,6 +472,16 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
   white-space: pre-wrap; font: 12.5px/18px "Cascadia Mono", Consolas, ui-monospace, Menlo, "DejaVu Sans Mono", monospace; user-select: text }
 .whole.old_string { background: #FDE8E8 }
 .whole:is(.new_string, .content) { background: #E3F5E9 }
+/* A long line goes on below its own start, so nothing in it looks like a sign. */
+.whole > div { padding-left: 2ch; text-indent: -2ch }
+.whole > div::before { content: "+ " }
+.old_string > div::before { content: "- " }
+.whole.diff { max-height: none; margin-top: 8px; padding: 6px 0 }
+.diff > div { padding: 0 11px 0 calc(11px + 2ch); min-height: 18px }
+.diff > div::before { content: none }
+.del { background: #FDE8E8 }
+.ins { background: #E3F5E9 }
+.hunk { color: #667083; margin: 4px 0 }
 
 .way ol { list-style: none; padding: 0 }
 .step { display: grid; grid-template-columns: 18px 1fr auto 22px; gap: 0 10px; align-items: center; padding: 6px 0; font-size: 14px }
@@ -502,6 +530,11 @@ body.lesson :is(h1, #summary) { color: #EAF2FF }
 .tokens small { margin-top: 8px }
 .session .foot { align-items: center; gap: 8px; padding: 14px 20px }
 .session .foot button.unfold { margin-right: auto; padding: 7px 0; text-decoration: none }
+.session .docs .unfold { text-decoration: none; justify-self: start }
+.session .file b { font-weight: 500; line-height: 19px }
+.session .file { border-color: #0000; margin: 0 -8px; padding: 5px 8px; text-align: left; font-weight: 400 }
+.file { display: grid; grid-template-columns: 36px 1fr auto; gap: 10px; align-items: center; overflow-wrap: anywhere }
+.file i { font: 700 11px/28px Classroom; text-align: center; text-transform: uppercase; border-radius: 7px; color: hsl(var(--hue) 70% 30%); background: hsl(var(--hue) 80% 93%) }
 
 /* The high contrast of Windows takes away all colours, and most of these are nothing else. */
 @media (forced-colors: active) {

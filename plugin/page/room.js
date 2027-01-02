@@ -103,7 +103,7 @@ async function start() {
 
 let size = '', image = null, timer = 0, frame = 0, drawnAt = 0, wall = '';
 let box = null; // The canvas in real pixels: only the browser knows how it rounds, and one pixel off would blur everything
-const canDraw = () => room && connected && size !== '';
+const canDraw = () => room && (connected || isOffline) && size !== '';
 
 function fit() {
   const scale = devicePixelRatio || 1;
@@ -189,17 +189,21 @@ function rest() {
   if (!canSleep && !asleep && !isLost && !card?.naming && !isWriting()) location.reload();
 }
 
+let heededAt = 0;
+function heed() {
+  if (!isNew) return;
+  heededAt = performance.now();
+  isNew = false;
+  if (isBack) room.skip_ahead();
+  isBack = false;
+  tell('set_state', state);
+  // The person has clicked a note on the screen, so nothing may stand before the card of that Claude.
+  const led = /"lookAt":\{[^{}]*"at":(-?\d+)/.exec(state)?.[1];
+  if (led && led !== ledAt) document.querySelector('[popover]:popover-open')?.hidePopover();
+  ledAt = led;
+}
 function draw() {
-  if (isNew) {
-    isNew = false;
-    if (isBack) room.skip_ahead();
-    isBack = false;
-    tell('set_state', state);
-    // The person has clicked a note on the screen, so nothing may stand before the card of that Claude.
-    const led = /"lookAt":\{[^{}]*"at":(-?\d+)/.exec(state)?.[1];
-    if (led && led !== ledAt) document.querySelector('[popover]:popover-open')?.hidePopover();
-    ledAt = led;
-  }
+  heed();
   drawnAt = performance.now();
   canvas.style.visibility = 'visible';
   const next = room.draw();
@@ -418,6 +422,7 @@ function showCard(news) {
   // Reading goes on while the session works.
   if (same && news?.kind === 'doc') {
     card = news;
+    cardBox.querySelector('.status').replaceWith(statusLine(news));
     return load(news);
   }
   clearTimeout(counting);
@@ -426,10 +431,12 @@ function showCard(news) {
   const active = document.activeElement, focused = same && active !== old && cardBox.contains(active) ? nameOf(active) : '';
   const chosen = same && news ? chosenWords() : null;
   if (!same || !canChat(news)) chatting = '';
+  listed &&= same || isBack || news?.changes;
+  if (!same) forgetting = '';
   card = news;
   cardBox.hidden = !news;
-  cardBox.className = (/^(session|doc)$/.test(news?.kind) ? 'session' : '') + (chatting ? ' chat' : '');
-  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, timeline: timelineCard }[news.kind](news) : []));
+  cardBox.className = (/^(session|doc|rules)$/.test(news?.kind) ? 'session' : '') + (chatting ? ' chat' : '');
+  cardBox.replaceChildren(...(news ? { session: sessionCard, finished: finishedCard, doc: docCard, themes: themesCard, rules: rulesCard, timeline: timelineCard }[news.kind](news) : []));
   // The line for the answer is the same one as before.
   if (active !== cardBox && cardBox.contains(active)) active.focus({ preventScroll: true });
   const input = cardBox.querySelector('.naming input');
@@ -487,8 +494,23 @@ function title(words) {
   return line;
 }
 
+// The person has opened the list of changed files on this card.
+let listed = false;
 // T3 Code can take seconds, so the button itself says that the click has counted.
 const OPEN = 'Open in T3 Code', OPENING = 'Opening…';
+/** How it is: a dot and a word. And how long ago the last news came, if that can be old. */
+function statusLine(c) {
+  const words = c.status, status = make('p', words === 'PR for you' ? 'status gold' : 'status'), dot = make('i', 'dot');
+  if (c.urgent || words === 'Working' && !c.heard) dot.classList.add('beats');
+  // News make the card anew, and the pulse goes on where it was.
+  dot.style.setProperty('--begun', -(Date.now() % 1600) + 'ms');
+  status.style.setProperty('--own', c.color);
+  status.append(dot, make('b', '', words));
+  if (c.state) status.append(make('span', 'state ' + c.state, c.state));
+  if (c.heard) status.append(make('span', '', c.heard));
+  return status;
+}
+
 function sessionCard(c) {
   const key = c.key, all = [], head = make('div', 'head'), top = title(c.name);
   if (c.hasLink) {
@@ -513,14 +535,7 @@ function sessionCard(c) {
     form.append(input, line);
     head.append(form);
   }
-  const words = c.status, status = make('p', words === 'PR for you' ? 'status gold' : 'status'), dot = make('i', 'dot');
-  if (c.urgent || words === 'Working') dot.classList.add('beats');
-  // News make the card anew, and the pulse goes on where it was.
-  dot.style.setProperty('--begun', -(Date.now() % 1600) + 'ms');
-  status.style.setProperty('--own', c.color);
-  status.append(dot, make('b', '', words));
-  if (c.state) status.append(make('span', 'state ' + c.state, c.state));
-  head.append(status);
+  head.append(statusLine(c));
   if (c.leader) head.append(make('p', 'agent', 'Agent of ' + c.leader));
   const part = ([name, value]) => {
     const row = make('div', name === 'Error' ? 'part failed' : 'part');
@@ -548,7 +563,7 @@ function sessionCard(c) {
     if (c.reply) box.append(make('small', '', SENT));
     else box.append(...aboutParts(key, c.about, c), make('h4', '', 'Claude asks'), make('p', 'question', c.question), ...answered(c.answers, replyBox(key, c.insight?.tip || '', c.answers.length ? OTHER : undefined)));
     all.push(lit(box));
-  }
+  } else if (c.your) all.push(yourBox(c.your, key, c.hasLink));
   // That it waits for the person stands above already.
   if (c.done || c.dod) all.push(doneBox(key, c, c.verdict));
   if (c.insight && !(c.verdict && !c.insight.tip) && !((c.asks || c.reply === false) && !c.insight.say && !c.insight.tip)) all.push(howBox(key, c.insight, c.hasLink));
@@ -575,6 +590,30 @@ function sessionCard(c) {
       docs.append(doc);
     }
     all.push(docs);
+  }
+  if (c.changed) {
+    const box = make('div', 'part docs'), b = control(`Changed files (${c.changed[0]})`, 0, 'unfold');
+    b.dataset.name = 'files';
+    b.setAttribute('aria-expanded', listed);
+    b.onclick = () => {
+      listed = !listed;
+      // With the news that came while the button was down.
+      showCard(waiting ?? card);
+    };
+    box.append(b);
+    if (listed) {
+      for (const [path, times] of c.changed[1]) {
+        const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1, name = path.slice(at), kind = name.split('.').pop().slice(0, 4);
+        const row = control(undefined, { do: 'changes', path }, 'file'), sign = make('i', '', kind), words = make('div');
+        // Each kind of file has a colour of its own.
+        sign.style.setProperty('--hue', [...kind].reduce((sum, c) => sum * 7 + c.charCodeAt(), 0) % 360);
+        words.append(make('b', '', name), make('small', '', path.slice(0, at ? at - 1 : 0)));
+        row.append(sign, words, times > 1 ? make('small', '', times + ' edits') : '');
+        box.append(row);
+      }
+      if (c.changed[2]) box.append(make('small', '', c.changed[2]));
+    }
+    all.push(box);
   }
   if (c.facts.length) {
     const facts = make('dl', 'part');
@@ -803,11 +842,11 @@ function tokenBox({ new: fresh, parts, again }) {
 /** How it goes: a few words, one short line, the latest steps as marks, and what Claude asks for. */
 let hinted = { about: '', id: '', said: '' }; // The message of the teacher that is shown, and what became of it
 /** `idea`: what is open, if it is only a tip. Then nothing is wrong. */
-function hintBox(key, text, hasLink, stop, idea) {
-  const about = key + text, box = make('div', 'hint'), line = make('div', 'line'), said = make('small');
+function hintBox(key, text, hasLink, stop, idea, rule) {
+  const about = key + text, box = make('div', rule ? 'your' : 'hint'), line = make('div', 'line'), said = make('small');
   if (hinted.about !== about) hinted = { about, id: `${Date.now()} ${Math.random()}`, said: '' };
-  const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = control('No need', { do: 'fine', key });
-  fine.title = idea ? 'You do not want this tip.' : 'The teacher is wrong. It leaves this Claude alone for a while.';
+  const send = make('button', 'main', hasLink ? stop ? 'Stop it and send' : 'Send to Claude' : 'Copy for Claude'), fine = rule ? control('Not now', { do: 'notNow', key }) : control('No need', { do: 'fine', key });
+  if (!rule) fine.title = idea ? 'You do not want this tip.' : 'The teacher is wrong. It leaves this Claude alone for a while.';
   if (stop && hasLink) send.title = 'Stops the command that hangs, then sends the message.';
   said.setAttribute('role', 'status');
   said.textContent = hinted.said;
@@ -823,8 +862,95 @@ function hintBox(key, text, hasLink, stop, idea) {
     if (!problem) command({ do: 'answered', key, tip: card?.insight?.tip || '' });
   };
   line.append(send, fine);
-  box.append(make('h4', '', idea ? 'Tip from the teacher' : 'What the teacher would write'), ...idea ? [make('b', '', idea)] : [], make('p', 'text', text), line, said);
+  box.append(make('h4', '', rule ? 'You would ask' : idea ? 'Tip from the teacher' : 'What the teacher would write'), ...idea ? [make('b', '', idea)] : [], make('p', 'text', text), ...rule ? [make('small', 'text', rule)] : [], line, said);
   return box;
+}
+
+const offered = new Set(); // The rules that were shown already
+let offeredAt = 0; // When the last one came or was answered
+/** A question to a Claude by a rule of the person, or a rule that was noticed: that one has an id. */
+function yourBox({ id, words, because }, key, hasLink) {
+  if (!id) return hintBox(key, words, hasLink, false, '', 'From your way: ' + because);
+  const box = make('div', 'your'), line = make('div', 'line');
+  line.append(control('Remember', { do: 'keep', key: id }, 'main'), control('Only this time', { do: 'drop', key: id }));
+  for (const b of line.children) b.dataset.name = b.textContent + id;
+  if (!offered.has(id)) offeredAt = performance.now();
+  offered.add(id);
+  // Nobody can have read it that fast: the click was meant for what stood there before.
+  line.addEventListener('click', e => {
+    const isBlind = e.detail > 1 || performance.now() - offeredAt < 600;
+    if (isBlind) e.stopPropagation();
+    else offeredAt = performance.now();
+  }, true);
+  box.append(make('h4', '', 'Remember this?'), make('p', 'text', words), make('small', 'text', because), line);
+  return box;
+}
+
+/** "Your way": what the person has decided, and a line to write a rule. */
+let showsNever = false; // What was forgotten is in view
+let forgetting = ''; // The rule whose "Forget" was clicked once
+let adding; // The same line for as long as the page is open
+function rulesCard(c) {
+  if (!adding) {
+    const input = make('input'), said = make('small', 'wrong');
+    adding = make('form', 'link');
+    [input.placeholder, input.ariaLabel, input.maxLength, input.autocomplete] = ['Add a rule', 'Add a rule', 200, 'off'];
+    input.onkeydown = blurOnEscape;
+    said.setAttribute('role', 'status');
+    adding.onsubmit = async e => {
+      e.preventDefault();
+      clean(input);
+      if (input.readOnly || !input.value.trim()) return;
+      input.readOnly = true;
+      said.textContent = await sendTo('', input.value, '', 'rule');
+      input.readOnly = false;
+      if (!said.textContent) input.value = '';
+    };
+    adding.append(input, make('button', '', 'Add'), said);
+  }
+  const head = make('div', 'head'), write = make('div'), says = make('small', '', c.says), look = make('div', 'ways'), many = c.projects.length > 1;
+  says.setAttribute('role', 'status');
+  head.append(title('Your way'), make('small', '', 'What you decided. The classroom asks your Claudes about it.'));
+  for (const [key, name] of c.projects) look.append(control(many ? name : 'Look in CLAUDE.md', { do: 'gather', key }));
+  write.append(adding, ...many ? [make('small', 'from', 'Look in the CLAUDE.md of')] : [], look, says);
+  const all = c.all.map(({ id, words, because }) => {
+    const row = make('div', 'rule'), isSure = forgetting === id, b = control(isSure ? 'Forget?' : 'Forget', 0, isSure ? 'sure' : '');
+    b.dataset.name = 'forget' + id;
+    b.ariaLabel = b.textContent + ' ' + words;
+    b.onclick = e => {
+      // A double click is no answer.
+      if (e.detail > 1) return;
+      if (isSure) return command({ do: 'forget', key: id });
+      forgetting = id;
+      showCard(waiting ?? card);
+    };
+    row.append(make('b', 'text', words), make('small', 'text', because), b);
+    return row;
+  });
+  if (!all.length && !c.offers.length) all.push(make('p', 'none', 'No rules yet. Write one, or just go on working.'));
+  const never = [];
+  if (c.never.length) {
+    const box = make('div', 'never');
+    const b = control((showsNever ? 'Hide' : 'Show') + ' forgotten rules', 0);
+    b.dataset.name = 'never';
+    b.ariaExpanded = showsNever;
+    b.onclick = () => {
+      showsNever = !showsNever;
+      showCard(waiting ?? card);
+    };
+    box.append(b, make('small', '', 'Nothing like them is offered again.'));
+    never.push(box);
+    if (showsNever) for (const { id, words, because } of c.never) {
+      const row = make('div', 'rule'), back = control('Bring back', 0);
+      back.dataset.name = 'back' + id;
+      back.ariaLabel = 'Bring back ' + words;
+      // The second half of a double click would hit the next one.
+      back.onclick = e => e.detail > 1 || command({ do: 'back', key: id });
+      row.append(make('b', 'text', words), make('small', 'text', because), back);
+      never.push(row);
+    }
+  }
+  return [head, ...c.offers.map(o => yourBox(o)), write, ...all, ...never];
 }
 
 /** The light around what waits for the person goes on where it was, also on a card that is made anew. */
@@ -896,6 +1022,7 @@ const replies = new Map();
 /** As `is_unseen` in crates/core/src/text.rs. Text that somebody copied can hide whole sentences, and Claude would read them. */
 const UNSEEN = /[\u00AD\u034F\u115F\u1160\u200B\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 const isWriting = () => thinks || lesson.matches(':popover-open') || isAsking() && $('question').value
+  || cardBox.contains(adding) && adding.querySelector('input').value
   || cardBox.contains(linking) && linking.querySelector('input').value
   || [...boosting.values()].some(({ busy }) => busy)
   || [...chats.values()].some(({ input, isBusy }) => isBusy || input.value && cardBox.contains(input))
@@ -1106,7 +1233,12 @@ function askParts(key, mine, news) {
         all.push(make('p', '', words));
         continue;
       }
-      const text = make('pre', 'whole ' + name, words), more = make('small', '', 'Scroll in it to see all of it.');
+      // What changes in a file has a sign before each line. It comes from room.css, so the text stays as it is. The name of a part is a class only
+      // here: a server can call its parts as it likes, and a class could hide or colour them.
+      const isChange = /^(Edit|MultiEdit|Write)$/.test(news.about) && /^(old_string|new_string|content)$/.test(name);
+      const text = make('pre', isChange ? 'whole ' + name : 'whole', isChange ? '' : words), more = make('small', '', 'Scroll in it to see all of it.');
+      // With an empty line after a last line break, or nobody would see it. And no line at all if there is no text.
+      if (isChange && words) text.append(...words.split('\n').map((line, i, all) => make('div', '', i < all.length - 1 ? line + '\n' : line)));
       text.tabIndex = 0;
       text.onscroll = () => { text.dataset.top = text.scrollTop; };
       more.hidden = true;
@@ -1119,7 +1251,7 @@ function askParts(key, mine, news) {
       auto.title = 'From now on, Claude decides on routine steps itself. It can still ask about others.';
       line.append(auto);
     }
-    else all.push(make('p', '', 'Not all of it is known here, so look at it there first.'));
+    if (!news.isWhole) all.push(make('p', '', 'Not all of it is known here, so look at it there first.'));
   } else if (news.kind === 'plan') {
     const plan = make('div', 'whole plan read'), more = make('small', '', 'Scroll in it to see all of it.');
     plan.append(...paragraphs(news.plan));
@@ -1523,7 +1655,7 @@ function docCard(c) {
   load(c);
   const head = make('div', 'head'), top = title(c.name);
   top.lastChild.before(control('Back', { do: 'closeDoc' }, 'open'));
-  head.append(top);
+  head.append(top, statusLine(c));
   return [head, box];
 }
 
@@ -1531,13 +1663,15 @@ function docCard(c) {
 let reading = null;
 async function load(c) {
   const mine = reading;
-  if (c.n === mine.n || performance.now() - mine.loadedAt > 3000) return;
+  // What is changed goes on while somebody looks, but not under the mouse of whoever marks words in it.
+  if (c.n === mine.n || performance.now() - mine.loadedAt > 3000 && !(c.changes && c.n && getSelection().isCollapsed)) return;
   mine.n = c.n;
-  let words = 'This file is not on the list any more.';
+  let words = 'This file is not on the list any more.', parts;
   if (c.n !== null) {
     try {
-      const answer = await fetch(`doc?key=${encodeURIComponent(c.key)}&n=${c.n}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
-      words = answer.ok ? await answer.text() : 'This file cannot be read here.';
+      const of = encodeURIComponent, answer = await fetch(c.changes ? `changes?key=${of(c.key)}&file=${of(c.path)}` : `doc?key=${of(c.key)}&n=${c.n}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      words = answer.ok || c.changes && answer.status === 503 ? await answer.text() : 'This file cannot be read here.';
+      if (answer.ok && c.changes) parts = changed(words);
     } catch {
       words = 'This file cannot be read now. Go back and try again.';
     }
@@ -1545,8 +1679,18 @@ async function load(c) {
   // Another card, or another place since then.
   if (reading !== mine || mine.n !== c.n) return;
   mine.loadedAt = performance.now();
-  mine.box.replaceChildren(...paragraphs(words));
+  mine.box.replaceChildren(...(parts || paragraphs(words)));
   cover();
+}
+
+/** What git says about a file: each line with its sign, and a line above each place. */
+function changed(words) {
+  const box = make('div', 'whole diff');
+  for (const line of words.replace(/\n$/, '').split('\n')) {
+    const kind = { '-': 'del', '+': 'ins', '@': 'hunk' }[line[0]] || '';
+    box.append(make('div', kind, kind === 'hunk' ? line.replace(/^@@ (-.*? @@ ?)?/, '') || '…' : line));
+  }
+  return [make('small', '', 'All that is not committed yet, also from you or another Claude.'), box];
 }
 
 /** A Markdown file as a small page: headings, lists, code and quotes. Only ever text, never a link or HTML. As in `core/markdown.rs`. */
@@ -1605,13 +1749,20 @@ function inline(words) {
 }
 
 function finishedCard(c) {
-  const tasks = make('div', 'tasks');
+  const tasks = make('div', 'tasks'), take = control('Copy');
+  take.onclick = async () => take.textContent = await copy(today) ? 'Not copied' : 'Copied';
+  let day, today = '';
   for (const t of c.all) {
     const b = control(undefined, { do: 'select', key: t.key }, 'task');
-    b.append(make('b', '', t.name), make('span', '', t.task), make('small', '', t.when));
+    b.append(make('small', '', t.when), make('b', '', t.name), make('span', '', t.task));
+    if (t.result) b.append(make('small', 'two', t.result));
+    if (t.day) tasks.append(make('h4', '', day = t.day));
+    if (t.day === 'Today') tasks.lastChild.append(take);
+    // One line each, for a standup or a journal
+    if (day === 'Today') today += `${t.name}${t.task && ': ' + t.task}${t.result && ' - ' + t.result}`.replace(/\s+/g, ' ') + '\n';
     tasks.append(b);
   }
-  return [title('Settled'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
+  return [title('Finished'), tasks, control('Clear the sofa', { do: 'clearSofa' })];
 }
 
 /**
@@ -1819,10 +1970,15 @@ function themesCard(c) {
   const serious = [turn('serious', c.serious, 'Serious mode', 'A calmer room: no sofa, no high fives, no waving, and a normal walk. "Remove Claude" takes the place of "Send to sofa".')];
   // Serious mode has none anyway.
   if (!c.serious) serious.push(turn('sofa', c.sofa, 'Sofa', 'Whoever is done rests on the sofa. Without it, "Remove Claude" takes the place of "Send to sofa", and they leave the room.'));
+  serious.push(turn('files', c.files, 'Changed files', 'A button under "More" shows the files that a Claude edited itself, without those of its agents and commands.'));
   const suggests = turn('suggestions', c.suggestions, 'Boosts', 'Ready messages on the card of a Claude that make it work better. They are there while Advanced monitoring is on.');
   const watch = turn('watch', c.watch, 'Teacher checks', 'About every 3 minutes, a Claude reads the last steps of each Claude that works, and of its agents. If one hangs, goes in circles or off track, it lights up, with a message that you can send. With Suggestions on, it can also have a tip for that work. Each look costs a few thousand tokens. Nothing is sent without you.');
   if (c.watched) watch.append(make('small', '', c.watched));
-  return [title('Settings'), group('look', 'Look', choice, ...serious), group('suggest', 'Suggestions', suggests, watch), group('start', 'Start and reminders', ...turns),
+  const isOn = c.way !== null, way = turn('way', isOn, 'Your way', 'It notices rules in what you decide, and you keep or drop them. If one matters for a Claude, its card has a question for it. Nothing is sent without you.');
+  way.append(make('small', '', 'Asks what you would ask. Uses some of your Claude limit.'));
+  if (c.way) way.append(make('small', '', c.way));
+  if (isOn) way.append(control('Show your way', { do: 'showRules' }, 'show'));
+  return [title('Settings'), group('look', 'Look', choice, ...serious), group('suggest', 'Suggestions', suggests, watch, way), group('start', 'Start and reminders', ...turns),
     group('far', 'Other computers', ...computers(c.computers)), group('trouble', 'When something went wrong', ...failuresPart())];
 }
 
@@ -2039,9 +2195,11 @@ function hideSecret() {
 
 /** The helper says something at least every 15 seconds. Some virus scanners hold that back, or lose it. */
 const TOO_LONG = 40000;
+let isOffline = false, goingOffline = 0, heardAt = Date.now();
 let source = null, waited = false, silence = 0, version = '', isOld = false, quiet = 0, asking = 0;
 /** Somebody is there. */
 function hear() {
+  heardAt = Date.now();
   clearTimeout(asking);
   asking = 0;
   listenOn();
@@ -2072,9 +2230,14 @@ function take(text) {
   isNew = true;
   const first = !connected;
   connected = true;
+  heardAt = Date.now();
+  isOffline = false;
+  clearTimeout(goingOffline);
   clearTimeout(silence);
   silence = 0;
   if (first) showHeader();
+  // The card does not wait for the picture of the room, which comes next. More than one in a picture would be work for nothing.
+  if (canDraw() && performance.now() - heededAt > 15) safely(() => { heed(); listen(); });
   drawSoon();
 }
 function connect() {
@@ -2123,6 +2286,14 @@ function lose() {
   waited = true;
   showHeader();
   ask(); // Is anybody there?
+  // The picture stands still in the middle of a movement. Nobody is to look busy like that for ever.
+  clearTimeout(goingOffline);
+  goingOffline = setTimeout(() => {
+    if (connected || !room) return;
+    isOffline = true;
+    safely(() => room.offline());
+    drawSoon();
+  }, heardAt + 180000 - Date.now());
 }
 
 function measure([entry]) {

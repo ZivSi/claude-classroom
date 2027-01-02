@@ -177,6 +177,7 @@ settles no chat that is still running or waits for an answer: then settle it the
 
 The latest sits nearest to the tables, and who finished longest ago sits furthest away. At most 20 rest there, for up to 7 days: then the
 oldest leaves first. Click a sleeper for its details or to start it again, or click the sofa to see all of them and to clear them.
+That list also has whoever finished today and is still at its table, and **Copy** takes the work of today as text.
 
 Click someone who walks to the sofa: they stop, turn to you and wait until you close their card or click somebody else. Someone who
 hurries back to work only looks up for three seconds.
@@ -204,6 +205,7 @@ play a game or give a presentation. You can switch it off in **Settings**.
 | Finished | Claude completed its reply, and its agents are done too. Becomes Idle after 30 minutes |
 | Idle | The session is open with nothing running, or you interrupted it |
 | No signal | It was working, but has been silent for 15 minutes |
+| Offline | It was working, but its computer or the classroom has had no connection for 3 minutes |
 
 A stopped character has lightning in its eyes, and a red warning sign spins above it. Point at it to read the error. The card
 also has a **Resume** button that tells the session to continue. This needs "Let me answer questions and send prompts from this app" for that
