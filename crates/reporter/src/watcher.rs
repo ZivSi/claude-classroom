@@ -162,6 +162,12 @@ impl Watcher {
     }
 
     #[cfg(test)]
+    pub fn note_undelivered_for_test(&self, report: &SessionReport, config_dir: &str) {
+        let me = std::process::id() as i32;
+        self.note_from((me, process::started_for_test(me)), report, Learnt::default(), config_dir, false, false).unwrap();
+    }
+
+    #[cfg(test)]
     pub fn state_for_test(&self, session_id: &str) -> Option<SessionReport> {
         read(&self.path_of(session_id)).map(|s| s.state)
     }

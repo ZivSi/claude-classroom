@@ -40,6 +40,8 @@ const MAX_RULES: usize = 30;
 const LATEST: usize = 30;
 const MAX_SAY: usize = 200;
 const MAX_RULE: usize = 120;
+/// So often in an hour, a model is asked whether a question fits, for all Claudes together. What is over by then is not looked at later.
+const LOOKS_PER_HOUR: usize = 12;
 /// So often in an hour, a message of the person is read for a rule.
 const HEAR_PER_HOUR: usize = 6;
 /// A decision is short. Older ones than this are not read any more.
@@ -153,6 +155,12 @@ struct State {
     /// What the person does not want to be remembered.
     never: Vec<String>,
     agenda: String,
+    /// What the Claudes had offered to choose from when the helper started.
+    offered: HashMap<String, Vec<String>>,
+    /// The person has switched it on then. 0: before the helper started.
+    since: Time,
+    /// When a model was asked whether a question fits.
+    looks: Vec<Time>,
     /// When messages were read.
     hearings: Vec<Time>,
 }
@@ -195,6 +203,18 @@ impl Asks {
         lock(&self.state).never = never;
     }
 
+    /// As the session was saved: its answers to choose from are its words, also after a restart.
+    pub fn recall(&self, s: &Session) {
+        if self.is_on() && !s.answers.is_empty() {
+            lock(&self.state).offered.insert(s.key().to_owned(), s.answers.clone());
+        }
+    }
+
+    /// The person has pressed the switch. Nothing from before counts.
+    pub fn begins(&self, now: Time) {
+        lock(&self.state).since = now;
+    }
+
     /// What the person is after (`agenda.rs`), for the words of a question.
     pub fn knows(&self, agenda: String) {
         lock(&self.state).agenda = agenda;
@@ -202,12 +222,20 @@ impl Asks {
 
     /// Call this with every report, after the store has taken it. `s`: how it is then. Returns what the person has written to it themselves.
     pub fn note(&self, report: &SessionReport, s: &Session) -> Option<String> {
-        if !self.is_on() || report.beat {
+        if !self.is_on() {
             return None;
+        }
+        if report.beat {
+            // The hook found no helper, so its watcher tells the prompt. That of a long time ago, or from before the switch was on, is no news.
+            let state = lock(&self.state);
+            let answers = state.works.get(s.key()).map(|work| &work.answers).or(state.offered.get(s.key()));
+            let words = report.task.as_ref().filter(|_| !report.ended && report.agent.as_deref().is_none_or(str::is_empty)).map(|task| report.detail.as_ref().unwrap_or(task))?;
+            let is_new = s.task_sent_at > state.since && report.sent_at - s.task_sent_at < HOUR;
+            return Some(words.clone()).filter(|words| is_new && is_theirs(report, s, words, answers.map_or(&[], Vec::as_slice)));
         }
         let mut theirs = None;
         let mut state = lock(&self.state);
-        let State { watch, works, rules, .. } = &mut *state;
+        let State { watch, works, rules, offered, .. } = &mut *state;
         // Whoever tells of a lost Claude repeats its last prompt.
         let prompt = report.task.as_ref().filter(|_| !report.ended && report.agent.as_deref().is_none_or(str::is_empty)).map(|task| report.detail.as_ref().unwrap_or(task));
         let before = prompt.map(|_| watch.said(s.key()).to_owned()).unwrap_or_default();
@@ -216,7 +244,7 @@ impl Asks {
             // After a restart, the session still knows the last question.
             let known = s.nudge.iter().filter(|n| n.task_sent_at == s.task_sent_at);
             Work {
-                task: s.task.clone(), has_worked: s.goal != s.task || s.trail.steps() > 0, rules: known.clone().map(|n| n.rule.clone()).collect(), said: known.map(|n| n.say.clone()).collect(), ..Work::default()
+                answers: offered.remove(s.key()).unwrap_or_default(), task: s.task.clone(), has_worked: s.goal != s.task || s.trail.steps() > 0, rules: known.clone().map(|n| n.rule.clone()).collect(), said: known.map(|n| n.say.clone()).collect(), ..Work::default()
             }
         });
         if work.task != s.task {
@@ -226,7 +254,7 @@ impl Asks {
             if let Some(nudge) = s.nudge.as_ref().filter(|n| n.say == text::clean(words, 300)) {
                 rules.entry(nudge.rule.clone()).or_default().1 = true;
             }
-            let is_theirs = !report.not_typed && !report.goes_on && s.t3_parent.is_none() && !s.is_aside() && !is_automatic(words) && !s.is_from_here(words) && !work.answers.contains(&text::clean(words, 300));
+            let is_theirs = is_theirs(report, s, words, &work.answers);
             theirs = Some(words.clone()).filter(|_| is_theirs);
             if work.has_worked && is_theirs && can_decide(words) {
                 let before = Some(before).filter(|said| !has_secret(said)).unwrap_or_default();
@@ -315,7 +343,12 @@ impl State {
         self.works.retain(|key, _| is_here(key));
         let all: Vec<&Session> = sessions.iter().map(|s| &**s).collect();
         let leaders = watch::leaders(&all, now);
-        let ask = sessions.iter().filter(|s| !leaders.contains(&s.key())).find_map(|s| self.moment(s, rules, around, now));
+        self.looks.retain(|at| (0..HOUR).contains(&(now - at)));
+        let may_look = self.looks.len() < LOOKS_PER_HOUR;
+        let ask = sessions.iter().filter(|s| may_look && !leaders.contains(&s.key())).find_map(|s| self.moment(s, rules, around, now));
+        if ask.is_some() {
+            self.looks.push(now);
+        }
         if let Some((work, About::Moment { is_early, .. })) = ask.as_ref().and_then(|ask| Some((self.works.get_mut(&ask.key)?, &ask.about))) {
             work.tries[usize::from(!is_early)] += 1;
         }
@@ -411,6 +444,11 @@ impl State {
 }
 
 const UNREADABLE: &str = "The answer could not be read.";
+
+/// Whether the person has written these words themselves. `answers`: what the Claude has offered to choose from.
+fn is_theirs(report: &SessionReport, s: &Session, words: &str, answers: &[String]) -> bool {
+    !report.not_typed && !report.goes_on && s.t3_parent.is_none() && !s.is_aside() && !is_automatic(words) && !s.is_from_here(words) && !answers.contains(&text::clean(words, 300))
+}
 
 /// Whether a question can stand on its card now. Agents have no person who asks them, and nothing else may speak there.
 fn can_hear(s: &Session, around: Around, now: Time) -> bool {
@@ -592,6 +630,93 @@ mod tests {
 
     fn stale(chat: &Chat, rules: Vec<Rule>) -> Option<Stale> {
         chat.asks.stale(&chat.store.snapshot(), &|_| rules.clone(), chat.now()).pop().map(|(_, stale)| stale)
+    }
+
+    /// How many calls a day of 10 hours with 5 busy Claudes makes, with a clock of its own. No model is asked.
+    #[test]
+    fn a_working_day_has_a_limit() {
+        use crate::plugin::agenda::Agenda;
+        use crate::testing::TempDir;
+        use classroom_core::{FakeClock, SessionStore};
+        const DAY: Time = 1_790_000_000_000;
+        // One message in so many minutes for each Claude, and a new task with so many of them.
+        for (each, tasks) in [(25, 2), (10, 3), (5, 4)] {
+            let temp = TempDir::new();
+            let agenda = Agenda::load(std::path::Path::new(&temp.path("")), DAY);
+            let clock = Arc::new(FakeClock::new(DAY));
+            let store = SessionStore::new(clock.clone());
+            let asks = Asks::default();
+            asks.set_on(true);
+            let never: Vec<String> = (0..20).map(|i| format!("Never do the thing {i} that was forgotten long ago")).collect();
+            let rules: Vec<Rule> = (0..15).map(|i| rule(&format!("Rule {i} about how the card and the room should look"))).collect();
+            let mut calls = std::collections::BTreeMap::<&str, (u32, usize, usize)>::new();
+            let mut note = |kind: &'static str, text: &str| {
+                let one = calls.entry(kind).or_default();
+                *one = (one.0 + 1, one.1 + text.chars().count(), one.2.max(text.chars().count()));
+            };
+            let (mut lines, mut begun) = (0, 0);
+            for tick in 0..10 * 60 * 6 {
+                let now = DAY + tick * 10 * SECOND;
+                clock.add(now - classroom_core::Clock::now(&*clock));
+                let tell = |id: i64, hook: Value| {
+                    let mut hook = hook;
+                    (hook["session_id"], hook["cwd"]) = (format!("s{id}").into(), "/home/me/app".into());
+                    let text = hook.to_string();
+                    let report = crate::hook_translator::translate(&crate::json::Json::parse(&text).unwrap(), now, "pc", true).unwrap();
+                    store.apply(&report);
+                    let session = store.at_work(&format!("s{id}")).unwrap();
+                    if let Some(words) = asks.note(&report, &session) {
+                        agenda.hear(&words, "app", now);
+                    }
+                };
+                for id in 0..5 {
+                    let tick = tick - id * 7;
+                    if tick < 0 { continue }
+                    let (minute, second) = (tick / 6, tick % 6);
+                    let (message, into) = (minute / each, minute % each);
+                    if second == 0 && into == 0 {
+                        begun += i32::from(message % tasks == 0);
+                        let words = if message % tasks == 0 { format!("Build the part number {message} of room {id} with a clean look and all that belongs to it. {}", "It has to be quick and easy to read. ".repeat(4)) } else { format!("No, I prefer that it is smaller and calmer, number {message} of room {id}") };
+                        tell(id, json!({ "hook_event_name": "UserPromptSubmit", "prompt": words }));
+                    } else if into == each - 1 && second == 0 {
+                        tell(id, json!({ "hook_event_name": "Stop", "last_assistant_message": "It is done and it works." }));
+                    } else if into < each - 1 && second % 3 == 0 {
+                        let (event, call) = (if second == 3 { "PostToolUse" } else { "PreToolUse" }, minute.to_string());
+                        let tool = if into % 2 == 0 { "Edit" } else { "Read" };
+                        tell(id, json!({ "hook_event_name": event, "tool_name": tool, "tool_use_id": call, "tool_input": { "file_path": format!("/home/me/app/a{}.rs", minute % 7) } }));
+                    }
+                }
+                if let Some(ask) = agenda.next(&never, now) {
+                    let is_add = ask.text.contains("<message number=");
+                    note(if is_add { "agenda: read messages" } else { "agenda: make shorter" }, &ask.text);
+                    // Three new lines each time, and half as many after it was made shorter.
+                    let said = if is_add {
+                        let quote = ask.text.rsplit("<message number=\"1\"").next().unwrap().lines().nth(1).unwrap().split(' ').take(5).collect::<Vec<_>>().join(" ");
+                        let all: Vec<Value> = (0..3).map(|_| { lines += 1; json!({ "part": "Now", "line": format!("Wants topic{lines} with thing{lines} to be calm{lines} and small{lines} for everybody who looks at the room from far away"), "here": false, "message": 1, "quote": quote }) }).collect();
+                        json!({ "add": all }).to_string()
+                    } else {
+                        let count = ask.text.rsplit("<agenda>").next().unwrap().lines().filter(|l| l.contains(" | ")).count();
+                        let all: Vec<Value> = (1..=count).collect::<Vec<_>>().chunks(2).map(|of| { lines += 1; json!({ "part": "Now", "line": format!("Topic{lines} with thing{lines} and calm{lines}"), "of": of }) }).collect();
+                        json!({ "lines": all, "gone": [] }).to_string()
+                    };
+                    let result = agenda.learn(&ask, &said, &never, now);
+                    agenda.is_over(&ask, result);
+                }
+                asks.refuses(never.clone());
+                asks.knows(agenda.told(&never));
+                if let Some(ask) = asks.next(&store.snapshot(), &|_| rules.clone(), ALONE, now) {
+                    note(if matches!(ask.about, About::Heard { .. }) { "way: read a message for a rule" } else { "way: a question for a task" }, &ask.text);
+                    let session = store.at_work(&ask.key).unwrap();
+                    let news = asks.learn(&ask, r#"{"ask": false, "lasting": false}"#, &session, &rules, ALONE, now);
+                    asks.is_over(news);
+                }
+            }
+            assert!(calls.values().map(|c| c.0).sum::<u32>() <= 210 && calls.values().all(|c| c.2 < 10_000), "{calls:?}");
+            println!("DAY: 5 Claudes, a message each {each} minutes, {begun} tasks: {} calls", calls.values().map(|c| c.0).sum::<u32>());
+            for (kind, (count, letters, most)) in &calls {
+                println!("  {kind}: {count} calls, {} letters each, at most {most}, {} in all", letters / *count as usize, letters);
+            }
+        }
     }
 
     #[test]

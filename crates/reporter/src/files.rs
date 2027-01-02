@@ -24,21 +24,29 @@ pub fn is_settled(changed: SystemTime) -> bool {
 
 /// Replaces a file in one step, so a crash cannot leave it half written, and neither can a power cut. Follows symbolic links.
 pub fn write_file(path: &Path, text: &str, secret: bool) -> io::Result<()> {
-    write(path, text, secret, true)
+    write(path, text, secret, true, &|| true)
+}
+
+/// Only if this is still true once all is on the disk, right before it takes the place of the old file. Ok(false): it was not.
+pub fn write_file_if(path: &Path, text: &str, is_still: &dyn Fn() -> bool) -> io::Result<bool> {
+    match write(path, text, true, true, is_still) {
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(false),
+        result => result.map(|()| true),
+    }
 }
 
 /// Does not wait for the disk. For hooks, and for what is written again soon: after a power cut, the file can be empty.
 pub fn write_file_quickly(path: &Path, text: &str, secret: bool) -> io::Result<()> {
-    write(path, text, secret, false)
+    write(path, text, secret, false, &|| true)
 }
 
-fn write(path: &Path, text: &str, secret: bool, lasts: bool) -> io::Result<()> {
+fn write(path: &Path, text: &str, secret: bool, lasts: bool, is_still: &dyn Fn() -> bool) -> io::Result<()> {
     // What is written quickly is ours alone, so nobody has put a link there.
     let is_link = lasts && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     let target = if is_link { std::fs::canonicalize(path).unwrap_or_else(|_| path.into()) } else { path.into() };
     // Hooks run at the same time, so each needs its own temporary file.
     let temp = with_ending(&target, &format!(".{}.classroom-tmp", std::process::id()));
-    let result = fill(&temp, &target, text, secret, lasts).and_then(|()| replace(&temp, &target));
+    let result = fill(&temp, &target, text, secret, lasts).and_then(|()| if is_still() { replace(&temp, &target) } else { Err(io::ErrorKind::Interrupted.into()) });
     if result.is_err() {
         let _ = std::fs::remove_file(&temp); // The first problem matters more.
     }

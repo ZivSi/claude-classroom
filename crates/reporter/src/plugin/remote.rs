@@ -1114,6 +1114,7 @@ impl Reader {
             // What the person wrote can be too long ago. The name of the chat says what it is about.
             if known.is_none() && !chat.is_shown && reports.is_empty() && asks.is_empty() && report.task.is_none() {
                 report.task = Some(title.clone()).filter(|t| !t.is_empty());
+                report.not_typed = true; // The rest of the report is about something else, such as what Claude wrote.
             }
             if event.kind == Kind::Asks { asks.push(report) } else { reports.push(report) }
         }
@@ -2762,6 +2763,46 @@ mod tests {
             json!({ "id": format!("{name}-ask"), "type": "user_message", "status": "completed", "text": words, "startedAt": ago(seconds), "completedAt": ago(seconds) }),
             json!({ "id": format!("{name}-do"), "type": "command_execution", "status": "completed", "input": format!("run {name}"), "startedAt": ago(seconds - 2), "completedAt": ago(seconds - 1) }),
         ]
+    }
+
+    fn listens(there: &There, temp: &TempDir) -> (Arc<Room>, Reader) {
+        let (room, reader) = connected(there, temp);
+        room.act(RoomAct::Way { on: true });
+        (room, reader)
+    }
+
+    /// A long turn: the prompt is no longer among what T3 Code sends, so the title stands in for it.
+    #[test]
+    fn what_claude_wrote_there_is_not_what_the_person_wrote() {
+        let mut all = Vec::new();
+        for (status, items) in [("completed", vec![json!({ "id": "i7", "type": "assistant_message", "status": "completed", "text": "I want to rewrite the server in Go and drop the tests for good.", "startedAt": ago(9), "completedAt": ago(8) })]),
+            ("running", vec![json!({ "id": "i8", "type": "command_execution", "status": "running", "input": "psql -h db.internal -U ziv shop", "startedAt": ago(9), "completedAt": null })])] {
+            let (there, temp) = (There::new(), TempDir::new());
+            let (room, mut reader) = listens(&there, &temp);
+            set(&there, vec![(thread("t", status), chat("t", status, items))]);
+            look(&room, &mut reader).unwrap();
+            only(&room);
+            all.extend(room.heard_for_test());
+        }
+        assert!(all.is_empty(), "{all:?}");
+    }
+
+    #[test]
+    fn each_prompt_there_counts_once() {
+        let (there, temp) = (There::new(), TempDir::new());
+        let (room, mut reader) = listens(&there, &temp);
+        set(&there, vec![(thread("t", "running"), chat("t", "running", [turn("a", "I want a parser that is fast", 400), turn("b", "I want the login page to be calm", 200)].concat()))]);
+        look(&room, &mut reader).unwrap();
+        assert_eq!(1, room.heard_for_test().len());
+        // The line was away, and a new reader comes. One more prompt came meanwhile.
+        room.save(true).unwrap();
+        let all = [turn("a", "I want a parser that is fast", 400), turn("b", "I want the login page to be calm", 200), turn("c", "I want it all in blue from now on", 20)].concat();
+        set(&there, vec![(thread("t", "running"), chat("t", "running", all))]);
+        look(&room, &mut Reader::new("env-far")).unwrap();
+        assert_eq!(2, room.heard_for_test().len());
+        let again = self::room(&temp);
+        again.act(RoomAct::Way { on: true });
+        look(&again, &mut Reader::new("env-far")).unwrap();
     }
 
     #[test]

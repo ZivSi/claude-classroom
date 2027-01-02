@@ -4,7 +4,6 @@ Work of 31 December 2026 to 2 January 2027, on the branch `your-way`. It starts 
 built, why, how it works, what was taken out again, what is known to be broken and what nobody has checked yet.
 
 - For how to use it: [GUIDE.md](GUIDE.md). For the design of the whole program: [ARCHITECTURE.md](ARCHITECTURE.md). For rules and decisions: [CLAUDE.md](../CLAUDE.md).
-- Tests that prove the open bugs: [agenda-bugs/](agenda-bugs/).
 
 ## 1. Where it stands
 
@@ -14,7 +13,7 @@ built, why, how it works, what was taken out again, what is known to be broken a
 | The Teacher and the boosts: fewer misses, fewer false alarms | Done and reviewed |
 | "Your way": rules, questions, offers | Done and reviewed. **No real model has worded a question yet** |
 | "Nothing like a forgotten rule comes back" | Done, tested, not reviewed by anybody else |
-| `agenda.md`, the internal agenda | Works in the simple case. **48 known bugs are open, 16 of them to fix first**: see section 7. Do not rely on it before they are fixed |
+| `agenda.md`, the internal agenda | Written anew after 48 bugs were found, 47 of them fixed: see section 7. Not reviewed by anybody else, and no real model has written one yet |
 
 "Your way" and the agenda share one switch in Settings, which is off at first. While it is off, no model is asked and nothing is collected.
 
@@ -24,8 +23,7 @@ built, why, how it works, what was taken out again, what is known to be broken a
 2. `scripts/page.sh`. The page may have 1,220,000 bytes (1,210,000 before). "Your way" adds about 5,700 bytes of script and style, and the growth of the WebAssembly part could not be measured.
 3. `cargo test -p claude-reporter how_well_it_asks -- --ignored --nocapture` with a real model (50 cases, costs tokens). If more than 3 of 10 questions are ones that you would not ask, leave the switch off.
 4. `cargo test -p claude-reporter how_the_agenda_reads -- --ignored --nocapture` with a real model (12 messages, costs tokens).
-5. Fix at least the bugs of section 7 that are marked **first**, or keep the switch off.
-6. Try it in real T3 Code: section 8 says what.
+5. Try it in real T3 Code: section 8 says what.
 
 ## 2. The info card
 
@@ -102,7 +100,7 @@ An offer that takes the place of an older rule says which one. "Remember" and "O
 | The first one | After 2 to 30 steps, with at most 3 changed files, and a plan or a first edit |
 | The second one | After at least 3 steps, if it has finished or at most one step of a plan of 3 or more is open. With Teacher checks on, the Teacher speaks first, for at most 2 minutes |
 
-At most one question at each moment. **For the program, a message that comes after the work is done begins a new task**, so a chat with ten such messages can have up to 20 looks of the model. See "What it costs".
+At most one question at each moment. **For the program, a message that comes after the work is done begins a new task**, so a chat can have many more than two looks in a day. 12 an hour are the limit for all Claudes together. See "What it costs".
 
 The question is shown only if nothing else speaks on the card: a permission, a question, an error, a warning, a verdict, a tip and a boost go first. The first question goes away after 15 more steps, but never in its first 3 minutes.
 
@@ -132,7 +130,7 @@ What the user forgets, or keeps "only this time" after saying it in a chat, goes
 | `crates/reporter/src/plugin/way.rs` | The store: rules, offers, what is refused, `CLAUDE.md`, worktrees |
 | `crates/reporter/src/plugin/way_asks.rs` | The moments, both questions to the model, all checks of the answers |
 | `crates/reporter/src/plugin/way_cases.txt` | 50 labelled cases for a real model |
-| `crates/reporter/src/plugin/agenda.rs` | The agenda |
+| `crates/reporter/src/plugin/agenda.rs`, `agenda_tests.rs` | The agenda |
 | `crates/reporter/src/plugin/room.rs` | Joins all that: `look_at_way`, `ask_by_way`, `look_at_agenda`, `ask_for_agenda` |
 | `crates/web/src/card.rs`, `page.rs`, `plugin/page/room.js`, `room.css` | The box on the card, the list, the switch |
 
@@ -144,6 +142,7 @@ In the folder of the helper, `~/.claude-classroom/plugin/`, readable only for it
 | `way.json` | `rules` (at most 100), `offers` (20), `never` (100), `gone` (hashes, 500) |
 | `way.json.damaged` | What could not be read, kept aside |
 | `agenda.md`, `agenda.before.md` | The agenda, and how it was before it was last made shorter |
+| `agenda.json` | The messages that wait to be read, and when the agenda was last read and made shorter |
 
 An uninstall removes all of them.
 
@@ -170,14 +169,14 @@ It is internal. The page shows nothing of it. The user can open and change the f
 
 | Step | How |
 |---|---|
-| Hear | Each message of the user to any Claude waits in memory: at most the last 20, each cut after 600 letters, none that looks like it has a secret |
+| Hear | Each message of the user to any Claude waits in `agenda.json`: at most the last 40, of a long one the start and the end, with `[hidden]` for each word that looks like a secret |
 | Add | 10 minutes after the first waiting message, and at most every 30 minutes, a model names up to 6 lines. Each needs a quote from its message |
-| Make shorter | Every 2 hours, if it has got longer and has at least 8 lines, a model puts lines together, at most 30. It has to say what became of each old line, and may leave out at most half |
+| Make shorter | Every 2 hours, if it has got longer and has at least 8 lines, a model puts lines together. It names the lines that a new one takes the place of, and may leave out at most half. What it does not name stays |
 | Use | Up to 2,000 letters of it go along with the questions of "Your way", to word them. It is never a rule |
 | Changed by hand | The file is read again at each look. If it changed while a model was thinking, the answer is thrown away |
 | Forgotten rules | Forgetting a rule takes out lines that say the same |
 
-That is the plan. Section 7 says where the code does not keep to it yet.
+Lines without a date are the user's. No model changes them.
 
 ## 6. What it costs
 
@@ -185,106 +184,38 @@ Measured in a simulated day of 10 hours with 5 busy Claudes, without a real mode
 
 | | A message to each Claude every 25 minutes | every 10 minutes |
 |---|---|---|
-| Looks whether a question fits | 236 calls, 5,900 letters each | 596 calls, 6,000 letters each |
+| Looks whether a question fits | 111 calls, 5,400 letters each | 120 calls, 5,600 letters each |
 | Messages read for a rule | 60 calls, 3,700 letters each | 60 calls, 3,700 letters each |
-| Agenda, adding | 20 calls, 4,900 letters each | 20 calls, 6,200 letters each |
-| Agenda, making shorter | 4 calls, 4,300 letters each | 4 calls, 4,300 letters each |
-| **In all** | **320 calls** | **680 calls** |
+| Agenda, adding | 20 calls, 4,900 letters each | 20 calls, 6,100 letters each |
+| Agenda, making shorter | 4 calls, 4,400 letters each | 4 calls, 4,400 letters each |
+| **In all** | **195 calls** | **204 calls** |
 
-**This is far more than was first said.** "At most two for a task" is true only if each message after finished work counts as a task. Nearly all of it comes from the looks for a question, not from the agenda.
-A limit for each hour, or one look for each real piece of work, would be the first thing to add if it costs too much. Messages every 5 minutes gave 1,278 calls.
+Without a limit, it was 320 and 680 calls, and 1,278 with a message every 5 minutes, because each message after finished work is a new task for the program. Now a model is asked at most 12 times an hour whether a question fits
+(`LOOKS_PER_HOUR`), for all Claudes together, so a busy day stays at about 200 calls. What is over by then is not looked at later. The test is `a_working_day_has_a_limit`.
 
-## 7. Known bugs of the agenda
+## 7. The bugs of the agenda
 
-Four agents were looking for bugs when the work was stopped to write this. One had finished its report. The other three had written tests, which were run afterwards. **Nothing of this is fixed.** Each bug has a failing test, unless it says "read".
+Agents found 48 bugs in the first version of the agenda. It was then written anew, and **47 of them are fixed**. The tests that showed them are now in `agenda_tests.rs`, and a few in `room.rs`, `remote.rs` and `way_asks.rs`.
+Nobody else has reviewed the new version yet.
 
-The tests are patches on commit `089d6a1`. They are kept apart because they fail:
+| What was wrong | How it is now |
+|---|---|
+| A forgotten rule could stay or come back: with the name of its project in front, in the copy, after a disk that refused, after "Only this time", with an answer that was under way | Each look compares the whole file and the copy with what is refused, and repeats it until the disk has taken it. An answer that was asked before is thrown away. Right after "Forget", a model looks once more for other words |
+| A restart lost the waiting messages and began the two hours anew | Both are in `agenda.json`, readable only for its owner. It goes when the switch goes off |
+| The prompt that wakes the helper was never heard | It is taken from the heartbeat of the watcher, once, and not from before the switch was on |
+| Two failed calls threw all messages away | They wait for up to 3 days, and the pause grows from 30 minutes to 4 hours. Only an answer that nobody can read counts as a try, and after 3 the message goes |
+| One odd word, such as a commit hash or "no passwords", dropped the whole message | Only the word is replaced, by `[hidden]` |
+| The end of a long message was cut off | Its first 400 and last 300 letters are kept |
+| A message during a call moved the numbers, and unread ones went | What a model reads is set apart |
+| Text that Claude or a program wrote could count as the user's, also from another computer, and a clicked answer after a restart | None of these counts any more |
+| "Ship it in March" was dropped because of "Ship it in January" | It is written beside the old one, and the next time it gets shorter, the newer one counts |
+| One odd line, or a small fault in an answer, stopped the shortening | What an answer does not name, or words badly, stays as it was. Never does more than half go |
+| A model could drop or change what the user wrote, and other parts of the file were taken apart | Only "- words (date)" in the four parts is the program's. All else stays letter by letter where it is, also with Windows line ends. Text below any other heading goes to no model |
+| A file that could not be read held up hooks of Claude Code | No hook waits for that file, and the log says once what is wrong |
+| Saved by an editor in the same moment, one version was lost | Compared once more right before the file is replaced. In the test, 0 of 100 were lost |
+| A full agenda threw new lines away | It is made shorter first |
 
-```
-git checkout -b agenda-fixes your-way
-git apply docs/agenda-bugs/file.patch        # or intake, answers, life
-cargo test -p claude-reporter agenda
-```
-
-Each patch stands alone: two of them together can collide at the end of `agenda.rs`.
-
-### Forgotten rules can stay or come back
-| | Bug | Test | Smallest fix |
-|---|---|---|---|
-| **first** | A line with the name of its project in front ("claude-classroom: Use tabs") is not seen as the forgotten "Use tabs", neither when it is added nor when the rule is forgotten | answers `a01`, `a02`, life `a_forgotten_rule_does_not_come_back...`, `forget_finds_a_line...` | Compare without the name in front |
-| **first** | If the line is only left in `agenda.before.md`, forgetting does not touch it | file `t11`, answers `a03`, life `forgotten_is_forgotten_in_the_copy...` | Check the copy before the early return in `forget_like` |
-| **first** | If the disk refuses at that moment, the line comes back with the next look, and the rule cannot be forgotten again | file `t13`, life `a_forgotten_line_does_not_return...` | At each look, leave out what is like something refused |
-| **first** | "Only this time" does not clean the agenda | life `life_what_is_kept_only_this_time...` | Call `forget_like` in `RoomAct::Drop` too |
-| | A rule that is forgotten while a model is thinking can come back with its answer, in other words or in the same | answers `a04`, life `life_an_answer_under_way...` | Throw the answer away if the list of refused ones has changed |
-| | A line that says it in quite other words stays until something new makes the agenda longer | life `after_forget_a_model_looks...` | After forgetting, mark it as longer |
-
-### Messages of the user get lost
-| | Bug | Test | Smallest fix |
-|---|---|---|---|
-| **first** | A restart of the helper loses all waiting messages | intake `...survives_the_end_of_the_helper` | Keep them in a private file |
-| **first** | The prompt that wakes the helper is never heard, because it comes with a heartbeat | intake `the_prompt_that_wakes...`, `the_same_through_the_watcher` | Take a prompt from a heartbeat too, once |
-| **first** | After two failed calls **all** waiting messages are thrown away, also those that were never sent. With a used-up limit of 5 hours, 9 of 14 messages were lost | intake `what_no_model_has_seen...`, life `a_used_up_limit...`, `a_message_that_was_never_sent...` | Count tries for each message, and do not count a used-up limit |
-| **first** | One word that looks like a secret drops the whole message: a commit hash, a screenshot with a date, "1000000 people", "no passwords, only a click" | intake `one_odd_word...`, answers `d05` | Hide the word, keep the message. Words such as "password" alone are no secret |
-| | If a message comes while the model reads and 20 wait, the numbers move: the answer is checked against the wrong message, and the unread ones are thrown away | intake `...moves_no_number`, answers `d02`, life `what_comes_during_a_call...` | Take the messages out when they are sent, and put them back after a failure |
-| | The end of a long message is cut off, and the wish often stands there | intake `end_of_a_long_message`, answers `d06` | Keep the start and the end |
-| | A message that starts with `#` or `/plan` is not heard | intake `heading`, `command_with_words` | Only leave out real commands without words |
-| | If the disk refuses once, the messages and the new line are gone | file `t12`, life `a_disk_that_refuses...` | Take them out only after the write |
-| | At 80 lines, new lines are dropped without a word | file `t20`, answers `d01` | Make it shorter first |
-| | An answer from before the switch went off and on takes the new messages with it | life `an_answer_from_before...` | Give each start of the switch a number |
-
-### Words that are not the user's
-| | Bug | Test | Smallest fix |
-|---|---|---|---|
-| **first** | From another computer, text that Claude wrote or a command that it ran can be heard as a message, if T3 Code no longer sends the prompt | intake `what_claude_wrote_there...` | Only hear real prompts there |
-| **first** | Text of programs is heard: `<system-reminder>`, `<teammate-message>`, `<ide_opened_file>`, `<local-command-stdout>` | intake `what_a_program_wrote...` | Leave out what begins with such a tag |
-| | After a restart, a clicked answer button counts as words of the user | intake `a_clicked_answer_after_a_restart...` | Know the answers again from the session |
-| | The quote that a line needs can be as short as 5 letters, so it proves little | answers `g01` (passes, and shows it) | At least 3 words |
-
-### New wishes do not get in, or the agenda never gets shorter
-| | Bug | Test | Smallest fix |
-|---|---|---|---|
-| **first** | A newer wish that is worded like an old one is dropped: "Ship version 2 ... in March" after "... in January", "off the table" after "on the table", "500 users" after "10 users" | answers `b01` | Put the newer line in the place of the old one |
-| **first** | One line that looks like a secret ("Log in without a password", "Reach 100000 users") stops the shortening for good | file `t18`, answers `c01` | Leave such a line out of the question and keep it |
-| **first** | A helper that never lives for two hours at a time never makes it shorter. In 100 sittings of 110 minutes: not once | life `a_helper_that_never_lives...` | Save when it was last made shorter |
-| | A small fault throws the whole shorter agenda away: a number as text, one number forgotten, no `gone`, one line of 170 letters, "Goal" for "Goals", a line break | answers `c03`, `c05` | Read it with more patience, and keep a line that nobody named |
-| | The same for new lines: curly or straight quotes, a dot at the end, a capital letter, "goal", 165 letters | answers `d03` | Compare quotes without signs and capitals |
-| | An answer in another shape (a bare list, one object) loses the messages | answers `d04` | Take those shapes, or count it as a failure |
-| | The model may leave out at most half, but nobody tells it | answers `c04` | Say it in the question |
-| | After the clock is set back, nothing happens until the old time has come again | life `a_clock_that_is_corrected...` | If the last time is in the future, count from now |
-| | With more than 30 lines and a model that cannot make them fewer, it is asked every two hours for ever: 36 calls in 3 days without news | life `nothing_new_for_days...` | Only if something is new |
-| | "Use the blue theme" said again does not become the newest wish | answers `b02` | Renew the date |
-| | With long lines, "Now" gets no place in what the questions are told | life `what_they_do_now...` | Give each part its share |
-
-### What the user writes into the file
-| | Bug | Test | Smallest fix |
-|---|---|---|---|
-| **first** | Only an exact `## ` is a heading. Text below `# Private` or `### Private` is sent to a model | file `t03` | Each Markdown heading ends a part |
-| **first** | A model can leave out lines that the user wrote by hand | file `t19` | No date means: written by the user, and never touched |
-| | Lines over 1,000 letters are cut | file `t02` | Cut only in the question |
-| | Nested points, wrapped lines, code and tables are taken apart | file `t06` | Keep such lines as they are |
-| | Signs at the start of a line without a dash are eaten: "**Ship it**", "-5 percent" | file `t01` | Take off one sign with a space behind it |
-| | `"` and `<` become other signs when a line goes through the model | answers `c06` | Take the old words if only the signs differ |
-| | The user's own line of over 160 letters, or one with "#1" or "/compact", makes the shorter agenda fail each time | file `t17`, answers `c02` | A line with the same words as an old one is always fine |
-| | Text before the first heading loses its empty lines, and a line that also stands in the introduction goes | file `t05` | Compare whole lines |
-| | A file with a BOM, as some Windows editors write it, is read as notes | file `t04` | Take the BOM off |
-| | A date in a line ("at the fair (2031-09-01)") is taken for the date of the line | file `t09`, answers `e02` | A date after today belongs to the words |
-| | A line that the user changes keeps its old date, so it counts as old | answers `e03` | Date it anew |
-| | Saved by an editor and by the program in the same moment, one version is lost: 37 of 200 when timed on purpose | file `t15` | Read again right before the write |
-| | In New Zealand and east of it, dates move on by a day with each write | file `t08` (only shows it with such a time zone) | Read a date as noon there |
-| | The user's own part moves to the end of the file | file `t07` | Write it where it was |
-
-### It holds others up, or stops without a word
-| | Bug | Test | Smallest fix |
-|---|---|---|---|
-| **first** | While the file cannot be read, a hook of Claude Code waits about 950 ms, and nobody is told why the agenda stands still | file `t14`, intake `a_file_that_is_held_open...`, life `a_file_that_cannot_be_read...` | Read without the lock, and write one line into the log |
-| | It can write a file that is too large for it to read again | file `t10` | Do not write above the limit |
-| | A link to a file that is away is replaced, and a read-only file is written over (Linux, macOS) | file `t16`, `t23` | Leave both alone |
-
-### A way to fix most of it at once
-Keep the lines of the user as raw text in their place, and manage only lines with a date in the four parts. Keep the waiting messages and the two times in a small private file. Read the answers of the model with patience, and compare words without the name of the project. That covers most of the tables above. What no test shows yet: how all this behaves on Windows and with a real model.
-
-### Checked there and right
-50,000 random files stay the same once they were written. A full disk leaves the old file whole. The files are private. The agenda reaches the questions in its newest form, and never the page, the saved sessions or a log. Each prompt from another computer counts once, also after a new start of its reader. The name of the project is right for sub-folders and worktrees, but empty for a path that ends with a slash.
+**Still open:** if the user changes the words of a line that has a date, the date stays, so the line counts as old. To avoid it, take the date away: then the line is theirs for good.
 
 ## 8. What nobody has checked
 
@@ -296,7 +227,7 @@ Keep the lines of the user as raw text in their place, and manage only lines wit
 
 ## 9. The tests
 
-Last full run, with stand-ins: core 46 + 212, web 57, reporter 449 and 22 in `tests/`, all passed. The reporter has 12 more that are ignored: most of them ask a real model. `crates/scene` was last run at `a08236c` (134 passed), and nothing in it changed since.
+Last full run, with stand-ins: core 46 + 212, web 57, reporter 482 and 22 in `tests/`, all passed. The reporter has 12 more that are ignored: most of them ask a real model. `crates/scene` was last run at `a08236c` (134 passed), and nothing in it changed since.
 
 | Test | What it is for |
 |---|---|
@@ -304,17 +235,16 @@ Last full run, with stand-ins: core 46 + 212, web 57, reporter 449 and 22 in `te
 | `steps_in_sync.rs` | Random tasks with known steps |
 | `teacher_cases.txt`, `boost_cases.txt` | Labelled moments for the rules without a model |
 | `watch_cases.txt`, `done_cases.txt`, `tip_cases.txt`, `way_cases.txt` | Labelled cases for a real model (ignored tests) |
-| `docs/agenda-bugs/*.patch` | The open bugs of section 7 |
+| `agenda_tests.rs` | The agenda, and nearly every bug that its first version had |
 
 The page was drawn in Chromium with its real script and style and with made-up cards. Checked there: the text that is sent, a retry with the same mark, typed text and focus while news come, double clicks, hostile text, and 360 pixels of width.
 
 ## 10. What is left to decide
 
-- Whether the looks for a question need a limit for each hour (section 6).
 - Whether the Teacher should get rules for a force push, secrets in commits and deleted tests.
 - An idea that was agreed and not built: guessing the user's answer when a Claude asks something. Never for a permission.
 
-## 11. All commits
+## 11. The commits, up to `089d6a1`
 
 | Commit | What |
 |---|---|

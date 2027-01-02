@@ -282,8 +282,7 @@ xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
 
 ## Not verified yet
 
-`docs/INFO-CARD-AND-YOUR-WAY.md` is the record of the work on the card, "Your way" and the agenda. **The agenda has many known bugs** (its section 7), each with a failing test in
-`docs/agenda-bugs/`. Read that before you touch `plugin/agenda.rs`, and take a bug out of the list once it is fixed. No real model has answered for "Your way" yet.
+`docs/INFO-CARD-AND-YOUR-WAY.md` is the record of the work on the card, "Your way" and the agenda. Its section 7 has the bugs that the agenda had: read it before you touch `plugin/agenda.rs`. No real model has answered for "Your way" yet.
 
 Written and built on Linux, and tried in Wine. These have never run on a real Windows 10 or 11 by us: the note on the screen, notifications, the firewall rule of the
 installer, the click that opens T3 Code, and new prompts through T3 Code's `t3.cmd`. Remove this section once the user confirms them.

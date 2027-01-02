@@ -300,6 +300,12 @@ const NOT_OPENED: &str = "T3 Code could not be opened. Close it, start it again 
 const NO_ADDRESS: &str = "Its address is not known. Open its chat instead.";
 const NOT_BROWSED: &str = "It did not open. Copy the address into your browser.";
 
+/// The last part of the folder of the whole project, also for a worktree of it.
+fn project_name(folder: &str) -> String {
+    let project = way::project_of(folder);
+    project.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
+}
+
 impl Room {
     /// `me`: the room itself, for the clicks on its notes.
     pub fn load(state_dir: &Path, me: Weak<Room>) -> Room {
@@ -368,6 +374,7 @@ impl Room {
         room.asks.set_on(room.way.is_on());
         let look = room.store.look();
         for session in look.tables.iter().chain(&look.sofa).chain(&look.helpers) {
+            room.asks.recall(session);
             lock(&room.programs).recall(session, &room.place(session), time::now());
         }
         room
@@ -381,6 +388,14 @@ impl Room {
         let news = self.repeats.without(report);
         let is_news = self.store.apply(&news);
         let is_latest = || self.store.at_work(&text::clean(&report.session_id, 80)).is_some_and(|s| s.last_sent_at == report.sent_at);
+        // Also with a heartbeat: the hook that wakes the helper finds nobody to tell the prompt.
+        if is_news && self.asks.is_on() {
+            if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)) {
+                if let Some(words) = self.asks.note(report, &session) {
+                    self.agenda.hear(&words, &project_name(&session.folder), report.sent_at);
+                }
+            }
+        }
         if is_news && !report.beat {
             let is_viewed = self.itself.is_viewed(&report.session_id);
             // Whoever looks at its card sees soon what that means.
@@ -392,14 +407,6 @@ impl Room {
                     let is_over = lock(&self.checks.watch).note(report, &session);
                     if is_over && session.has_to_stop(time::now()) {
                         self.store.set_worry(session.key(), None);
-                    }
-                }
-            }
-            if self.asks.is_on() {
-                if let Some(session) = self.store.at_work(&text::clean(&report.session_id, 80)) {
-                    if let Some(words) = self.asks.note(report, &session) {
-                        let project = way::project_of(&session.folder);
-                        self.agenda.hear(&words, project.rsplit(['/', '\\']).next().unwrap_or_default(), report.sent_at);
                     }
                 }
             }
@@ -418,6 +425,12 @@ impl Room {
             });
             self.show_notes();
         }
+    }
+
+    /// What waits to be read by a model.
+    #[cfg(test)]
+    pub fn heard_for_test(&self) -> Vec<String> {
+        self.agenda.heard_for_test()
     }
 
     /// On whose computer it works.
@@ -590,7 +603,7 @@ impl Room {
         }
         self.look_at_agenda(now);
         self.asks.refuses(self.never());
-        self.asks.knows(self.agenda.told());
+        self.asks.knows(self.agenda.told(&self.never()));
         let Some(ask) = self.asks.next(&sessions, &rules, self.around(), now) else { return };
         let room = self.me.upgrade();
         let work = move || if let Some(room) = room { room.ask_by_way(&ask) };
@@ -601,12 +614,13 @@ impl Room {
 
     /// Adds to the agenda of the person, or makes it shorter, if it is time.
     fn look_at_agenda(&self, now: Time) {
-        self.agenda.look();
-        let Some(ask) = self.agenda.next(&self.never(), now) else { return };
-        let room = self.me.upgrade();
-        let work = move || if let Some(room) = room { room.ask_for_agenda(&ask) };
+        let never = self.never();
+        self.agenda.look(&never);
+        let Some(ask) = self.agenda.next(&never, now).map(Arc::new) else { return };
+        let (room, same) = (self.me.upgrade(), ask.clone());
+        let work = move || if let Some(room) = room { room.ask_for_agenda(&same) };
         if std::thread::Builder::new().stack_size(1024 * 1024).spawn(work).is_err() {
-            self.agenda.is_over(false);
+            self.agenda.is_over(&ask, Err("Try again later."));
         }
     }
 
@@ -615,7 +629,7 @@ impl Room {
         let far = |text: &str, job: &guide::Job, is_wanted: &dyn Fn() -> bool| self.remote.answer(text, job, is_wanted);
         let said = self.agenda.desk.ask(self.state_dir(), &ask.text, &guide::WAY, &far, &is_wanted);
         let result = said.and_then(|said| if is_wanted() { self.agenda.learn(ask, &said, &self.never(), time::now()) } else { Ok(false) });
-        self.agenda.is_over(result.is_ok());
+        self.agenda.is_over(ask, result);
     }
 
     /// What else can speak on a card.
@@ -884,6 +898,7 @@ impl Room {
             RoomAct::Way { on } => {
                 self.switch(&self.way.is_on, way::SWITCH, on);
                 self.asks.set_on(on);
+                self.asks.begins(time::now());
                 if !on {
                     self.store.clear_nudges(None);
                     self.agenda.stop(time::now());
@@ -897,13 +912,16 @@ impl Room {
                     self.store.clear_nudges(Some(&id)); // They came from the rule that it replaces.
                 }
             }
-            RoomAct::Drop { id } => not_done = self.way.drop(&id).err(),
+            RoomAct::Drop { id } => {
+                not_done = self.way.drop(&id).err();
+                self.agenda.look(&self.never());
+            }
             RoomAct::Rule { text } => not_done = self.way.write(&text).err(),
             RoomAct::Back { id } => not_done = self.way.back(&id).err(),
             RoomAct::Forget { id } => {
                 // What says the same goes from the agenda too.
-                let agenda = self.way.rules().iter().find(|r| r.id == id).map_or(Ok(()), |old| self.agenda.forget_like(&old.words));
-                not_done = self.way.forget(&id).and(agenda).err();
+                not_done = self.way.forget(&id).err();
+                self.agenda.look(&self.never());
                 self.forget_nudges(&id);
             }
             RoomAct::Gather { key } => not_done = self.gather(&key),
@@ -1806,6 +1824,123 @@ mod tests {
         assert_eq!((None, before), (nudge("z"), count()));
     }
 
+    fn with_way(temp: &TempDir) -> Room {
+        let _ = std::fs::create_dir(folder(Path::new(&temp.path(""))));
+        let room = Room::load(Path::new(&temp.path("")), Weak::new());
+        room.act(RoomAct::Way { on: true });
+        room.asks.begins(0); // Long ago.
+        room
+    }
+
+    /// The helper rests, or T3 Code was just started: the hook finds nobody, starts the helper, and its watcher tells the prompt with the next heartbeat.
+    #[test]
+    fn the_prompt_that_wakes_the_helper_counts() {
+        let temp = TempDir::new();
+        let room = with_way(&temp);
+        let at = time::now() - classroom_core::SECOND;
+        let hook = r#"{"session_id":"a","hook_event_name":"UserPromptSubmit","cwd":"/srv/shop","prompt":"I want one room where I see all my Claudes"}"#;
+        let state = SessionReport { detail: None, ..hook_translator::translate(&Json::parse(hook).unwrap(), at, "pc", true).unwrap() };
+        // As `Watcher::look_at` words it.
+        room.apply(&SessionReport { beat: true, happened_at: Some(at + 1), sent_at: time::now(), agent: None, ..state.clone() });
+        assert_eq!("I want one room where I see all my Claudes", room.find("a").unwrap().task, "the card knows it");
+        assert_eq!(1, room.heard_for_test().len());
+        room.agenda.stop(time::now());
+        room.asks.begins(time::now());
+        room.apply(&SessionReport { beat: true, happened_at: Some(at + 1), sent_at: time::now(), agent: None, ..state });
+        assert!(room.heard_for_test().is_empty(), "it was written before the switch was on");
+    }
+
+    /// The real watcher and a real file of a session.
+    #[test]
+    fn so_it_does_through_the_real_watcher() {
+        let temp = TempDir::new();
+        let room = with_way(&temp);
+        let dir = temp.path("claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        alone_config().save(&dir).unwrap();
+        let watcher = crate::watcher::Watcher::new(Path::new(&temp.path("state")));
+        let report = SessionReport { task: Some("I want one room where I see all my Claudes".into()), folder: Some("/srv/shop".into()), rank: 2, ..report("a", SessionStatus::Working) };
+        watcher.note_undelivered_for_test(&report, &dir);
+        watcher.look(true, &mut |r, _| { room.apply(r); Ok(crate::watcher::Reply::Accepted) }, &mut |e| println!("{e}"));
+        assert_eq!("I want one room where I see all my Claudes", room.find("a").unwrap().task);
+        let heard = room.heard_for_test();
+        assert_eq!(1, heard.len());
+    }
+
+    fn alone_config() -> crate::reporter_config::ReporterConfig {
+        crate::reporter_config::ReporterConfig { hub: String::new(), key: String::new(), plugin: true, label: None, include_text: true, allow_answers: false, allow_prompts: false }
+    }
+
+    #[test]
+    fn what_waits_for_the_agenda_survives_the_end_of_the_helper() {
+        let temp = TempDir::new();
+        let room = with_way(&temp);
+        let prompt = || SessionReport { task: Some("I want one room where I see all my Claudes".into()), ..report("a", SessionStatus::Working) };
+        room.apply(&prompt());
+        assert_eq!(1, room.heard_for_test().len());
+        room.save(true).unwrap();
+        drop(room);
+        let again = with_way(&temp).heard_for_test();
+        assert_eq!(1, again.len());
+    }
+
+    #[test]
+    fn a_clicked_answer_after_a_restart_is_not_their_words() {
+        let temp = TempDir::new();
+        let room = with_way(&temp);
+        let ask = |at| SessionReport { sent_at: at, reply: true, answers: Some(vec!["Yes, delete the old page".into(), "No, keep it".into()]), ..report("a", SessionStatus::NeedsYou) };
+        let now = time::now();
+        room.apply(&SessionReport { sent_at: now - 9000, task: Some("Tidy up".into()), ..report("a", SessionStatus::Working) });
+        room.apply(&ask(now - 8000));
+        let click = |at| SessionReport { sent_at: at, task: Some("Yes, delete the old page".into()), ..report("a", SessionStatus::Working) };
+        room.save(true).unwrap();
+        let again = with_way(&temp);
+        room.apply(&click(now - 100));
+        again.apply(&click(now - 100));
+        let (same, after) = (room.heard_for_test(), again.heard_for_test());
+        assert!(same.is_empty() && after.is_empty());
+    }
+
+    #[test]
+    fn a_message_has_the_name_of_its_project() {
+        let temp = TempDir::new();
+        for dir in ["shop/.git/worktrees/w1", "shop/api", "trees/w1/api", "plain/sub"] {
+            std::fs::create_dir_all(temp.path(dir)).unwrap();
+        }
+        std::fs::write(temp.path("trees/w1/.git"), format!("gitdir: {}", temp.path("shop/.git/worktrees/w1"))).unwrap();
+        for (folder, name) in [(temp.path("shop/api"), "shop"), (temp.path("trees/w1/api"), "shop"), (temp.path("plain/sub"), "sub"), (r"C:\code\shop\".into(), "shop"), ("/srv/shop/".into(), "shop"), (String::new(), "")] {
+            assert_eq!(name, project_name(&folder), "{folder}");
+        }
+    }
+
+    #[test]
+    fn who_counts_for_the_agenda_and_how_often() {
+        let temp = TempDir::new();
+        let room = with_way(&temp);
+        let now = time::now();
+        let tell = |at: i64, change: &dyn Fn(&mut SessionReport)| {
+            let mut r = SessionReport { sent_at: now - 60_000 + at, task: Some(format!("I want wish {at} for the whole project")), ..report("a", SessionStatus::Working) };
+            change(&mut r);
+            room.apply(&r);
+        };
+        tell(0, &|_| {});
+        tell(1000, &|r| r.steers = true);
+        tell(2000, &|r| r.detail = r.task.clone());
+        // Exactly the same report again.
+        tell(2000, &|_| {});
+        // A step has overtaken the prompt.
+        room.apply(&SessionReport { sent_at: now - 50_000, action: Some("cargo".into()), ..report("a", SessionStatus::Working) });
+        tell(9000, &|_| {});
+        let before = room.heard_for_test().len();
+        for other in [&|r: &mut SessionReport| r.agent = Some("x".into()) as _, &|r: &mut SessionReport| r.not_typed = true, &|r: &mut SessionReport| r.goes_on = true, &|r: &mut SessionReport| r.ended = true,
+            &|r: &mut SessionReport| r.task = Some("Continue where you left off".into()), &|r: &mut SessionReport| r.task = Some("Go on where you stopped. First check what is already done.".into())] as [&dyn Fn(&mut SessionReport); 6] {
+            tell(20_000, other);
+        }
+        tell(21_000, &|r| { r.session_id = "side".into(); r.t3_environment = Some("e".into()); r.t3_thread = Some(format!("{}x", classroom_core::Aside::THREAD)); });
+        tell(22_000, &|r| { r.session_id = "child".into(); r.t3_parent = Some("p".into()); });
+        assert_eq!(before, room.heard_for_test().len());
+    }
+
     #[test]
     fn a_forgotten_rule_goes_from_the_agenda_too_and_no_page_gets_that() {
         let temp = TempDir::new();
@@ -1820,6 +1955,59 @@ mod tests {
         room.act(RoomAct::Forget { id: state(&room).way[0].id.clone() });
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(state(&room).way.is_empty() && !text.contains("no help") && text.contains("Zebras"));
+    }
+
+    fn with_agenda(temp: &TempDir, text: &str) -> (PathBuf, PathBuf) {
+        let dir = PathBuf::from(temp.path(""));
+        std::fs::create_dir(folder(&dir)).unwrap();
+        let file = folder(&dir).join(agenda::FILE);
+        std::fs::write(&file, text).unwrap();
+        (dir, file)
+    }
+
+    #[test]
+    fn what_is_kept_only_this_time_goes_from_the_agenda_too() {
+        let temp = TempDir::new();
+        let (dir, file) = with_agenda(&temp, "## Character\n- Wants PNGs of each UI change (2026-05-04)\n- Zebras everywhere (2026-05-04)\n");
+        let room = Room::load(&dir, Weak::new());
+        room.act(RoomAct::Way { on: true });
+        assert!(room.way.offer(classroom_core::Offer { rule: Rule { words: "PNGs of each UI change".into(), ..Default::default() }, key: "a".into() }));
+        room.act(RoomAct::Drop { id: room.way.offers()[0].rule.id.clone() });
+        assert_eq!(1, room.way.never().len());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("PNG"), "{text}");
+    }
+
+    #[test]
+    fn the_questions_know_the_agenda_as_it_is_now_and_nobody_else_does() {
+        static TEXT: Mutex<String> = Mutex::new(String::new());
+        let temp = TempDir::new();
+        let (dir, file) = with_agenda(&temp, "## Goals\n- Zebras everywhere (2026-05-04)\n");
+        let room = Arc::new_cyclic(|me| {
+            let mut room = Room::load(&dir, me.clone());
+            room.asks.desk.ways = vec![|_, text, _, _| { *lock(&TEXT) = text.into(); Ok(r#"{"ask": false}"#.into()) }];
+            room
+        });
+        room.act(RoomAct::Way { on: true });
+        room.way.keep_for_test(Rule { id: "r".into(), words: "The card stays clean".into(), ..Default::default() });
+        for (key, word) in [("a", "Zebras"), ("b", "Giraffes")] {
+            std::fs::write(&file, format!("## Goals\n- {word} everywhere (2026-05-04)\n")).unwrap();
+            let start = time::now() - MINUTE;
+            let chat = SessionReport { folder: Some("/w".into()), ..report(key, SessionStatus::Working) };
+            room.apply(&SessionReport { sent_at: start, task: Some("Add a colour picker".into()), ..chat.clone() });
+            for step in 1..=3 {
+                room.apply(&SessionReport { sent_at: start + step * SECOND, action: Some("edit".into()), detail: Some("Edit: card.js".into()), call: Some(step.to_string()), ..chat.clone() });
+                room.apply(&SessionReport { sent_at: start + step * SECOND + 1, action: Some("edit".into()), detail: Some("Edit: card.js".into()), action_done: true, call: Some(step.to_string()), ..chat.clone() });
+            }
+            room.look_after();
+            while room.asks.is_busy() { std::thread::sleep(Duration::from_millis(5)); }
+            assert!(lock(&TEXT).contains(&format!("- Goals: \"{word} everywhere\"")), "{}", lock(&TEXT));
+            assert!(!room.latest().1.contains(word));
+        }
+        room.save(true).unwrap();
+        for entry in std::fs::read_dir(&dir).unwrap().chain(std::fs::read_dir(folder(&dir)).unwrap()).flatten().filter(|e| e.path().is_file() && e.path() != file) {
+            assert!(!String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).contains("Giraffes"), "{:?}", entry.path());
+        }
     }
 
     #[test]
